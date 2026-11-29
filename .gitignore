@@ -78,4 +78,6 @@ docs/threat-model-summary.md
 docs/*_findings.json
 # Local working material, not part of the public repo.
 docs/brd/
-.kiro/
+/.kiro/
+docs/agents/
+skills-lock.json

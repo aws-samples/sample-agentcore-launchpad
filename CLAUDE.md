@@ -188,3 +188,17 @@ lessons learned. Load this guide only when working on videos.
   `backend/samples/frontdesk_agent` is a demo agent deployed by
   `backend/scripts/deploy_frontdesk_agent.py`. Don't apply this file's rules to any of
   them blindly.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for aws-samples/sample-agentcore-launchpad (via `gh`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
