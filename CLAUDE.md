@@ -61,8 +61,8 @@ bilingual) · `vendor/skillopt/` vendored Skill Lab engine · `samples/` demo as
 ## Architecture — the load-bearing patterns
 
 These are the abstractions that span many files; understanding them is what makes you
-productive here. The per-feature detail lives in `docs/architecture.md` and the specs
-under `.trellis/spec/launchpad/`.
+productive here. The per-feature detail lives in `docs/architecture.md` (and, in a
+checkout that has them, the local-only Trellis specs under `.trellis/spec/launchpad/`).
 
 - **Four creation methods, one pipeline.** 方式A (Claude Agent SDK → ARM64 container),
   方式B (managed Harness, no build), 方式C (Strands Studio canvas), `byoc` (member-
