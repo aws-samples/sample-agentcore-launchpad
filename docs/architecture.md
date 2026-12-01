@@ -399,7 +399,8 @@ refused `422 agent.cpu_architecture_unavailable`.
 The CPU architecture is **fixed at create**: AWS cannot change it, and the
 platform never recreates a runtime to do so — a redeploy, rollback or canary that
 names another one is refused (`409 agent.cpu_architecture_immutable`), and the
-wizard shows it read-only on an edit. Live-probed traps
+wizard shows it read-only on an edit. The V2 and V3 agent details show it on every Runtime
+agent (V3 creates and edits a BYOC agent in the V2 wizard). Live-probed traps
 (`backend/scripts/probe_runtime_x86.py`, 2026-12-01): an `UpdateAgentRuntime`
 that **omits `cpuConfigurations` requests ARM64** and is refused on an x86 runtime,
 so `runtime_config_kwargs` sends `[{"architecture": "X86_64"}]` on create *and every
@@ -510,7 +511,7 @@ refutes goes into `ENDPOINT_MOUNT_UNSUPPORTED` with its reason. `runtime.py`
 `platformVersion: V2`, and a PUBLIC re-publish (and canary candidate) keeps an externally
 added S3 Files / EFS mount only when the spec is on V2 (`deployer/filesystem.endpoint_capable`).
 The agent's storage card says which route its mounts take (`nfs_route: vpc | endpoint`),
-and the V2 wizard and agent detail label each one "Endpoint mount" / "VPC mount".
+and the V2 wizard and the V2 / V3 agent details label each one "Endpoint mount" / "VPC mount".
 
 **IAM per route.** Both routes get the VPC-mount statements. An agent with endpoint
 mounts (`AgentSpec.endpoint_mounts`) also gets, in the same `launchpad-fs-<agent>`
@@ -643,6 +644,9 @@ platform V2), which the probe showed work without any mount target. A VPC agent 
 mount it until someone adds mount targets. The check no longer blocks a file system without
 a mount target (`mount_targets` is an info result saying only endpoint mounts reach it); a
 VPC agent's preflight still blocks on it. The teardown has nothing network-side to delete.
+The V3 storage detail derives the routes a checked entry offers from its mount targets
+(none: "Endpoint mount only"; some: "VPC mount or endpoint mount") — the entry does not
+record how it was created.
 
 **The storage catalog** (storage-mounts §4, SM-2, `services/storage_mounts.py`,
 [api.md](api.md#console-storage-catalog-api)). An administrator registers an S3 Files

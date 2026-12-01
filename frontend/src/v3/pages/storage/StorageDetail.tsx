@@ -5,7 +5,7 @@ import { bucketUri, checksOf, mountedPrefixHint, type StorageCheck, type Storage
 import { copyText } from "../../../v2/pages/observability/common";
 import { Btn, Chip, Lamp, Notice, Panel } from "../../ui";
 import { when } from "../agent/format";
-import { SEVERITY_SIGNAL } from "./model";
+import { mountRouteOf, SEVERITY_SIGNAL } from "./model";
 
 function Rows({ rows }: { rows: StorageCheck[] }) {
   return (
@@ -53,6 +53,7 @@ export function StorageDetail({ entry }: { entry: StorageEntry }) {
   const results = checksOf(entry);
   const agents = entry.agents ?? [];
   const isBucket = entry.kind === "s3bucket";
+  const route = mountRouteOf(entry);
   return (
     <div style={{ display: "grid", gap: 12 }} data-testid="v3-storage-detail">
       <Panel title={t("v3.storage.detail.basic")}>
@@ -89,6 +90,19 @@ export function StorageDetail({ entry }: { entry: StorageEntry }) {
           <dt>{t("v3.storage.form.maxMode")}</dt><dd>{t(`v3.storage.mode.${entry.max_mode}`)}</dd>
           <dt>{t("v3.storage.form.dataClass")}</dt><dd>{t(`v3.storage.dataClass.${entry.data_class}`)}</dd>
           <dt>{t("v3.storage.form.profile")}</dt><dd className="mono">{entry.network_profile_id || "—"}</dd>
+          {!isBucket && (
+            <>
+              <dt>{t("storage.mount.route.label")}</dt>
+              <dd data-testid="v3-storage-route">{route ? (
+                <>
+                  <Chip s={route === "endpoint" ? "info" : "off"}>
+                    {t(`v3.storage.detail.route.${route}`)}
+                  </Chip>
+                  <div><small className="v3-hint">{t(`v3.storage.detail.route.${route}Hint`)}</small></div>
+                </>
+              ) : "—"}</dd>
+            </>
+          )}
           <dt>{t("v3.storage.detail.checkedAt")}</dt><dd>{entry.checked_at ? when(entry.checked_at) : t("v3.storage.never")}</dd>
         </dl>
       </Panel>

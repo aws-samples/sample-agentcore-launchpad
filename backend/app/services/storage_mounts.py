@@ -1166,8 +1166,8 @@ def _agent_side_results(entry: dict[str, Any], *, mode: str, method: str, byoc_i
                 f"{entry.get('posix_gid')} — make sure the agent's files allow it")
     # 8 — architecture of a brought image
     if byoc_image:
-        add("storage.arch", "info", "AgentCore runs linux/arm64 — a brought image must be "
-            "built for it")
+        add("storage.arch", "info", "a brought image must be built for the agent's CPU "
+            "architecture — linux/arm64 (ARM64) or linux/amd64 (X86_64)")
     # 9 — shared state written by a gated workspace's release gate (§8.2)
     if mode == "rw" and entry.get("data_class") == "shared_state" and gated:
         add("storage.shared_state", "warn", f"{sid} is shared state mounted read-write: the "

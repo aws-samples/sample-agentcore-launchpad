@@ -312,7 +312,7 @@ P4 Harness 由 PUBLIC 重新发布到 VPC、P5 BYOC 镜像、P8 只读）。探�
 可以使用；探测否定的方式会连同原因写入 `ENDPOINT_MOUNT_UNSUPPORTED`。`runtime.py`（`_check_mounts_network`）
 除非调用发送 `platformVersion: V2`，否则再拒绝一次 PUBLIC + NFS；PUBLIC 重新发布（以及 canary 候选版本）只有在 spec
 使用 V2 时才保留外部添加的 S3 Files / EFS 挂载（`deployer/filesystem.endpoint_capable`）。Agent 的存储卡片说明挂载走哪条路径
-（`nfs_route: vpc | endpoint`），V2 向导和 Agent 详情为每个挂载标注「端点挂载」或「VPC 挂载」。
+（`nfs_route: vpc | endpoint`），V2 向导以及 V2 / V3 的 Agent 详情为每个挂载标注「端点挂载」或「VPC 挂载」。
 
 **IAM 按路径授予。** 两种路径都获得 VPC 挂载的语句。带端点挂载的 Agent（`AgentSpec.endpoint_mounts`）还会在同一条
 `launchpad-fs-<agent>` 策略中获得：每个客户端操作在端点自身 IAM 名称下的同名操作（`s3files-endpoint:ClientMount` /
@@ -398,6 +398,7 @@ V3 存储页（`/v3/storage`）提供「新建 S3 Files」对话框，逐阶段�
 登记的条目不带网络配置档：它的文件系统只能经端点挂载访问（平台版本 V2 上的 PUBLIC Agent），探测已证实没有挂载目标也能挂载。
 在有人添加挂载目标之前，VPC Agent 无法挂载它。检查不再因文件系统没有挂载目标而阻断（`mount_targets` 是提示结果，说明只有端点挂载能访问）；
 VPC Agent 的预检仍会因此阻断。删除时也没有网络侧的资源需要删除。
+V3 存储详情根据已检查条目的挂载目标推出它支持的挂载方式（没有挂载目标：「仅端点挂载」；有：「VPC 挂载或端点挂载」），条目本身不记录它是怎么创建的。
 
 **存储目录**（storage-mounts §4、SM-2，`services/storage_mounts.py`，[api.zh-CN.md](api.zh-CN.md)
 「控制台存储目录 API」）。管理员按工作区把 S3 Files 或 EFS 接入点、或 S3 桶前缀（见下文）登记为目录条目（`storage_mounts`：id、种类、
@@ -559,7 +560,8 @@ CrewAI agent 返回 `{"answer", "session_id", "turns"}` 曾显示为空回复且
 **CPU 架构**(`runtime_config.cpu_architecture`):BYOC agent 可以选 X86_64 代替默认的
 ARM64,仅限平台版本 V2、仅限 AWS 列出的 14 个区域(`agentcore/runtime.X86_REGIONS`)。
 CPU 架构在创建 runtime 时确定,之后不可更改:重新部署、回滚、canary 如果换了架构会被拒绝
-(`409 agent.cpu_architecture_immutable`),平台不会删掉重建。实测(2026-12-01):
+(`409 agent.cpu_architecture_immutable`),平台不会删掉重建。V2 与 V3 的 Agent 详情都为
+Runtime agent 显示 CPU 架构(V3 新建和编辑 BYOC agent 时进入 V2 向导)。实测(2026-12-01):
 UpdateAgentRuntime 不传 `cpuConfigurations` 等于请求 ARM64,x86 runtime 会拒绝,
 所以每次更新都要带上 X86_64;镜像架构不匹配时 AWS 在创建阶段直接拒绝。`code_zip` 按
 `x86_64-manylinux_2_28` 解析依赖;`container_source` 复用同一个 CodeBuild 项目,

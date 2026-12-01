@@ -11,6 +11,7 @@ import { ProvisionJobs } from "./ProvisionJobs";
 import { ProvisionPlan } from "./ProvisionPlan";
 import { StorageTable } from "./Storage";
 import { RegisterDialog } from "./RegisterDialog";
+import { mountRouteOf } from "./model";
 import { StorageDetail } from "./StorageDetail";
 
 const agent = { id: "a1", name: "lab", method: "container", status: "active", spec: {} } as unknown as AgentInfo;
@@ -69,6 +70,20 @@ describe("storage page", () => {
     expect(html).toContain("0 blocking · 1 warnings");
     expect(html).toContain("2 project(s) · 2 agent(s)");
     expect(html).toContain("several writers");
+  });
+
+  it("names the mount routes an S3 Files / EFS entry offers, once a check read its targets", () => {
+    const route = (e: StorageEntry) => render(<StorageDetail entry={e} />).split('data-testid="v3-storage-route">')[1]?.split("</dd>")[0];
+    expect(route(entry)).toBe("—");
+    expect(mountRouteOf(entry)).toBeNull();
+    const checked = { ...entry, checked_at: "2026-12-01T00:00:00Z" };
+    expect(mountRouteOf(checked)).toBe("both");
+    expect(route(checked)).toContain("VPC mount or endpoint mount");
+    const endpointOnly = { ...checked, mount_targets: [], mount_target_azs: [], vpc_id: null };
+    expect(mountRouteOf(endpointOnly)).toBe("endpoint");
+    expect(route(endpointOnly)).toContain("Endpoint mount only");
+    expect(route(endpointOnly)).toContain("add mount targets to its file system first");
+    expect(mountRouteOf({ ...checked, kind: "s3bucket" })).toBeNull();
   });
 
   it("shows the detail with the check rows and the shared view", () => {
@@ -279,6 +294,19 @@ describe("agent storage card", () => {
     expect(html).toContain("/mnt/raw");
     expect(html).toContain("cannot be promoted");
     expect(html).toContain("/v2/agents?view=edit&amp;id=a1");
+  });
+
+  it("shows each S3 Files / EFS mount's route; a bucket mount and session storage have none", () => {
+    const endpoint = render(<StorageCardView agent={agent} loading={false} error={null} data={{ ...data, nfs_route: "endpoint" }} />);
+    expect(endpoint).toContain("Mount route");
+    // the catalog S3 Files mount and the inline EFS access point (the missing entry has none)
+    expect(endpoint.match(/v3-agent-storage-route-endpoint/g)).toHaveLength(2);
+    expect(endpoint).toContain("Endpoint mount");
+    const vpc = render(<StorageCardView agent={agent} loading={false} error={null} data={{ ...data, nfs_route: "vpc" }} />);
+    expect(vpc.match(/v3-agent-storage-route-vpc/g)).toHaveLength(2);
+    expect(vpc).not.toContain("v3-agent-storage-route-endpoint");
+    // an older backend without the field: no chip
+    expect(render(<StorageCardView agent={agent} loading={false} error={null} data={data} />)).not.toContain("v3-agent-storage-route-");
   });
 
   it("lists a mount added outside Launchpad, read back from AWS", () => {

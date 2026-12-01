@@ -13205,7 +13205,8 @@
         "arn": "ARN",
         "copy": "复制{{label}}",
         "copied": "已复制{{label}}",
-        "copyFailed": "无法复制到剪贴板。"
+        "copyFailed": "无法复制到剪贴板。",
+        "cpuArchitecture": "CPU 架构"
       },
       "systemNote": "平台托管的预置 Agent {{label}}（Skill 版本 {{version}}）。只有管理员可以修改其设置，这里不能删除或转换。",
       "byoc": {
@@ -16467,7 +16468,13 @@
         "bucketPolicy": "推荐的存储桶策略",
         "bucketPolicyHint": "平台不会修改你的存储桶，请自行应用这份策略——其他账户的存储桶必须应用；按会话的文件夹还会借此把每次会话限制在自己的文件夹内。这一限制会让工作区账户内所有 Launchpad Agent 角色在会话运行期间无法访问该存储桶的其他路径，因此不要把它应用到还有其他条目或 Agent 挂载的存储桶。",
         "copy": "复制",
-        "copied": "已复制"
+        "copied": "已复制",
+        "route": {
+          "endpoint": "仅端点挂载",
+          "endpointHint": "文件系统没有挂载目标：只有 Runtime 平台 V2 上的公网（PUBLIC）Agent 能经区域端点挂载。VPC 内的 Agent 要挂载，需要先给文件系统补建挂载目标。",
+          "both": "VPC 挂载或端点挂载",
+          "bothHint": "VPC 内的 Agent 经挂载目标挂载；Runtime 平台 V2 上的公网（PUBLIC）Agent 经区域端点挂载。"
+        }
       },
       "access": {
         "title": "项目访问",

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -21,9 +22,24 @@ function bucketUri(m: LiveMount): string {
   return `s3://${m.bucket ?? "—"}/${m.prefix ?? ""}`;
 }
 
+/** How an S3 Files / EFS mount is reached (GLOSSARY): a VPC mount through mount targets,
+ *  or an endpoint mount through the regional endpoint. S3 bucket mounts and session
+ *  storage ride neither, and an agent whose storage the backend could not route has none. */
+function RouteChip({ route }: { route: AgentStorage["nfs_route"] }): ReactNode {
+  const { t } = useTranslation();
+  if (!route) return "—";
+  return (
+    <span data-testid={`v3-agent-storage-route-${route}`}
+      title={t(route === "endpoint" ? "storage.mount.route.endpointHint" : "storage.mount.route.vpcHint")}>
+      <Chip s={route === "endpoint" ? "info" : "off"}>{t(`storage.mount.route.${route}`)}</Chip>
+    </span>
+  );
+}
+
 /**
  * 存储 (storage-mounts §10): the current version's mounts — each catalog entry with its
- * mode and its last check, the legacy inline access points, and session storage.
+ * mode, its mount route (S3 Files / EFS) and its last check, the legacy inline access
+ * points, and session storage.
  * Changing a mount is a re-publish, so "Change storage…" opens the edit wizard.
  */
 export function StorageCard({ agent }: { agent: AgentInfo }) {
@@ -51,6 +67,7 @@ export function StorageCardView({
   // session storage is a row of its own, so the card stays when only that is mounted
   if (!data.session_storage && data.mounts.length === 0 && data.inline.length === 0 && external.length === 0
     && !data.outputs && data.live?.status !== "unavailable") return null;
+  const route = data.nfs_route;
   const change = <Link to={editPath(agent)} className="v3-inline-link">{t("v3.storage.card.change")}</Link>;
   return (
     <Panel title={title} end={change}>
@@ -60,6 +77,7 @@ export function StorageCardView({
             <th>{t("v3.storage.detail.path")}</th>
             <th>{t("v3.storage.card.storage")}</th>
             <th>{t("v3.storage.detail.mode")}</th>
+            <th>{t("storage.mount.route.label")}</th>
             <th>{t("v3.storage.col.check")}</th>
           </tr>
         </thead>
@@ -72,6 +90,7 @@ export function StorageCardView({
                 <div><small>{t("v3.storage.card.sessionHint")}</small></div>
               </td>
               <td><Chip s="wait">{t("v3.storage.mode.rw")}</Chip></td>
+              <td>—</td>
               <td>—</td>
             </tr>
           )}
@@ -90,6 +109,7 @@ export function StorageCardView({
                 )}
               </td>
               <td><Chip s={m.mode === "rw" ? "wait" : "off"}>{t(`v3.storage.mode.${m.mode}`)}</Chip></td>
+              <td>{m.entry && m.entry.kind !== "s3bucket" ? <RouteChip route={route} /> : "—"}</td>
               <td>
                 {m.entry ? (
                   <>
@@ -113,6 +133,7 @@ export function StorageCardView({
               </td>
               <td><Chip s="wait">{t("v3.storage.mode.rw")}</Chip></td>
               <td>—</td>
+              <td>—</td>
             </tr>
           )}
           {data.inline.map((m, i) => (
@@ -120,6 +141,7 @@ export function StorageCardView({
               <td className="mono">{m.mount_path ?? "—"}</td>
               <td><small className="mono">{m.access_point_arn ?? "—"}</small> <Chip s="off">{t("v3.storage.card.inline")}</Chip></td>
               <td><Chip s="wait">{t(`v3.storage.mode.${m.mode}`)}</Chip></td>
+              <td>{m.kind !== "s3bucket" ? <RouteChip route={route} /> : "—"}</td>
               <td>—</td>
             </tr>
           ))}
@@ -140,6 +162,7 @@ export function StorageCardView({
                 {" "}<Chip s="off">{MOUNT_KIND_LABEL[m.kind]}</Chip>
               </td>
               <td>—</td>
+              <td>{m.kind !== "s3bucket" ? <RouteChip route={route} /> : "—"}</td>
               <td>—</td>
             </tr>
           ))}

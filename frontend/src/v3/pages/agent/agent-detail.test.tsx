@@ -225,4 +225,12 @@ describe("header and basic information", () => {
     expect(html).toContain('href="/v3/registry?id=rec-1"');
     expect(html).toContain('aria-label="Copy ARN"');
   });
+
+  it("shows a Runtime agent's CPU architecture, none for a Harness agent", () => {
+    const cpu = (a: AgentInfo) => renderToStaticMarkup(<MemoryRouter><BasicInfoCard agent={a} /></MemoryRouter>)
+      .split('data-testid="v3-agent-cpu-architecture">')[1]?.split("</span>")[0];
+    expect(cpu(agent())).toBe("ARM64");
+    expect(cpu(agent({ method: "byoc", spec: { runtime_config: { platform_version: "V2", cpu_architecture: "X86_64" } } }))).toBe("X86_64");
+    expect(cpu(agent({ method: "harness" }))).toBeUndefined();
+  });
 });
