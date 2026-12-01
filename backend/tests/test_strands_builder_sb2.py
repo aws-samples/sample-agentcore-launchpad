@@ -28,7 +28,6 @@ from app.deployer.zip_runtime import (
 from app.models.ledger import Agent
 from app.schemas.agent import AgentSpec
 from app.services import agent_iam, agent_tools
-from app.services.memory import decode_actor_part, encode_actor_part
 from app.templates.strands_a2a_agent import render_a2a_main_py
 from app.templates.strands_agent import base_requirements, render_main_py
 from tests import strands_builder_sb2_snapshots as sb2_snap
@@ -428,7 +427,8 @@ def test_agent_tools_join_the_default_tools_and_call_the_runtime(tmp_path, monke
     fake = FakeRuntime("text/event-stream", SSE)
     monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
     # the platform sends this agent's own scope: the Specialist gets its own
-    module.launchpad_turn_state({"actor_id": "self1__alice"}, "sess-1")
+    module.launchpad_turn_state({"actor_id": "self1__alice", "launchpad_user": "alice"},
+                                "sess-1")
     target = module.AGENT_TOOL_SPECS[0]
     assert target == {
         "name": "ask_helper", "description": "Ask the helper agent.", "agent_id": "a1",
@@ -438,8 +438,10 @@ def test_agent_tools_join_the_default_tools_and_call_the_runtime(tmp_path, monke
     assert call["agentRuntimeArn"] == ARN and call["qualifier"] == "live"
     assert call["runtimeUserId"] == "alice"
     assert len(call["runtimeSessionId"]) == 64
+    # the platform-authenticated user travels on, so a chain keeps it
     assert json.loads(call["payload"]) == {
-        "prompt": "weather in Paris?", "actor_id": "a1__alice", "agent_tool_depth": 1}
+        "prompt": "weather in Paris?", "actor_id": "a1__alice", "agent_tool_depth": 1,
+        "launchpad_user": "alice"}
     # the same session continues the same sub-conversation
     module.launchpad_call_agent(target, "and tomorrow?")
     assert fake.calls[1]["runtimeSessionId"] == call["runtimeSessionId"]
@@ -512,36 +514,62 @@ class ScriptedRuntime(FakeRuntime):
         return super().invoke_agent_runtime(**params)
 
 
-def test_actor_decoder_reverses_the_platform_encoder(tmp_path, monkeypatch):
-    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_decode")
-    for name in ("blank.tan", "a-b", "x_y", "a.b-c_d", "émile", "a b", "李雷", "q@x.io",
-                 "1.2.3", "_", "."):
-        encoded = encode_actor_part(name)
-        assert module.launchpad_decode_actor_part(encoded) == name
-    # anything that is not an encoded part comes back as is, as on the platform
-    for raw in ("alice", "", "_", "_a.b", "_q_z", "_x41", "_xzz_", "_ab_", "_x41_b"):
-        assert module.launchpad_decode_actor_part(raw) == decode_actor_part(raw)
-    assert module.launchpad_decode_actor_part("alice") == "alice"
-
-
-def test_escaped_human_keeps_the_memory_actor_and_sends_the_raw_username(
+def test_the_runtime_user_is_only_ever_the_platform_authenticated_one(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("LAUNCHPAD_AGENT_ID", "self1")
     module = _load(_spec(agent_tools=[_resolved(runtime_user=True)]), tmp_path, monkeypatch,
-                   "sb2_escaped")
+                   "sb2_runtime_user")
     fake = FakeRuntime("text/event-stream", SSE)
     monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
     target = module.AGENT_TOOL_SPECS[0]
-    module.launchpad_turn_state({"actor_id": "self1___blank_dtan"}, "s")
-    module.launchpad_call_agent(target, "x")
-    assert json.loads(fake.calls[0]["payload"])["actor_id"] == "a1___blank_dtan"
-    assert fake.calls[0]["runtimeUserId"] == "blank.tan"
+
+    def turn(payload: dict) -> tuple[dict, dict]:
+        module.launchpad_turn_state(payload, "s")
+        module.launchpad_call_agent(target, "x")
+        call = fake.calls[-1]
+        return call, json.loads(call["payload"])
+
+    # a client-chosen actor never names the vault slot: the platform's user does
+    call, sent = turn({"actor_id": "self1__alice", "launchpad_user": "bob"})
+    assert call["runtimeUserId"] == "bob" and sent["launchpad_user"] == "bob"
+    assert sent["actor_id"] == "a1__alice"  # memory scoping is unchanged
+    # an escaped human keeps its Memory-safe actor; the user is the platform's raw name
+    call, sent = turn({"actor_id": "self1___blank_dtan", "launchpad_user": "blank.tan"})
+    assert sent["actor_id"] == "a1___blank_dtan" and call["runtimeUserId"] == "blank.tan"
+    # no platform user (/v1, evaluations): the received actor, unstripped, which
+    # never matches a console Chat slot
+    call, sent = turn({"actor_id": "self1__alice"})
+    assert call["runtimeUserId"] == "self1__alice" and "launchpad_user" not in sent
+    assert sent["actor_id"] == "a1__alice"
+    for blank in ("", "   ", None, 7):
+        call, sent = turn({"actor_id": "self1__alice", "launchpad_user": blank})
+        assert call["runtimeUserId"] == "self1__alice" and "launchpad_user" not in sent
     # an actor that strips to nothing is the default human
-    module.launchpad_turn_state({"actor_id": "self1__"}, "s")
-    module.launchpad_call_agent(target, "x")
-    assert json.loads(fake.calls[1]["payload"])["actor_id"] == "a1__default"
-    assert fake.calls[1]["runtimeUserId"] == "default"
+    call, sent = turn({"actor_id": "self1__"})
+    assert sent["actor_id"] == "a1__default" and call["runtimeUserId"] == "self1__"
+    call, sent = turn({})
+    assert sent["actor_id"] == "a1__default" and call["runtimeUserId"] == "default"
+    assert not hasattr(module, "launchpad_decode_actor_part")
+
+
+def test_a_harness_specialist_gets_the_same_runtime_user(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_h_user")
+    calls: list[dict] = []
+
+    class FakeHarness:
+        def invoke_harness(self, **params):
+            calls.append(params)
+            return {"stream": [{"contentBlockDelta": {"delta": {"text": "ok"}}}]}
+
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: FakeHarness())
+    target = {"name": "hr", "agent_id": "h1", "kind": "harness", "arn": HA,
+              "protocol": "http", "runtime_user": True}
+    module.launchpad_invoke_agent(
+        target, "x", {"session_id": "s", "actor_id": "r1__alice", "user": "bob"})
+    module.launchpad_invoke_agent(target, "x", {"session_id": "s", "actor_id": "r1__alice"})
+    assert [c["runtimeUserId"] for c in calls] == ["bob", "r1__alice"]
+    assert "launchpad_user" not in json.dumps(calls)  # a Harness is a leaf
 
 
 def test_a_refused_live_call_is_not_retried_on_default(tmp_path, monkeypatch):

@@ -48,6 +48,8 @@ def launchpad_turn_state(payload: dict[str, Any], session_id: str) -> None:
         "session_id": session_id,
         "actor_id": str(payload.get("actor_id", "default")),
         "depth": depth,
+        # the platform-authenticated user (the Specialist's runtimeUserId), or ""
+        "user": launchpad_turn_user(payload),
         "interactive": interactive,
         # one entry = one approved call of that tool
         "approved": approved,

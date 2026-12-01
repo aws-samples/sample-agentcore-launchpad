@@ -1523,6 +1523,9 @@ def invoke_agent(
     )
     started = time.monotonic()
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
+    # an agent calling other agents names its Specialists' runtime user from the
+    # signed-in member, never from the client-chosen actor_id (invoke.delegated_user_for)
+    extra["delegated_user"] = require_identity(request).username
     if context_layer_support.attached(agent.spec):
         # a COA context layer acts as the signed-in member, never as a client-chosen actor
         identity = require_identity(request)

@@ -57,6 +57,7 @@ def chat_stream(
     context: dict[str, str] | None = None,
     user_role: str | None = None,
     user_email: str | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield SSE-ready events: meta → (heartbeat|tool|delta|policy_denied)* → done.
 
@@ -72,6 +73,8 @@ def chat_stream(
     the workspace M2M token or fails with a named error).
     ``console_user=False`` (public /v1) refuses as_user consent asks by name —
     see ``invoke._record_auth_sessions``.
+    ``delegated_user`` (console Chat only): the signed-in username an agent that
+    calls other agents receives — see ``invoke.delegated_user_for``.
 
     ``status_events`` (the console chat, chat-streaming §3.1) adds the working-status
     stream: ``meta.started_at`` and ``tool.started_at`` (epoch ms), ``phase``
@@ -191,6 +194,8 @@ def chat_stream(
                 # a gateway-mode Strands agent's consent gate mints for this member
                 invoke_kwargs["user_role"] = user_role
                 invoke_kwargs["user_email"] = user_email
+            if delegated_user:
+                invoke_kwargs["delegated_user"] = delegated_user
             source = invoke_agent_events(
                 agent,
                 prompt,

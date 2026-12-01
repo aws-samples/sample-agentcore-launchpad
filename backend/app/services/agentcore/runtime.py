@@ -1064,13 +1064,14 @@ def _runtime_invoke_params(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "agentRuntimeArn": runtime_arn,
         "runtimeSessionId": session_id,
         "payload": _invoke_payload(
             prompt, actor_id, gateway_access_token, attachments, force_reauth_providers,
-            context, tool_approvals,
+            context, tool_approvals, delegated_user,
         ),
     }
     if qualifier:
@@ -1093,9 +1094,15 @@ def _invoke_payload(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> bytes:
     """The request body both transports (SigV4 and bearer) send."""
     payload: dict[str, Any] = {"prompt": prompt, "actor_id": actor_id}
+    if delegated_user:
+        # Agent tools / Delegation: the console user the platform authenticated
+        # (services.invoke.delegated_user_for), which the runtime's call core names
+        # as a Specialist's runtimeUserId. Never from /v1 or a machine caller.
+        payload["launchpad_user"] = delegated_user
     if tool_approvals is not None:
         # console chat only (strands-builder SB-2 tool hooks): the caller can
         # approve, and which tools the user approved for this turn. /v1 and
@@ -1135,6 +1142,7 @@ def stream_runtime_events(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Invoke a runtime and yield normalized tool/text events as bytes arrive."""
     session_id = session_id or new_session_id()
@@ -1151,6 +1159,7 @@ def stream_runtime_events(
             force_reauth_providers,
             context,
             tool_approvals,
+            delegated_user,
         )
     )
     body = response["response"]
@@ -1211,6 +1220,7 @@ def invoke_runtime_text(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     """Synchronous InvokeAgentRuntime, joining native streaming responses.
 
@@ -1232,6 +1242,8 @@ def invoke_runtime_text(
         extra["context"] = context
     if tool_approvals is not None:
         extra["tool_approvals"] = tool_approvals
+    if delegated_user:
+        extra["delegated_user"] = delegated_user
     parts: list[str] = []
     auth_required: list[dict[str, Any]] = []
     usage: dict[str, int] | None = None
@@ -1319,6 +1331,7 @@ def stream_runtime_events_bearer(
     http_response: Any = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Bearer-token InvokeAgentRuntime over the data-plane HTTPS endpoint.
 
@@ -1338,7 +1351,7 @@ def stream_runtime_events_bearer(
     }
     body = _invoke_payload(
         prompt, actor_id, gateway_access_token, attachments, force_reauth_providers,
-        context, tool_approvals,
+        context, tool_approvals, delegated_user,
     )
     opener = http_response or _default_bearer_response
     with opener(url, headers, body) as response:
@@ -1385,7 +1398,7 @@ def invoke_runtime_text_bearer(
 ) -> dict[str, Any]:
     """Synchronous bearer invoke (SigV4 twin: ``invoke_runtime_text``); ``extra``
     carries the same optional payload fields (attachments, force-reauth,
-    gateway token, context, tool approvals). The result has the same keys,
+    gateway token, context, tool approvals, the delegated user). The result has the same keys,
     ``delegation_trace`` included."""
     session_id = session_id or new_session_id()
     parts: list[str] = []

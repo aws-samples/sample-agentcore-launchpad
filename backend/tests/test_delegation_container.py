@@ -78,7 +78,10 @@ def test_container_specs_without_delegation_render_byte_identical(key):
 def test_turn_servers_and_trace(rendered_delegation_module):
     m = rendered_delegation_module
     turn = m._new_turn({"actor_id": "self1__river", "agent_tool_depth": 1}, "s1")
-    assert turn == {"session_id": "s1", "actor_id": "self1__river", "depth": 1}
+    assert turn == {"session_id": "s1", "actor_id": "self1__river", "depth": 1, "user": ""}
+    # the platform-authenticated user, when the platform sent one
+    assert m._new_turn({"launchpad_user": " river "}, "s1")["user"] == "river"
+    assert m._new_turn({"launchpad_user": 7}, "s1")["user"] == ""
     servers = m._turn_mcp_servers(turn)
     assert list(servers) == ["launchpad_delegation"]
     assert servers["launchpad_delegation"]["type"] == "sdk"
@@ -96,6 +99,21 @@ def test_new_turn_parses_the_depth(rendered_delegation_module, depth, expected):
     turn = rendered_delegation_module._new_turn(payload, "s")
     assert turn["depth"] == expected
     assert turn["actor_id"] == ("river" if depth is None else "")
+
+
+def test_the_specialist_runtime_user_is_the_platform_user(rendered_delegation_module,
+                                                          monkeypatch):
+    m = rendered_delegation_module
+    runtime = FakeRuntime("text/event-stream", SSE)
+    monkeypatch.setattr(m, "_launchpad_runtime_client", lambda: runtime)
+    target = {"name": "faq", "agent_id": "faq1", "kind": "runtime", "arn": RT,
+              "protocol": "http", "runtime_user": True}
+    for payload in ({"actor_id": "self1__alice", "launchpad_user": "bob"},
+                    {"actor_id": "self1__alice"}):
+        m.launchpad_invoke_agent(target, "x", m._new_turn(payload, "s1"))
+    assert [c["runtimeUserId"] for c in runtime.calls] == ["bob", "self1__alice"]
+    assert [json.loads(c["payload"])["actor_id"] for c in runtime.calls] == [
+        "faq1__alice", "faq1__alice"]
 
 
 def test_build_options_mounts_the_server_only_inside_a_turn(rendered_delegation_module):
@@ -130,7 +148,8 @@ def test_discover_then_call_through_the_sdk_tool_handlers(rendered_delegation_mo
     runtime = FakeRuntime("text/event-stream", SSE)
     monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
     monkeypatch.setattr(m, "_launchpad_runtime_client", lambda: runtime)
-    turn = m._new_turn({"actor_id": "self1__river", "agent_tool_depth": 1}, "s1")
+    turn = m._new_turn({"actor_id": "self1__river", "agent_tool_depth": 1,
+                        "launchpad_user": "river"}, "s1")
     state = m.launchpad_new_delegation_state()
     tools = {t.name: t for t in m._delegation_tools(state, turn)}
     assert sorted(tools) == ["call_agent", "discover_agents"]
@@ -149,6 +168,7 @@ def test_discover_then_call_through_the_sdk_tool_handlers(rendered_delegation_mo
     payload = json.loads(call["payload"])
     assert payload["actor_id"] == "faq1__river"  # the Specialist's own memory scope
     assert payload["agent_tool_depth"] == 2  # the hop counter travels on
+    assert payload["launchpad_user"] == "river"  # and so does the platform's user
     assert [e["stage"] for e in state["trace"]] == ["discover", "invoke"]
     turn["delegation"] = state
     assert m._turn_complete_extras(turn) == {"delegation_trace": state["trace"]}

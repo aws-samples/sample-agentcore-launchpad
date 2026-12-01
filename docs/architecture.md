@@ -1238,7 +1238,13 @@ only a hint, never a security control.
   from the card.
 - **Actor scoping.** The Specialist's memory actor is `<specialist_agent_id>__<human>`,
   where `<human>` is the received actor with this agent's own `<self>__` prefix stripped.
-  `runtimeUserId` is the decoded raw username.
+- **Runtime user.** The actor is client-chosen on `POST /api/agents/{id}/invoke` and
+  `/v1`, so it never names a Specialist's `runtimeUserId` (its Identity vault slot).
+  The console entrances (Chat, `/api/agents/{id}/invoke`, the A2A demo) send the
+  signed-in username as the payload's `launchpad_user`, for agents with Agent tools or
+  Delegation only (`services/invoke.delegated_user_for`). `runtimeUserId` is that user,
+  else the received actor unstripped (`<self>__<human>`), which never matches a console
+  Chat slot. An `http` Specialist receives `launchpad_user` too, so a chain keeps it.
 - **Transports.** Runtime Specialists go through `InvokeAgentRuntime` (the platform SSE
   envelope for `http`, JSON-RPC `message/send` for `a2a`). Harness Specialists go
   through `InvokeHarness`.

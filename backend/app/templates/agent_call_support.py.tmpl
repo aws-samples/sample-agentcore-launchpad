@@ -4,7 +4,8 @@
 # The host template has already imported os, json and Any.
 # A target: {"name", "agent_id", "kind": "runtime"|"harness", "arn",
 #            "protocol": "http"|"a2a", "runtime_user": bool}
-# A turn:   {"session_id", "actor_id" (as received), "depth"}
+# A turn:   {"session_id", "actor_id" (as received), "depth",
+#            "user" (the platform-authenticated username, or "")}
 import hashlib
 import uuid
 
@@ -16,9 +17,6 @@ _TRUNCATED = "\n…(truncated)"
 LIVE_QUALIFIER = "live"
 SELF_AGENT_ID = os.environ.get("LAUNCHPAD_AGENT_ID", "")
 _ACTOR_SEP = "__"
-# the platform's Memory-safe escape of a human actor (services.memory.encode_actor_part)
-_ACTOR_ESCAPE = "_"
-_ACTOR_UNESCAPES = {"d": ".", "h": "-", "u": "_"}
 # what InvokeAgentRuntime / InvokeHarness answer for a qualifier naming no endpoint
 _NO_ENDPOINT_CODES = frozenset({"ResourceNotFoundException"})
 _HARNESS_STREAM_ERRORS = ("runtimeClientError", "internalServerException", "validationException")
@@ -42,45 +40,27 @@ def _launchpad_runtime_client() -> Any:
 def launchpad_human_actor(actor: str) -> str:
     """The person behind the actor this turn received (the platform sends
     ``<this agent>__<human>``; a direct caller may send the bare human). The human
-    stays in its Memory-safe form (``_blank_dtan``), as the platform scoped it."""
+    stays in its Memory-safe form (``_blank_dtan``), as the platform scoped it. It
+    only scopes memory: the actor is client-chosen on some entrances, so it never
+    names the Specialist's runtime user (``launchpad_runtime_user``)."""
     prefix = f"{SELF_AGENT_ID}{_ACTOR_SEP}" if SELF_AGENT_ID else ""
     human = actor[len(prefix):] if prefix and actor.startswith(prefix) else actor
     return human or "default"
 
 
-def launchpad_decode_actor_part(part: str) -> str:
-    """The raw username behind a Memory-safe actor part: the exact inverse of the
-    platform's ``encode_actor_part`` (``_`` then letters and digits as they are,
-    ``_d`` ``_h`` ``_u`` for ``.`` ``-`` ``_``, ``_x<hex>_`` for anything else).
-    Anything that is not one comes back as is."""
-    if not part.startswith(_ACTOR_ESCAPE) or len(part) < 2:
-        return part
-    out: list[str] = []
-    i = 1
-    while i < len(part):
-        ch = part[i]
-        if ch != "_":
-            if not (ch.isascii() and ch.isalnum()):
-                return part
-            out.append(ch)
-            i += 1
-            continue
-        tag = part[i + 1:i + 2]
-        if tag in _ACTOR_UNESCAPES:
-            out.append(_ACTOR_UNESCAPES[tag])
-            i += 2
-        elif tag == "x":
-            end = part.find("_", i + 2)
-            if end < 0:
-                return part
-            try:
-                out.append(chr(int(part[i + 2:end], 16)))
-            except ValueError:
-                return part
-            i = end + 1
-        else:
-            return part
-    return "".join(out)
+def launchpad_turn_user(payload: dict[str, Any]) -> str:
+    """The username the platform authenticated for this turn (``launchpad_user``:
+    console Chat and console invokes only, never /v1 or evaluations), or ""."""
+    user = payload.get("launchpad_user")
+    return user.strip() if isinstance(user, str) else ""
+
+
+def launchpad_runtime_user(turn: dict[str, Any]) -> str:
+    """The Specialist's ``runtimeUserId`` (its Identity vault slot): the platform's
+    user, else the received actor unstripped (``<this agent>__<human>``), which
+    can never be a console Chat slot — a client-chosen actor must not borrow a
+    member's consents."""
+    return str(turn.get("user") or "") or str(turn.get("actor_id") or "default")
 
 
 def launchpad_specialist_actor(human: str, agent_id: str) -> str:
@@ -164,8 +144,8 @@ def _launchpad_a2a_text(body: Any) -> str:
 
 
 def _launchpad_runtime_text(
-    target: dict[str, Any], request: str, session: str, actor: str, human: str,
-    depth: int, qualifier: str | None,
+    target: dict[str, Any], request: str, session: str, actor: str, runtime_user: str,
+    user: str, depth: int, qualifier: str | None,
 ) -> str:
     """One InvokeAgentRuntime call; an HTTP target receives the next depth."""
     if target["protocol"] == "a2a":
@@ -180,6 +160,9 @@ def _launchpad_runtime_text(
         }
     else:
         payload = {"prompt": request, "actor_id": actor, "agent_tool_depth": depth + 1}
+        if user:
+            # forwarded only from the platform's own value, so a chain keeps it
+            payload["launchpad_user"] = user
     params: dict[str, Any] = {
         "agentRuntimeArn": target["arn"],
         "runtimeSessionId": session,
@@ -188,7 +171,7 @@ def _launchpad_runtime_text(
     if qualifier:
         params["qualifier"] = qualifier
     if target.get("runtime_user"):
-        params["runtimeUserId"] = human[:1024]
+        params["runtimeUserId"] = runtime_user[:1024]
     response = _launchpad_runtime_client().invoke_agent_runtime(**params)
     stream = response["response"]
     if "text/event-stream" in str(response.get("contentType", "")).lower():
@@ -206,7 +189,7 @@ def _launchpad_runtime_text(
 
 
 def _launchpad_harness_text(
-    target: dict[str, Any], request: str, session: str, actor: str, human: str,
+    target: dict[str, Any], request: str, session: str, actor: str, runtime_user: str,
     qualifier: str | None,
 ) -> str:
     """One InvokeHarness call. A Harness is a leaf (it cannot call agents in v1),
@@ -220,7 +203,7 @@ def _launchpad_harness_text(
     if qualifier:
         params["qualifier"] = qualifier
     if target.get("runtime_user"):
-        params["runtimeUserId"] = human[:1024]
+        params["runtimeUserId"] = runtime_user[:1024]
     parts: list[str] = []
     for event in _launchpad_runtime_client().invoke_harness(**params)["stream"]:
         for key in _HARNESS_STREAM_ERRORS:
@@ -243,20 +226,23 @@ def launchpad_invoke_agent(target: dict[str, Any], request: str, turn: dict[str,
             "answer without this agent"
         )
     session = _launchpad_agent_session(turn, target)
-    # the Specialist's memory actor keeps the escaped human; runtimeUserId is the
-    # raw username, as the platform sends it (services.invoke)
-    escaped = launchpad_human_actor(str(turn.get("actor_id") or "default"))
-    actor = launchpad_specialist_actor(escaped, str(target.get("agent_id") or ""))
-    human = launchpad_decode_actor_part(escaped)
+    # memory: the Specialist's own scope of the human; identity: only what the
+    # platform authenticated (launchpad_runtime_user)
+    human = launchpad_human_actor(str(turn.get("actor_id") or "default"))
+    actor = launchpad_specialist_actor(human, str(target.get("agent_id") or ""))
+    runtime_user = launchpad_runtime_user(turn)
+    user = str(turn.get("user") or "")
     try:
         if target.get("kind") == "harness":
             text = _launchpad_with_live(
-                lambda q: _launchpad_harness_text(target, request, session, actor, human, q)
+                lambda q: _launchpad_harness_text(
+                    target, request, session, actor, runtime_user, q
+                )
             )
         else:
             text = _launchpad_with_live(
                 lambda q: _launchpad_runtime_text(
-                    target, request, session, actor, human, depth, q
+                    target, request, session, actor, runtime_user, user, depth, q
                 )
             )
     except Exception as exc:

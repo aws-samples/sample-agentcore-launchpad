@@ -147,7 +147,8 @@ def a2a_demo(
         raise AppError("registry.a2a_demo_unsupported",
                        "the demo drives agents that delegate to other agents",
                        status_code=400)
-    extra: dict[str, Any] = {}
+    # the signed-in member: the Specialists' runtime user (the actor is a fixed one)
+    extra: dict[str, Any] = {"delegated_user": require_identity(request).username}
     if context_layer_support.attached(agent.spec):
         # a COA context layer acts as the signed-in member, never as a fixed actor
         identity = require_identity(request)

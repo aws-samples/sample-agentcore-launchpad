@@ -717,7 +717,8 @@ SB-2 字段只在至少设置了一个时才额外生成支持文件（`builder_
 **共用的调用核心。** Agent 工具与委派在两种模板中都经由 `templates/agent_call_support.py.tmpl` 调用：
 
 - **限定符探测。** 先调用 `live`，只在 `ResourceNotFoundException` 时回退到 DEFAULT。回退结果从不缓存，因此专家 Agent 一旦切到 `live` 端点，下一次调用起就受放行门约束。限定符不从名片读取。
-- **actor 作用域。** 专家 Agent 的记忆 actor 为 `<specialist_agent_id>__<human>`，其中 `<human>` 是收到的 actor 去掉本 Agent 自己的 `<self>__` 前缀；`runtimeUserId` 是解码后的原始用户名。
+- **actor 作用域。** 专家 Agent 的记忆 actor 为 `<specialist_agent_id>__<human>`，其中 `<human>` 是收到的 actor 去掉本 Agent 自己的 `<self>__` 前缀。
+- **运行时用户。** actor 在 `POST /api/agents/{id}/invoke` 和 `/v1` 上由客户端指定，因此从不用来决定专家 Agent 的 `runtimeUserId`（其 Identity 凭证库槽位）。控制台入口（Chat、`/api/agents/{id}/invoke`、A2A 演示）只为带 Agent 工具或委派的 Agent 在 payload 中以 `launchpad_user` 发送已登录的用户名（`services/invoke.delegated_user_for`）。`runtimeUserId` 取该用户；没有时取收到的 actor 原样（`<self>__<human>`，不去前缀），它不会与控制台 Chat 的槽位重合。`http` 专家 Agent 也会收到 `launchpad_user`，因此调用链保留该用户。
 - **传输。** Runtime 专家 Agent 走 `InvokeAgentRuntime`（`http` 目标用平台的 SSE 封装，`a2a` 目标用 JSON-RPC `message/send`）；Harness 专家 Agent 走 `InvokeHarness`。
 - **跳数上限。** `AGENT_TOOL_MAX_DEPTH = 3` 以 `agent_tool_depth` 传递，两种能力共用，因此一条调用链最多两跳；超出的调用返回 `refused:`。
 - **回复**上限 20 000 个字符，超出时附截断标记；调用失败时变成工具文本（`error: …`）。

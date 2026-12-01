@@ -206,6 +206,20 @@ def _turn_approvals(
     return tool_approvals if tool_approvals is not None else CONSOLE_TOOL_APPROVALS.get()
 
 
+def delegated_user_for(agent: Agent, user: str | None, console_user: bool) -> str | None:
+    """The console username the platform authenticated, for an agent that calls
+    other agents (Agent tools or Delegation): its call core names a Specialist's
+    ``runtimeUserId`` (Identity vault slot) from it. A caller with no signed-in
+    console user (``/v1``, evaluations, channels) never sends one, and every other
+    agent's payload is unchanged."""
+    if not user or not console_user:
+        return None
+    spec = agent.spec or {}
+    if spec.get("agent_tools") or spec.get("delegation") is not None:
+        return user
+    return None
+
+
 def tool_approval_requires_console(*, tool: str = "", agent_id: str = "") -> AppError:
     """The named refusal for an approval-list tool (strands-builder SB-2 tool hooks)
     the agent tried on a /v1 turn — only a person in the console chat can approve
@@ -604,6 +618,7 @@ def _invoke_via_stable_endpoint(
     gateway_access_token: str | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     """Direct-invoke the runtime pinned to the stable endpoint (= v_current).
 
@@ -623,6 +638,8 @@ def _invoke_via_stable_endpoint(
         kwargs["context"] = context
     if tool_approvals is not None:
         kwargs["tool_approvals"] = tool_approvals
+    if delegated_user:
+        kwargs["delegated_user"] = delegated_user
     return rt.invoke_runtime_text(data_client(workspace), route["arn"], prompt, **kwargs)
 
 
@@ -636,6 +653,7 @@ def _invoke_via_canary(
     gateway_access_token: str | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     """Route a real invocation for an active canary.
 
@@ -659,6 +677,7 @@ def _invoke_via_canary(
             gateway_access_token,
             context,
             tool_approvals,
+            delegated_user,
         )
     # Runtime session ids must be ≥33 chars (spike); mint one when absent/short.
     sticky = session_id if (session_id and len(session_id) >= 33) else rt.new_session_id()
@@ -673,6 +692,8 @@ def _invoke_via_canary(
             body["context"] = context
         if tool_approvals is not None:
             body["tool_approvals"] = tool_approvals
+        if delegated_user:
+            body["launchpad_user"] = delegated_user
         response = gateway.sigv4_post(
             url, body, workspace, session_id=sticky, user_id=runtime_user_id or actor_id,
         )
@@ -695,6 +716,7 @@ def _invoke_via_canary(
             gateway_access_token,
             context,
             tool_approvals,
+            delegated_user,
         )
 
 
@@ -781,6 +803,7 @@ def _bearer_kwargs(
     attachments: PreparedAttachments | None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The optional payload fields of a bearer invoke, plus the ledger user the
     as_user bookkeeping keys on (the Launchpad user, as on the SigV4 path —
@@ -795,6 +818,8 @@ def _bearer_kwargs(
         kwargs["context"] = context
     if tool_approvals is not None:
         kwargs["tool_approvals"] = tool_approvals
+    if delegated_user:
+        kwargs["delegated_user"] = delegated_user
     force_reauth = _pending_force_reauth(agent, ledger_user)
     if force_reauth:
         kwargs["force_reauth_providers"] = force_reauth
@@ -850,6 +875,7 @@ def invoke_agent_text(
     tool_approvals: dict[str, Any] | None = None,
     user_role: str | None = None,
     user_email: str | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     """The single entry point both entrances share (console chat and `/v1`).
 
@@ -868,6 +894,10 @@ def invoke_agent_text(
     ``user_role`` / ``user_email``: the signed-in member's, for a context layer in
     gateway mode (``harness_turn_overrides``, ``_runtime_gateway_gate``).
 
+    ``delegated_user``: the signed-in console username, from the console entrances
+    only; sent as the payload's ``launchpad_user`` to an agent that calls other
+    agents (``delegated_user_for``), never for ``console_user=False``.
+
     T12: when the agent opted into PII protection, both ends of the turn are
     screened — the prompt before dispatch (so a `block` refusal costs no model call)
     and the answer before it is returned. The text is the answer that is screened:
@@ -883,6 +913,7 @@ def invoke_agent_text(
 
     assert_agent_budget(agent)
     tool_approvals = _turn_approvals(tool_approvals, console_user)
+    delegated_user = delegated_user_for(agent, delegated_user, console_user)
     screen = guardrail.guardrail_config(agent.spec)
     if screen:
         ctx = _agent_workspace(agent, workspace)
@@ -919,6 +950,7 @@ def invoke_agent_text(
         tool_approvals=tool_approvals,
         user_role=user_role,
         user_email=user_email,
+        delegated_user=delegated_user,
     )
     if screen:
         result.pop("structured", None)
@@ -950,6 +982,7 @@ def _dispatch_invoke(
     tool_approvals: dict[str, Any] | None = None,
     user_role: str | None = None,
     user_email: str | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     require_invoke_capability(agent)
     refuse_assistant_session(agent, session_id)
@@ -975,7 +1008,7 @@ def _dispatch_invoke(
         token, caller_kind = _bearer_token_for(agent, workspace, bearer_token)
         kwargs, ledger_user = _bearer_kwargs(
             agent, actor_id, runtime_user_id, gateway_access_token, attachments, context,
-            tool_approvals,
+            tool_approvals, delegated_user,
         )
         try:
             result = rt.invoke_runtime_text_bearer(
@@ -1061,6 +1094,7 @@ def _dispatch_invoke(
                 gateway_access_token,
                 context,
                 tool_approvals,
+                delegated_user,
             )
             _refuse_unapprovable(agent, result, console_user)
             return result
@@ -1078,6 +1112,8 @@ def _dispatch_invoke(
             kwargs["context"] = context
         if tool_approvals is not None:
             kwargs["tool_approvals"] = tool_approvals
+        if delegated_user:
+            kwargs["delegated_user"] = delegated_user
         force_reauth = _pending_force_reauth(agent, resolved_user)
         if force_reauth:
             kwargs["force_reauth_providers"] = force_reauth
@@ -1153,6 +1189,7 @@ def invoke_agent_events(
     tool_approvals: dict[str, Any] | None = None,
     user_role: str | None = None,
     user_email: str | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield native runtime events, with a buffered compatibility fallback.
 
@@ -1161,14 +1198,16 @@ def invoke_agent_events(
     parsed incrementally. A zip runtime deployed before its template streamed
     still answers a JSON ``{"result": ...}`` body, which the same parser turns
     into one delta — so the switch is safe for existing agents.
-    ``console_user``, ``context``, ``tool_approvals``, ``user_role`` and ``user_email``
-    as on ``invoke_agent_text``: a gateway-mode Strands turn without the member's
-    consent is one ``auth_required`` event, and the runtime is not invoked.
+    ``console_user``, ``context``, ``tool_approvals``, ``user_role``, ``user_email``
+    and ``delegated_user`` as on ``invoke_agent_text``: a gateway-mode Strands turn
+    without the member's consent is one ``auth_required`` event, and the runtime is
+    not invoked.
     """
     require_invoke_capability(agent)
     refuse_assistant_session(agent, session_id)
     assert_session_id_compatible(agent, session_id)
     tool_approvals = _turn_approvals(tool_approvals, console_user)
+    delegated_user = delegated_user_for(agent, delegated_user, console_user)
     workspace = _agent_workspace(agent, workspace)
     if _runtime_gateway_mode(agent):
         notice, gateway_access_token = _runtime_gateway_gate(
@@ -1188,7 +1227,7 @@ def invoke_agent_events(
             prompt = attachments.prompt(prompt)
         kwargs, ledger_user = _bearer_kwargs(
             agent, actor_id, runtime_user_id, gateway_access_token, attachments, context,
-            tool_approvals,
+            tool_approvals, delegated_user,
         )
         try:
             for event in rt.stream_runtime_events_bearer(
@@ -1235,6 +1274,8 @@ def invoke_agent_events(
             kwargs["context"] = context
         if tool_approvals is not None:
             kwargs["tool_approvals"] = tool_approvals
+        if delegated_user:
+            kwargs["delegated_user"] = delegated_user
         force_reauth = _pending_force_reauth(agent, resolved_user)
         if force_reauth:
             kwargs["force_reauth_providers"] = force_reauth
@@ -1278,6 +1319,8 @@ def invoke_agent_events(
         extra["context"] = context
     if tool_approvals is not None:
         extra["tool_approvals"] = tool_approvals
+    if delegated_user:
+        extra["delegated_user"] = delegated_user
     if user_role:
         # a gateway-mode agent's text path gates again: a cache hit after the gate above
         extra["user_role"] = user_role

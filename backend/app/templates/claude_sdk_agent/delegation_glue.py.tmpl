@@ -13,14 +13,14 @@ _LAUNCHPAD_DELEGATION_TURN: ContextVar[dict[str, Any] | None] = ContextVar(
 
 
 def _new_turn(payload: dict[str, Any], session_id: str) -> dict[str, Any]:
-    """The call core's turn: this session, the actor as received, and the hop count
-    the caller sent (0 when a person asked)."""
+    """The call core's turn: this session, the actor as received, the hop count
+    the caller sent (0 when a person asked) and the platform-authenticated user."""
     try:
         depth = max(0, int(payload.get("agent_tool_depth") or 0))
     except (TypeError, ValueError):
         depth = 0
     return {"session_id": session_id, "actor_id": str(payload.get("actor_id", "")).strip(),
-            "depth": depth}
+            "depth": depth, "user": launchpad_turn_user(payload)}
 
 
 def _delegation_tools(state: dict[str, Any], turn: dict[str, Any]) -> list:
