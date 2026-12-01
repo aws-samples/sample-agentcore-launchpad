@@ -3,10 +3,11 @@
 Placeholders use ``__LAUNCHPAD_*__`` markers instead of str.format so the
 template stays brace-safe Python. Rendered output must always compile.
 
-A *feature line* (``feature_lines._feature_line``) is a template line that exists only for specs
-with the feature: without it the whole line is dropped, so every other spec renders
-byte-identically to the template before the line was added. The COA context layer's
-gateway mode (``context_layer_support.render_context_gateway_source``) uses two.
+A *feature line* (``feature_lines._feature_line``) is a template line that exists
+only for specs with the feature: without it the whole line is dropped, so every
+other spec renders byte-identically to the template before the line was added. The
+COA context layer's gateway mode (``context_layer_support.render_context_gateway_source``)
+uses two.
 """
 
 from pathlib import Path

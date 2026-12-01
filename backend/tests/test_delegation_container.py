@@ -188,6 +188,67 @@ def test_the_trace_rides_the_complete_event(rendered_delegation_module, monkeypa
     assert out[-1] == {"event": "complete", "result": "done", "usage": {}}
 
 
+def test_call_agent_refuses_past_the_depth_limit(rendered_delegation_module, monkeypatch):
+    m = rendered_delegation_module
+    runtime = FakeRuntime("text/event-stream", SSE)
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: FakeRegistry([_record("faq")]))
+    monkeypatch.setattr(m, "_launchpad_runtime_client", lambda: runtime)
+    turn = m._new_turn({"actor_id": "self1__river", "agent_tool_depth": 2}, "s1")
+    state = m.launchpad_new_delegation_state()
+    tools = {t.name: t for t in m._delegation_tools(state, turn)}
+    asyncio.run(tools["discover_agents"].handler({"query": "refunds"}))
+    reply = asyncio.run(tools["call_agent"].handler(
+        {"agent_name": "faq", "message": "refund policy?", "reason": "faq card matches"}))
+    text = reply["content"][0]["text"]
+    assert text.startswith("refused: agents calling agents stops at depth 3")
+    assert runtime.calls == []
+    invoke = state["trace"][-1]
+    assert invoke["stage"] == "invoke" and invoke["target"] == "faq"
+    assert invoke["error"] is True
+
+
+def test_concurrent_invokes_keep_their_own_turn_and_trace(rendered_delegation_module,
+                                                         monkeypatch):
+    """Two turns in flight at once on one runtime: the ContextVar is per producer task,
+    so neither sees the other's depth, state or trace."""
+    m = rendered_delegation_module
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: FakeRegistry([_record("faq")]))
+    real_heartbeat = m._events_with_heartbeat
+    monkeypatch.setattr(m, "_events_with_heartbeat",
+                        lambda events: real_heartbeat(events, interval_s=0.01))
+    seen: dict[str, dict] = {}
+
+    async def fake_query_events(prompt, memory, outcome, session_id):
+        m.build_options(memory)  # mounts this turn's server and state
+        turn = m._LAUNCHPAD_DELEGATION_TURN.get()
+        await asyncio.sleep(0.05)  # both turns are now in flight; heartbeats fire
+        m.launchpad_discover(turn["delegation"], f"q-{prompt}")
+        await asyncio.sleep(0.03)
+        assert m._LAUNCHPAD_DELEGATION_TURN.get() is turn
+        seen[prompt] = {"session_id": turn["session_id"], "depth": turn["depth"]}
+        outcome.result = prompt
+        yield {"event": "delta", "text": prompt}
+
+    monkeypatch.setattr(m, "_query_events", fake_query_events)
+
+    async def both():
+        return await asyncio.gather(
+            collect_async(m.invoke({"prompt": "one", "agent_tool_depth": 0},
+                                   SimpleNamespace(session_id="s-one"))),
+            collect_async(m.invoke({"prompt": "two", "agent_tool_depth": 1},
+                                   SimpleNamespace(session_id="s-two"))),
+        )
+
+    one, two = asyncio.run(both())
+    assert seen == {"one": {"session_id": "s-one", "depth": 0},
+                    "two": {"session_id": "s-two", "depth": 1}}
+    assert any(e["event"] == "heartbeat" for e in one + two)
+    for prompt, out in (("one", one), ("two", two)):
+        complete = out[-1]
+        assert complete["event"] == "complete" and complete["result"] == prompt
+        assert [e["query"] for e in complete["delegation_trace"]] == [f"q-{prompt}"]
+
+
 # ── the reserved server name ─────────────────────────────────────────────────────
 
 
