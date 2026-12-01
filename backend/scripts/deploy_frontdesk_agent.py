@@ -3,57 +3,39 @@
 Usage: uv run python scripts/deploy_frontdesk_agent.py [--api http://localhost:8000]
        [--name front-desk] [--model global.anthropic.claude-sonnet-4-6]
 
-1. Ensures the execution role can search the registry and invoke harnesses
-   (inline policy `launchpad-a2a-frontdesk`; InvokeAgentRuntime pre-exists).
-2. Creates or redeploys in place a zip_runtime code_bundle spec
-   (samples/frontdesk_agent/main.py) and polls until the agent is active.
+Creates, or redeploys in place, an agent equivalent to the console's Routing-agent
+template: a zip_runtime (Strands) agent with Delegation switched on and an empty
+allow-list, so it discovers APPROVED Specialists in the Registry and hands each
+question to one. The platform derives the agent's IAM and injects the registry id;
+the script then polls until the agent is active.
 """
 
 import argparse
-import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
-import boto3
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
-
-SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "frontdesk_agent" / "main.py"
-
-FRONTDESK_PROMPT = (
-    "Enterprise front desk: discovers APPROVED specialist agents in the "
-    "AgentCore Registry by their A2A cards and routes every question to the "
-    "best-matching specialist over its declared transport (standard A2A "
-    "JSON-RPC or platform invoke). No domain knowledge of its own."
-)
+from app.services import agent_templates  # noqa: E402
 
 
-def ensure_iam(settings) -> None:
-    role = settings.resources["execution_role_arn"].rsplit("/", 1)[-1]
-    registry_arn = settings.resources["registry_arn"]
-    harness_arn = (
-        f"arn:aws:bedrock-agentcore:{settings.region}:{settings.account_id}:harness/*"
-    )
-    boto3.client("iam").put_role_policy(
-        RoleName=role,
-        PolicyName="launchpad-a2a-frontdesk",
-        PolicyDocument=json.dumps({
-            "Version": "2012-10-17",
-            "Statement": [
-                {"Effect": "Allow",
-                 "Action": ["agent-registry:SearchDiscoverableRegistryRecords"],
-                 "Resource": [registry_arn]},
-                {"Effect": "Allow",
-                 "Action": ["bedrock-agentcore:InvokeHarness"],
-                 "Resource": [harness_arn]},
-            ],
-        }),
-    )
-    print(f"iam ✓ inline policy launchpad-a2a-frontdesk on {role}")
+def build_spec(name: str, model: str) -> dict[str, Any]:
+    """The Routing-agent template's spec, so the demo never drifts from the console."""
+    template = agent_templates.get("routing-agent")
+    if template is None:
+        raise SystemExit("the routing-agent template is missing")
+    return {
+        "name": name,
+        "method": template.method,
+        "model_id": model,
+        "system_prompt": template.system_prompt,
+        "delegation": {"allow": []},
+        "memory": {"short_term": True, "long_term": False},
+    }
 
 
 def main() -> None:
@@ -63,23 +45,7 @@ def main() -> None:
     parser.add_argument("--model", default="global.anthropic.claude-sonnet-4-6")
     args = parser.parse_args()
 
-    settings = get_settings()
-    ensure_iam(settings)
-
-    code = SAMPLE.read_text(encoding="utf-8").replace(
-        "__FRONTDESK_MODEL_ID__", args.model)
-    spec = {
-        "name": args.name,
-        "method": "zip_runtime",
-        "model_id": args.model,
-        "system_prompt": FRONTDESK_PROMPT,
-        "code_bundle": {"main.py": code},
-        "memory": {"short_term": True, "long_term": False},
-        "env": {
-            "LAUNCHPAD_REGISTRY_ID": settings.resources["registry_id"],
-            "FRONTDESK_NAME": args.name,
-        },
-    }
+    spec = build_spec(args.name, args.model)
     agents_res = httpx.get(f"{args.api}/api/agents", timeout=30)
     agents_res.raise_for_status()
     existing = next(
