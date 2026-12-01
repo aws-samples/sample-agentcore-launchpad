@@ -1,0 +1,168 @@
+# ── Delegation (GLOSSARY.md; ADR-0002): discover APPROVED Agent cards, hand over ──
+# Shared by the Strands and the Claude Agent SDK templates; needs the call core
+# (launchpad_invoke_agent, SELF_AGENT_ID) above it and os / json / Any imported.
+# It works on a per-turn state dict {"trace": [...], "hits": {name: card}}: the
+# model may call only a card this turn's discover_agents returned, by its exact
+# name — never an ARN or id it supplies. With an empty allow-list the role's grant
+# is account-wide, so this in-runtime filter is the scope control.
+import re
+
+DELEGATION: dict[str, Any] = __LAUNCHPAD_DELEGATION__
+REGISTRY_ID = os.environ.get("LAUNCHPAD_REGISTRY_ID", "")
+# this agent's isolated project, or "" outside isolated projects
+DELEGATION_PROJECT = os.environ.get("LAUNCHPAD_DELEGATION_PROJECT", "")
+DELEGATION_ALLOW = frozenset(DELEGATION.get("allow") or [])
+DELEGATION_MAX_HITS = 8
+# SearchDiscoverableRegistryRecords: searchQuery is at most 256 characters
+DELEGATION_QUERY_MAX_CHARS = 256
+DELEGATION_SEARCH_RESULTS = 20
+_DELEGATION_ARN_RE = re.compile(
+    r"^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\d{12}:(runtime|harness)/[A-Za-z0-9_-]{1,100}$"
+)
+
+
+def launchpad_new_delegation_state() -> dict[str, Any]:
+    return {"trace": [], "hits": {}}
+
+
+def _launchpad_registry_client() -> Any:
+    import boto3
+
+    return boto3.client(
+        "agent-registry",
+        region_name=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION"),
+    )
+
+
+def launchpad_arn_from_url(url: str) -> str:
+    """Card url → a runtime / harness ARN: a data-plane invocations URL (url-encoded
+    ARN) or a plain ARN. Anything else is "" (the card is then never offered)."""
+    from urllib.parse import unquote
+
+    arn = url
+    if "/runtimes/" in url:
+        arn = unquote(url.split("/runtimes/", 1)[1].split("?", 1)[0].split("/", 1)[0])
+    return arn if _DELEGATION_ARN_RE.match(arn) else ""
+
+
+def launchpad_parse_card(record: dict[str, Any]) -> dict[str, Any] | None:
+    """A search hit → a routing card, or None when it is not an APPROVED agent card."""
+    if record.get("recordType") != "AGENT" or record.get("status") != "APPROVED":
+        return None
+    try:
+        card = json.loads(record["descriptors"]["a2aAgentCard"]["data"])
+    except Exception:
+        return None
+    if not isinstance(card, dict):
+        return None
+    meta = card.get("metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    transport = str(meta.get("launchpad.transport") or "agentcore-http")
+    arn = launchpad_arn_from_url(str(card.get("url") or ""))
+    return {
+        "name": str(card.get("name") or record.get("name") or ""),
+        "agent_id": str(meta.get("launchpad.agent_id") or ""),
+        "description": str(card.get("description") or "")[:300],
+        "skills": [
+            {
+                "name": str(s.get("name") or ""),
+                "description": str(s.get("description") or "")[:200],
+                "tags": [str(t) for t in s.get("tags") or []][:10],
+            }
+            for s in card.get("skills") or []
+            if isinstance(s, dict)
+        ][:10],
+        "transport": transport,
+        # the ARN decides the call (InvokeHarness vs InvokeAgentRuntime)
+        "kind": "harness" if ":harness/" in arn else "runtime",
+        "arn": arn,
+        "protocol": "a2a" if transport == "a2a-jsonrpc" else "http",
+        "runtime_user": meta.get("launchpad.runtime_user") == "true",
+        "inbound": str(meta.get("launchpad.inbound") or "iam"),
+        "project": str(meta.get("launchpad.project") or ""),
+    }
+
+
+def launchpad_card_offered(card: dict[str, Any] | None) -> bool:
+    """What the model may see (ADR-0002): has an agent id (fail closed) and a
+    callable ARN, is not this agent (by id), sits in this agent's project scope,
+    is signable with IAM and is inside the allow-list."""
+    if not card or not card["agent_id"] or not card["arn"] or not card["name"]:
+        return False
+    if card["agent_id"] == SELF_AGENT_ID or card["project"] != DELEGATION_PROJECT:
+        return False
+    if card["inbound"] != "iam":
+        return False
+    return not DELEGATION_ALLOW or card["agent_id"] in DELEGATION_ALLOW
+
+
+def _launchpad_public_card(card: dict[str, Any]) -> dict[str, Any]:
+    return {k: card[k] for k in ("name", "description", "skills", "transport")}
+
+
+def launchpad_discover(state: dict[str, Any], query: str) -> str:
+    """The discover_agents tool: offered cards as JSON (no ARN, no id), remembered
+    in ``state`` so call_agent can reach them by name."""
+    query = str(query or "")
+    if not REGISTRY_ID:
+        state["trace"].append(
+            {"stage": "discover", "query": query, "hits": [], "error": "no registry"}
+        )
+        return (
+            "error: this workspace has no agent registry, so there are no agents to "
+            "delegate to — answer without them"
+        )
+    try:
+        records = _launchpad_registry_client().search_discoverable_registry_records(
+            registryIds=[REGISTRY_ID],
+            searchQuery=query[:DELEGATION_QUERY_MAX_CHARS] or "specialist",
+            maxResults=DELEGATION_SEARCH_RESULTS,
+        ).get("registryRecords", [])
+    except Exception as exc:
+        print(f"[launchpad-delegation] discover failed: {type(exc).__name__}: {exc}", flush=True)
+        state["trace"].append(
+            {"stage": "discover", "query": query, "hits": [], "error": type(exc).__name__}
+        )
+        return f"error: the agent registry could not be searched ({type(exc).__name__})"
+    hits = [c for c in map(launchpad_parse_card, records) if launchpad_card_offered(c)]
+    hits = hits[:DELEGATION_MAX_HITS]
+    for card in hits:
+        state["hits"].setdefault(card["name"], card)
+    public = [_launchpad_public_card(c) for c in hits]
+    state["trace"].append({"stage": "discover", "query": query, "hits": public})
+    return json.dumps(public, ensure_ascii=False)
+
+
+def launchpad_delegate(
+    state: dict[str, Any], turn: dict[str, Any], agent_name: str, message: str, reason: str
+) -> str:
+    """The call_agent tool: only a card this turn's discovery returned, by exact name."""
+    agent_name, message, reason = str(agent_name or ""), str(message or ""), str(reason or "")
+    card = state["hits"].get(agent_name)
+    if card is None:
+        return (
+            f"unknown agent {agent_name!r} — call discover_agents first and use a name "
+            "it returned"
+        )
+    answer = launchpad_invoke_agent(card, message, turn)
+    state["trace"].append({
+        "stage": "invoke",
+        "target": agent_name,
+        "transport": card["transport"],
+        "reason": reason[:300],
+        "request_excerpt": message[:300],
+        "response_excerpt": answer[:400],
+    })
+    return answer
+
+
+DISCOVER_AGENTS_DOC = (
+    "Search the agent registry for published specialist agents whose skills match the "
+    "query. Call this before call_agent. Returns a JSON list of agent cards: name, "
+    "description, skills, transport."
+)
+CALL_AGENT_DOC = (
+    "Hand a complete, self-contained message to a specialist found by discover_agents and "
+    "return its reply. agent_name must be a name discover_agents returned; reason is one "
+    "sentence on why this specialist fits."
+)

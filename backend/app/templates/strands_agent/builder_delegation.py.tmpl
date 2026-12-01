@@ -1,0 +1,63 @@
+# ── Delegation glue for Strands (after the SB-2 / SB-3 source) ──────────────────
+# The turn hook starts a fresh state dict; build_agent (inside the turn) builds the
+# two tools closing over it and over the turn, so nothing has to survive Strands'
+# tool threads through a ContextVar. The turn's `complete` event carries the trace.
+_LAUNCHPAD_DELEGATION_STATE: ContextVar[dict[str, Any] | None] = ContextVar(
+    "launchpad_delegation_state", default=None
+)
+
+_launchpad_sb2_turn_state = launchpad_turn_state
+
+
+def launchpad_turn_state(payload: dict[str, Any], session_id: str) -> None:  # noqa: F811
+    """SB-2's turn state, then this turn's delegation state."""
+    _launchpad_sb2_turn_state(payload, session_id)
+    _LAUNCHPAD_DELEGATION_STATE.set(launchpad_new_delegation_state())
+
+
+def _launchpad_delegation_tools(state: dict[str, Any], turn: dict[str, Any]) -> list:
+    def discover_agents(query: str) -> str:
+        return launchpad_discover(state, query)
+
+    def call_agent(agent_name: str, message: str, reason: str) -> str:
+        return launchpad_delegate(state, turn, agent_name, message, reason)
+
+    discover_agents.__doc__ = (
+        DISCOVER_AGENTS_DOC + "\n\nArgs:\n    query: A short topical query."
+    )
+    call_agent.__doc__ = (
+        CALL_AGENT_DOC
+        + "\n\nArgs:\n    agent_name: The exact name of a card discover_agents returned."
+        "\n    message: The complete, self-contained question.\n    reason: Why this one."
+    )
+    return [tool(discover_agents), tool(call_agent)]
+
+
+_launchpad_sb2_builder_kwargs = launchpad_builder_kwargs
+
+
+def launchpad_builder_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:  # noqa: F811
+    """SB-2's options, then this turn's delegation tools. With no toolkit and no
+    strands tool chosen, the template's calculator / clock fallback is dropped: a
+    routing agent has only the two delegation tools (and whatever else it mounts)."""
+    kwargs = _launchpad_sb2_builder_kwargs(kwargs)
+    tools = list(kwargs.get("tools") or [])
+    if not TOOLKIT_TOOLS and not STRANDS_TOOLS:
+        tools = [t for t in tools if t is not calculator and t is not current_utc_time]
+    state = _LAUNCHPAD_DELEGATION_STATE.get()
+    if state is None:  # built outside a turn: a private state, no trace to report
+        state = launchpad_new_delegation_state()
+    kwargs["tools"] = tools + _launchpad_delegation_tools(state, _LAUNCHPAD_TURN.get())
+    return kwargs
+
+
+_launchpad_sb1_complete_event = launchpad_complete_event
+
+
+def launchpad_complete_event(result: Any) -> dict[str, Any]:  # noqa: F811
+    """SB-1's `complete` event, plus the turn's delegation trace when it has one."""
+    event = _launchpad_sb1_complete_event(result)
+    state = _LAUNCHPAD_DELEGATION_STATE.get()
+    if state and state["trace"]:
+        event["delegation_trace"] = list(state["trace"])
+    return event

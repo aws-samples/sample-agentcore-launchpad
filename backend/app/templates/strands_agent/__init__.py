@@ -15,6 +15,7 @@ from pathlib import Path
 from app.schemas.agent import AgentSpec
 from app.templates.attachment_support import render_attachment_source
 from app.templates.context_layer_support import render_context_gateway_source
+from app.templates.delegation_support import delegation_prompt_section
 from app.templates.gateway_support import render_gateway_source, uses_gateway
 from app.templates.identity_support import (
     IDENTITY_TEMPLATE,
@@ -102,7 +103,9 @@ def render_main_py(spec: AgentSpec) -> str:
         if kbs
         else {}
     )
-    system_prompt = spec.system_prompt + kb_prompt_section(kbs)
+    system_prompt = (
+        spec.system_prompt + kb_prompt_section(kbs) + delegation_prompt_section(spec)
+    )
     # Toolkit tools are registered by *name* (the functions are inlined just above
     # the assignment), so this renders as a Python list literal, not a repr.
     toolkit_tools = "[" + ", ".join(toolkit_tool_names(list(spec.toolkits))) + "]"

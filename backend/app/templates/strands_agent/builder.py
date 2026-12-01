@@ -19,6 +19,13 @@ SB-3 (custom ``@tool`` functions, sandboxed high-risk tools) follows the SB-2 so
 files are not inlined but packaged next to ``main.py`` (``custom_tool_files``). An
 SB-2 spec renders byte-identically (``tests/test_strands_builder_sb3.py`` against
 ``tests/fixtures/strands_builder_sb3``).
+
+Delegation (``discover_agents`` / ``call_agent``, GLOSSARY.md) is not a builder field
+but rides the builder: a spec with ``delegation`` renders the SB-1 and SB-2 sources
+(SB-2 holds the turn state and the call core), then the shared delegation support
+(``templates/delegation_support.py.tmpl``) and its Strands glue
+(``builder_delegation.py.tmpl``), which wraps the turn hook, the builder kwargs and
+the ``complete`` event. A spec without it renders byte-identically.
 """
 
 from pathlib import Path
@@ -27,10 +34,12 @@ from app.schemas.agent import AgentSpec
 from app.schemas.custom_tool_code import tool_signature
 from app.schemas.strands_builder import DEFAULT_CODE_INTERPRETER_ID, SB2_FIELDS, SB3_FIELDS
 from app.templates.agent_call_support import CALL_CORE_MARKER, render_call_core
+from app.templates.delegation_support import render_delegation_support, uses_delegation
 
 BUILDER_TEMPLATE = Path(__file__).with_name("builder_support.py.tmpl")
 SB2_TEMPLATE = Path(__file__).with_name("builder_sb2.py.tmpl")
 SB3_TEMPLATE = Path(__file__).with_name("builder_sb3.py.tmpl")
+DELEGATION_GLUE_TEMPLATE = Path(__file__).with_name("builder_delegation.py.tmpl")
 # where the package stage drops each custom tool's source, next to main.py
 CUSTOM_TOOLS_DIRNAME = "custom_tools"
 SOURCE_MARKER = "__LAUNCHPAD_STRANDS_BUILDER_SOURCE__\n"
@@ -80,11 +89,15 @@ BUILDER_FIELDS = (
 
 
 def uses_builder(spec: AgentSpec) -> bool:
-    return any(getattr(spec, name) for name in BUILDER_FIELDS)
+    # Delegation needs the builder hooks (turn state, tool list, `complete` event)
+    # but is not a builder field: ``check_builder_fields`` does not refuse it on a
+    # container spec, whose template renders it on its own.
+    return any(getattr(spec, name) for name in BUILDER_FIELDS) or uses_delegation(spec)
 
 
 def uses_sb2(spec: AgentSpec) -> bool:
-    return any(getattr(spec, name) for name in SB2_FIELDS)
+    # SB-2 carries the turn state and the shared call core Delegation runs on
+    return any(getattr(spec, name) for name in SB2_FIELDS) or uses_delegation(spec)
 
 
 def uses_sb3(spec: AgentSpec) -> bool:
@@ -138,6 +151,9 @@ def render_builder_source(spec: AgentSpec, *, a2a: bool = False) -> str:
         source += "\n\n" + render_sb2_source(spec)
     if uses_sb3(spec):
         source += "\n\n" + render_sb3_source(spec)
+    if uses_delegation(spec):
+        source += "\n\n" + render_delegation_support(spec, with_call_core=False)
+        source += "\n\n\n" + DELEGATION_GLUE_TEMPLATE.read_text(encoding="utf-8")
     return (_A2A_PRELUDE + source) if a2a else source
 
 
