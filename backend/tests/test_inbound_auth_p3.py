@@ -622,21 +622,32 @@ def test_a_jwt_inbound_agent_is_not_canary_eligible():
         assert canary_capability(row)["eligible"] is True
 
 
-def test_the_a2a_demo_refuses_a_jwt_agent_before_signing_a_request(client, monkeypatch):
+def test_the_a2a_demo_hands_a_jwt_agent_to_the_invoke_chain(client, monkeypatch):
+    """The demo no longer signs SigV4 itself: a JWT-inbound delegating agent goes
+    through invoke_agent_text, whose inbound dispatch presents a bearer."""
+    from app.routers import registry as registry_router
     from app.services.agentcore import client as ac_client
 
     data = MagicMock()
     monkeypatch.setattr(ac_client, "data_client", lambda _ws=None: data)
+    seen = {}
+
+    def fake_invoke(agent, prompt, **kw):
+        seen["mode"] = agent.inbound_auth_mode
+        return {"text": "ok", "session_id": "s" * 40}
+
+    monkeypatch.setattr(registry_router, "invoke_agent_text", fake_invoke)
     with SessionLocal() as session:
         agent = Agent(workspace_id=DEFAULT_WORKSPACE_ID, name="jwt-desk", method="zip_runtime",
-                      status="active", arn=RUNTIME_ARN, spec={"system_prompt": "s"},
+                      status="active", arn=RUNTIME_ARN,
+                      spec={"system_prompt": "s", "delegation": {"allow": []}},
                       inbound_auth_mode="jwt")
         session.add(agent)
         session.commit()
         agent_id = agent.id
     res = client.post("/api/registry/a2a-demo", json={"agent_id": agent_id, "question": "q"})
-    assert res.status_code == 409
-    assert res.json()["code"] == "registry.a2a_demo_jwt_unsupported"
+    assert res.status_code == 200, res.text
+    assert seen == {"mode": "jwt"}
     data.invoke_agent_runtime.assert_not_called()
 
 

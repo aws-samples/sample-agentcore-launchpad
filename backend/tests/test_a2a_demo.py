@@ -1,4 +1,5 @@
-"""Front-desk A2A demo — endpoint trace passthrough + sample pure helpers."""
+"""A2A demo route (a delegating agent through the shared invoke chain) + the
+front-desk sample's pure helpers (the sample goes in a later change)."""
 
 import json
 from contextvars import ContextVar
@@ -12,12 +13,14 @@ SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "frontdesk_agent" / "
 
 
 def _mk_agent(**kw) -> str:
+    """A delegating (Routing) agent unless ``spec`` says otherwise."""
     db = SessionLocal()
     agent = Agent(**{
         "workspace_id": DEFAULT_WORKSPACE_ID, "project_id": TEST_PROJECT,
         "name": "front-desk", "method": "zip_runtime", "status": "active",
         "arn": "arn:aws:bedrock-agentcore:us-west-2:1:runtime/fd-1",
-        "spec": {"system_prompt": "s"}, **kw,
+        "spec": {"system_prompt": "s", "protocol": "http", "delegation": {"allow": []}},
+        **kw,
     })
     db.add(agent)
     db.commit()
@@ -26,52 +29,73 @@ def _mk_agent(**kw) -> str:
     return agent_id
 
 
-class _DataStub:
-    def __init__(self, body: dict):
-        self.body = json.dumps(body).encode()
-        self.invoked_with = None
+def test_demo_returns_answer_and_trace_through_the_invoke_chain(client, monkeypatch):
+    from app.routers import registry as registry_router
 
-    def invoke_agent_runtime(self, **kw):
-        self.invoked_with = kw
+    seen = {}
 
-        class R:
-            def __init__(self, d):
-                self._d = d
+    def fake_invoke(agent, prompt, **kw):
+        seen.update(kw, prompt=prompt, agent=agent.id)
+        return {"text": "[via faq] 30 days.", "session_id": "s" * 40,
+                "delegation_trace": [{"stage": "discover", "query": "refunds", "hits": []}]}
 
-            def read(self):
-                return self._d
-
-        return {"response": R(self.body)}
-
-
-def test_a2a_demo_passes_trace_through(client, monkeypatch):
-    from app.services.agentcore import client as ac_client
-
-    trace = [{"stage": "discover", "query": "refunds", "hits": []}]
-    stub = _DataStub({"result": "[via aurora-faq-a2a] 30 days.", "a2a_trace": trace})
-    monkeypatch.setattr(ac_client, "data_client", lambda _ws=None: stub)
-    # the router imports data_client inside the handler → patch the source module
+    monkeypatch.setattr(registry_router, "invoke_agent_text", fake_invoke)
     agent_id = _mk_agent()
-    res = client.post("/api/registry/a2a-demo",
-                      json={"agent_id": agent_id, "question": "refund policy?"})
+    res = client.post("/api/registry/a2a-demo", json={"agent_id": agent_id, "question": "refund?"})
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["answer"].startswith("[via aurora-faq-a2a]")
-    assert body["trace"] == trace
-    payload = json.loads(stub.invoked_with["payload"])
-    assert payload["prompt"] == "refund policy?"
+    assert body["answer"].startswith("[via faq]") and body["trace"][0]["stage"] == "discover"
+    assert body["session_id"] == "s" * 40 and isinstance(body["latency_ms"], int)
+    assert seen["prompt"] == "refund?" and seen["actor_id"] == f"{agent_id}__a2a-demo"
+    assert seen["agent"] == agent_id and seen["workspace"].id == DEFAULT_WORKSPACE_ID
 
 
-def test_a2a_demo_rejects_missing_or_harness_agents(client):
+def test_demo_answers_an_empty_trace_when_the_turn_carries_none(client, monkeypatch):
+    """A canary-routed or guardrail-screened turn returns text only: the demo answers
+    with an empty trace instead of failing."""
+    from app.routers import registry as registry_router
+
+    monkeypatch.setattr(registry_router, "invoke_agent_text",
+                        lambda agent, prompt, **kw: {"text": "ok", "session_id": "s" * 40})
     res = client.post("/api/registry/a2a-demo",
-                      json={"agent_id": "nope", "question": "q"})
-    assert res.status_code == 404
-    harness_id = _mk_agent(name="front-harness", method="harness",
-                           arn="arn:aws:bedrock-agentcore:us-west-2:1:harness/h-1")
+                      json={"agent_id": _mk_agent(), "question": "q"})
+    assert res.status_code == 200, res.text
+    assert res.json()["trace"] == [] and res.json()["answer"] == "ok"
+
+
+def test_demo_refuses_agents_without_delegation(client, monkeypatch):
+    from app.routers import registry as registry_router
+
+    def never(*_a, **_kw):
+        raise AssertionError("the demo invoked a non-delegating agent")
+
+    monkeypatch.setattr(registry_router, "invoke_agent_text", never)
+    plain = _mk_agent(name="plain", spec={"system_prompt": "s"})
+    res = client.post("/api/registry/a2a-demo", json={"agent_id": plain, "question": "q"})
+    assert res.status_code == 400 and res.json()["code"] == "registry.a2a_demo_unsupported"
+
+
+def test_demo_refuses_a_missing_or_inactive_agent(client):
+    res = client.post("/api/registry/a2a-demo", json={"agent_id": "nope", "question": "q"})
+    assert res.status_code == 404 and res.json()["code"] == "registry.a2a_demo_agent"
+    idle = _mk_agent(name="idle-desk", status="deploying")
+    res = client.post("/api/registry/a2a-demo", json={"agent_id": idle, "question": "q"})
+    assert res.status_code == 404 and res.json()["code"] == "registry.a2a_demo_agent"
+
+
+def test_demo_maps_an_upstream_failure_to_the_named_502(client, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    from app.routers import registry as registry_router
+
+    def boom(*_a, **_kw):
+        raise ClientError({"Error": {"Code": "InternalServerException", "Message": "x"},
+                           "ResponseMetadata": {"HTTPStatusCode": 500}}, "InvokeAgentRuntime")
+
+    monkeypatch.setattr(registry_router, "invoke_agent_text", boom)
     res = client.post("/api/registry/a2a-demo",
-                      json={"agent_id": harness_id, "question": "q"})
-    assert res.status_code == 400
-    assert res.json()["code"] == "registry.a2a_demo_unsupported"
+                      json={"agent_id": _mk_agent(), "question": "q"})
+    assert res.status_code == 502 and res.json()["code"] == "agent.upstream_error"
 
 
 def test_a2a_demo_refuses_an_agent_from_another_workspace(client):

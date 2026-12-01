@@ -9,9 +9,11 @@ from typing import Any, Literal
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app.assistant.principal import principal_of
+from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError, aws_error_message, mapped_aws_error
 from app.core.project_scope import current_project, project_context
 from app.routers.auth import require_identity, require_permission
@@ -19,19 +21,24 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import registry_console as console
 from app.services import registry_sync
 from app.services import skill_ingest as si
+from app.services.agent_access import agent_in
+from app.services.invoke import invoke_agent_text, upstream_invoke_error
+from app.services.memory import scoped_actor
 from app.services.skill_ingest import (
     SKILL_BUNDLE_MAX_BYTES,
     SkillBundle,
     bundle_errors,
     bundle_from_zip,
 )
+from app.services.sync_deadline import call_within, ensure_session_id
 from app.services.visibility import Viewer, require_viewer
+from app.templates import context_layer_support
 
 router = APIRouter(prefix="/api/registry", tags=["registry"])
 
 
 class A2ADemoRequest(BaseModel):
-    """Front-desk demo ask: invoke a routing agent and pass its trace through."""
+    """A2A demo ask: invoke a delegating agent and pass its delegation trace through."""
 
     agent_id: str
     question: str = Field(min_length=1, max_length=4000)
@@ -115,63 +122,60 @@ def _visible_records(
 @router.post("/a2a-demo")
 def a2a_demo(
     req: A2ADemoRequest,
+    request: Request,
+    db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    """Invoke a front-desk-style agent and return {answer, trace}.
+    """Ask a delegating agent and return {answer, trace}: the turn's
+    ``delegation_trace`` (DISCOVER / INVOKE stage records) from the ordinary invoke
+    chain, so the gate's ``live`` endpoint, the runtime user, the inbound mode (IAM
+    or JWT), the budget and the guardrail apply as for any console caller. A turn
+    that carries no trace (a canary arm, a screened answer) answers with ``[]``.
 
-    Deliberately bypasses invoke_agent_text: the demo needs the agent's extra
-    `a2a_trace` payload field (DISCOVER/INVOKE stage records), which the
-    text-only dispatch drops.
+    The call mirrors ``POST /api/agents/{id}/invoke``: the same sync deadline, the
+    same upstream-error mapping, and the signed-in member for a context layer.
     """
-    import json as _json
-
-    from app.core.db import SessionLocal
-    from app.services.agent_access import agent_in
-    from app.services.agentcore.client import data_client
-    from app.services.agentcore.harness import new_session_id
-
-    db = SessionLocal()
-    try:
-        # An agent from another workspace (or hidden by workspace isolation) is as
-        # good as absent: this route is the second invoke entrance, so it owes the
-        # same boundary as /agents/{id}/invoke.
-        agent = agent_in(db, ws.id, req.agent_id, viewer=viewer)
-        if agent is None or agent.status != "active":
-            raise AppError("registry.a2a_demo_agent", "agent not found or not active",
-                           status_code=404)
-        if agent.method not in ("zip_runtime", "studio"):
-            raise AppError("registry.a2a_demo_unsupported",
-                           "the demo drives runtime agents with a {prompt} contract",
-                           status_code=400)
-        if agent.inbound_auth_mode == "jwt":
-            # The demo signs InvokeAgentRuntime with SigV4 (it needs the raw
-            # body's a2a_trace, which the bearer path's normalized events drop),
-            # and a JWT authorizer refuses SigV4 with a bare 403.
-            raise AppError("registry.a2a_demo_jwt_unsupported",
-                           "this agent accepts JWT bearer tokens only, and the A2A "
-                           "demo calls it with SigV4 — use an IAM-inbound front-desk "
-                           "agent, or chat with this one in the Chat console",
-                           status_code=409)
-        arn = agent.arn
-    finally:
-        db.close()
-
+    # An agent from another workspace (or hidden by workspace isolation) is as good
+    # as absent: this route is an invoke entrance, so it owes the same boundary as
+    # /agents/{id}/invoke.
+    agent = agent_in(db, ws.id, req.agent_id, viewer=viewer)
+    if agent is None or agent.status != "active" or not agent.arn:
+        raise AppError("registry.a2a_demo_agent", "agent not found or not active",
+                       status_code=404)
+    if not (agent.spec or {}).get("delegation"):
+        raise AppError("registry.a2a_demo_unsupported",
+                       "the demo drives agents that delegate to other agents",
+                       status_code=400)
+    extra: dict[str, Any] = {}
+    if context_layer_support.attached(agent.spec):
+        # a COA context layer acts as the signed-in member, never as a fixed actor
+        identity = require_identity(request)
+        extra["runtime_user_id"] = identity.username
+        if context_layer_support.uses_gateway(agent.spec):
+            extra["user_role"] = identity.role
+            extra["user_email"] = identity.email
     started = time.monotonic()
-    session_id = new_session_id()
-    response = data_client(ws.context).invoke_agent_runtime(
-        agentRuntimeArn=arn,
-        runtimeSessionId=session_id,
-        payload=_json.dumps({"prompt": req.question, "actor_id": "a2a-demo"}).encode(),
-    )
-    body = _json.loads(response["response"].read())
-    if isinstance(body, dict) and body.get("error"):
-        raise AppError("registry.a2a_demo_failed", str(body["error"])[:300],
-                       status_code=502)
+    session_id = ensure_session_id(None)
+    try:
+        result = call_within(
+            lambda: invoke_agent_text(
+                agent, req.question, session_id=session_id,
+                actor_id=scoped_actor(agent.id, "a2a-demo"),
+                workspace=ws.context,
+                **extra,
+            ),
+            session_id=session_id, stream_route=f"/api/chat/{agent.id}",
+        )
+    except Exception as exc:
+        upstream = upstream_invoke_error(exc)
+        if upstream is None:
+            raise
+        raise upstream from exc
     return {
-        "answer": str(body.get("result", "")) if isinstance(body, dict) else str(body),
-        "trace": (body.get("a2a_trace") or []) if isinstance(body, dict) else [],
-        "session_id": session_id,
+        "answer": str(result.get("text") or ""),
+        "trace": result.get("delegation_trace") or [],
+        "session_id": result.get("session_id") or session_id,
         "latency_ms": int((time.monotonic() - started) * 1000),
     }
 
