@@ -69,6 +69,22 @@ describe("DelegationFieldView", () => {
     expect(html).toContain(i18n.t("delegation.block.protocol"));
   });
 
+  it("warns on a picked agent that is no longer eligible, and names the agent on its remove button", () => {
+    const form = { ...emptyAgentForm("zip_runtime"), name: "router", delegation: { allow: [{ agentId: "a2", label: "a2" }] } };
+    const html = renderToStaticMarkup(
+      <DelegationFieldView
+        form={form}
+        set={set}
+        candidates={[]}
+        blocked={[{ agent: agent({ id: "a2", name: "billing", status: "deploying" }), block: "not_deployed" }]}
+      />,
+    );
+    expect(html).toMatch(/class="v2-tag orange" title="Not deployed\." data-testid="v2-delegation-row-a2"/);
+    expect(html).toContain('aria-label="Remove billing"');
+    // a picked agent is not repeated in the blocked list
+    expect(html).not.toContain('data-testid="v2-delegation-blocked"');
+  });
+
   it("flags an allow-list over the cap", () => {
     const allow = Array.from({ length: MAX_DELEGATION_ALLOW + 1 }, (_, i) => ({ agentId: `a${i}`, label: `a${i}` }));
     const form = { ...emptyAgentForm("zip_runtime"), delegation: { allow } };

@@ -18212,6 +18212,7 @@
     "allowLabel": "只委派给这些 Agent（可选）",
     "allowAllHint": "留空：本项目所有已发布的 Agent 都可被选中。",
     "add": "添加 Agent",
+    "remove": "移除 {{name}}",
     "none": "没有可委派的其他已部署 Agent",
     "blocked": "本项目有 {{count}} 个 Agent 不能被委派",
     "tooMany": "列表最多 {{max}} 个 Agent。",

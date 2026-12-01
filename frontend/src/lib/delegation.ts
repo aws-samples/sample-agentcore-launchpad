@@ -43,6 +43,17 @@ export const delegationFormFromSpec = (spec: DelegationSpec | null | undefined):
 export const delegationValid = (f: DelegationPlace & { delegation?: DelegationForm | null }) =>
   !f.delegation || !delegationSupported(f) || f.delegation.allow.length <= MAX_DELEGATION_ALLOW;
 
+/** The toggle: switching off remembers the allow-list, switching back on restores it,
+ *  so an off-and-on never silently widens an agent to every discoverable card. */
+export function toggleDelegation(
+  current: DelegationForm | null | undefined,
+  on: boolean,
+  remembered: DelegationAllowRow[],
+): { delegation: DelegationForm | null; remembered: DelegationAllowRow[] } {
+  if (!on) return { delegation: null, remembered: current?.allow ?? remembered };
+  return { delegation: current ?? { allow: remembered }, remembered };
+}
+
 /** `form` with each row's label taken from the loaded agents; the same object when no
  *  label changes, so an effect applying it settles. */
 export function withLabels(form: DelegationForm, agents: AgentInfo[]): DelegationForm {

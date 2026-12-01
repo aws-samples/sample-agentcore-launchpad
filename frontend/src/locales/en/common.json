@@ -18212,6 +18212,7 @@
     "allowLabel": "Only these agents (optional)",
     "allowAllHint": "Empty: every published agent of this project can be chosen.",
     "add": "Add agent",
+    "remove": "Remove {{name}}",
     "none": "No other deployed agent can be delegated to",
     "blocked": "{{count}} agents of this project cannot be delegated to",
     "tooMany": "At most {{max}} agents can be on the list.",

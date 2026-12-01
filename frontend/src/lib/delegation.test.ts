@@ -9,6 +9,7 @@ import {
   delegationValid,
   isDelegating,
   MAX_DELEGATION_ALLOW,
+  toggleDelegation,
   withLabels,
 } from "./delegation";
 
@@ -81,5 +82,16 @@ describe("delegation", () => {
     // nothing to change → the same object (no re-render loop)
     const named = { allow: [{ agentId: "a1", label: "FAQ desk" }] };
     expect(withLabels(named, [agent({ display_name: "FAQ desk" })])).toBe(named);
+  });
+
+  it("restores the allow-list when the toggle comes back on", () => {
+    const allow = [{ agentId: "a1", label: "FAQ" }];
+    const off = toggleDelegation({ allow }, false, []);
+    expect(off).toEqual({ delegation: null, remembered: allow });
+    expect(toggleDelegation(off.delegation, true, off.remembered).delegation).toEqual({ allow });
+    // never switched on before → an empty list
+    expect(toggleDelegation(null, true, []).delegation).toEqual({ allow: [] });
+    // switching off twice keeps what was remembered
+    expect(toggleDelegation(null, false, allow).remembered).toBe(allow);
   });
 });

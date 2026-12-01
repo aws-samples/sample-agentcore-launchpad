@@ -1,13 +1,15 @@
 import { X } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, type AgentInfo } from "../../../lib/api";
 import {
+  type DelegationAllowRow,
   type DelegationBlock,
   delegationBlock,
   delegationSupported,
   MAX_DELEGATION_ALLOW,
+  toggleDelegation,
   withLabels,
 } from "../../../lib/delegation";
 import { useLoad } from "../../hooks";
@@ -19,10 +21,12 @@ const agentLabel = (agent: AgentInfo) => agent.display_name || agent.name;
 
 /**
  * Delegation (GLOSSARY.md): the "Delegate to other agents" switch and its optional
- * allow-list, for an HTTP Strands runtime or a container agent. Pure — the agents come
- * in as props: `candidates` are the eligible ones, `blocked` the ineligible ones with
- * their reason (shown folded, as the Agent-tools panel does; the agent itself is never
- * listed). Renders nothing where the spec cannot carry Delegation, and on a converted
+ * allow-list, for an HTTP Strands runtime or a container agent. Fetches nothing — the
+ * agents come in as props: `candidates` are the eligible ones, `blocked` the ineligible
+ * ones with their reason (shown folded, as the Agent-tools panel does; the agent itself
+ * is never listed). A picked agent that is now ineligible keeps its chip, in warning
+ * tone with the reason as its title. Switching off and back on restores the last
+ * allow-list rather than widening to every card. Renders nothing where the spec cannot carry Delegation, and on a converted
  * agent (`locked`: its exported code never renders the platform template).
  */
 export function DelegationFieldView({
@@ -43,13 +47,20 @@ export function DelegationFieldView({
   locked?: boolean;
 }) {
   const { t } = useTranslation();
+  const remembered = useRef<DelegationAllowRow[]>([]);
   if (locked || !delegationSupported(form)) return null;
   const on = form.delegation != null;
   const allow = form.delegation?.allow ?? [];
   const picked = new Set(allow.map((r) => r.agentId));
   const open = candidates.filter((a) => !picked.has(a.id));
+  const unpicked = blocked.filter((b) => !picked.has(b.agent.id));
   const full = allow.length >= MAX_DELEGATION_ALLOW;
   const tooMany = allow.length > MAX_DELEGATION_ALLOW;
+  const toggle = (next: boolean) => {
+    const r = toggleDelegation(form.delegation, next, remembered.current);
+    remembered.current = r.remembered;
+    set({ delegation: r.delegation });
+  };
   const add = (id: string) => {
     const agent = candidates.find((a) => a.id === id);
     if (!agent) return;
@@ -68,7 +79,7 @@ export function DelegationFieldView({
           <input
             type="checkbox"
             checked={on}
-            onChange={(e) => set({ delegation: e.target.checked ? { allow: [] } : null })}
+            onChange={(e) => toggle(e.target.checked)}
             data-testid="v2-delegation-toggle"
           />
           {t("delegation.label")}
@@ -84,14 +95,21 @@ export function DelegationFieldView({
             {allow.length > 0 && (
               <div className="v2-tags">
                 {allow.map((row) => {
-                  const agent = candidates.find((a) => a.id === row.agentId);
+                  const stale = blocked.find((b) => b.agent.id === row.agentId);
+                  const agent = candidates.find((a) => a.id === row.agentId) ?? stale?.agent;
+                  const label = agent ? agentLabel(agent) : row.label;
                   return (
-                    <Tag key={row.agentId} tone="blue" testId={`v2-delegation-row-${row.agentId}`}>
-                      {agent ? agentLabel(agent) : row.label}
+                    <Tag
+                      key={row.agentId}
+                      tone={stale ? "orange" : "blue"}
+                      title={stale ? t(`delegation.block.${stale.block}`) : undefined}
+                      testId={`v2-delegation-row-${row.agentId}`}
+                    >
+                      {label}
                       <button
                         type="button"
                         className="v2-tag-x"
-                        aria-label={t("v2.common.delete")}
+                        aria-label={t("delegation.remove", { name: label })}
                         onClick={() => remove(row.agentId)}
                       >
                         <X size={12} aria-hidden="true" />
@@ -119,11 +137,11 @@ export function DelegationFieldView({
                 </Button>
               )}
             </div>
-            {blocked.length > 0 && (
+            {unpicked.length > 0 && (
               <details className="sb2-blocked" data-testid="v2-delegation-blocked">
-                <summary>{t("delegation.blocked", { count: blocked.length })}</summary>
+                <summary>{t("delegation.blocked", { count: unpicked.length })}</summary>
                 <ul>
-                  {blocked.map(({ agent, block }) => (
+                  {unpicked.map(({ agent, block }) => (
                     <li key={agent.id}>
                       <span className="mono">{agentLabel(agent)}</span>
                       <span>{t(`delegation.block.${block}`)}</span>
@@ -139,12 +157,15 @@ export function DelegationFieldView({
   );
 }
 
-/** The wizard's Delegation field: loads the project's agents for the allow-list and
- *  replaces a loaded agent's id-only labels with its name. */
+/** The wizard's Delegation field: loads the project's agents for the allow-list (only
+ *  where the field shows) and replaces a loaded agent's id-only labels with its name. */
 export function DelegationField(props: SectionProps) {
   const { form, set, promptLocked } = props;
   const supported = delegationSupported(form) && !promptLocked;
-  const load = useLoad(() => api.listAgents(), "delegation-candidates");
+  const load = useLoad(
+    () => (supported ? api.listAgents() : Promise.resolve({ agents: [] as AgentInfo[] })),
+    supported ? "delegation-candidates" : "delegation-off",
+  );
   const agents = useMemo(() => load.data?.agents ?? [], [load.data]);
   const selfName = form.name.trim();
   const verdicts = useMemo(
@@ -152,19 +173,21 @@ export function DelegationField(props: SectionProps) {
     [agents, selfName],
   );
   const candidates = verdicts.filter((v) => v.block === null).map((v) => v.agent);
-  const picked = new Set((form.delegation?.allow ?? []).map((r) => r.agentId));
   // the agent itself is never listed (as in the Agent-tools panel)
   const blocked = verdicts.flatMap((v) =>
-    v.block !== null && v.block !== "self" && !picked.has(v.agent.id) ? [{ agent: v.agent, block: v.block }] : [],
+    v.block !== null && v.block !== "self" ? [{ agent: v.agent, block: v.block }] : [],
   );
-  const delegation = form.delegation;
+  // `set` is a fresh closure every render: the effect reads it through a ref and patches
+  // from the latest form, and runs only when some label is actually stale
+  const setRef = useRef(set);
   useEffect(() => {
-    if (!delegation || !agents.length) return;
-    const next = withLabels(delegation, agents);
-    if (next !== delegation) set({ delegation: next });
-    // `set` is a fresh closure every render; the labels depend only on these two
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [delegation, agents]);
+    setRef.current = set;
+  });
+  const stale = !!form.delegation && withLabels(form.delegation, agents) !== form.delegation;
+  useEffect(() => {
+    if (!stale) return;
+    setRef.current((prev) => (prev.delegation ? { delegation: withLabels(prev.delegation, agents) } : {}));
+  }, [stale, agents]);
   if (!supported) return null;
   return (
     <DelegationFieldView
