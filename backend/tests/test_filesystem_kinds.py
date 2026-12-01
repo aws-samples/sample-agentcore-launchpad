@@ -315,6 +315,10 @@ def test_mount_failure_maps_a_424_with_awss_reason():
     # the other documented reasons
     assert mount_failure(_mount_424("S3 mount failed: the S3 bucket was not found")
                          ).detail["reason"] == "the S3 bucket was not found"
+    # an endpoint mount of S3 Files / EFS fails with the same shape (devguide
+    # "Troubleshoot bring-your-own file system mounts")
+    for text in ("EFS mount failed: access denied", "S3 Files mount failed: access denied"):
+        assert mount_failure(_mount_424(text)).detail["reason"] == "access denied"
     # a 424 without the phrase is AgentCore's generic RuntimeClientError (any agent
     # container failure) and keeps its existing handling
     assert mount_failure(_mount_424("Received error (500) from runtime")) is None

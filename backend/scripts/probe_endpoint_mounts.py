@@ -17,6 +17,8 @@ each command is wrapped in ``sh -c``).
     A3  A1/A2 with today's VPC-mount statements only (no CreateMountSession, no
         ``*-endpoint:Client*``) → the exact failure text, per kind
     A4  the endpoint actions without any ClientWrite → mount works, writes fail?
+    A6  A3 through InvokeAgentRuntime (A3's InvokeAgentRuntimeCommand only answers a
+        409 "Session operation in progress" after ~3 min): the invoke's error text
     A5  (only when A1/A2 fail) the same mount after a mount target is created in the
         default VPC → does an endpoint mount need a mount target after all?
     C   Harness, PUBLIC environment, EFS + S3 Files access points → accepted? backing
@@ -59,7 +61,7 @@ from app.services.agentcore import runtime as rt  # noqa: E402
 from app.services.agentcore.client import control_client, data_client  # noqa: E402
 from app.services.workspace import WorkspaceContext  # noqa: E402
 
-ALL_PROBES = ("A1", "A2", "A3", "A4", "A5", "C", "D1", "D2")
+ALL_PROBES = ("A1", "A2", "A3", "A4", "A5", "A6", "C", "D1", "D2")
 TAGS = {"launchpad:probe": "epm"}
 EFS_MOUNT, S3F_MOUNT = "/mnt/efs", "/mnt/s3f"
 
@@ -390,6 +392,27 @@ class Probe:
     def a4(self) -> None:
         self._rw_probe("A4-efs", "a4e", self.efs_entry(), EFS_MOUNT, self.ro_role)
         self._rw_probe("A4-s3f", "a4s", self.s3f_entry(), S3F_MOUNT, self.ro_role)
+
+    def invoke(self, runtime_id: str) -> dict[str, Any]:
+        """One InvokeAgentRuntime of the stdlib agent → {ok} or {aws_error}."""
+        arn = rt.get_runtime(self.control, runtime_id)["agentRuntimeArn"]
+        try:
+            res = self.data.invoke_agent_runtime(
+                agentRuntimeArn=arn, runtimeSessionId=session_id(), qualifier="DEFAULT",
+                contentType="application/json", accept="application/json", payload=b"{}")
+            return {"ok": True, "body": res["response"].read().decode()[:200]}
+        except ClientError as exc:
+            return {"ok": False, "aws_error": _code(exc)}
+
+    def a6(self) -> None:
+        for name, tag, entry in (("A6-efs", "a6e", self.efs_entry()),
+                                 ("A6-s3f", "a6s", self.s3f_entry())):
+            rid = self.create_runtime(tag, [entry], role=self.vpc_role)
+            self.ready(rid)
+            started = time.monotonic()
+            res = self.invoke(rid)
+            self.record(name, "PASS" if res.get("ok") else "MOUNT_FAILED",
+                        f"{json.dumps(res)[:800]} after {time.monotonic() - started:.0f}s")
 
     def a5(self) -> None:
         failed = [k for k, v in (("efs", getattr(self, "a1_verdict", "PASS")),
