@@ -28,6 +28,7 @@ from app.deployer.zip_runtime import (
 from app.models.ledger import Agent
 from app.schemas.agent import AgentSpec
 from app.services import agent_iam, agent_tools
+from app.services.memory import decode_actor_part, encode_actor_part
 from app.templates.strands_a2a_agent import render_a2a_main_py
 from app.templates.strands_agent import base_requirements, render_main_py
 from tests import strands_builder_sb2_snapshots as sb2_snap
@@ -488,6 +489,123 @@ def test_harness_specialist_is_called_through_invoke_harness(tmp_path, monkeypat
     assert params["messages"] == [{"role": "user", "content": [{"text": "leave?"}]}]
     # a Harness is a leaf: no depth travels with the call
     assert "depth" not in json.dumps(params)
+
+
+def _client_error(code: str, op: str = "InvokeAgentRuntime") -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": f"{code} for the test"}}, op)
+
+
+class ScriptedRuntime(FakeRuntime):
+    """Answers each call with the next scripted exception, then with the body."""
+
+    def __init__(self, errors: list, content_type: str = "text/event-stream", body: bytes = SSE):
+        super().__init__(content_type, body)
+        self.errors = list(errors)
+
+    def invoke_agent_runtime(self, **params):
+        if self.errors:
+            self.calls.append(params)
+            raise self.errors.pop(0)
+        return super().invoke_agent_runtime(**params)
+
+
+def test_actor_decoder_reverses_the_platform_encoder(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_decode")
+    for name in ("blank.tan", "a-b", "x_y", "a.b-c_d", "émile", "a b", "李雷", "q@x.io",
+                 "1.2.3", "_", "."):
+        encoded = encode_actor_part(name)
+        assert module.launchpad_decode_actor_part(encoded) == name
+    # anything that is not an encoded part comes back as is, as on the platform
+    for raw in ("alice", "", "_", "_a.b", "_q_z", "_x41", "_xzz_", "_ab_", "_x41_b"):
+        assert module.launchpad_decode_actor_part(raw) == decode_actor_part(raw)
+    assert module.launchpad_decode_actor_part("alice") == "alice"
+
+
+def test_escaped_human_keeps_the_memory_actor_and_sends_the_raw_username(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("LAUNCHPAD_AGENT_ID", "self1")
+    module = _load(_spec(agent_tools=[_resolved(runtime_user=True)]), tmp_path, monkeypatch,
+                   "sb2_escaped")
+    fake = FakeRuntime("text/event-stream", SSE)
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
+    target = module.AGENT_TOOL_SPECS[0]
+    module.launchpad_turn_state({"actor_id": "self1___blank_dtan"}, "s")
+    module.launchpad_call_agent(target, "x")
+    assert json.loads(fake.calls[0]["payload"])["actor_id"] == "a1___blank_dtan"
+    assert fake.calls[0]["runtimeUserId"] == "blank.tan"
+    # an actor that strips to nothing is the default human
+    module.launchpad_turn_state({"actor_id": "self1__"}, "s")
+    module.launchpad_call_agent(target, "x")
+    assert json.loads(fake.calls[1]["payload"])["actor_id"] == "a1__default"
+    assert fake.calls[1]["runtimeUserId"] == "default"
+
+
+def test_a_refused_live_call_is_not_retried_on_default(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_denied")
+    fake = ScriptedRuntime([_client_error("AccessDeniedException")])
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
+    module.launchpad_turn_state({}, "s")
+    assert module.launchpad_call_agent(module.AGENT_TOOL_SPECS[0], "x") == (
+        "error: the agent ask_helper could not be called (ClientError)")
+    assert len(fake.calls) == 1 and fake.calls[0]["qualifier"] == "live"
+
+
+def test_no_live_endpoint_then_a_failing_default_is_error_text(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_nodefault")
+    fake = ScriptedRuntime([_client_error("ResourceNotFoundException"),
+                            _client_error("ThrottlingException")])
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
+    module.launchpad_turn_state({}, "s")
+    assert module.launchpad_call_agent(module.AGENT_TOOL_SPECS[0], "x") == (
+        "error: the agent ask_helper could not be called (ClientError)")
+    assert [c.get("qualifier") for c in fake.calls] == ["live", None]
+
+
+def test_harness_stream_error_is_error_text_and_logged(tmp_path, monkeypatch, capsys):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_hstream")
+
+    class ErrHarness:
+        def invoke_harness(self, **_):
+            return {"stream": [
+                {"contentBlockDelta": {"delta": {"text": "par"}}},
+                {"validationException": {"message": "messages too long"}},
+            ]}
+
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: ErrHarness())
+    target = {"name": "hr", "agent_id": "h1", "kind": "harness", "arn": HA,
+              "protocol": "http", "runtime_user": False}
+    reply = module.launchpad_invoke_agent(target, "x", {"session_id": "s", "actor_id": "b"})
+    assert reply == "error: the agent hr could not be called (RuntimeError)"
+    logged = capsys.readouterr().out
+    assert "[launchpad-agent-call] hr failed" in logged
+    assert "validationException" in logged and "messages too long" in logged
+
+
+def test_a2a_error_that_is_not_an_object(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved(protocol="a2a")]), tmp_path, monkeypatch,
+                   "sb2_a2aerr")
+    body = json.dumps({"jsonrpc": "2.0", "error": "peer exploded"}).encode()
+    monkeypatch.setattr(module, "_launchpad_runtime_client",
+                        lambda: FakeRuntime("application/json", body))
+    module.launchpad_turn_state({}, "s")
+    assert module.launchpad_call_agent(module.AGENT_TOOL_SPECS[0], "x") == (
+        "error from the agent: A2A ?: peer exploded")
+
+
+def test_a_long_reply_is_truncated_within_the_limit(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_trunc")
+    limit = module.AGENT_TOOL_RESULT_MAX_CHARS
+    body = json.dumps({"result": "y" * (limit + 50)}).encode()
+    monkeypatch.setattr(module, "_launchpad_runtime_client",
+                        lambda: FakeRuntime("application/json", body))
+    module.launchpad_turn_state({}, "s")
+    reply = module.launchpad_call_agent(module.AGENT_TOOL_SPECS[0], "x")
+    assert len(reply) == limit and reply.endswith("\n…(truncated)")
+    exact = json.dumps({"result": "z" * limit}).encode()
+    monkeypatch.setattr(module, "_launchpad_runtime_client",
+                        lambda: FakeRuntime("application/json", exact))
+    assert module.launchpad_call_agent(module.AGENT_TOOL_SPECS[0], "x") == "z" * limit
 
 
 def test_agent_tool_errors_and_depth(tmp_path, monkeypatch):
