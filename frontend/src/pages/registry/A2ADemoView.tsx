@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { Btn, Chip, Panel, ViewHead } from "../../components";
 import type { AgentInfo } from "../../lib/api";
 import { api } from "../../lib/api";
-import { isDelegating } from "../../lib/delegation";
+import { isDelegating, ROUTING_AGENT_WIZARD } from "../../lib/delegation";
 
 // One DISCOVER or INVOKE record appended by a delegating agent's tools (or the
 // `truncated` marker once the trace hits its cap) — the backend passes the agent's
@@ -137,7 +137,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
             {loaded && agents.length === 0 && (
               <div className="dim" style={{ fontSize: 10.5, marginTop: 4 }} data-testid="a2a-demo-no-agents">
                 {t("v2.registry.demo.noAgents")} ·{" "}
-                <Link to="/v2/agents?view=new&scenario=routing-agent">{t("v2.registry.demo.noAgentsCta")}</Link>
+                <Link to={ROUTING_AGENT_WIZARD}>{t("v2.registry.demo.noAgentsCta")}</Link>
               </div>
             )}
           </div>
@@ -184,6 +184,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 <div className="mono dim" style={{ fontSize: 10 }}>
                   ⌕ “{d.query}” · {t("registry.a2aDemo.hits", { n: (d.hits ?? []).length })}
                 </div>
+                {typeof d.error === "string" && <Chip tone="crit">{d.error}</Chip>}
                 {(d.hits ?? []).map((h) => (
                   <div key={h.name} style={{ margin: "6px 0" }}>
                     <span className="selchip on" style={{ marginRight: 5 }}>{h.name}</span>

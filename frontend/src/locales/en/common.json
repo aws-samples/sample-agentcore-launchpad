@@ -1138,7 +1138,7 @@
       "meta": "REGISTRY DISCOVERY → CARD-DRIVEN ROUTING → A2A INVOCATION",
       "entry": "A2A DEMO",
       "back": "REGISTRY",
-      "askTitle": "ASK THE FRONT DESK",
+      "askTitle": "ASK THE ROUTING AGENT",
       "agent": "ROUTING AGENT",
       "question": "QUESTION",
       "placeholder": "What is Aurora Deck's refund policy?",

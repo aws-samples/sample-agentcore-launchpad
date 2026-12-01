@@ -1138,7 +1138,7 @@
       "meta": "注册中心发现 → 名片驱动路由 → A2A 调用",
       "entry": "A2A 演示",
       "back": "注册中心",
-      "askTitle": "询问前台",
+      "askTitle": "询问路由 Agent",
       "agent": "路由 AGENT",
       "question": "问题",
       "placeholder": "Aurora Deck 的退款政策是什么？",
@@ -1152,7 +1152,7 @@
         "respond": "回答 — 最终答案"
       },
       "hits": "{{n}} 张名片",
-      "noHits": "没有匹配的已发布专家——前台会诚实降级回答",
+      "noHits": "没有匹配的已发布专家——路由 Agent 会诚实降级回答",
       "request": "请求",
       "response": "响应",
       "govNote": "治理闭环：在注册中心 REJECT 某个专家的记录，下一个问题的发现阶段就不再出现它；重新 APPROVE 即恢复。（REJECTED 可恢复——不要用 DISABLE，DEPRECATED 是终态。）"

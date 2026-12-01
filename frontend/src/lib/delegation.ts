@@ -98,6 +98,9 @@ export function delegationBlock(agent: AgentInfo, selfName: string): DelegationB
   return null;
 }
 
+/** The V2 wizard seeded from the Routing agent scenario template. */
+export const ROUTING_AGENT_WIZARD = "/v2/agents?view=new&scenario=routing-agent";
+
 /** A deployed agent with Delegation on — told by presence (`!= null`), the same rule as
  *  the backend's A2A demo. */
 export const isDelegating = (agent: AgentInfo) =>

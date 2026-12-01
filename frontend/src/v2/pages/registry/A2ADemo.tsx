@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { api, errorMessage, type RegistryA2ADemoResult } from "../../../lib/api";
+import { ROUTING_AGENT_WIZARD } from "../../../lib/delegation";
 import { fmtDuration } from "../../format";
 import { useLoad } from "../../hooks";
 import { Alert, Button, Card, Field, FlowHeader, Select, Tag } from "../../ui";
-import { demoCandidates, ROUTING_AGENT_WIZARD, traceParts } from "./a2aDemo";
+import { demoCandidates, traceParts } from "./a2aDemo";
 
 function Stage({
   index,
@@ -41,7 +42,7 @@ export function A2ADemo() {
   const agents = useLoad(async () => demoCandidates((await api.listAgents()).agents), "registry-demo-agents");
   const eligible = agents.data ?? [];
   const [picked, setPicked] = useState("");
-  const agentId = picked || eligible[0]?.id || "";
+  const agentId = (eligible.some((a) => a.id === picked) && picked) || eligible[0]?.id || "";
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

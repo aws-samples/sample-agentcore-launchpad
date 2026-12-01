@@ -15,6 +15,3 @@ export function traceParts(trace: RegistryA2ATraceEntry[] | null | undefined) {
     truncated: entries.some((e) => e.stage === "truncated"),
   };
 }
-
-/** The Routing agent preset in the V2 wizard. */
-export const ROUTING_AGENT_WIZARD = "/v2/agents?view=new&scenario=routing-agent";

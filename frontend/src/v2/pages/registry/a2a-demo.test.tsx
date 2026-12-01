@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentInfo, RegistryA2ATraceEntry } from "../../../lib/api";
+import { ROUTING_AGENT_WIZARD } from "../../../lib/delegation";
 import { demoCandidates, traceParts } from "./a2aDemo";
 
 const agent = (id: string, method: AgentInfo["method"], spec: Record<string, unknown>, status = "active"): AgentInfo =>
@@ -17,6 +18,10 @@ describe("demoCandidates", () => {
     ];
     expect(demoCandidates(agents).map((a) => a.id)).toEqual(["sdk-router", "strands-router"]);
     expect(demoCandidates([])).toEqual([]);
+  });
+
+  it("the empty state's call to action opens the Routing agent preset", () => {
+    expect(ROUTING_AGENT_WIZARD).toBe("/v2/agents?view=new&scenario=routing-agent");
   });
 });
 
