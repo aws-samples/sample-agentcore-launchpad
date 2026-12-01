@@ -66,6 +66,12 @@ def _in_current_project(row: Agent) -> bool:
 _DROP_REASONS = frozenset({"missing", "not_agent"})
 
 
+def _ineligible(row: Agent, reason: str) -> AppError:
+    return AppError(f"delegation.{reason}",
+                    f"agent {row.name!r} cannot be delegated to: {_MESSAGES[reason]}",
+                    {"agent_id": row.id, "reason": reason}, status_code=422)
+
+
 def resolve_allow(
     db: Session,
     spec: AgentSpec,
@@ -113,9 +119,7 @@ def resolve_allow(
             continue
         if reason == "missing":
             raise not_found(ref.agent_id)
-        raise AppError(f"delegation.{reason}",
-                       f"agent {row.name!r} cannot be delegated to: {_MESSAGES[reason]}",
-                       {"agent_id": row.id, "reason": reason}, status_code=422)
+        raise _ineligible(row, reason)
     if spec.delegation.allow and not out:
         raise AppError(
             "delegation.allow_emptied",

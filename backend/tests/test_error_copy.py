@@ -52,6 +52,9 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
     # services/agent_tools.py — `_MESSAGES` keys
     "agent_tools.{}": ("agent_tools.not_runtime", "agent_tools.not_deployed",
                        "agent_tools.protocol", "agent_tools.jwt_inbound"),
+    # services/delegation.py — `_MESSAGES` keys (eligibility reasons; "missing" raises not_found)
+    "delegation.{}": ("delegation.not_agent", "delegation.not_deployed",
+                      "delegation.protocol", "delegation.jwt_inbound"),
     # services/attachments.py — `_error(kind, …)`; the PDF probe's kinds come from a dict
     "chat.attachment_{}": ("chat.attachment_too_large", "chat.attachment_invalid",
                            "chat.attachment_too_many", "chat.attachment_unsupported",
