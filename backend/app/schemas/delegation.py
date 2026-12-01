@@ -14,13 +14,18 @@ from app.schemas.strands_builder import _AGENT_ID_RE
 
 DELEGATION_METHODS = ("zip_runtime", "container")
 MAX_DELEGATION_ALLOW = 20
+# an exact runtime or harness ARN — no wildcard, no endpoint suffix (house style:
+# ``schemas.strands_builder._RUNTIME_ARN_RE``); ``agent_iam`` re-checks it per kind
+_DELEGATION_ARN_RE = (
+    r"^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\d{12}:(runtime|harness)/[A-Za-z0-9_-]{1,100}$"
+)
 
 
 class DelegationAllow(BaseModel):
     agent_id: str = Field(pattern=_AGENT_ID_RE)
     # ── server-owned ──
     kind: Literal["runtime", "harness"] | None = None
-    arn: str | None = Field(default=None, max_length=2048)
+    arn: str | None = Field(default=None, max_length=2048, pattern=_DELEGATION_ARN_RE)
 
 
 class Delegation(BaseModel):

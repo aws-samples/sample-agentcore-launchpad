@@ -536,9 +536,11 @@ def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
     """Delegation (ADR-0002): search this workspace's Registry, invoke the Specialists.
 
     An empty allow-list means any agent of this account and region (discovery
-    decides); a non-empty one grants exactly the resolved ARNs of this account and
-    region (server-owned, ``services.delegation``). An isolated project's boundary
-    caps both to the project's tagged agents (``project_iam``).
+    decides; nothing without a registry to discover in); a non-empty one grants
+    exactly the resolved ARNs of this account and region (server-owned,
+    ``services.delegation``) — a malformed entry is dropped, never widened. An
+    isolated project's boundary caps both to the project's tagged agents
+    (``project_iam``).
     """
     if spec.delegation is None:
         return []
@@ -549,13 +551,21 @@ def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
                     "Action": ["agent-registry:SearchDiscoverableRegistryRecords"],
                     "Resource": [ctx.registry_arn]})
     if spec.delegation.allow:
-        mine = [a for a in spec.delegation.allow if a.arn and a.arn.startswith(f"{acct}:")]
+        # defense in depth: keep only an exact ARN of this account and region whose
+        # resource type matches its kind — never a wildcard or an endpoint pattern,
+        # whatever the schema and the resolver let through
+        mine = [a for a in spec.delegation.allow
+                if a.kind in ("runtime", "harness") and a.arn and re.fullmatch(
+                    rf"{re.escape(acct)}:{a.kind}/[A-Za-z0-9_-]{{1,100}}", a.arn)]
         runtimes = sorted({r for a in mine if a.kind == "runtime"
                            for r in (a.arn, f"{a.arn}/runtime-endpoint/*")})
         harnesses = sorted({r for a in mine if a.kind == "harness"
                             for r in (a.arn, f"{a.arn}/harness-endpoint/*")})
-    else:
+    elif ctx.registry_arn:
         runtimes, harnesses = [f"{acct}:runtime/*"], [f"{acct}:harness/*"]
+    else:
+        # no registry: the agent can discover no one, so it holds no family grant
+        runtimes, harnesses = [], []
     if runtimes:
         out.append({"Sid": "DelegationInvokeRuntimes", "Effect": "Allow",
                     "Action": ["bedrock-agentcore:InvokeAgentRuntime",

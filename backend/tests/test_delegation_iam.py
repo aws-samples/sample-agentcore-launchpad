@@ -3,6 +3,9 @@
 import fnmatch
 from typing import Any
 
+import pytest
+from pydantic import ValidationError
+
 from app.schemas.agent import AgentSpec
 from app.services import agent_iam, project_iam
 
@@ -65,11 +68,69 @@ def test_an_allow_list_nothing_resolved_in_this_account_grants_no_invoke():
     assert set(s) == {"DelegationDiscover"}
 
 
-def test_no_discover_statement_without_a_registry():
-    s = _sids(_spec(), agent_iam.RoleContext(account_id=ACCT, region=REGION,
-                                             artifacts_bucket="b", ecr_repo_arn="arn:aws:ecr:x"))
+def _forged(*entries):
+    """A spec whose allow-list skipped schema validation (the builder must not trust
+    the schema or the resolver to have caught a malformed ARN)."""
+    from app.schemas.delegation import DelegationAllow
+
+    spec = _spec([{"agent_id": "seed"}])
+    spec.delegation.allow = [DelegationAllow.model_construct(agent_id=f"a{i}", kind=k, arn=arn)
+                             for i, (k, arn) in enumerate(entries)]
+    return spec
+
+
+@pytest.mark.parametrize(("kind", "arn"), [
+    ("runtime", f"{AC}:*"),
+    ("runtime", f"{AC}:runtime/x*"),
+    ("runtime", f"{AC}:runtime/*"),
+    ("runtime", f"{RT}/runtime-endpoint/*"),
+    ("harness", RT),  # kind / ARN mismatch
+    ("runtime", HA),
+    ("agent", RT),  # not a delegation kind
+])
+def test_a_malformed_allow_entry_grants_nothing_and_never_falls_back(kind, arn):
+    s = _sids(_forged((kind, arn)))
+    assert set(s) == {"DelegationDiscover"}
+
+
+def test_a_malformed_entry_is_dropped_next_to_a_good_one():
+    s = _sids(_forged(("runtime", f"{AC}:*"), ("runtime", RT)))
+    assert s["DelegationInvokeRuntimes"]["Resource"] == [RT, f"{RT}/runtime-endpoint/*"]
+    assert "DelegationInvokeHarnesses" not in s
+
+
+@pytest.mark.parametrize("arn", [f"{AC}:*", f"{AC}:runtime/x*", f"{AC}:runtime/*",
+                                 f"{AC}:gateway/gw-1", f"{RT}/runtime-endpoint/live"])
+def test_the_schema_refuses_a_non_exact_arn(arn):
+    from app.schemas.delegation import DelegationAllow
+
+    with pytest.raises(ValidationError):
+        DelegationAllow(agent_id="a", kind="runtime", arn=arn)
+
+
+def test_the_schema_accepts_runtime_and_harness_arns():
+    from app.schemas.delegation import DelegationAllow
+
+    assert DelegationAllow(agent_id="a", kind="runtime", arn=RT).arn == RT
+    assert DelegationAllow(agent_id="b", kind="harness", arn=HA).arn == HA
+    gov = "arn:aws-us-gov:bedrock-agentcore:us-gov-west-1:111122223333:runtime/x_ab-1"
+    assert DelegationAllow(agent_id="c", kind="runtime", arn=gov).arn == gov
+
+
+def _no_registry_ctx():
+    return agent_iam.RoleContext(account_id=ACCT, region=REGION, artifacts_bucket="b",
+                                 ecr_repo_arn="arn:aws:ecr:x")
+
+
+def test_without_a_registry_an_empty_allow_list_grants_nothing():
+    # the agent cannot discover anyone, so it must not hold runtime/* and harness/*
+    assert _sids(_spec(), _no_registry_ctx()) == {}
+
+
+def test_without_a_registry_an_allow_list_keeps_its_exact_grants():
+    s = _sids(_spec([{"agent_id": "a", "kind": "runtime", "arn": RT}]), _no_registry_ctx())
     assert "DelegationDiscover" not in s
-    assert "DelegationInvokeRuntimes" in s
+    assert s["DelegationInvokeRuntimes"]["Resource"] == [RT, f"{RT}/runtime-endpoint/*"]
 
 
 def test_no_statements_without_delegation():
