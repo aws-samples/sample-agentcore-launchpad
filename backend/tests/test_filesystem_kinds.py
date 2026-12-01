@@ -10,6 +10,7 @@ from app.core.errors import AppError
 from app.deployer import filesystem
 from app.deployer.filesystem import runtime_update_mounts
 from app.routers.public_api import public_stream_event
+from app.schemas.agent import AgentSpec
 from app.services import chat as chat_service
 from app.services import invoke as invoke_service
 from app.services import invoke_session
@@ -132,10 +133,34 @@ def test_a_public_republish_keeps_an_external_bucket_mount_and_detaches_nfs(
     out = runtime_update_mounts(control, "rt-1", platform_session_only, managed_paths=set(),
                                 vpc=None, log=logs.append)
     assert out == [SESSION, BUCKET]
-    assert any("/mnt/data" in line and "S3 Files / EFS need a VPC" in line for line in logs)
+    assert any("/mnt/data" in line and "needs Runtime platform V2" in line for line in logs)
     assert any("/mnt/efs" in line and "detached" in line for line in logs)
     assert any("/mnt/lake" in line and "kept" in line for line in logs)
     assert not any("/mnt/lake" in line and "detached" in line for line in logs)
+
+
+def test_a_public_republish_on_v2_keeps_external_nfs_as_endpoint_mounts(monkeypatch):
+    # an endpoint mount (a PUBLIC agent on platform V2) reaches S3 Files / EFS through the
+    # regional endpoint, so an external one is kept like on a VPC runtime
+    monkeypatch.setattr(filesystem, "filesystem_configurations",
+                        lambda _spec, _agent_id=None: [SESSION])
+    spec = AgentSpec(name="fs-agent", method="zip_runtime", system_prompt="p",
+                     runtime_config={"platform_version": "V2", "billing_model": "consumption"})
+    logs: list[str] = []
+    out = runtime_update_mounts(LiveRuntime([SESSION, BUCKET, S3_FILES, EFS]), "rt-1", spec,
+                                managed_paths=set(), vpc=None, log=logs.append)
+    assert out == [SESSION, BUCKET, S3_FILES, EFS]
+    assert not any("detached" in line for line in logs)
+
+
+def test_a_public_republish_on_v1_still_detaches_external_nfs(monkeypatch):
+    monkeypatch.setattr(filesystem, "filesystem_configurations",
+                        lambda _spec, _agent_id=None: [SESSION])
+    spec = AgentSpec(name="fs-agent", method="zip_runtime", system_prompt="p",
+                     runtime_config={"platform_version": "V1", "billing_model": "consumption"})
+    out = runtime_update_mounts(LiveRuntime([SESSION, S3_FILES]), "rt-1", spec,
+                                managed_paths=set(), vpc=None, log=lambda _l: None)
+    assert out == [SESSION]
 
 
 def test_a_vpc_republish_keeps_all_of_them(platform_session_only):

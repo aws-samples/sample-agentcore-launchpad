@@ -100,10 +100,26 @@ def test_every_method_takes_byo_mounts_inside_a_vpc(method):
     assert spec.filesystem.byo_mounts()[0][0] == "s3files"
 
 
-@pytest.mark.parametrize("method", sorted(BYO_MOUNT_METHODS))
-def test_byo_mounts_without_a_network_are_refused(method):
+RUNTIME_METHODS = sorted(BYO_MOUNT_METHODS - {"harness"})
+V2 = {"platform_version": "V2", "billing_model": "consumption"}
+
+
+@pytest.mark.parametrize("method", RUNTIME_METHODS)
+def test_byo_mounts_without_a_network_need_platform_v2(method):
+    # no network profile ⇒ endpoint mounts, which AgentCore takes on platform V2 only
     with pytest.raises(ValidationError, match="choose a network profile"):
         _spec(method, filesystem=FS)
+    with pytest.raises(ValidationError, match="runs on V1"):
+        _spec(method, filesystem=FS, runtime_config={**V2, "platform_version": "V1"})
+    assert _spec(method, filesystem=FS, runtime_config=V2).endpoint_mounts
+
+
+def test_an_endpoint_mount_refused_for_a_method_names_the_reason(monkeypatch):
+    monkeypatch.setattr(agent_schema, "ENDPOINT_MOUNT_UNSUPPORTED",
+                        {"harness": "probe C: the backing runtime drops the mount"})
+    with pytest.raises(ValidationError, match="probe C: the backing runtime drops"):
+        _spec("harness", filesystem=FS)
+    assert _spec("harness", filesystem=FS, network={"profile_id": "np-0123456789ab"})
 
 
 def test_a_method_a_probe_refutes_is_refused_with_its_reason(monkeypatch):
@@ -149,6 +165,27 @@ def test_runtime_calls_refuse_mounts_on_public():
     rt.create_code_runtime(stub, runtime_name="x", s3_bucket="b", s3_key="k",
                            role_arn="arn:r", filesystem_configurations=[SESSION])
     assert stub.created_with["networkConfiguration"] == {"networkMode": "PUBLIC"}
+    # V1, or an update that leaves the platform to AWS, still refuses the endpoint mount
+    with pytest.raises(ValueError, match="platform version V2"):
+        rt.update_code_runtime(stub, runtime_id="rt-1", s3_bucket="b", s3_key="k",
+                               role_arn="arn:r", filesystem_configurations=[S3_ENTRY],
+                               platform_version="V1")
+
+
+def test_runtime_calls_send_endpoint_mounts_on_public_v2():
+    stub = RuntimeStub()
+    rt.create_container_runtime(stub, runtime_name="mnt_ep", container_uri=ECR_IMAGE,
+                                role_arn="arn:aws:iam::111122223333:role/r",
+                                filesystem_configurations=[SESSION, S3_ENTRY],
+                                platform_version="V2")
+    assert stub.created_with["networkConfiguration"] == {"networkMode": "PUBLIC"}
+    assert stub.created_with["filesystemConfigurations"] == [SESSION, S3_ENTRY]
+    assert stub.created_with["platformVersion"] == "V2"
+    _validate("CreateAgentRuntime", stub.created_with)
+    rt.update_code_runtime(stub, runtime_id="rt-1", s3_bucket="b", s3_key="k",
+                           role_arn="arn:r", filesystem_configurations=[S3_ENTRY],
+                           platform_version="V2")
+    assert stub.updated_with["filesystemConfigurations"] == [S3_ENTRY]
 
 
 def test_code_runtime_with_mounts_and_vpc_matches_the_service_model():

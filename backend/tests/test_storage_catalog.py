@@ -78,7 +78,7 @@ def test_a_catalog_reference_defaults_to_read_only_under_its_id():
 
 @pytest.mark.parametrize("filesystem, match", [
     ({"mounts": [{"storage_id": "datasets", "kind": "s3files", "access_point_arn": S3_AP}]},
-     "require VPC network"),
+     "are endpoint mounts"),
     ({"mounts": [{"storage_id": "Bad Id"}]}, "storage_id"),
     ({"mounts": [{"storage_id": "a1"}, {"storage_id": "a1", "mount_path": "/mnt/b"}]},
      "mounted once"),
@@ -91,7 +91,7 @@ def test_a_catalog_reference_defaults_to_read_only_under_its_id():
      "not an efs access point"),
 ])
 def test_bad_references_are_refused(filesystem, match):
-    network = None if match == "require VPC network" else {"profile_id": "np-0123456789ab"}
+    network = None if match == "are endpoint mounts" else {"profile_id": "np-0123456789ab"}
     with pytest.raises(ValidationError, match=match):
         _spec(filesystem=filesystem, network=network)
 

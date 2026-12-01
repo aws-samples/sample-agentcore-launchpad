@@ -381,9 +381,17 @@ def boundary_policy_document(inp: BoundaryInputs) -> dict[str, Any]:
             "bedrock-mantle:*",
             "ecr:GetAuthorizationToken",
             "elasticfilesystem:Client*",
+            # endpoint mounts (a PUBLIC agent on platform V2) authorize every client
+            # action under the endpoint's own IAM name too, which `*:Client*` does not
+            # match, and start with CreateMountSession (storage_iam_statements)
+            "elasticfilesystem:CreateMountSession",
+            "elasticfilesystem:DescribeAccessPoints",
+            "elasticfilesystem-endpoint:Client*",
             "s3files:Client*",
+            "s3files:CreateMountSession",
             "s3files:GetAccessPoint",
             "s3files:ListMountTargets",
+            "s3files-endpoint:Client*",
             "xray:GetSampling*",
             "xray:Put*",
         ],
