@@ -1,7 +1,7 @@
 # mcp_stdio_bridge — host a stdio-only MCP server
 
 AgentCore Runtime hosts MCP servers that speak **streamable HTTP on
-`0.0.0.0:8000/mcp`** (linux/arm64). Many MCP servers only speak **stdio**. If
+`0.0.0.0:8000/mcp`** (linux/arm64, or linux/amd64 for an X86_64 agent). Many MCP servers only speak **stdio**. If
 you can change the server, switch its transport instead — it is the smaller
 change (Python: `FastMCP(host="0.0.0.0", stateless_http=True)` +
 `mcp.run(transport="streamable-http")`; TypeScript:
@@ -33,7 +33,7 @@ arguments (spec: `mcp.stdio_wrapper = {command, args, base}`):
 | base | what the deployer does |
 |---|---|
 | `python` | adds `mcp_stdio_bridge.py` to the bundle (after resolving `requirements.txt`) and makes it the code runtime's entrypoint |
-| `node` | adds the bridge and `Dockerfile.node` (any `Dockerfile` in the zip is replaced), builds the image in CodeBuild (arm64) and deploys a container runtime |
+| `node` | adds the bridge and `Dockerfile.node` (any `Dockerfile` in the zip is replaced), builds the image in CodeBuild (arm64, or amd64 for an X86_64 agent) and deploys a container runtime |
 
 The command runs without a shell, from the bundle root (`/app` in the
 images); `python` / `python3` resolve to the bridge's interpreter. The

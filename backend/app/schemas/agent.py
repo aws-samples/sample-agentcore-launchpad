@@ -11,7 +11,12 @@ from app.core.config import Settings, get_settings
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
 from app.schemas.requirements import assert_all_pinned, assert_plain_ranges
-from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
+from app.schemas.runtime_config import (
+    DEFAULT_CPU_ARCHITECTURE,
+    RUNTIME_CONFIG_METHODS,
+    X86_METHODS,
+    RuntimeConfig,
+)
 from app.schemas.strands_builder import (
     CODE_INTERPRETER_ID_RE,
     AgentToolRef,
@@ -1010,6 +1015,15 @@ class AgentSpec(BaseModel):
     def _runtime_config_supported(self) -> "AgentSpec":
         if self.runtime_config is not None and self.method not in RUNTIME_CONFIG_METHODS:
             raise ValueError("runtime_config is supported only by Runtime-backed methods")
+        if (
+            self.runtime_config is not None
+            and self.runtime_config.cpu_architecture != DEFAULT_CPU_ARCHITECTURE
+            and self.method not in X86_METHODS
+        ):
+            raise ValueError(
+                f"the {self.runtime_config.cpu_architecture} CPU architecture is supported "
+                f"only by the byoc method — {self.method} builds for ARM64"
+            )
         return self
 
     @model_validator(mode="after")

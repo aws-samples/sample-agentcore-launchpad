@@ -21,7 +21,7 @@ Launchpad 由 React 控制台、FastAPI 后端和一套 CDK 共享基础设施�
   选择**方式A（其他 Agent SDK）**，自带 Agent SDK（目前为 Claude Agent
   SDK）并打包成 ARM64 容器镜像；也可以选择**自带代码（BYOC）**，上传自己编写的
   Agent 代码 zip 或 Dockerfile 构建上下文，或引用本账户私有 ECR 中的现有镜像，
-  开发者无需任何 AWS 权限。
+  开发者无需任何 AWS 权限。BYOC 默认 ARM64，为 x86 构建的代码可在 Runtime V2 上选择 X86_64。
   所有方式都进入同一条五阶段流水线，最终部署到 AgentCore Runtime
   （方式A/C/BYOC）或托管 Harness 服务（方式B）。
 - **注册中心。** 通过 AgentCore Registry 登记和查找三类资产：Agent（A2A）、

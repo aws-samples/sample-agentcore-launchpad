@@ -7,7 +7,7 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, get_args
+from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -27,7 +27,7 @@ from app.deployer import container as container_method
 from app.deployer import harness as harness_method
 from app.deployer import zip_runtime as zip_method
 from app.deployer.pipeline import create_deployment, network_gate, start_deploy_async
-from app.deployer.runtime_config import carry_runtime_config
+from app.deployer.runtime_config import carry_runtime_config, cpu_architecture_gate
 from app.models.ledger import Agent, Deployment, IdentityProvider, Job
 from app.routers.auth import require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
@@ -463,6 +463,8 @@ def start_create(
     # PUBLIC allowed here / the network profile passes its preflight for this agent
     # (design §12.4-§12.6) — refused before any row, so no job starts
     network_gate(db, ws.context, spec.model_dump())
+    # X86_64 only where AWS offers it (the image itself is checked by the deploy job)
+    cpu_architecture_gate(ws.context, spec)
     agent = Agent(
         workspace_id=ws.id,
         name=spec.name,
@@ -661,6 +663,7 @@ def _mask_managed(row: dict[str, Any], hides: Any) -> None:
 async def upload_byoc_artifact(
     request: Request,
     python_version: str = "PYTHON_3_13",
+    cpu_architecture: Literal["ARM64", "X86_64"] = "ARM64",
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     """Stage a BYOC source zip (multipart, single part ``file``, .zip only).
@@ -671,8 +674,8 @@ async def upload_byoc_artifact(
     executing anything in it, stores zip + manifest to the artifacts bucket under
     ``byoc/{workspace_id}/{upload_id}/`` and returns the detection summary —
     including a dry resolve of the zip's requirements.txt against the deploy
-    target for ``python_version``, so the wizard can flag an unresolvable file
-    before deploy. Staging runs in the threadpool: the resolve may take tens of
+    target for ``python_version`` and ``cpu_architecture``, so the wizard can flag an
+    unresolvable file before deploy. Staging runs in the threadpool: the resolve may take tens of
     seconds and must not stall the event loop.
     """
     identity = require_identity(request)
@@ -719,12 +722,30 @@ async def upload_byoc_artifact(
             uploaded_by=identity.username,
             uploaded_at=datetime.now(UTC).isoformat(timespec="seconds"),
             python_version=python_version,
+            cpu_architecture=cpu_architecture,
         )
     logger.info(
         "byoc upload %s staged by %s (%s, %d bytes, sha256 %s)",
         manifest["upload_id"], identity.username, filename, size, manifest["sha256"][:12],
     )
     return manifest
+
+
+@router.get("/agents/byoc/image-platforms")
+def byoc_image_platforms(
+    image_uri: Annotated[str, Query(min_length=1, max_length=1024)],
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """What a brought ECR image runs on, so the wizard can preselect (and warn about)
+    the agent's CPU architecture: ``{readable, platforms, cpu_architectures, error}``.
+    An image this workspace cannot read — or a URI that is not a private ECR image in
+    the workspace's account and Region — is ``readable: false`` with the reason, never
+    an error (the deploy's generate stage is what refuses a bad URI)."""
+    try:
+        return byoc_method.image_architecture_report(ws.context, image_uri)
+    except RuntimeError as exc:
+        return {"readable": False, "platforms": [], "cpu_architectures": [],
+                "error": str(exc)}
 
 
 @router.get("/agents/uploads/{upload_id}")
@@ -1151,6 +1172,9 @@ def _start_redeploy(
     viewer: Viewer = Viewer.ALL,
 ) -> dict[str, Any]:
     spec = AgentSpec.model_validate(carry_runtime_config(spec.model_dump(), agent.spec or {}))
+    # the CPU architecture is fixed at create (AWS cannot change it; never recreated)
+    cpu_architecture_gate(context_for_workspace(agent.workspace_id), spec,
+                          previous_spec=agent.spec or {})
     # only pins ADDED relative to the stored spec must be visible: an agent pinned
     # while the workspace was shared keeps re-publishing after a switch to isolated
     agent_access.check_pins(

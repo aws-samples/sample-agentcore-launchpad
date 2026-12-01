@@ -1,22 +1,38 @@
 import { useTranslation } from "react-i18next";
 
+import type { CpuArchitecture } from "../../../lib/api";
 import {
+  cpuArchitectureOf,
+  cpuArchitectureSupported,
   RUNTIME_MEMORY_BASELINES,
   runtimeConfigSupported,
   runtimeConfigValid,
+  withCpuArchitecture,
   withRuntimePlatform,
+  x86Available,
 } from "../../../lib/runtime-config";
+import { useWorkspace } from "../../../workspace/workspace-context";
 import { Alert, Card, Field, Select } from "../../ui";
 import type { SectionProps } from "./wizardKit";
 
-/** Runtime intent only; a legacy edit can leave its live settings unchanged. */
+/** Runtime intent only; a legacy edit can leave its live settings unchanged. The CPU
+ *  architecture (BYOC only) is chosen at create and read-only on an edit: AWS fixes it. */
 export function RuntimeConfigCard({
-  form, set, touched, preserve = false,
-}: Pick<SectionProps, "form" | "set"> & { touched: boolean; preserve?: boolean }) {
+  form, set, touched, preserve = false, onCpuArchitecture,
+}: Pick<SectionProps, "form" | "set"> & {
+  touched: boolean;
+  preserve?: boolean;
+  /** the staged BYOC zip's dry resolve is per CPU architecture — re-check it */
+  onCpuArchitecture?: (cpu: CpuArchitecture) => void;
+}) {
   const { t } = useTranslation();
+  const region = useWorkspace().current?.region ?? null;
   if (!runtimeConfigSupported(form.method)) return null;
   const config = form.runtimeConfig;
   const keep = t("v2.agents.wizard.runtime.keep");
+  const cpu = cpuArchitectureOf(config);
+  // no workspace in context (tests, a console mid-load): the server still decides
+  const x86Offered = region == null || x86Available(region);
   return (
     <Card title={t("v2.agents.wizard.runtime.title")} testId="v2-agent-runtime-config">
       {preserve && <Alert>{t("v2.agents.wizard.runtime.preserveHint")}</Alert>}
@@ -28,7 +44,8 @@ export function RuntimeConfigCard({
             placeholder={preserve ? keep : undefined}
             options={[
               { value: "V2", label: t("v2.agents.wizard.runtime.v2") },
-              { value: "V1", label: t("v2.agents.wizard.runtime.v1") },
+              // X86_64 needs V2; an x86 agent never leaves it (V1 would mean ARM64)
+              { value: "V1", label: t("v2.agents.wizard.runtime.v1"), disabled: preserve && cpu === "X86_64" },
             ]}
             onChange={(value) => set({
               runtimeConfig: value ? withRuntimePlatform(config, value === "V1" ? "V1" : "V2") : null,
@@ -54,6 +71,32 @@ export function RuntimeConfigCard({
             testId="v2-agent-billing-model"
           />
         </Field>
+        {cpuArchitectureSupported(form.method) && (
+          <Field
+            label={t("v2.agents.wizard.runtime.cpu")}
+            required full
+            hint={preserve ? t("v2.agents.wizard.runtime.cpuLocked")
+              : !x86Offered ? t("v2.agents.wizard.runtime.x86Region", { region })
+                : t("v2.agents.wizard.runtime.cpuHint")}
+          >
+            <Select
+              ariaLabel={t("v2.agents.wizard.runtime.cpu")}
+              value={cpu}
+              disabled={preserve}
+              options={[
+                { value: "ARM64", label: t("v2.agents.wizard.runtime.arm64") },
+                { value: "X86_64", label: t("v2.agents.wizard.runtime.x86"), disabled: !x86Offered && cpu !== "X86_64" },
+              ]}
+              onChange={(value) => {
+                const next: CpuArchitecture = value === "X86_64" ? "X86_64" : "ARM64";
+                if (next === cpu) return;
+                set({ runtimeConfig: withCpuArchitecture(config, next) });
+                onCpuArchitecture?.(next);
+              }}
+              testId="v2-agent-cpu-architecture"
+            />
+          </Field>
+        )}
         {config?.billing_model === "committed_baseline" && (
           <Field
             label={t("v2.agents.wizard.runtime.baseline")}

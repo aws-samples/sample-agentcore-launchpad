@@ -16,7 +16,7 @@ import {
   toolkitToolNames,
 } from "../../../lib/agent-spec";
 import type { InboundAuth } from "../../../lib/api";
-import { runtimeConfigSupported } from "../../../lib/runtime-config";
+import { cpuArchitectureOf, cpuArchitectureSupported, runtimeConfigSupported } from "../../../lib/runtime-config";
 import { networkProfilesApi } from "../../../lib/api/projects";
 import { mcpStdioArgs } from "../../../lib/mcp-stdio";
 import { inboundCapable, issuerMismatch, jwtSummary, wizardDeployedJwt } from "../../../lib/inbound-auth";
@@ -94,6 +94,9 @@ export function WizardReview({
   const runtimeItems = runtimeConfigSupported(method) ? [
     { label: t("v2.agents.wizard.runtime.platform"), value: runtime?.platform_version ?? t("v2.agents.wizard.runtime.keep") },
     { label: t("v2.agents.wizard.runtime.billing"), value: runtime ? t(`v2.agents.wizard.runtime.${runtime.billing_model === "consumption" ? "consumption" : "committed"}`) : t("v2.agents.wizard.runtime.keep") },
+    ...(cpuArchitectureSupported(method) ? [
+      { label: t("v2.agents.wizard.runtime.cpu"), value: <span className="mono">{cpuArchitectureOf(runtime)}</span> },
+    ] : []),
     ...(runtime?.billing_model === "committed_baseline" && runtime.minimum_memory_mib != null ? [
       { label: t("v2.agents.wizard.runtime.baseline"), value: t("v2.agents.wizard.runtime.baselineOption", { memory: runtime.minimum_memory_mib / 1024, cpu: runtime.minimum_memory_mib / 4096 }) },
       { label: t("v2.agents.wizard.runtime.billingNote"), value: t("v2.agents.wizard.runtime.baselineHint") },

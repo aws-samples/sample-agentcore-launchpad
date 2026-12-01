@@ -365,7 +365,7 @@ def stub_preresolve(monkeypatch):
     monkeypatch.setattr(
         byoc_uploads,
         "check_requirements",
-        lambda path, root, python_version="PYTHON_3_13": {
+        lambda path, root, python_version="PYTHON_3_13", cpu_architecture="ARM64": {
             "status": "ok", "package_count": 1, "error": None
         },
     )
@@ -396,8 +396,9 @@ def test_upload_endpoint_reports_the_requirements_check(client, stub_s3, monkeyp
     the wizard sent — a failed resolve surfaces before any deploy is attempted."""
     seen = {}
 
-    def fake_check(path, root, python_version="PYTHON_3_13"):
+    def fake_check(path, root, python_version="PYTHON_3_13", cpu_architecture="ARM64"):
         seen["python_version"] = python_version
+        seen["cpu_architecture"] = cpu_architecture
         return {"status": "failed", "package_count": None,
                 "error": "google-re2 publishes no wheel installable …"}
 
@@ -662,13 +663,13 @@ def test_same_named_builds_in_different_workspaces_keep_their_sources(monkeypatc
     def run_b():
         byoc_dep._stage_package(contexts["workspace-b"], agents["workspace-b"])
 
-    def resolve(src_root, build_dir, *_args):
+    def resolve(src_root, build_dir, *_args, **_kwargs):
         workdirs.append(build_dir)
         if b"workspace-a" in (src_root / "main.py").read_bytes():
             run_b()
         return 0
 
-    def build(ctx, agent, archive):
+    def build(ctx, agent, archive, **_kwargs):
         workdirs.append(Path(archive).parent)
         if agent.workspace_id == "workspace-a":
             run_b()

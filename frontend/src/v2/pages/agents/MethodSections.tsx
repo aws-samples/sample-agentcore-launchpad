@@ -65,6 +65,7 @@ import { HintLabel } from "../../Glossary";
 import { Alert, Button, Card, Field, LinkButton, OptionCard, Segmented, Select, Spin, Tag } from "../../ui";
 import { useNetworkProfiles } from "../../../lib/useNetworkProfiles";
 import { NetworkSection } from "./NetworkSection";
+import { ByocImageArchitecture } from "./ByocImageArchitecture";
 import { StrandsToolPicker } from "./StrandsSections";
 import { CheckList, type SectionProps, type WizardUi } from "./wizardKit";
 
@@ -924,10 +925,13 @@ export function ByocArtifactCard({
   ui,
   onUpload,
   onPython,
+  cpuLocked = false,
 }: Omit<SectionProps, "cat"> & {
   ui: WizardUi;
   onUpload: (file: File) => void;
   onPython: (version: ByocPythonVersion) => void;
+  /** an edit: the CPU architecture is fixed, the image check only warns */
+  cpuLocked?: boolean;
 }) {
   const { t } = useTranslation();
   const kind = form.byocKind;
@@ -960,6 +964,7 @@ export function ByocArtifactCard({
               placeholder="123456789012.dkr.ecr.us-west-2.amazonaws.com/my-agents:v1"
               data-testid="v2-agent-byoc-image"
             />
+            <ByocImageArchitecture form={form} set={set} locked={cpuLocked} />
           </Field>
         ) : (
           <Field label={t("create.configure.byocUpload")} required error={err("byocUpload")}>

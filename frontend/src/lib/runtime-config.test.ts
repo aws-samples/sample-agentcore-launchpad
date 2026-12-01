@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultRuntimeConfig, RUNTIME_MEMORY_BASELINES, runtimeConfigSupported, runtimeConfigValid, withRuntimePlatform } from "./runtime-config";
+import {
+  cpuArchitectureOf,
+  cpuArchitectureSupported,
+  defaultRuntimeConfig,
+  RUNTIME_MEMORY_BASELINES,
+  runtimeConfigSupported,
+  runtimeConfigValid,
+  withCpuArchitecture,
+  withRuntimePlatform,
+  X86_REGIONS,
+  x86Available,
+} from "./runtime-config";
 
 describe("Runtime intent", () => {
   it("defaults fresh intent to V2/consumption and never shares a mutable object", () => {
@@ -34,5 +45,33 @@ describe("Runtime intent", () => {
   it("offers controls only for Runtime-backed methods", () => {
     for (const method of ["zip_runtime", "studio", "container", "byoc"]) expect(runtimeConfigSupported(method)).toBe(true);
     for (const method of ["harness", "discovered_runtime", "coding"]) expect(runtimeConfigSupported(method)).toBe(false);
+  });
+});
+
+describe("CPU architecture", () => {
+  const v2 = { platform_version: "V2" as const, billing_model: "consumption" as const, minimum_memory_mib: null };
+
+  it("offers X86_64 to BYOC only, in the offered Regions", () => {
+    expect(cpuArchitectureSupported("byoc")).toBe(true);
+    for (const method of ["zip_runtime", "studio", "container", "harness"]) expect(cpuArchitectureSupported(method)).toBe(false);
+    expect(x86Available("us-west-2")).toBe(true);
+    expect(x86Available("me-central-1")).toBe(false);
+    expect(x86Available(null)).toBe(false);
+    expect(X86_REGIONS).toHaveLength(14);
+  });
+
+  it("reads ARM64 when absent and moves a V1 config to V2 for X86_64", () => {
+    expect(cpuArchitectureOf(null)).toBe("ARM64");
+    expect(cpuArchitectureOf(v2)).toBe("ARM64");
+    const v1 = { ...v2, platform_version: "V1" as const };
+    expect(withCpuArchitecture(v1, "X86_64")).toEqual({ ...v2, cpu_architecture: "X86_64" });
+    // ARM64 is the default: the field is dropped, not posted
+    expect(withCpuArchitecture({ ...v2, cpu_architecture: "X86_64" }, "ARM64")).toEqual(v2);
+    expect(withRuntimePlatform({ ...v2, cpu_architecture: "X86_64" }, "V1")).not.toHaveProperty("cpu_architecture");
+  });
+
+  it("rejects X86_64 on V1", () => {
+    expect(runtimeConfigValid({ ...v2, cpu_architecture: "X86_64" })).toBe(true);
+    expect(runtimeConfigValid({ ...v2, platform_version: "V1", cpu_architecture: "X86_64" })).toBe(false);
   });
 });
