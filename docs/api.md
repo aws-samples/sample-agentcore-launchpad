@@ -2744,6 +2744,38 @@ workspace has not opened (`422 custom_tool.sandbox_tool_not_allowed`); the deplo
 generate stage checks again. The Code Interpreter id is the workspace's — a
 client-sent one is dropped.
 
+### Delegation: the `delegation` spec field
+
+`AgentSpec.delegation` (`POST /api/agents`, `POST /api/agents/{id}/redeploy`) switches on
+Delegation: the agent gets the tools `discover_agents` and `call_agent` and hands
+questions to APPROVED Agent cards it finds in the workspace Registry (see
+[architecture.md](architecture.md#delegation-agentspecdelegation)).
+
+```json
+"delegation": {"allow": [{"agent_id": "…"}]}
+```
+
+`null` or absent means off. `{"allow": []}` means every Discoverable card. A non-empty
+`allow` (at most 20 unique ids) is the Delegation allow-list. Each entry's `kind`
+(`runtime` | `harness`) and `arn` are server-owned: they are read from the ledger on save
+and again at deploy, and a client-sent value never survives.
+
+| Refusal | When |
+|---|---|
+| `422 validation.invalid_request` | Not `method` `zip_runtime` / `container`, not `protocol: http`, combined with `code` / `code_bundle`, duplicate ids, more than 20 ids, a REST tool named `discover_agents` / `call_agent`, or a container MCP server named `launchpad_delegation`. An agent tool or custom tool with a reserved name is refused the same way |
+| `422 delegation.shared_role` | The platform runs without per-agent execution roles |
+| `404 delegation.not_found` | A newly added id the caller cannot see (missing, deleted, another workspace's or project's) |
+| `422 delegation.self` | The agent lists itself |
+| `422 delegation.not_agent` / `not_deployed` / `protocol` / `jwt_inbound` | A newly added id that cannot be a Specialist: not a Runtime or Harness agent, not deployed, an MCP server, or JWT-only inbound auth (`detail.reason`) |
+| `422 delegation.allow_emptied` | Every allow-listed agent is gone or ineligible, so the list would become empty, which would mean "any agent" |
+
+Ids already stored are checked leniently on a redeploy, and the deploy's generate stage
+re-resolves the list the same way: a missing or non-agent id is dropped with a job log
+line. An emptied list or the shared role fails the stage instead.
+
+The `/v1` API is unchanged: neither the sync JSON nor the SSE stream (nor the console
+chat stream) carries the delegation trace. Only `POST /api/registry/a2a-demo` returns it.
+
 ### Governance, registry and tools: the remaining routes
 
 Governance policies, the registry's MCP and skill records and the gateway's tools are
@@ -2772,7 +2804,7 @@ workspace infrastructure: every project reads them, and their writes are `infra`
 | `POST` | `/api/registry/skills/import` | `infra` | project | Body `{staging_id, selections[{index, name?, name_override?, description_override?}]}` → `{records[{name, ok, record?, error?, error_code?}]}`. A per-item failure never aborts the batch. `410 registry.staging_expired` |
 | `GET` | `/api/registry/skills/capabilities` | member | ws | `{git{…}}`: whether the `git` CLI is available for git imports |
 | `POST` | `/api/registry/skills/capabilities/git-install` | `infra` | project | A best-effort install of the `git` CLI on the backend host |
-| `POST` | `/api/registry/a2a-demo` | `perm:project.use` | project | Body `{agent_id, question}` → `{answer, trace[…], session_id, …}`: invokes a front-desk runtime agent of the project with SigV4. `404 registry.a2a_demo_agent`, `400 registry.a2a_demo_unsupported`, `409 registry.a2a_demo_jwt_unsupported`, `502 registry.a2a_demo_failed` |
+| `POST` | `/api/registry/a2a-demo` | `perm:project.use` | project | Body `{agent_id, question}` → `{answer, trace[…], session_id, latency_ms}`: asks an agent of the project that has `delegation` set (a Routing agent such as the demo's `front-desk`) through the same invoke chain as `POST /api/agents/{id}/invoke`: the sync deadline, the upstream error mapping, the `live` gate and budgets apply, and the actor is `<agent>__a2a-demo`. `trace` is the turn's `delegation_trace` (`discover` / `invoke` entries, at most 20 plus a `truncated` marker), `[]` for a canary-routed or guardrail-screened turn. `404 registry.a2a_demo_agent` (unknown, not visible or not active), `400 registry.a2a_demo_unsupported` (no `delegation`), and the invoke route's own errors (for example `504 invoke.timeout`) |
 | `GET` | `/api/tools?refresh=` | member | ws | `{gateway_url, gateway_error, tools[{name, source, target, description, inputSchema, auth}]}`: the gateway's tools (cached 60 s) plus the built-in ones |
 | `POST` | `/api/tools/call` | `infra` | project | Body `{name, arguments}` → the MCP `tools/call` result |
 | `GET` | `/api/demos/browser/options` | member | ws | `{browsers[…], profiles[…]}`: the account's custom AgentCore browsers and browser profiles. `502 tools.browser_options_failed` |

@@ -1971,6 +1971,29 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 
 保存或重新发布 Agent（`POST /api/agents`、`POST /api/agents/{id}/redeploy`）时，未经管理员批准的自定义工具版本会被拒绝（`422 custom_tool.approval_required`，附 `code_hashes`），Workspace 未开放的沙箱工具也会被拒绝（`422 custom_tool.sandbox_tool_not_allowed`）；部署的生成阶段会再检查一次。Code Interpreter id 取 Workspace 的设置——客户端传来的会被丢弃。
 
+### 委派：`delegation` spec 字段
+
+`AgentSpec.delegation`（`POST /api/agents`、`POST /api/agents/{id}/redeploy`）开启委派：Agent 获得 `discover_agents` 与 `call_agent` 两个工具，把问题交给它在工作空间注册中心找到的 APPROVED Agent 名片（见 [architecture.zh-CN.md](architecture.zh-CN.md#委派agentspecdelegation)）。
+
+```json
+"delegation": {"allow": [{"agent_id": "…"}]}
+```
+
+`null` 或不传表示关闭。`{"allow": []}` 表示所有可发现的名片。非空的 `allow`（最多 20 个不重复的 id）即委派白名单。每一项的 `kind`（`runtime` | `harness`）与 `arn` 归服务端所有：保存时和部署时都从台账读取，客户端传来的值不会保留。
+
+| 拒绝 | 情形 |
+|---|---|
+| `422 validation.invalid_request` | `method` 不是 `zip_runtime` / `container`，`protocol` 不是 `http`，与 `code` / `code_bundle` 同用，id 重复，超过 20 个 id，REST 工具名为 `discover_agents` / `call_agent`，或 container 的 MCP 服务器名为 `launchpad_delegation`。Agent 工具或自定义工具占用保留名时同样被拒绝 |
+| `422 delegation.shared_role` | 平台没有开启按 Agent 的执行角色 |
+| `404 delegation.not_found` | 新加的 id 调用方看不到（不存在、已删除、属于其他工作空间或项目） |
+| `422 delegation.self` | Agent 把自己列入白名单 |
+| `422 delegation.not_agent` / `not_deployed` / `protocol` / `jwt_inbound` | 新加的 id 不能做专家 Agent：不是 Runtime 或 Harness Agent、尚未部署、是 MCP 服务器，或入站认证只接受 JWT（`detail.reason`） |
+| `422 delegation.allow_emptied` | 白名单里的 Agent 都已不存在或不符合条件，列表会变空，而空列表表示“任意 Agent” |
+
+已存储的 id 在重新发布时宽松校验，部署的生成阶段也以同样方式重新解析：不存在或不是 Agent 的 id 被丢弃，并在作业日志里记一行。列表被清空或使用共享角色时，该阶段失败。
+
+`/v1` API 没有变化：同步 JSON 与 SSE 流（以及控制台对话流）都不带委派 trace，只有 `POST /api/registry/a2a-demo` 返回它。
+
 ### 治理、注册中心与工具：其余路由
 
 治理策略、注册中心的 MCP 与技能记录以及网关工具都是 Workspace 基础设施：所有项目都能读，写入为 `infra`。
@@ -1998,7 +2021,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `POST` | `/api/registry/skills/import` | `infra` | project | 请求体 `{staging_id, selections[{index, name?, name_override?, description_override?}]}` → `{records[{name, ok, record?, error?, error_code?}]}`。单项失败不中止整批。`410 registry.staging_expired` |
 | `GET` | `/api/registry/skills/capabilities` | member | ws | `{git{…}}`：git 导入所需的 `git` CLI 是否可用 |
 | `POST` | `/api/registry/skills/capabilities/git-install` | `infra` | project | 尽力在后端主机上安装 `git` CLI |
-| `POST` | `/api/registry/a2a-demo` | `perm:project.use` | project | 请求体 `{agent_id, question}` → `{answer, trace[…], session_id, …}`：以 SigV4 调用本项目的前台 runtime Agent。`404 registry.a2a_demo_agent`，`400 registry.a2a_demo_unsupported`，`409 registry.a2a_demo_jwt_unsupported`，`502 registry.a2a_demo_failed` |
+| `POST` | `/api/registry/a2a-demo` | `perm:project.use` | project | 请求体 `{agent_id, question}` → `{answer, trace[…], session_id, latency_ms}`：向本项目中设置了 `delegation` 的 Agent（路由 Agent，如演示中的 `front-desk`）提问，走与 `POST /api/agents/{id}/invoke` 相同的调用链：同步时限、上游错误映射、`live` 放行门与预算都适用，actor 为 `<agent>__a2a-demo`。`trace` 是这一轮的 `delegation_trace`（`discover` / `invoke` 条目，最多 20 条，之后一个 `truncated` 标记）；金丝雀分流或经护栏筛查的轮次为 `[]`。`404 registry.a2a_demo_agent`（不存在、不可见或未激活），`400 registry.a2a_demo_unsupported`（没有 `delegation`），以及调用路由自身的错误（例如 `504 invoke.timeout`） |
 | `GET` | `/api/tools?refresh=` | member | ws | `{gateway_url, gateway_error, tools[{name, source, target, description, inputSchema, auth}]}`：网关工具（缓存 60 秒）与内置工具 |
 | `POST` | `/api/tools/call` | `infra` | project | 请求体 `{name, arguments}` → MCP `tools/call` 的结果 |
 | `GET` | `/api/demos/browser/options` | member | ws | `{browsers[…], profiles[…]}`：账号中的自定义 AgentCore 浏览器与浏览器配置。`502 tools.browser_options_failed` |

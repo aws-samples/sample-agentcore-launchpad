@@ -19,21 +19,19 @@ with `uv run`, never bare `python`/`pip`.
 [docs/agent-runbook-prod.md](docs/agent-runbook-prod.md) (prod, systemd) — they carry
 the precondition probes and restart side-effect traps the table below does not.
 
-
-| Task                                                                   | Command                                                                        |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Full verify gate (**run before reporting done**)                       | `make verify`                                                                  |
-| Run local stack (backend :8000, frontend :5173)                        | `make dev`                                                                     |
-| Same stack in the background (PID-owned, logs under `.run/`) / stop it | `./start.py` (`--prod` = local prod preview) / `./stop.sh`                     |
-| One-time infra + AgentCore bootstrap (idempotent)                      | `make bootstrap`                                                               |
-| Backend only / frontend only                                           | `make backend` / `make frontend`                                               |
-| Backend lint + tests (parallel, as the gate runs them)                 | `cd backend && uv run ruff check . && uv run pytest -q -n auto`                |
-| Single backend test (serial — omit `-n`)                               | `cd backend && uv run pytest tests/test_agents_api.py::test_name -q`           |
-| Frontend lint / typecheck / unit tests / build                         | `cd frontend && npm run lint && npx tsc --noEmit && npm test && npm run build` |
-| Coding runtime server tests (Node, fake app-server, no AWS)            | `cd backend/app/coding/image && node --test 'test/*.test.mjs'`                 |
-| i18n key parity (en ↔ zh-CN)                                           | `python3 scripts/i18n_check.py`                                                |
-| zh-CN full-width punctuation (`--fix` to convert)                      | `python3 scripts/i18n_zh_punct.py --check`                                     |
-
+| Task | Command |
+|---|---|
+| Full verify gate (**run before reporting done**) | `make verify` |
+| Run local stack (backend :8000, frontend :5173) | `make dev` |
+| Same stack in the background (PID-owned, logs under `.run/`) / stop it | `./start.py` (`--prod` = local prod preview) / `./stop.sh` |
+| One-time infra + AgentCore bootstrap (idempotent) | `make bootstrap` |
+| Backend only / frontend only | `make backend` / `make frontend` |
+| Backend lint + tests (parallel, as the gate runs them) | `cd backend && uv run ruff check . && uv run pytest -q -n auto` |
+| Single backend test (serial — omit `-n`) | `cd backend && uv run pytest tests/test_agents_api.py::test_name -q` |
+| Frontend lint / typecheck / unit tests / build | `cd frontend && npm run lint && npx tsc --noEmit && npm test && npm run build` |
+| Coding runtime server tests (Node, fake app-server, no AWS) | `cd backend/app/coding/image && node --test 'test/*.test.mjs'` |
+| i18n key parity (en ↔ zh-CN) | `python3 scripts/i18n_check.py` |
+| zh-CN full-width punctuation (`--fix` to convert) | `python3 scripts/i18n_zh_punct.py --check` |
 
 `scripts/verify.sh` (= `make verify`) is the canonical gate: backend ruff+pytest, the
 coding runtime's `node --test` suite, infra ruff+pytest, a `start.py`/`stop.sh` lint +
@@ -63,65 +61,79 @@ productive here. The per-feature detail lives in `docs/architecture.md` (and, in
 checkout that has them, the local-only Trellis specs under `.trellis/spec/launchpad/`).
 
 - **Four creation methods, one pipeline.** 方式A (Claude Agent SDK → ARM64 container),
-方式B (managed Harness, no build), 方式C (Strands Studio canvas), `byoc` (member-
-uploaded code zip / Dockerfile context / existing ECR image), plus `zip_runtime`,
-all converge into the ordered stages `generate → package → provision → deploy → register` in `backend/app/deployer/pipeline.py`. Each method registers one callable
-per stage (or omits it) via `register_method()`; the method modules
-(`deployer/harness.py`, `zip_runtime.py`, `container.py`, `byoc.py`) are imported
-**for their side effects** in `app/main.py`, so a new method must be imported there
-to exist.
+  方式B (managed Harness, no build), 方式C (Strands Studio canvas), `byoc` (member-
+  uploaded code zip / Dockerfile context / existing ECR image), plus `zip_runtime`,
+  all converge into the ordered stages `generate → package → provision → deploy →
+  register` in `backend/app/deployer/pipeline.py`. Each method registers one callable
+  per stage (or omits it) via `register_method()`; the method modules
+  (`deployer/harness.py`, `zip_runtime.py`, `container.py`, `byoc.py`) are imported
+  **for their side effects** in `app/main.py`, so a new method must be imported there
+  to exist.
+
 - **Deploy is an async, resumable job.** `POST /api/agents` returns `202` with a
-`job_id`; the job runs on a background thread, persisting per-stage status onto the
-`Deployment` row and JSONL events onto `Job.log`. `resume_pending_jobs()` runs on
-startup and re-runs interrupted jobs from the first non-succeeded stage — so stages
-should be idempotent.
+  `job_id`; the job runs on a background thread, persisting per-stage status onto the
+  `Deployment` row and JSONL events onto `Job.log`. `resume_pending_jobs()` runs on
+  startup and re-runs interrupted jobs from the first non-succeeded stage — so stages
+  should be idempotent.
+
 - **One invoke chain for both entrances.** The Chat console (`/api/chat/{id}`) and the
-public `/v1` API share the single entry point `app.services.invoke.invoke_agent_text`
-(+ `app.services.chat.chat_stream` for SSE). `/v1` only adds `X-Api-Key` auth
-(sha256-hashed); everything downstream of method dispatch is identical. Change invoke
-behavior in one place, not per-router.
+  public `/v1` API share the single entry point `app.services.invoke.invoke_agent_text`
+  (+ `app.services.chat.chat_stream` for SSE). `/v1` only adds `X-Api-Key` auth
+  (sha256-hashed); everything downstream of method dispatch is identical. Change invoke
+  behavior in one place, not per-router.
+
 - **AWS is the source of truth; the SQLite ledger holds only identifiers + derived
-progress.** The ledger (`data/launchpad.db`, models in `app/models/ledger.py` plus the
-evaluation/optimization models) stores agents, deployments, jobs, chat sessions, api
-keys, policy decisions, eval datasets/runs, and experiments. Authoritative resource
-state (runtime status, registry record status, traces, eval results) is always read
-back from AWS.
+  progress.** The ledger (`data/launchpad.db`, models in `app/models/ledger.py` plus the
+  evaluation/optimization models) stores agents, deployments, jobs, chat sessions, api
+  keys, policy decisions, eval datasets/runs, and experiments. Authoritative resource
+  state (runtime status, registry record status, traces, eval results) is always read
+  back from AWS.
+
 - **All boto3 clients are built in exactly one place.** `app/services/aws_clients.py`
-constructs every AWS client/session, keyed by a `WorkspaceContext` (account, region,
-future assume-role) from `app/services/workspace.py`; a hermetic guard test
-(`tests/test_client_funnel.py`) fails on construction anywhere else. AgentCore client
-*names* stay in `app/services/agentcore/client.py`, and preview-API drift is contained
-there and in the sibling wrapper modules (`runtime.py`, `harness.py`, `registry.py`,
-`codebuild.py`). Everything else receives clients explicitly so tests can inject stubs
-— follow this; do not call `boto3.client(...)` elsewhere.
+  constructs every AWS client/session, keyed by a `WorkspaceContext` (account, region,
+  future assume-role) from `app/services/workspace.py`; a hermetic guard test
+  (`tests/test_client_funnel.py`) fails on construction anywhere else. AgentCore client
+  *names* stay in `app/services/agentcore/client.py`, and preview-API drift is contained
+  there and in the sibling wrapper modules (`runtime.py`, `harness.py`, `registry.py`,
+  `codebuild.py`). Everything else receives clients explicitly so tests can inject stubs
+  — follow this; do not call `boto3.client(...)` elsewhere.
+
 - **Config precedence:** defaults < `config/launchpad.yaml` < `LAUNCHPAD_`-prefixed env
-< init kwargs (`app/core/config.py`). `launchpad.yaml` is written by `make bootstrap`
-and is gitignored; before bootstrap the defaults keep the app importable/testable, but
-real AWS calls will fail.
+  < init kwargs (`app/core/config.py`). `launchpad.yaml` is written by `make bootstrap`
+  and is gitignored; before bootstrap the defaults keep the app importable/testable, but
+  real AWS calls will fail.
+
 - **Per-agent memory scoping.** One shared `launchpad_memory` singleton; the AgentCore
-namespace is keyed only on `{actorId}`, so the platform folds the agent id into the
-actor (`scoped_actor(agent_id, human)` → `<agent>__<human>`) to partition both
-short-term events and long-term facts per agent. The ledger still stores the bare
-human actor for display. A spec may pin its own `memory.memory_id` only if the
-workspace *manages* it (bootstrap memory or a `managed_memories` row —
-`services/memory_ownership.py`): the AWS account is not the workspace boundary.
+  namespace is keyed only on `{actorId}`, so the platform folds the agent id into the
+  actor (`scoped_actor(agent_id, human)` → `<agent>__<human>`) to partition both
+  short-term events and long-term facts per agent. The ledger still stores the bare
+  human actor for display. A spec may pin its own `memory.memory_id` only if the
+  workspace *manages* it (bootstrap memory or a `managed_memories` row —
+  `services/memory_ownership.py`): the AWS account is not the workspace boundary.
+
 - **A gated agent serves production through a named `live` endpoint.** `UpdateAgentRuntime`
-/ `UpdateHarness` auto-roll DEFAULT, so an agent with `endpoint_mode="live"` is invoked
-with `qualifier="live"` on every path (`services/invoke.production_endpoint`) and a
-deploy lands on `candidate` until the Agent-DLC gate is signed (`app/dlc/releases.py`).
-A new invoke path must go through `production_endpoint`, or it bypasses the gate. The
-criteria / golden-set / calibration / gate model is mapped in `docs/architecture.md`.
+  / `UpdateHarness` auto-roll DEFAULT, so an agent with `endpoint_mode="live"` is invoked
+  with `qualifier="live"` on every path (`services/invoke.production_endpoint`) and a
+  deploy lands on `candidate` until the Agent-DLC gate is signed (`app/dlc/releases.py`).
+  A new invoke path must go through `production_endpoint`, or it bypasses the gate. The
+  criteria / golden-set / calibration / gate model is mapped in `docs/architecture.md`.
 - **Console authorization is one default-deny table.** Every `/api` route must be
-classified (`ADMIN` / `MEMBER` / `PUBLIC` / `perm:<key>`) in
-`app/core/route_policy.py`; an unclassified route raises, and
-`tests/test_route_policy.py` fails on drift in both directions — so a new endpoint
-needs a row there in the same change.
+  classified (`ADMIN` / `MEMBER` / `PUBLIC` / `perm:<key>`) in
+  `app/core/route_policy.py`; an unclassified route raises, and
+  `tests/test_route_policy.py` fails on drift in both directions — so a new endpoint
+  needs a row there in the same change.
+
 - **System-managed presets are server-owned.** `Agent.system_key` (never settable via
-`AgentSpec`) marks a platform preset (`backend/app/system_agents/`); the ordinary
-redeploy/delete/convert routes refuse such rows before any AWS call, and admins
-install/repair/uninstall only through `/api/system-agents`. Nothing installs on
-startup or on a read. Preset skills upload to the versioned
-`system-skills/<name>/<version>/` S3 prefix, disjoint from member-writable prefixes.
+  `AgentSpec`) marks a platform preset (`backend/app/system_agents/`); the ordinary
+  redeploy/delete/convert routes refuse such rows before any AWS call, and admins
+  install/repair/uninstall only through `/api/system-agents`. Nothing installs on
+  startup or on a read. Preset skills upload to the versioned
+  `system-skills/<name>/<version>/` S3 prefix, disjoint from member-writable prefixes.
+
+- **Agents calling agents share one call core.** Agent tools and Delegation
+  (`discover_agents` / `call_agent`) both run `templates/agent_call_support.py.tmpl`: it
+  probes the `live` endpoint before DEFAULT and scopes the Specialist's memory actor as
+  `<specialist>__<human>` (ADR-0001/0002). A new agent-to-agent call path must reuse it.
 
 ## Frontend conventions
 
@@ -129,16 +141,16 @@ React + Vite + `react-router-dom`, TypeScript strict. There are **two consoles**
 the same backend, both routed in `src/App.tsx`:
 
 - **V2 (the default)** — `/v2/*` under `src/v2/` (`V2Shell.tsx`, its own component kit
-in `v2/ui.tsx`, styles scoped under `.v2` / `body.v2-body` in `v2/v2.css`): Home,
-Agents, Eval (data / tasks / insights / evaluators / experiments; tasks has one-off and
-continuous tabs, the latter being online evaluation), Assistant (the architect),
-Registry, Knowledge Bases, Context Layer (COA), Skill Lab, Chat, Observability, Memory,
-Governance, Users, Workspaces, Connections, Announcements, Videos. New UI work lands
-here.
+  in `v2/ui.tsx`, styles scoped under `.v2` / `body.v2-body` in `v2/v2.css`): Home,
+  Agents, Eval (data / tasks / insights / evaluators / experiments; tasks has one-off and
+  continuous tabs, the latter being online evaluation), Assistant (the architect),
+  Registry, Knowledge Bases, Context Layer (COA), Skill Lab, Chat, Observability, Memory,
+  Governance, Users, Workspaces, Connections, Announcements, Videos. New UI work lands
+  here.
 - **Classic** — the original routes (`/agents`, `/create/studio`, `/registry`, `/chat`,
-`/evaluation`, …). Once V2 is chosen (`lib/ui-version.ts` / `useUiVersion()`), they
-render inside `<V2Shell classic />`, and classic URLs that have a native V2 page
-redirect to it, so cross-module links work in both consoles.
+  `/evaluation`, …). Once V2 is chosen (`lib/ui-version.ts` / `useUiVersion()`), they
+  render inside `<V2Shell classic />`, and classic URLs that have a native V2 page
+  redirect to it, so cross-module links work in both consoles.
 
 The "Console V2" section of `docs/architecture.md` covers the switch and which flows
 are still classic. Complex pages expose **sub-pages via a `?view=` query param** (e.g.
@@ -160,23 +172,23 @@ lessons learned. Load this guide only when working on videos.
 ## Conventions & gotchas
 
 - **All documentation is written in English** (per the launchpad spec index), even
-though the product UI and top-level docs are bilingual.
+  though the product UI and top-level docs are bilingual.
 - **`AGENTS.md` mirrors this file's body** (everything below the title, above its Trellis
-block) for non-Claude agents — update both in the same commit;
-`backend/tests/test_agents_md_mirror.py` fails on drift.
+  block) for non-Claude agents — update both in the same commit;
+  `backend/tests/test_agents_md_mirror.py` fails on drift.
 - Python: ruff (line length 100, target py312, rules `E,F,I,W,UP,B`); FastAPI routers
-live in `app/routers/` (console `/api`) and `app/routers/public_api.py` (public `/v1`);
-errors go through `app/core/errors.register_error_handlers`.
+  live in `app/routers/` (console `/api`) and `app/routers/public_api.py` (public `/v1`);
+  errors go through `app/core/errors.register_error_handlers`.
 - `bedrock-agentcore` is a **preview SDK pinned to `1.18.*`** — treat API shapes as
-volatile and keep the volatility inside the `agentcore/` wrappers.
+  volatile and keep the volatility inside the `agentcore/` wrappers.
 - `vendor/skillopt/` is a trimmed, vendored SkillOpt subset that the platform runs
-**only as a subprocess**. Its pin and patches are recorded in
-`vendor/skillopt/LAUNCHPAD_DEVIATIONS.md`; add any new patch there, and prefer editing
-the platform-side integration over the vendored code. `vendor-src/*` holds
-gitignored upstream clones (each with its own `CLAUDE.md`) kept for reference only.
-`backend/samples/frontdesk_agent` is a demo agent deployed by
-`backend/scripts/deploy_frontdesk_agent.py`. Don't apply this file's rules to any of
-them blindly.
+  **only as a subprocess**. Its pin and patches are recorded in
+  `vendor/skillopt/LAUNCHPAD_DEVIATIONS.md`; add any new patch there, and prefer editing
+  the platform-side integration over the vendored code. `vendor-src/*` holds
+  gitignored upstream clones (each with its own `CLAUDE.md`) kept for reference only.
+  `backend/scripts/deploy_frontdesk_agent.py` deploys the A2A demo's front-desk Routing
+  agent from the `routing-agent` template. Don't apply this file's rules to the vendored
+  code or the upstream clones blindly.
 
 ## Agent skills
 
