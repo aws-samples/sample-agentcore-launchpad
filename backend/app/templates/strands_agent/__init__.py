@@ -3,19 +3,19 @@
 Placeholders use ``__LAUNCHPAD_*__`` markers instead of str.format so the
 template stays brace-safe Python. Rendered output must always compile.
 
-A *feature line* (``_feature_line``) is a template line that exists only for specs
+A *feature line* (``feature_lines._feature_line``) is a template line that exists only for specs
 with the feature: without it the whole line is dropped, so every other spec renders
 byte-identically to the template before the line was added. The COA context layer's
 gateway mode (``context_layer_support.render_context_gateway_source``) uses two.
 """
 
-import re
 from pathlib import Path
 
 from app.schemas.agent import AgentSpec
 from app.templates.attachment_support import render_attachment_source
 from app.templates.context_layer_support import render_context_gateway_source
 from app.templates.delegation_support import delegation_prompt_section
+from app.templates.feature_lines import _feature_line
 from app.templates.gateway_support import render_gateway_source, uses_gateway
 from app.templates.identity_support import (
     IDENTITY_TEMPLATE,
@@ -45,14 +45,6 @@ TEMPLATE_DIR = Path(__file__).parent
 # and the term adding its tools to the turn's tool list (``_turn_events``).
 CONTEXT_GATEWAY_SOURCE = "__LAUNCHPAD_CONTEXT_GATEWAY_SOURCE__"
 CONTEXT_GATEWAY_TOOLS_FN = "__LAUNCHPAD_CONTEXT_GATEWAY_TOOLS_FN__"
-
-
-def _feature_line(source: str, marker: str, value: str) -> str:
-    """The template line carrying ``marker``: the marker becomes ``value``, or, when
-    ``value`` is empty (the spec lacks the feature), the whole line is removed."""
-    if value:
-        return source.replace(marker, value)
-    return re.sub(rf"^[^\n]*{re.escape(marker)}[^\n]*\n", "", source, flags=re.M)
 
 
 def _identity_source(spec: AgentSpec) -> str:

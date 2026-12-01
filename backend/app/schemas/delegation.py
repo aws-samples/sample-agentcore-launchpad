@@ -6,6 +6,7 @@ Registry at question time and hands a question to one of them.
 save and again by the deploy's generate stage, so a client-sent ARN never reaches an IAM
 grant."""
 
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,6 +17,9 @@ DELEGATION_METHODS = ("zip_runtime", "container")
 # the two tools a delegating agent gets; no other tool of that agent may take a name
 # (``strands_builder._check_sb2`` / ``_check_sb3`` for agent and custom tools)
 DELEGATION_TOOL_NAMES = ("discover_agents", "call_agent")
+# the in-process SDK MCP server carrying them in the container template; a delegating
+# container's own MCP servers may not take its name (they share one mcp_servers dict)
+DELEGATION_MCP_SERVER = "launchpad_delegation"
 MAX_DELEGATION_ALLOW = 20
 # an exact runtime or harness ARN — no wildcard, no endpoint suffix (house style:
 # ``schemas.strands_builder._RUNTIME_ARN_RE``); ``agent_iam`` re-checks it per kind
@@ -66,3 +70,20 @@ def check_delegation(spec: Any) -> None:
                 f"tool name {ref.name!r} is taken by delegation "
                 f"({', '.join(DELEGATION_TOOL_NAMES)}) — rename it"
             )
+    if spec.method == "container":
+        _check_container_servers(spec)
+
+
+def _check_container_servers(spec: Any) -> None:
+    """Registry MCP chips and the free-text LAUNCHPAD_MCP_SERVERS keys (parsed as
+    tolerantly as the renderer does) must leave the delegation server's name free."""
+    try:
+        free = json.loads(spec.env.get("LAUNCHPAD_MCP_SERVERS", "") or "{}")
+    except ValueError:
+        free = {}
+    names = set(free) if isinstance(free, dict) else set()
+    names |= {ref.name for ref in spec.tools if ref.type == "mcp"}
+    if DELEGATION_MCP_SERVER in names:
+        raise ValueError(
+            f"MCP server name {DELEGATION_MCP_SERVER!r} is taken by delegation — rename it"
+        )
