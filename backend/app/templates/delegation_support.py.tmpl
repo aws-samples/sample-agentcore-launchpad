@@ -13,6 +13,15 @@ REGISTRY_ID = os.environ.get("LAUNCHPAD_REGISTRY_ID", "")
 DELEGATION_PROJECT = os.environ.get("LAUNCHPAD_DELEGATION_PROJECT", "")
 DELEGATION_ALLOW = frozenset(DELEGATION.get("allow") or [])
 DELEGATION_MAX_HITS = 8
+# one turn's trace rides the `complete` event: it stays small whatever a card says
+DELEGATION_MAX_TRACE = 20
+DELEGATION_NAME_MAX_CHARS = 100
+DELEGATION_DESCRIPTION_MAX_CHARS = 300
+DELEGATION_MAX_SKILLS = 10
+DELEGATION_SKILL_NAME_MAX_CHARS = 64
+DELEGATION_SKILL_DESCRIPTION_MAX_CHARS = 200
+DELEGATION_MAX_TAGS = 10
+DELEGATION_TAG_MAX_CHARS = 64
 # SearchDiscoverableRegistryRecords: searchQuery is at most 256 characters
 DELEGATION_QUERY_MAX_CHARS = 256
 DELEGATION_SEARCH_RESULTS = 20
@@ -45,42 +54,81 @@ def launchpad_arn_from_url(url: str) -> str:
     return arn if _DELEGATION_ARN_RE.match(arn) else ""
 
 
-def launchpad_parse_card(record: dict[str, Any]) -> dict[str, Any] | None:
-    """A search hit → a routing card, or None when it is not an APPROVED agent card."""
+class _LaunchpadBadCard(ValueError):
+    """A registry record whose card is not the shape a routing card needs."""
+
+
+def _launchpad_card_str(value: Any, limit: int) -> str:
+    """A card field: absent → "", a string → at most ``limit`` chars, else refused."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise _LaunchpadBadCard(type(value).__name__)
+    return value[:limit]
+
+
+def _launchpad_card_skill(skill: Any) -> dict[str, Any]:
+    if not isinstance(skill, dict):
+        raise _LaunchpadBadCard("skill")
+    tags = skill.get("tags")
+    if tags is None:
+        tags = []
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise _LaunchpadBadCard("tags")
+    return {
+        "name": _launchpad_card_str(skill.get("name"), DELEGATION_SKILL_NAME_MAX_CHARS),
+        "description": _launchpad_card_str(
+            skill.get("description"), DELEGATION_SKILL_DESCRIPTION_MAX_CHARS
+        ),
+        "tags": [t[:DELEGATION_TAG_MAX_CHARS] for t in tags[:DELEGATION_MAX_TAGS]],
+    }
+
+
+def _launchpad_card(record: dict[str, Any]) -> dict[str, Any] | None:
     if record.get("recordType") != "AGENT" or record.get("status") != "APPROVED":
         return None
-    try:
-        card = json.loads(record["descriptors"]["a2aAgentCard"]["data"])
-    except Exception:
-        return None
+    card = json.loads(record["descriptors"]["a2aAgentCard"]["data"])
     if not isinstance(card, dict):
-        return None
+        raise _LaunchpadBadCard("card")
     meta = card.get("metadata")
-    meta = meta if isinstance(meta, dict) else {}
-    transport = str(meta.get("launchpad.transport") or "agentcore-http")
-    arn = launchpad_arn_from_url(str(card.get("url") or ""))
+    if meta is None:
+        meta = {}
+    if not isinstance(meta, dict):
+        raise _LaunchpadBadCard("metadata")
+    skills = card.get("skills")
+    if skills is None:
+        skills = []
+    if not isinstance(skills, list):
+        raise _LaunchpadBadCard("skills")
+    transport = _launchpad_card_str(meta.get("launchpad.transport"), 64) or "agentcore-http"
+    arn = launchpad_arn_from_url(_launchpad_card_str(card.get("url"), 4096))
+    name = _launchpad_card_str(card.get("name"), DELEGATION_NAME_MAX_CHARS)
     return {
-        "name": str(card.get("name") or record.get("name") or ""),
-        "agent_id": str(meta.get("launchpad.agent_id") or ""),
-        "description": str(card.get("description") or "")[:300],
-        "skills": [
-            {
-                "name": str(s.get("name") or ""),
-                "description": str(s.get("description") or "")[:200],
-                "tags": [str(t) for t in s.get("tags") or []][:10],
-            }
-            for s in card.get("skills") or []
-            if isinstance(s, dict)
-        ][:10],
+        "name": name or _launchpad_card_str(record.get("name"), DELEGATION_NAME_MAX_CHARS),
+        "agent_id": _launchpad_card_str(meta.get("launchpad.agent_id"), 128),
+        "description": _launchpad_card_str(
+            card.get("description"), DELEGATION_DESCRIPTION_MAX_CHARS
+        ),
+        "skills": [_launchpad_card_skill(s) for s in skills[:DELEGATION_MAX_SKILLS]],
         "transport": transport,
         # the ARN decides the call (InvokeHarness vs InvokeAgentRuntime)
         "kind": "harness" if ":harness/" in arn else "runtime",
         "arn": arn,
         "protocol": "a2a" if transport == "a2a-jsonrpc" else "http",
         "runtime_user": meta.get("launchpad.runtime_user") == "true",
-        "inbound": str(meta.get("launchpad.inbound") or "iam"),
-        "project": str(meta.get("launchpad.project") or ""),
+        "inbound": _launchpad_card_str(meta.get("launchpad.inbound"), 16) or "iam",
+        "project": _launchpad_card_str(meta.get("launchpad.project"), 128),
     }
+
+
+def launchpad_parse_card(record: Any) -> dict[str, Any] | None:
+    """A search hit → a bounded routing card, or None when it is not an APPROVED
+    agent card or its card is malformed (never raises: one bad record must not
+    break the discovery of the others)."""
+    try:
+        return _launchpad_card(record)
+    except Exception:
+        return None
 
 
 def launchpad_card_offered(card: dict[str, Any] | None) -> bool:
@@ -100,13 +148,22 @@ def _launchpad_public_card(card: dict[str, Any]) -> dict[str, Any]:
     return {k: card[k] for k in ("name", "description", "skills", "transport")}
 
 
+def _launchpad_trace(state: dict[str, Any], entry: dict[str, Any]) -> None:
+    """At most DELEGATION_MAX_TRACE entries, then one truncation marker."""
+    trace = state["trace"]
+    if len(trace) < DELEGATION_MAX_TRACE:
+        trace.append(entry)
+    elif len(trace) == DELEGATION_MAX_TRACE:
+        trace.append({"stage": "truncated"})
+
+
 def launchpad_discover(state: dict[str, Any], query: str) -> str:
     """The discover_agents tool: offered cards as JSON (no ARN, no id), remembered
     in ``state`` so call_agent can reach them by name."""
-    query = str(query or "")
+    query = str(query or "")[:DELEGATION_QUERY_MAX_CHARS]
     if not REGISTRY_ID:
-        state["trace"].append(
-            {"stage": "discover", "query": query, "hits": [], "error": "no registry"}
+        _launchpad_trace(
+            state, {"stage": "discover", "query": query, "hits": [], "error": "no registry"}
         )
         return (
             "error: this workspace has no agent registry, so there are no agents to "
@@ -115,21 +172,26 @@ def launchpad_discover(state: dict[str, Any], query: str) -> str:
     try:
         records = _launchpad_registry_client().search_discoverable_registry_records(
             registryIds=[REGISTRY_ID],
-            searchQuery=query[:DELEGATION_QUERY_MAX_CHARS] or "specialist",
+            searchQuery=query or "specialist",
             maxResults=DELEGATION_SEARCH_RESULTS,
         ).get("registryRecords", [])
     except Exception as exc:
         print(f"[launchpad-delegation] discover failed: {type(exc).__name__}: {exc}", flush=True)
-        state["trace"].append(
-            {"stage": "discover", "query": query, "hits": [], "error": type(exc).__name__}
+        _launchpad_trace(
+            state, {"stage": "discover", "query": query, "hits": [], "error": type(exc).__name__}
         )
         return f"error: the agent registry could not be searched ({type(exc).__name__})"
-    hits = [c for c in map(launchpad_parse_card, records) if launchpad_card_offered(c)]
-    hits = hits[:DELEGATION_MAX_HITS]
-    for card in hits:
-        state["hits"].setdefault(card["name"], card)
+    hits: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for card in map(launchpad_parse_card, records if isinstance(records, list) else []):
+        # first card per name wins, in this result and across the turn
+        if launchpad_card_offered(card) and card["name"] not in seen:
+            seen.add(card["name"])
+            hits.append(state["hits"].setdefault(card["name"], card))
+        if len(hits) >= DELEGATION_MAX_HITS:
+            break
     public = [_launchpad_public_card(c) for c in hits]
-    state["trace"].append({"stage": "discover", "query": query, "hits": public})
+    _launchpad_trace(state, {"stage": "discover", "query": query, "hits": public})
     return json.dumps(public, ensure_ascii=False)
 
 
@@ -141,18 +203,21 @@ def launchpad_delegate(
     card = state["hits"].get(agent_name)
     if card is None:
         return (
-            f"unknown agent {agent_name!r} — call discover_agents first and use a name "
-            "it returned"
+            f"unknown agent {agent_name[:DELEGATION_NAME_MAX_CHARS]!r} — call "
+            "discover_agents first and use a name it returned"
         )
     answer = launchpad_invoke_agent(card, message, turn)
-    state["trace"].append({
+    entry: dict[str, Any] = {
         "stage": "invoke",
         "target": agent_name,
         "transport": card["transport"],
         "reason": reason[:300],
         "request_excerpt": message[:300],
         "response_excerpt": answer[:400],
-    })
+    }
+    if answer.startswith(("error:", "refused:")):
+        entry["error"] = True
+    _launchpad_trace(state, entry)
     return answer
 
 

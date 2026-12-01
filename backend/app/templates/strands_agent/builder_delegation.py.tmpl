@@ -6,6 +6,11 @@ _LAUNCHPAD_DELEGATION_STATE: ContextVar[dict[str, Any] | None] = ContextVar(
     "launchpad_delegation_state", default=None
 )
 
+# their defaults, so a config bundle can tune them by name (a promoted spec
+# override, merged in earlier, stays the default)
+DEFAULT_TOOL_DESCRIPTIONS.setdefault("discover_agents", DISCOVER_AGENTS_DOC)
+DEFAULT_TOOL_DESCRIPTIONS.setdefault("call_agent", CALL_AGENT_DOC)
+
 _launchpad_sb2_turn_state = launchpad_turn_state
 
 
@@ -30,7 +35,13 @@ def _launchpad_delegation_tools(state: dict[str, Any], turn: dict[str, Any]) -> 
         + "\n\nArgs:\n    agent_name: The exact name of a card discover_agents returned."
         "\n    message: The complete, self-contained question.\n    reason: Why this one."
     )
-    return [tool(discover_agents), tool(call_agent)]
+    tools = [tool(discover_agents), tool(call_agent)]
+    describe = globals().get("resolve_tool_description")
+    for delegation_tool in tools:
+        override = describe(delegation_tool.tool_name) if describe else ""
+        if override:
+            delegation_tool.tool_spec["description"] = override
+    return tools
 
 
 _launchpad_sb2_builder_kwargs = launchpad_builder_kwargs

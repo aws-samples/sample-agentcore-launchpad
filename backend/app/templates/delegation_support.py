@@ -10,16 +10,22 @@ renders; a host without it asks ``render_delegation_support(with_call_core=True)
 from pathlib import Path
 
 from app.schemas.agent import AgentSpec
+from app.schemas.delegation import DELEGATION_TOOL_NAMES
 from app.templates.agent_call_support import render_call_core
 
 DELEGATION_TEMPLATE = Path(__file__).with_name("delegation_support.py.tmpl")
-DELEGATION_TOOL_NAMES = ("discover_agents", "call_agent")
 DELEGATION_PROMPT_SECTION = (
     "\n\nYou can delegate to other agents. Call discover_agents with a short topical "
     "query to find specialists, then call_agent with the exact name of one of them, the "
     "complete question and one sentence on why you chose it. Delegate only what your own "
     "tools cannot answer. If no specialist fits, say so instead of guessing."
 )
+
+
+__all__ = [
+    "DELEGATION_PROMPT_SECTION", "DELEGATION_TOOL_NAMES", "delegation_prompt_section",
+    "render_delegation_support", "uses_delegation",
+]
 
 
 def uses_delegation(spec: AgentSpec) -> bool:

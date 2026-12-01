@@ -13,6 +13,9 @@ from pydantic import BaseModel, Field, model_validator
 from app.schemas.strands_builder import _AGENT_ID_RE
 
 DELEGATION_METHODS = ("zip_runtime", "container")
+# the two tools a delegating agent gets; no other tool of that agent may take a name
+# (``strands_builder._check_sb2`` / ``_check_sb3`` for agent and custom tools)
+DELEGATION_TOOL_NAMES = ("discover_agents", "call_agent")
 MAX_DELEGATION_ALLOW = 20
 # an exact runtime or harness ARN — no wildcard, no endpoint suffix (house style:
 # ``schemas.strands_builder._RUNTIME_ARN_RE``); ``agent_iam`` re-checks it per kind
@@ -55,3 +58,11 @@ def check_delegation(spec: Any) -> None:
             "Delegation cannot be combined with code/code_bundle — those specs deploy "
             "their own source and never render the platform template"
         )
+    # a rest tool is registered under its name with "-" → "_" (identity_tools.py.tmpl);
+    # a remote MCP server's tool names are only known at runtime
+    for ref in spec.tools:
+        if ref.type == "rest" and ref.name.replace("-", "_") in DELEGATION_TOOL_NAMES:
+            raise ValueError(
+                f"tool name {ref.name!r} is taken by delegation "
+                f"({', '.join(DELEGATION_TOOL_NAMES)}) — rename it"
+            )

@@ -220,3 +220,128 @@ def test_container_spec_with_delegation_is_not_refused_as_a_builder_field():
     spec = AgentSpec(name="claude-router", method="container", system_prompt="r", model_id="m",
                      delegation={})
     assert spec.delegation is not None
+
+
+# ── review follow-ups: bounds, defensive parsing, dedupe, tuning, error flag ─────
+
+
+def test_an_oversized_card_stays_small(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_big")
+    huge = _record("faq")
+    card = json.loads(huge["descriptors"]["a2aAgentCard"]["data"])
+    card.update(name="f" * 5000, description="d" * 50000, skills=[
+        {"name": "s" * 1000, "description": "x" * 5000, "tags": ["t" * 1000] * 50}
+        for _ in range(50)])
+    huge["descriptors"]["a2aAgentCard"]["data"] = json.dumps(card)
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: FakeRegistry([huge]))
+    state = m.launchpad_new_delegation_state()
+    out = m.launchpad_discover(state, "q" * 5000)
+    [hit] = json.loads(out)
+    assert len(hit["name"]) == 100 and len(hit["description"]) == 300
+    assert len(hit["skills"]) == 10
+    assert all(len(s["name"]) == 64 and len(s["description"]) == 200 for s in hit["skills"])
+    assert all(len(s["tags"]) == 10 and all(len(t) == 64 for t in s["tags"])
+               for s in hit["skills"])
+    assert len(out.encode()) < 12_000
+    assert len(state["trace"][0]["query"]) == 256
+    assert len(json.dumps(state["trace"]).encode()) < 12_500
+
+
+def test_the_trace_is_capped_with_one_marker(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_cap")
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: FakeRegistry([]))
+    state = m.launchpad_new_delegation_state()
+    for i in range(30):
+        m.launchpad_discover(state, f"q{i}")
+    assert len(state["trace"]) == 21
+    assert state["trace"][-1] == {"stage": "truncated"}
+    assert state["trace"][19]["query"] == "q19"
+
+
+def _with_card(**card_over):
+    record = _record("faq")
+    card = json.loads(record["descriptors"]["a2aAgentCard"]["data"])
+    card.update(card_over)
+    record["descriptors"]["a2aAgentCard"]["data"] = json.dumps(card)
+    return record
+
+
+def test_malformed_cards_are_skipped_not_raised(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_bad")
+    skill = {"name": "faq", "description": "refunds", "tags": ["support"]}
+    bad = [
+        _with_card(skills=[{**skill, "tags": "support"}]),       # tags not a list
+        _with_card(skills=[{**skill, "tags": ["ok", 3]}]),       # a tag not a str
+        _with_card(skills=["faq"]),                              # skill not a dict
+        _with_card(skills={"faq": skill}),                       # skills not a list
+        _with_card(skills=[{**skill, "name": 7}]),               # skill name not a str
+        _with_card(name=["faq"]),                                # name not a str
+        _with_card(description={"x": 1}),                       # description not a str
+        _with_card(url=42),                                      # url not a str
+        _with_card(metadata=["x"]),                              # metadata not a dict
+        _with_card(metadata={"launchpad.agent_id": 5, "launchpad.inbound": "iam"}),
+        {**_record("faq"), "descriptors": {"a2aAgentCard": {"data": "[1, 2]"}}},
+        {**_record("faq"), "descriptors": None},
+        "not a record",
+    ]
+    for record in bad:
+        assert m.launchpad_parse_card(record) is None, record
+    monkeypatch.setattr(m, "_launchpad_registry_client",
+                        lambda: FakeRegistry([*bad, _record("good", agent_id="g1")]))
+    state = m.launchpad_new_delegation_state()
+    assert [h["name"] for h in json.loads(m.launchpad_discover(state, "q"))] == ["good"]
+
+
+def test_hits_are_deduped_by_name_first_wins(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_dup")
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: FakeRegistry([
+        _record("faq", agent_id="first"), _record("faq", agent_id="second"),
+        _record("hr", agent_id="hr1")]))
+    state = m.launchpad_new_delegation_state()
+    assert [h["name"] for h in json.loads(m.launchpad_discover(state, "q"))] == ["faq", "hr"]
+    assert state["hits"]["faq"]["agent_id"] == "first"
+    assert [h["name"] for h in state["trace"][0]["hits"]] == ["faq", "hr"]
+    # a later discovery cannot swap the card behind a name already offered this turn
+    monkeypatch.setattr(m, "_launchpad_registry_client",
+                        lambda: FakeRegistry([_record("faq", agent_id="third")]))
+    m.launchpad_discover(state, "again")
+    assert state["hits"]["faq"]["agent_id"] == "first"
+
+
+def test_a_config_bundle_tunes_the_delegation_tools(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_desc")
+    assert m.DEFAULT_TOOL_DESCRIPTIONS["discover_agents"] == m.DISCOVER_AGENTS_DOC
+    assert m.DEFAULT_TOOL_DESCRIPTIONS["call_agent"] == m.CALL_AGENT_DOC
+    m.launchpad_turn_state({}, "s")
+    registry = m.build_agent("u", "s").tool_registry.registry
+    assert registry["call_agent"].tool_spec["description"] == m.CALL_AGENT_DOC
+    monkeypatch.setattr(m.BedrockAgentCoreContext, "get_config_bundle", staticmethod(
+        lambda: {"tool_descriptions": {"call_agent": "Hand over to a specialist."}}))
+    registry = m.build_agent("u", "s").tool_registry.registry
+    assert registry["call_agent"].tool_spec["description"] == "Hand over to a specialist."
+    assert registry["discover_agents"].tool_spec["description"] == m.DISCOVER_AGENTS_DOC
+    # a promoted (spec) override is the default
+    tuned = _module(tmp_path, monkeypatch, _spec(
+        tool_description_overrides={"discover_agents": "Find a desk."}), stem="deleg_desc2")
+    assert tuned.DEFAULT_TOOL_DESCRIPTIONS["discover_agents"] == "Find a desk."
+
+
+def test_a_failed_or_refused_call_is_flagged_in_the_trace(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_err")
+
+    class Down:
+        def invoke_agent_runtime(self, **_):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: FakeRegistry([_record("faq")]))
+    monkeypatch.setattr(m, "_launchpad_runtime_client", lambda: Down())
+    state = m.launchpad_new_delegation_state()
+    m.launchpad_discover(state, "q")
+    turn = {"session_id": "s1", "actor_id": "self1__river", "depth": 0}
+    assert m.launchpad_delegate(state, turn, "faq", "x", "y").startswith("error:")
+    assert m.launchpad_delegate(state, {**turn, "depth": 5}, "faq", "x", "y").startswith(
+        "refused:")
+    monkeypatch.setattr(m, "_launchpad_runtime_client",
+                        lambda: FakeRuntime("text/event-stream", SSE))
+    m.launchpad_delegate(state, turn, "faq", "x", "y")
+    assert [e.get("error") for e in state["trace"][1:]] == [True, True, None]
