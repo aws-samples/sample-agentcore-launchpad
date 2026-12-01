@@ -77,7 +77,21 @@ Stage explicit paths only. Commit WIP early, because worktrees have vanished mid
 ### Task 0: Live spike — settle the AWS facts the code depends on
 
 Real AWS, dev workspace (`make bootstrap` done, credentials present). This step writes no
-product code. Record every answer in a `## Spike findings` section at the end of this plan,
+product code. Record every answer in a `### Task 18 (follow-up found during PR-1): canary candidates of delegating / Agent-tool agents
+
+`optimization/canary_infra.py` renders a candidate from the edited spec without resolving
+`agent_tools` or `delegation` (around :232), and it calls `runtime_environment(...)` without
+`agent_id` (around :252). As a result, a candidate gets no `LAUNCHPAD_AGENT_ID`: it can neither
+strip its actor prefix nor exclude itself from discovery, and its allow-list carries no
+server-owned ARNs.
+
+Before writing a fix, investigate how the canary role is derived. Then resolve both lists through
+`agent_tools.resolved_spec` / `delegation.resolve_for_deploy` semantics, and pass
+`agent_id=<the champion's id>`. Add a test in `tests/optimization/`.
+
+---
+
+## Spike findings` section at the end of this plan,
 and in memory (`agentcore-api-shape-lookup` style).
 
 **Files:**
