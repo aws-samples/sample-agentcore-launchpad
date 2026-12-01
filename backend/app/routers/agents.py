@@ -309,9 +309,10 @@ def _resolve_delegation(
     shared execution role (422); every allow-listed id ADDED relative to
     ``previous_spec`` must be an agent the caller sees (404 otherwise, the answer a
     missing id gets) and eligible (422), then kind / ARN are read from the ledger. An
-    id already stored skips the visibility check and is dropped, not refused, when it
-    is gone or ineligible — as ``agent_access.check_pins`` treats stored pins, so a
-    re-publish never breaks on an agent the editor cannot see (the deploy re-checks)."""
+    id already stored skips the visibility check and resolves leniently (dropped when
+    gone, kept when only transiently ineligible) — as ``agent_access.check_pins``
+    treats stored pins, so a re-publish never breaks on an agent the editor cannot
+    see. A list that dropping would empty is refused (422), never stored as empty."""
     if spec.delegation is None:
         return spec
     delegation_service.refuse_shared_role(spec)
@@ -323,8 +324,7 @@ def _resolve_delegation(
         if ref.agent_id in stored_ids:
             continue
         if agent_access.agent_in(db, ws.id, ref.agent_id, viewer=viewer) is None:
-            raise NotFoundError("delegation.not_found", f"agent {ref.agent_id!r} not found",
-                                {"agent_id": ref.agent_id})
+            raise delegation_service.not_found(ref.agent_id)
     return delegation_service.resolved_spec(
         db, spec, agent_id=agent_id, workspace_id=ws.id, lenient_ids=stored_ids
     )
@@ -487,9 +487,10 @@ def start_create(
         raise agent_names.name_exists_error(spec.name, _holder_id(db, viewer, existing))
     # every KB / memory the spec pins must be visible to the caller (isolation)
     agent_access.check_pins(db, viewer, ws.context, spec.model_dump())
+    # ledger-only, so a refused allow-list answers before any AWS call
+    spec = _resolve_delegation(db, spec, ws, None, viewer)
     _validate_tool_auth(db, spec, ws)
     spec = _resolve_agent_tools(db, spec, ws, None)
-    spec = _resolve_delegation(db, spec, ws, None, viewer)
     spec = _gate_custom_tools(db, spec, ws, current_project())
     spec = _server_owned_mcp(spec, None)
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55);
@@ -1192,11 +1193,12 @@ def _start_redeploy(
         db, viewer, context_for_workspace(agent.workspace_id), spec.model_dump(),
         previous_spec=agent.spec or {},
     )
-    _validate_tool_auth(db, spec, ws)
-    spec = _resolve_agent_tools(db, spec, ws, agent.id)
+    # ledger-only, so a refused allow-list answers before any AWS call
     spec = _resolve_delegation(
         db, spec, ws, agent.id, viewer, previous_spec=agent.spec or {}
     )
+    _validate_tool_auth(db, spec, ws)
+    spec = _resolve_agent_tools(db, spec, ws, agent.id)
     spec = _gate_custom_tools(db, spec, ws, agent.project_id)
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55) —
     # refused before the stored spec changes, so a refusal leaves the agent as is
