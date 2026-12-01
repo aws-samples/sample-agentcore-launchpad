@@ -721,6 +721,42 @@ def test_an_existing_harness_agent_is_released_directly_not_through_a_canary(
     assert world["deploy"] == 1
 
 
+def test_a_release_that_changes_delegation_grants_deploys_directly(admin, world, monkeypatch):
+    """The candidate would run under the running version's execution role, which grants
+    exactly its Delegation allow-list — so a bundle that changes it skips the canary
+    (before any canary resource exists) and deploys directly, re-deriving the role."""
+    fake = FakeCanary()
+    monkeypatch.setattr(promotion_exec, "CANARY", fake)
+    monkeypatch.setitem(pipeline._METHODS, "zip_runtime", pipeline._METHODS["harness"])
+    seed_running_target()
+    db = SessionLocal()
+    try:
+        agent = db.query(Agent).filter(Agent.workspace_id == TARGET["id"]).one()
+        agent.spec = {
+            **agent.spec,
+            "delegation": {"allow": []},  # the bundle has none
+            # recorded, so the direct publish needs no GetAgentRuntime read of it
+            "runtime_config": {"platform_version": "V1", "billing_model": "consumption"},
+        }
+        db.commit()
+    finally:
+        db.close()
+    promotion_id = seed_promotion(seed_bundle(method="zip_runtime"))
+    plan = admin.get(f"/api/promotions/{promotion_id}/plan").json()
+    canary_item = next(i for i in plan["items"] if i["key"] == "canary")
+    assert canary_item["action"] == "skip"
+    assert "delegation allow-list" in canary_item["detail"]  # the plan says so up front
+    assert execute(admin, promotion_id).status_code == 202, promotion_row(promotion_id).error
+    row = promotion_row(promotion_id)
+    assert row.status == "succeeded", row.error
+    assert fake.calls == []  # no canary row, gateway or endpoint was ever created
+    assert world["deploy"] == 1
+    assert row.execution["use_canary"] is False
+    assert "delegation allow-list" in row.execution["canary_reason"]
+    statuses = stage_status(promotion_id)
+    assert statuses["canary"] == "skipped" and statuses["deploy"] == "succeeded"
+
+
 def test_a_canary_that_blocks_fails_the_release_and_rolls_the_canary_back(
     admin, world, monkeypatch
 ):

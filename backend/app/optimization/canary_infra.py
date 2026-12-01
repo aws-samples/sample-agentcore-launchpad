@@ -163,24 +163,33 @@ def _granted_agents(spec: dict[str, Any]) -> tuple[Any, list[tuple[Any, ...]]]:
     return allow, tools
 
 
-def refuse_changed_agent_grants(agent: Any, edited_spec: AgentSpec) -> None:
-    """A candidate keeps production's execution role, which grants exactly
-    production's Delegation allow-list and Agent tools. The console's candidate edit
-    (prompt / tool descriptions / studio code) cannot change them, but a release
-    promotion mints its candidate from the bundle's spec, which can — refuse that
-    before anything is built, rather than measure a candidate whose calls the role
-    denies (and that a promotion would publish without the grants)."""
+def changed_agent_grants(agent: Any, spec: AgentSpec | dict[str, Any]) -> str | None:
+    """What ``spec`` changes in the agent grants of ``agent``'s execution role — "the
+    delegation allow-list" or "the Agent tools' targets" — or None when nothing.
+
+    A candidate keeps production's execution role, which grants exactly production's
+    Delegation allow-list and Agent tools. The console's candidate edit (prompt / tool
+    descriptions / studio code) cannot change them; a release bundle's spec can, so a
+    promotion checks this to deploy directly instead (``promotion_exec``)."""
+    data = spec.model_dump(mode="json") if isinstance(spec, AgentSpec) else spec
     live_allow, live_tools = _granted_agents(getattr(agent, "spec", None) or {})
-    allow, tools = _granted_agents(edited_spec.model_dump(mode="json"))
+    allow, tools = _granted_agents(data or {})
     if allow != live_allow:
-        raise RuntimeError(
-            "a canary cannot change the delegation allow-list — the candidate runs "
-            "under production's execution role; deploy the change directly"
-        )
+        return "the delegation allow-list"
     if tools != live_tools:
+        return "the Agent tools' targets"
+    return None
+
+
+def refuse_changed_agent_grants(agent: Any, edited_spec: AgentSpec) -> None:
+    """The mint's backstop for ``changed_agent_grants``: refuse before anything is
+    built, rather than measure a candidate whose calls the role denies (and that a
+    promotion would publish without the grants)."""
+    changed = changed_agent_grants(agent, edited_spec)
+    if changed:
         raise RuntimeError(
-            "a canary cannot change the Agent tools' targets — the candidate runs "
-            "under production's execution role; deploy the change directly"
+            f"a canary cannot change {changed} — the candidate runs under production's "
+            "execution role; deploy the change directly"
         )
 
 
