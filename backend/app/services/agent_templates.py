@@ -41,6 +41,9 @@ class AgentTemplate:
     # Seeded into the try-chat panel (T09 generates its own when a template is absent).
     sample_questions: tuple[str, ...] = ()
     tags: tuple[str, ...] = field(default_factory=tuple)
+    # Delegation on (GLOSSARY.md): the Routing agent preset (Q15). The wizard maps it
+    # to `AgentSpec.delegation = {}` — on, with no allow-list.
+    delegation: bool = False
 
 
 TEMPLATES: tuple[AgentTemplate, ...] = (
@@ -109,6 +112,23 @@ TEMPLATES: tuple[AgentTemplate, ...] = (
             "Who reports to the engineering manager?",
         ),
         tags=("hr", "tools", "demo"),
+    ),
+    AgentTemplate(
+        key="routing-agent",
+        label_key="templates.routingAgent.label",
+        description_key="templates.routingAgent.desc",
+        method="zip_runtime",
+        system_prompt=(
+            "You are a routing agent with no business knowledge of your own. For every "
+            "question, call discover_agents with a short topical query, pick the specialist "
+            "whose card best matches, and hand the question over with call_agent, giving "
+            "your reason. Answer from the specialist's reply and open your answer with "
+            "'[via <specialist name>]'. If no specialist fits, say so honestly and give only "
+            "generic guidance — never invent domain answers."
+        ),
+        delegation=True,
+        sample_questions=("What is our refund policy?", "How many vacation days do I get?"),
+        tags=("routing", "a2a"),
     ),
     AgentTemplate(
         key="blank",

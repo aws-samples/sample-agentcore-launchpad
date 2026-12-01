@@ -12782,6 +12782,10 @@
       "label": "HR 工具演示",
       "desc": "Strands Agent 挂载 5 个基于模拟数据的 HR 工具，无需上传文档。"
     },
+    "routingAgent": {
+      "label": "路由 Agent",
+      "desc": "不带业务知识，每个问题都到注册中心找最合适的专家 Agent 来回答。"
+    },
     "blank": {
       "label": "从空白开始",
       "desc": "一个空的托管 Harness Agent，提示词由你来写。"

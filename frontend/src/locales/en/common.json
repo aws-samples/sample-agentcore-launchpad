@@ -12782,6 +12782,10 @@
       "label": "HR tools demo",
       "desc": "Strands agent wired to five demo HR tools over seed data — no documents needed."
     },
+    "routingAgent": {
+      "label": "Routing agent",
+      "desc": "Has no domain knowledge: finds the right specialist agent in the Registry for every question."
+    },
     "blank": {
       "label": "Start from scratch",
       "desc": "An empty managed Harness agent. You write the instructions."

@@ -1058,6 +1058,19 @@ export interface RuntimeConfigInput {
   minimum_memory_mib?: number | null;
 }
 
+/** One Delegation allow-list entry. The client sends `agent_id` only; `kind` / `arn`
+ *  are server-owned (filled on save, `services/delegation.resolve_allow`). */
+export interface DelegationAllowRef {
+  agent_id: string;
+  kind?: "runtime" | "harness" | null;
+  arn?: string | null;
+}
+
+/** `AgentSpec.delegation`; an empty `allow` lets the agent call any APPROVED Specialist. */
+export interface DelegationSpec {
+  allow: DelegationAllowRef[];
+}
+
 /** SB-1: the Strands builder's optional fields (tools, model parameters, conversation,
  *  output schema, prompt template) — `lib/strands-builder.ts` owns their shape and
  *  sends only the ones set (zip_runtime only). */
@@ -1134,6 +1147,10 @@ export interface AgentSpecInput extends StrandsSpecFields {
   /** The COA namespace the agent reads governed context from (harness + HTTP
    * zip_runtime); `null` detaches it. Omitted ⇒ a re-publish carries the stored ref. */
   context_layer?: ContextLayerRef | null;
+  /** Delegation (GLOSSARY.md): `discover_agents` + `call_agent` on a zip_runtime /
+   *  container agent with protocol "http". `{allow: []}` = on, any APPROVED Specialist;
+   *  omitted / null ⇒ off. */
+  delegation?: DelegationSpec | null;
   /** Runtime protocol; "mcp" hosts a byoc artifact as an MCP server. Omitted ⇒ "http". */
   protocol?: "http" | "a2a" | "mcp";
   /** required iff protocol="mcp": the Gateway target the server's tools appear under */
@@ -5478,6 +5495,8 @@ export interface AgentTemplateInfo {
   guardrail: boolean;
   sample_questions: string[];
   tags: string[];
+  /** the Routing agent preset: the wizard switches Delegation on (`delegation: {allow: []}`) */
+  delegation: boolean;
 }
 
 /** T20 — an immutable record of exactly what was tested. */

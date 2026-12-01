@@ -13,6 +13,7 @@ import type {
   ByocConfigInput,
   ByocPythonVersion,
   ContextLayerRef,
+  DelegationSpec,
   HarnessNativeTool,
   InboundAuth,
   RuntimeConfigInput,
@@ -734,6 +735,8 @@ export interface StoredAgentSpec {
   byoc?: ByocConfigInput;
   inbound_auth?: InboundAuth | null;
   context_layer?: ContextLayerRef | null;
+  /** Delegation; absent on every spec written before it existed ⇒ off */
+  delegation?: DelegationSpec | null;
 }
 
 /** What a loaded agent contributes besides the form itself: the gateway configs and
