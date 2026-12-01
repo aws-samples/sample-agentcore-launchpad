@@ -102,8 +102,9 @@ def create_code_runtime(
     ``vpc`` = the spec's resolved network profile ``{subnets, security_groups}``
     (`network_profiles.resolve_vpc`); None = PUBLIC. ``filesystem_configurations``
     (`deployer/filesystem.py`) is the session storage plus any S3 Files / EFS
-    mounts; the latter need ``vpc`` (storage-mounts §3.2). ``tags`` are added to
-    the `launchpad:*` project tags the environment's span attributes imply
+    mounts; those reach the file system through ``vpc`` (a VPC mount) or, with ``vpc``
+    None on platform V2, the regional endpoint (an endpoint mount). ``tags`` are added
+    to the `launchpad:*` project tags the environment's span attributes imply
     (`_runtime_tags`). ``platform_version``, ``resource_configurations`` and
     ``cpu_configurations`` (the CPU architecture, ``[{"architecture": "X86_64"}]``;
     immutable after create) are optional passthroughs: callers without them

@@ -13205,7 +13205,8 @@
         "arn": "ARN",
         "copy": "Copy {{label}}",
         "copied": "{{label}} copied",
-        "copyFailed": "Could not copy to the clipboard."
+        "copyFailed": "Could not copy to the clipboard.",
+        "cpuArchitecture": "CPU architecture"
       },
       "systemNote": "Platform-managed preset {{label}} (skill version {{version}}). Only administrators can change its settings; it cannot be deleted or converted here.",
       "byoc": {
@@ -16467,7 +16468,13 @@
         "bucketPolicy": "Recommended bucket policy",
         "bucketPolicyHint": "The platform does not change your bucket. Apply this policy yourself — needed for a bucket in another account, and for per-session folders it also confines each session to its own folder. That confinement denies every Launchpad agent role in the workspace account any other path of this bucket while it runs in a session, so do not apply it to a bucket that other entries or agents also mount.",
         "copy": "Copy",
-        "copied": "Copied"
+        "copied": "Copied",
+        "route": {
+          "endpoint": "Endpoint mount only",
+          "endpointHint": "The file system has no mount target: only PUBLIC agents on Runtime platform V2 can mount it, through the regional endpoint. To mount it from an agent in a VPC, add mount targets to its file system first.",
+          "both": "VPC mount or endpoint mount",
+          "bothHint": "Agents in a VPC mount it through its mount targets; PUBLIC agents on Runtime platform V2 mount it through the regional endpoint."
+        }
       },
       "access": {
         "title": "Project access",
