@@ -61,8 +61,8 @@ def _in_current_project(row: Agent) -> bool:
     return owner is None or owner == current_project()
 
 
-# lenient (a stored id) drops only these; any other reason is transient (a deploy in
-# flight, a failed one, an inbound-auth switch) and the ledger's facts are kept
+# lenient (a stored id): a missing id is dropped, and so are these reasons; any other is
+# transient (a deploy in flight, a failed one, an inbound-auth switch): ledger facts are kept
 _DROP_REASONS = frozenset({"not_agent"})
 
 
