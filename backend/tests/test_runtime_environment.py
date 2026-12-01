@@ -159,3 +159,64 @@ def test_gateway_tool_filter_is_target_scoped_per_record():
     ]})
     env = runtime_environment(spec, RESOURCES)
     assert env["LAUNCHPAD_GATEWAY_TOOLS"] == "hr-database___get_employee,office-facts___*"
+
+
+# --- Delegation / agent tools (ADR-0001, ADR-0002) ---------------------------
+
+DELEGATION_KEYS = {"LAUNCHPAD_AGENT_ID", "LAUNCHPAD_REGISTRY_ID", "LAUNCHPAD_DELEGATION_PROJECT"}
+
+
+def _sb_spec(**over) -> AgentSpec:
+    return AgentSpec(**{"name": "router", "method": "zip_runtime", "system_prompt": "r",
+                        "model_id": "global.anthropic.claude-sonnet-4-5-v1:0", **over})
+
+
+def test_delegation_env():
+    env = runtime_environment(_sb_spec(delegation={}), {"registry_id": "reg123456789"},
+                              agent_id="ag1")
+    assert env["LAUNCHPAD_AGENT_ID"] == "ag1"
+    assert env["LAUNCHPAD_REGISTRY_ID"] == "reg123456789"
+    assert env["LAUNCHPAD_DELEGATION_PROJECT"] == ""
+
+
+def test_plain_spec_gets_none_of_the_delegation_keys():
+    env = runtime_environment(_sb_spec(), {"registry_id": "reg123456789"}, agent_id="ag1")
+    assert not DELEGATION_KEYS & set(env)
+
+
+def test_agent_tools_spec_gets_only_the_agent_id():
+    spec = _sb_spec(agent_tools=[{"agent_id": "a1", "tool_name": "ask_helper",
+                                  "description": "Ask the helper agent."}])
+    env = runtime_environment(spec, {"registry_id": "reg123456789"}, agent_id="ag1")
+    assert env["LAUNCHPAD_AGENT_ID"] == "ag1"
+    assert not {"LAUNCHPAD_REGISTRY_ID", "LAUNCHPAD_DELEGATION_PROJECT"} & set(env)
+
+
+def test_delegation_without_a_known_agent_id_omits_it():
+    """A canary candidate builds its env without an agent id (canary_infra)."""
+    env = runtime_environment(_sb_spec(delegation={}), {})
+    assert "LAUNCHPAD_AGENT_ID" not in env
+    # an unbootstrapped / registry-denied workspace: discovery sees an empty id
+    assert env["LAUNCHPAD_REGISTRY_ID"] == ""
+
+
+def test_delegation_project_is_set_for_an_isolated_project(monkeypatch):
+    from app.core.project_scope import project_context
+    from app.services import project_telemetry
+
+    monkeypatch.setattr(project_telemetry, "attributed", lambda pid: pid == "p1")
+    with project_context("p1"):
+        env = runtime_environment(_sb_spec(delegation={}), {"registry_id": "reg1"},
+                                  agent_id="ag1")
+    assert env["LAUNCHPAD_DELEGATION_PROJECT"] == "p1"
+
+
+def test_delegation_project_is_empty_for_a_shared_project(monkeypatch):
+    from app.core.project_scope import project_context
+    from app.services import project_telemetry
+
+    monkeypatch.setattr(project_telemetry, "attributed", lambda pid: False)
+    with project_context("p1"):
+        env = runtime_environment(_sb_spec(delegation={}), {"registry_id": "reg1"},
+                                  agent_id="ag1")
+    assert env["LAUNCHPAD_DELEGATION_PROJECT"] == ""

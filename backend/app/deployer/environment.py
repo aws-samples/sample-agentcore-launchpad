@@ -30,6 +30,10 @@ ENV_OUTBOUND_AUTH = "LAUNCHPAD_OUTBOUND_AUTH"
 # the same URL on the workload identity (deployer/return_url.py).
 ENV_OAUTH_RETURN_URL = "LAUNCHPAD_OAUTH_RETURN_URL"
 ENV_AGENT_ID = "LAUNCHPAD_AGENT_ID"
+# Delegation (ADR-0001/0002): the Registry discover_agents searches, and the isolated
+# project its cards must carry ("" = a shared project, cards without the mark)
+ENV_REGISTRY_ID = "LAUNCHPAD_REGISTRY_ID"
+ENV_DELEGATION_PROJECT = "LAUNCHPAD_DELEGATION_PROJECT"
 
 
 def runtime_environment(
@@ -92,6 +96,20 @@ def runtime_environment(
         environment[ENV_OAUTH_RETURN_URL] = get_settings().resolved_oauth_return_url()
         if agent_id:
             environment[ENV_AGENT_ID] = agent_id
+    # Agent tools (SB-2) and Delegation: the in-runtime call core strips this agent's
+    # own `<id>__` actor prefix (so a Specialist sees `<specialist>__<human>`), and
+    # discovery excludes this agent from its own results
+    if (spec.delegation is not None or spec.agent_tools) and agent_id:
+        environment[ENV_AGENT_ID] = agent_id
+    if spec.delegation is not None:
+        from app.services import project_telemetry
+
+        environment[ENV_REGISTRY_ID] = str(resources.get("registry_id") or "")
+        # discovery matches the card's `launchpad.project`, which registry_console.
+        # _record_project writes under the same isolated-project rule
+        pid = current_project()
+        environment[ENV_DELEGATION_PROJECT] = (
+            pid if pid and project_telemetry.attributed(pid) else "")
     from app.deployer.mounts import mounts_env
 
     environment.update(mounts_env(spec))  # LAUNCHPAD_MOUNTS, also for canary candidates
