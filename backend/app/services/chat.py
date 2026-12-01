@@ -199,6 +199,7 @@ def chat_stream(
                 workspace=workspace,
                 **invoke_kwargs,
             )
+        source = _without_internal_events(source)
         if screen:
             source = _withhold_deltas(source, buffered)
         if status_events:
@@ -242,6 +243,25 @@ def chat_stream(
         "event": "done",
         "data": {"latency_ms": int((time.monotonic() - started) * 1000)},
     }
+
+
+# Normalized runtime events that only the synchronous invoke result carries
+# (``rt.invoke_runtime_text``): the console chat and the /v1 stream keep their
+# documented events. ``delegation_trace`` is a router turn's discover/invoke steps.
+_INTERNAL_EVENTS = frozenset({"delegation_trace"})
+
+
+def _without_internal_events(events: Iterator[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Drop ``_INTERNAL_EVENTS`` from every chat stream, whatever its options."""
+    try:
+        for event in events:
+            if event.get("event") not in _INTERNAL_EVENTS:
+                yield event
+    finally:
+        # closing this wrapper (client gone) closes the upstream stream too
+        close = getattr(events, "close", None)
+        if close is not None:
+            close()
 
 
 def _withhold_deltas(

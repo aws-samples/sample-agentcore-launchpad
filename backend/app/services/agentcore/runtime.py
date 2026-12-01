@@ -772,6 +772,10 @@ def _runtime_payload_events(payload: Any) -> Iterator[dict[str, Any]]:
             # strands-builder SB-1: an output_schema agent's parsed answer
             if isinstance(payload.get("structured"), (dict, list)):
                 data["structured"] = payload["structured"]
+            # Delegation: a router turn's discover/invoke steps (the Strands and
+            # container templates' `delegation_trace`); empty when nothing was delegated
+            if isinstance(payload.get("delegation_trace"), list) and payload["delegation_trace"]:
+                data["delegation_trace"] = payload["delegation_trace"]
             yield {"event": "complete", "data": data}
         elif kind == "error":
             raise RuntimeError(str(payload.get("message", "runtime stream failed")))
@@ -1008,6 +1012,12 @@ def _normalized_runtime_events(
                 if "structured" in event["data"]:
                     # the text answer above stays the reply; this rides alongside
                     yield {"event": "structured", "data": {"value": event["data"]["structured"]}}
+                if "delegation_trace" in event["data"]:
+                    # for the synchronous result only: services/chat.chat_stream drops it
+                    yield {
+                        "event": "delegation_trace",
+                        "data": {"trace": event["data"]["delegation_trace"]},
+                    }
             else:
                 if event["event"] in ("tool", "auth_required", *APPROVAL_EVENTS):
                     saw_other = True
@@ -1210,7 +1220,9 @@ def invoke_runtime_text(
     ``usage`` event) lands on ``result["usage"]``, and an ``output_schema``
     agent's parsed answer (the ``structured`` event) on ``result["structured"]``.
     SB-2 approval notices land on ``result["approval_required"]`` /
-    ``result["approval_refused"]``.
+    ``result["approval_refused"]``. A delegating turn's steps (the stream's
+    ``delegation_trace`` event, a list of ``{stage: discover|invoke|truncated, ...}``)
+    land on ``result["delegation_trace"]``; no key when nothing was delegated.
     """
     session_id = session_id or new_session_id()
     extra: dict[str, Any] = {"attachments": attachments} if attachments else {}
@@ -1224,6 +1236,7 @@ def invoke_runtime_text(
     auth_required: list[dict[str, Any]] = []
     usage: dict[str, int] | None = None
     structured: Any = None
+    trace: list[Any] = []
     approvals: dict[str, list[dict[str, Any]]] = {}
     for event in stream_runtime_events(
         client,
@@ -1244,6 +1257,8 @@ def invoke_runtime_text(
             usage = event["data"]
         elif event["event"] == "structured":
             structured = event["data"]["value"]
+        elif event["event"] == "delegation_trace":
+            trace = event["data"]["trace"]
         elif event["event"] in APPROVAL_EVENTS:
             approvals.setdefault(event["event"], []).append(event["data"])
     result: dict[str, Any] = {"text": "".join(parts), "session_id": session_id}
@@ -1253,6 +1268,8 @@ def invoke_runtime_text(
         result["usage"] = usage
     if structured is not None:
         result["structured"] = structured
+    if trace:
+        result["delegation_trace"] = trace
     result.update(approvals)
     return result
 
@@ -1368,12 +1385,14 @@ def invoke_runtime_text_bearer(
 ) -> dict[str, Any]:
     """Synchronous bearer invoke (SigV4 twin: ``invoke_runtime_text``); ``extra``
     carries the same optional payload fields (attachments, force-reauth,
-    gateway token, context, tool approvals)."""
+    gateway token, context, tool approvals). The result has the same keys,
+    ``delegation_trace`` included."""
     session_id = session_id or new_session_id()
     parts: list[str] = []
     auth_required: list[dict[str, Any]] = []
     usage: dict[str, int] | None = None
     structured: Any = None
+    trace: list[Any] = []
     approvals: dict[str, list[dict[str, Any]]] = {}
     for event in stream_runtime_events_bearer(
         region,
@@ -1394,6 +1413,8 @@ def invoke_runtime_text_bearer(
             usage = event["data"]
         elif event["event"] == "structured":
             structured = event["data"]["value"]
+        elif event["event"] == "delegation_trace":
+            trace = event["data"]["trace"]
         elif event["event"] in APPROVAL_EVENTS:
             approvals.setdefault(event["event"], []).append(event["data"])
     result: dict[str, Any] = {"text": "".join(parts), "session_id": session_id}
@@ -1403,6 +1424,8 @@ def invoke_runtime_text_bearer(
         result["usage"] = usage
     if structured is not None:
         result["structured"] = structured
+    if trace:
+        result["delegation_trace"] = trace
     result.update(approvals)
     return result
 

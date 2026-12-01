@@ -872,7 +872,8 @@ def invoke_agent_text(
     screened — the prompt before dispatch (so a `block` refusal costs no model call)
     and the answer before it is returned. The text is the answer that is screened:
     an ``output_schema`` agent's parsed ``structured`` object is dropped, never
-    returned unscreened.
+    returned unscreened, and so is a delegating turn's ``delegation_trace`` (it
+    quotes Specialist replies).
 
     The agent's project's monthly budget is checked first (409
     ``project.budget_exhausted``, ``project_quotas.assert_budget``): every entrance
@@ -921,6 +922,8 @@ def invoke_agent_text(
     )
     if screen:
         result.pop("structured", None)
+        # Delegation: the trace quotes Specialist replies, which are not screened
+        result.pop("delegation_trace", None)
     if screen and isinstance(result.get("text"), str):
         result["text"] = guardrail.screen(
             result["text"],
