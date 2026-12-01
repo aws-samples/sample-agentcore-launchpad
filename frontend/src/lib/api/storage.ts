@@ -203,6 +203,10 @@ export interface AgentStorage {
     } | null;
   }[];
   inline: { kind: StorageKind; access_point_arn: string | null; mount_path: string | null; mode: StorageMode }[];
+  /** how the S3 Files / EFS mounts are reached: through the mount targets of the agent's
+   *  VPC (`vpc`, VPC mounts) or the regional endpoint (`endpoint`, endpoint mounts);
+   *  absent on an older backend */
+  nfs_route?: "vpc" | "endpoint";
 }
 
 /** `POST /api/storage-mounts/provision` (storage-mounts §7): what the console builds. */

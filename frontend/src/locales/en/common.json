@@ -17842,11 +17842,24 @@
   },
   "storage": {
     "mount": {
-      "note": "Managed session storage persists files under its mount path across stop/resume of the same session (14-day idle expiry); every re-publish resets it. S3 Files / EFS mounts are shared across sessions and need the agent in a VPC network profile.",
-      "noteByo": "S3 Files / EFS mounts run in the agent's VPC network profile (TCP 2049 egress to the mount targets required). The execution role is granted mount permissions automatically, and the agent is told the mounted paths. Re-publish resets managed session storage only.",
+      "note": "Managed session storage persists files under its mount path across stop/resume of the same session (14-day idle expiry); every re-publish resets it. S3 Files / EFS mounts are shared across sessions: a VPC mount in the agent's network profile, or an endpoint mount without one (Runtime platform V2).",
+      "noteByo": "S3 Files / EFS mounts are VPC mounts when the agent has a network profile (TCP 2049 egress to the mount targets required) and endpoint mounts when it has none (Runtime platform V2: through the regional endpoint, no mount target needed). The execution role is granted mount permissions automatically, and the agent is told the mounted paths. Re-publish resets managed session storage only.",
       "adminOnly": "S3 Files / EFS mounts are set by an administrator. You can re-publish with them or remove them; ask an administrator to add or change one.",
       "askAdmin": "Need a shared S3 Files / EFS directory? An administrator can add the mount.",
       "needsProfile": "S3 Files / EFS mounts need the agent in a VPC — choose a network profile in the network step.",
+      "needsV2": "S3 Files / EFS mounts without a network profile are endpoint mounts, which need Runtime platform V2 — switch the agent to V2 in its Runtime settings, or choose a network profile in the network step (VPC mount).",
+      "route": {
+        "label": "Mount route",
+        "endpoint": "Endpoint mount",
+        "vpc": "VPC mount",
+        "endpointHint": "The agent reaches S3 Files / EFS through the regional endpoint: no subnets, security groups or mount targets. A file system with a resource policy must allow the execution role endpoint access.",
+        "vpcHint": "The agent reaches S3 Files / EFS through the mount targets in its network's VPC.",
+        "cardTitle": "S3 Files / EFS mounts",
+        "colPath": "Mount path",
+        "colStorage": "Storage",
+        "colMode": "Mode",
+        "inline": "inline access point"
+      },
       "mcp": {
         "network": "Network",
         "public": "Public (AgentCore managed network). Choose a VPC profile in the network step when the server's tools call private back ends (databases, internal APIs).",

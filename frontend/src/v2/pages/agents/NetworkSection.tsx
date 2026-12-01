@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { type AgentForm, hasNfsMounts } from "../../../lib/agent-spec";
+import { type AgentForm, hasNfsMounts, inlineVpcSet } from "../../../lib/agent-spec";
 import { type NetworkChoice, networkChoices, RUNTIME_NETWORK_PURPOSES } from "../../../lib/api/agent-network";
 import { useNetworkProfiles } from "../../../lib/useNetworkProfiles";
 import { Alert, Card, Field, Segmented, Select, Spin, Tag, type TagTone } from "../../ui";
@@ -29,8 +29,9 @@ export function NetworkSection({ form, set }: Omit<SectionProps, "cat" | "err">)
   if (mode === "PUBLIC" && form.networkProfileId) setMode("VPC");
   const choices: NetworkChoice[] = profiles ? networkChoices(profiles, form.networkProfileId, RUNTIME_NETWORK_PURPOSES) : [];
   const current = choices.find((c) => c.profile.id === form.networkProfileId) ?? null;
-  // a container's legacy inline ids (BYO mounts, no profile) stay in the storage card
-  const inline = form.method === "container" && !form.networkProfileId && hasNfsMounts(form);
+  // a container's legacy inline ids (BYO mounts, no profile) stay in the storage card;
+  // without them its S3 Files / EFS mounts are endpoint mounts on PUBLIC
+  const inline = !form.networkProfileId && hasNfsMounts(form) && inlineVpcSet(form);
 
   const choose = (next: Mode) => {
     setMode(next);

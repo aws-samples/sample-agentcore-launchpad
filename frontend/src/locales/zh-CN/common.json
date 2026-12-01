@@ -17842,11 +17842,24 @@
   },
   "storage": {
     "mount": {
-      "note": "托管会话存储让同一会话在停止和恢复之间保留挂载路径下的文件（闲置 14 天过期），每次重新发布都会重置。S3 Files / EFS 挂载跨会话共享，需要 Agent 位于 VPC 网络配置档中。",
-      "noteByo": "S3 Files / EFS 挂载运行在 Agent 的 VPC 网络配置档中（需放行到挂载目标的 TCP 2049 出站）。执行角色会自动获得挂载权限，Agent 也会被告知挂载路径。重新发布仅重置托管会话存储。",
+      "note": "托管会话存储让同一会话在停止和恢复之间保留挂载路径下的文件（闲置 14 天过期），每次重新发布都会重置。S3 Files / EFS 挂载跨会话共享：有网络配置档时为 VPC 挂载，没有时为端点挂载（需 Runtime 平台版本 V2）。",
+      "noteByo": "Agent 有网络配置档时，S3 Files / EFS 挂载为 VPC 挂载（需放行到挂载目标的 TCP 2049 出站）；没有时为端点挂载（需 Runtime 平台版本 V2，经区域端点访问，无需挂载目标）。执行角色会自动获得挂载权限，Agent 也会被告知挂载路径。重新发布仅重置托管会话存储。",
       "adminOnly": "S3 Files / EFS 挂载由管理员设置。你可以保留它们重新发布，也可以删除；新增或修改请联系管理员。",
       "askAdmin": "需要共享的 S3 Files / EFS 目录？可以请管理员添加挂载。",
       "needsProfile": "S3 Files / EFS 挂载需要 Agent 位于 VPC 中——请在网络步骤中选择一个网络配置档。",
+      "needsV2": "没有网络配置档的 S3 Files / EFS 挂载是端点挂载，需要 Runtime 平台版本 V2——请在 Runtime 设置中切换到 V2，或在网络步骤中选择网络配置档（VPC 挂载）。",
+      "route": {
+        "label": "挂载方式",
+        "endpoint": "端点挂载",
+        "vpc": "VPC 挂载",
+        "endpointHint": "Agent 经区域端点访问 S3 Files / EFS，无需子网、安全组或挂载目标。文件系统若配置了资源策略，必须允许执行角色经端点访问。",
+        "vpcHint": "Agent 经其网络所在 VPC 中的挂载目标访问 S3 Files / EFS。",
+        "cardTitle": "S3 Files / EFS 挂载",
+        "colPath": "挂载路径",
+        "colStorage": "存储",
+        "colMode": "模式",
+        "inline": "内联接入点"
+      },
       "mcp": {
         "network": "网络",
         "public": "公网（AgentCore 托管网络）。服务器的工具需要访问私有后端（数据库、内部 API）时，请在网络步骤中选择 VPC 配置档。",

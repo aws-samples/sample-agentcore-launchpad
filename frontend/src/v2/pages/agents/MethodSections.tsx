@@ -18,6 +18,7 @@ import {
   filesystemIssues,
   hasByoMounts,
   hasNfsMounts,
+  inlineVpcSet,
   managedGatewayAttached,
   MAX_MOUNTS_PER_KIND,
   type MountRow,
@@ -57,7 +58,7 @@ import {
   storageApi,
 } from "../../../lib/api/storage";
 import { useModelCatalog } from "../../../lib/model-catalog";
-import { bucketMountIssue, byoRowsMode, mountNeedsProfile } from "../../../lib/storage-mounts";
+import { bucketMountIssue, byoRowsMode, endpointMountIssue, mountNeedsProfile, mountRoute } from "../../../lib/storage-mounts";
 import { runtimeConfigSupported } from "../../../lib/runtime-config";
 import { CUSTOM_MODEL_OPTION, type ModelSource, modelOptionsFor } from "../../../lib/models";
 import { useAuth } from "../../../auth/auth-context";
@@ -593,8 +594,9 @@ function CatalogMountsField({ form, set, inlineCount }: Pick<SectionProps, "set"
  * The storage card: managed session storage, and the BYO S3 Files / EFS mounts of the
  * methods that take them (storage-mounts §3). The BYO rows are inline access point
  * ARNs that only an administrator edits (D-2); a member sees an administrator's rows
- * read-only. A mount runs in the agent's network profile (the network step); only a
- * container agent may still carry the legacy inline subnets / security groups.
+ * read-only. An S3 Files / EFS mount is a VPC mount in the agent's network profile (the
+ * network step) or, with none, an endpoint mount (Runtime platform V2); only a container
+ * agent may still carry the legacy inline subnets / security groups.
  * `network={false}` leaves the network step out, for a method whose own card has it
  * (BYOC's artifact card).
  */
@@ -612,7 +614,12 @@ export function FilesystemCard({
   const rowsMode = byoAllowed ? byoRowsMode(form.method, isAdmin, byo) : "hidden";
   const editable = rowsMode === "edit";
   const { profiles } = useNetworkProfiles();
-  const needsProfile = mountNeedsProfile({ method: form.method, networkProfileId: form.networkProfileId, hasByo: byoAllowed && hasNfsMounts(form) });
+  const nfs = byoAllowed && hasNfsMounts(form);
+  const needsProfile = mountNeedsProfile({ method: form.method, networkProfileId: form.networkProfileId, hasByo: nfs, runtimeConfig: form.runtimeConfig });
+  const endpointIssue = endpointMountIssue(form.method, form.runtimeConfig);
+  const route = mountRoute({ networkProfileId: form.networkProfileId, inlineVpc: inlineVpcSet(form) });
+  // a container's inline ids are optional when its mounts can go over the endpoint
+  const inlineRequired = endpointIssue !== null;
   const show = (on: boolean, key: string) => (touched && on ? t(key) : undefined);
   const kinds = [
     { kind: "s3" as const, field: "s3Mounts" as const, label: "S3 Files", ph: "create.configure.fsS3ArnPlaceholder" },
@@ -745,7 +752,16 @@ export function FilesystemCard({
         {issues.tooMany && <span className="v2-agents-err" data-testid="v2-agent-fs-too-many">{t("v2.agents.wizard.errTooManyMounts", { max: maxMounts(storeCount(form)) })}</span>}
         {needsProfile && (
           <div data-testid="v2-agent-fs-needs-profile">
-            <Alert tone={touched ? "error" : "warn"}>{t("storage.mount.needsProfile")}</Alert>
+            <Alert tone={touched ? "error" : "warn"}>
+              {t(endpointIssue === "needsV2" ? "storage.mount.needsV2" : "storage.mount.needsProfile")}
+            </Alert>
+          </div>
+        )}
+        {nfs && !needsProfile && (
+          // which route the S3 Files / EFS mounts take (GLOSSARY: endpoint / VPC mount)
+          <div className="v2-muted" data-testid={`v2-agent-fs-route-${route}`}>
+            <Tag tone={route === "endpoint" ? "blue" : "gray"}>{t(`storage.mount.route.${route}`)}</Tag>{" "}
+            {t(route === "endpoint" ? "storage.mount.route.endpointHint" : "storage.mount.route.vpcHint")}
           </div>
         )}
         {form.networkProfileId ? (
@@ -759,7 +775,7 @@ export function FilesystemCard({
         ) : byo && form.method === "container" && (
           // the legacy inline network a container agent's mounts predate profiles with
           <div className="v2-form cols-2">
-            <Field label={t("create.configure.fsSubnets")} required error={show(issues.vpc && !form.vpcSubnets.trim(), "v2.agents.wizard.errVpc")}>
+            <Field label={t("create.configure.fsSubnets")} required={inlineRequired} error={show(issues.vpc && !form.vpcSubnets.trim(), "v2.agents.wizard.errVpc")}>
               <input
                 className="v2-input mono"
                 value={form.vpcSubnets}
@@ -769,7 +785,7 @@ export function FilesystemCard({
                 data-testid="v2-agent-fs-subnets"
               />
             </Field>
-            <Field label={t("create.configure.fsSgs")} required error={show(issues.vpc && !form.vpcSgs.trim(), "v2.agents.wizard.errVpc")}>
+            <Field label={t("create.configure.fsSgs")} required={inlineRequired} error={show(issues.vpc && !form.vpcSgs.trim(), "v2.agents.wizard.errVpc")}>
               <input
                 className="v2-input mono"
                 value={form.vpcSgs}
