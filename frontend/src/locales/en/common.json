@@ -642,7 +642,7 @@
       },
       "byocKindDesc": {
         "code_zip": "A zip of Python source; deployed on the direct-code runtime (S3 → CreateAgentRuntime).",
-        "container_source": "A zip carrying a Dockerfile; built ARM64 on CodeBuild and pushed to ECR.",
+        "container_source": "A zip carrying a Dockerfile; built on CodeBuild for the agent's CPU architecture (ARM64 or X86_64) and pushed to ECR.",
         "container_image": "An image already in this account's private ECR; no build."
       },
       "byocUpload": "Source zip",
@@ -654,10 +654,10 @@
       "byocReqsOk": "requirements.txt resolves for the runtime target — {{count}} packages.",
       "byocReqsFailed": "requirements.txt does not resolve for the runtime target — the deploy would fail at the package stage:",
       "byocImageUri": "ECR image URI",
-      "byocImageHint": "A private ECR image in this account and region (ARM64). Public registries are refused.",
+      "byocImageHint": "A private ECR image in this account and region, built for the agent's CPU architecture (linux/arm64, or linux/amd64 for X86_64). Public registries are refused.",
       "byocEntrypoint": "Entrypoint",
       "byocPython": "Python version",
-      "byocInstallReqs": "resolve requirements.txt (linux/aarch64)",
+      "byocInstallReqs": "resolve requirements.txt (linux/aarch64, or linux/x86_64 for X86_64)",
       "byocRaw": "raw invoke contract",
       "byocRawHint": "Acknowledges that your code handles the invoke payload itself; the platform still sends {prompt, actor_id}.",
       "byocModels": "Allowed models",
@@ -673,7 +673,7 @@
       "byocEnvValue": "Value",
       "byocEnvAdd": "Add variable",
       "byocContract": "Runtime contract",
-      "byocContractBody": "ARM64 (aarch64) · listens on port 8080 · POST /invocations + GET /ping\nInvoke payload: {\"prompt\": \"...\", \"actor_id\": \"...\"}\nZip ≤ 250 MiB (≤ 750 MiB uncompressed) · code zip runs on the managed Python runtime\nThe bedrock-agentcore SDK (BedrockAgentCoreApp + @app.entrypoint) satisfies all of this.",
+      "byocContractBody": "ARM64 (aarch64) by default, or X86_64 on platform V2 · listens on port 8080 · POST /invocations + GET /ping\nInvoke payload: {\"prompt\": \"...\", \"actor_id\": \"...\"}\nZip ≤ 250 MiB (≤ 750 MiB uncompressed) · code zip runs on the managed Python runtime\nThe bedrock-agentcore SDK (BedrockAgentCoreApp + @app.entrypoint) satisfies all of this.",
       "memoryOff": "off",
       "memoryShortOffHint": "This agent was deployed without short-term memory; it stays off on redeploy."
     },
@@ -17574,7 +17574,7 @@
       },
       "baseHint": {
         "python": "Runs on the managed Python runtime; requirements.txt is resolved as usual. python / python3 is the runtime's interpreter.",
-        "node": "Builds an image on the bridge's Node 22 base (CodeBuild, arm64; npm ci --omit=dev) and deploys it as a container. Ship built JavaScript; a Dockerfile in the zip is replaced."
+        "node": "Builds an image on the bridge's Node 22 base (CodeBuild, for the agent's CPU architecture; npm ci --omit=dev) and deploys it as a container. Ship built JavaScript; a Dockerfile in the zip is replaced."
       },
       "command": "Command",
       "commandHint": "The program only, e.g. python, node or npx. It runs from the zip root without a shell.",
