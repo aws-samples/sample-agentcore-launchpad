@@ -135,6 +135,9 @@ def build_a2a_card(
     skills: list[dict[str, Any]] | None = None,
     transport: str = "agentcore-http",
     project_id: str | None = None,
+    agent_id: str | None = None,
+    inbound: str | None = None,
+    runtime_user: bool | None = None,
 ) -> dict[str, Any]:
     """A2A AgentCard for the registry record.
 
@@ -147,6 +150,14 @@ def build_a2a_card(
     ``launchpad.project`` to the card's ``metadata`` — the record's own custom
     field, read back by discovery; ``agent_card_diff`` ignores ``metadata``, so it
     never reads as drift.
+
+    Delegation (ADR-0002) reads three more keys off a Registry hit, each added only
+    when given so older callers keep their exact metadata: ``launchpad.agent_id``
+    (the ledger id — required: discovery fails closed on a card without it, and uses
+    it for self-exclusion and memory-actor scoping), ``launchpad.inbound`` (``iam`` |
+    ``jwt``) and ``launchpad.runtime_user`` (``"true"`` | ``"false"``). The last two
+    are hints that only filter or shape the call — a stale one makes the call fail,
+    never escalate — so card metadata is never a security control.
     """
     metadata: dict[str, Any] = {
         "launchpad.method": method,
@@ -158,6 +169,12 @@ def build_a2a_card(
     }
     if project_id:
         metadata["launchpad.project"] = project_id
+    if agent_id:
+        metadata["launchpad.agent_id"] = agent_id
+    if inbound:
+        metadata["launchpad.inbound"] = inbound
+    if runtime_user is not None:
+        metadata["launchpad.runtime_user"] = "true" if runtime_user else "false"
     return {
         "protocolVersion": A2A_SCHEMA_VERSION,
         "name": name,

@@ -20,7 +20,7 @@ from app.core.config import REPO_ROOT
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.project_scope import current_project
 from app.models.ledger import Agent
-from app.services import mcp_client, project_gateway, user_gateways
+from app.services import invoke_access, mcp_client, project_gateway, user_gateways
 from app.services.agentcore import harness as harness_api
 from app.services.agentcore import policy as policy_api
 from app.services.agentcore import registry as reg
@@ -42,6 +42,7 @@ from app.services.skill_ingest import (
     validate_bundle,
 )
 from app.services.workspace import WorkspaceContext
+from app.templates import gateway_support
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,12 @@ def _artifacts_bucket(workspace: WorkspaceContext) -> str:
 def register_agent_record(
     agent: Agent, workspace: WorkspaceContext, auto_submit: bool = True
 ) -> dict[str, Any]:
-    """Create/refresh the A2A record for a deployed agent; auto-submit new records."""
+    """Create/refresh the A2A record for a deployed agent; auto-submit new records.
+
+    The card carries the Delegation metadata (ADR-0002): ``launchpad.agent_id`` (the
+    ledger id; required — discovery fails closed without it) plus the ``inbound`` mode
+    and ``runtime_user`` hints, which only filter or shape a delegated call.
+    """
     client = registry_control_client(workspace)
     registry_id = _registry_id(workspace)
     spec = agent.spec or {}
@@ -122,6 +128,9 @@ def register_agent_record(
         skills=reg.derive_card_skills(spec) or None,
         transport="a2a-jsonrpc" if is_a2a else "agentcore-http",
         project_id=project_id,
+        agent_id=agent.id,
+        inbound=invoke_access.mode_of(agent),
+        runtime_user=gateway_support.runtime_user_id(spec) is not None,
     )
     record, created = reg.upsert_record(
         client,
