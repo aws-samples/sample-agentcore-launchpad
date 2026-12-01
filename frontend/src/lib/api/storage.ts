@@ -213,7 +213,10 @@ export interface AgentStorage {
 export interface StorageProvisionBody {
   id: string;
   name?: string;
-  network_profile_id: string;
+  /** VPC mounts: the profile whose VPC gets the mount targets; absent when endpoint_only */
+  network_profile_id?: string;
+  /** endpoint mounts only: no mount target, no security group, no network profile */
+  endpoint_only?: boolean;
   max_mode?: StorageMode;
   data_class?: StorageDataClass;
   posix_uid?: number;
@@ -310,10 +313,13 @@ export const storageApi = {
 
 /* ── the console's S3 Files creation (storage-mounts §7) ────────────────── */
 
-/** The create form: an id, a network profile and the access point's identity. */
+/** The create form: an id, how agents reach it (a network profile's VPC, or the regional
+ *  endpoint only) and the access point's identity. */
 export interface ProvisionForm {
   id: string;
   name: string;
+  /** endpoint mounts only (PUBLIC agents on platform V2): no VPC resources are made */
+  endpoint_only: boolean;
   network_profile_id: string;
   max_mode: StorageMode;
   data_class: StorageDataClass;
@@ -323,7 +329,7 @@ export interface ProvisionForm {
 }
 
 export const emptyProvisionForm = (): ProvisionForm => ({
-  id: "", name: "", network_profile_id: "", max_mode: "ro", data_class: "reference",
+  id: "", name: "", endpoint_only: false, network_profile_id: "", max_mode: "ro", data_class: "reference",
   posix_uid: "1000", posix_gid: "1000", root_directory: "/data",
 });
 
@@ -339,7 +345,7 @@ export function validateProvision(form: ProvisionForm): Partial<Record<keyof Pro
   const out: Partial<Record<keyof ProvisionForm, string>> = {};
   if (!STORAGE_ID_RE.test(form.id)) out.id = "v3.storage.form.errId";
   if (form.name.length > 64) out.name = "v3.storage.form.errName";
-  if (!form.network_profile_id) out.network_profile_id = "v3.storage.provision.errProfile";
+  if (!form.endpoint_only && !form.network_profile_id) out.network_profile_id = "v3.storage.provision.errProfile";
   if (!posixId(form.posix_uid)) out.posix_uid = "v3.storage.provision.errPosix";
   if (!posixId(form.posix_gid)) out.posix_gid = "v3.storage.provision.errPosix";
   if (!ROOT_RE.test(form.root_directory) || form.root_directory.length > 100) out.root_directory = "v3.storage.provision.errRoot";
@@ -350,7 +356,7 @@ export function provisionFormToBody(form: ProvisionForm): StorageProvisionBody {
   return {
     id: form.id.trim(),
     name: form.name.trim() || undefined,
-    network_profile_id: form.network_profile_id,
+    ...(form.endpoint_only ? { endpoint_only: true } : { network_profile_id: form.network_profile_id }),
     max_mode: form.max_mode,
     data_class: form.data_class,
     posix_uid: Number(form.posix_uid),

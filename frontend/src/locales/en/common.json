@@ -16491,7 +16491,7 @@
       "provision": {
         "open": "Create S3 Files",
         "title": "Create S3 Files storage",
-        "intro": "The console creates a new versioned bucket, an S3 file system on it, a mount target in each Availability Zone of the network profile, a security group that admits NFS (TCP 2049) from the profile's security groups and has no outbound rule, and an access point — then registers the result here. It takes about 5–10 minutes.",
+        "intro": "The console creates a new versioned bucket, an S3 file system on it and an access point, then registers the result here. For VPC mounts it also creates a mount target in each Availability Zone of the network profile and a security group that admits NFS (TCP 2049) from the profile's security groups and has no outbound rule. It takes about 5–10 minutes.",
         "noProfiles": "Create a network profile first: the mount targets go into its subnets.",
         "pickProfile": "Pick a network profile",
         "profileHint": "Agents that mount this storage must run in this profile's VPC. Its security groups must allow TCP 2049 out — the check says so if they do not.",
@@ -16559,7 +16559,13 @@
           "s3GatewayDocs": "AWS docs: gateway endpoints for Amazon S3",
           "ack": "I have reviewed the security group, its rules and the mount targets above, and the settings I need to make myself in the AWS console.",
           "ackFirst": "Confirm the network changes above first"
-        }
+        },
+        "route": "How agents reach it",
+        "routeVpc": "VPC mount (through mount targets)",
+        "routeVpcHint": "For agents in a network profile's VPC. Mount targets and a security group are created in that VPC.",
+        "routeEndpoint": "Endpoint mount only (no VPC)",
+        "routeEndpointHint": "For PUBLIC agents on Runtime platform V2: they mount it through the regional endpoint. No mount target, security group or network profile is created or needed.",
+        "endpointNote": "Nothing is added to any VPC. An agent in a VPC cannot mount this storage until mount targets are added to its file system."
       },
       "teardown": {
         "action": "Delete the storage and its AWS resources",
