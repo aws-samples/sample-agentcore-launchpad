@@ -94,6 +94,9 @@ class RoleContext:
     # the project's application inference profiles standing in for the spec's model
     # (§10.8, `deployer/model_profile.py`): granted next to the model's own resources
     inference_profile_arns: tuple[str, ...] = ()
+    # the workspace's AgentCore Registry (bootstrap writes `registry_arn`): Delegation's
+    # `discover_agents` searches it (ADR-0002)
+    registry_arn: str = ""
 
     @property
     def partition(self) -> str:
@@ -130,6 +133,7 @@ def role_context(workspace: WorkspaceContext, project_id: str | None = None) -> 
         memory_id=resources.get("memory_id", ""),
         oauth_provider_arn=resources.get("oauth_provider_arn", ""),
         extra_ecr_repo_arns=tuple(f"{base}/{repo}" for repo in repos[1:]),
+        registry_arn=resources.get("registry_arn", ""),
     )
 
 
@@ -488,7 +492,8 @@ def _tool_auth_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, A
 
 def _agent_tool_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, Any]]:
     """Agents-as-tools (strands-builder SB-2): invoke exactly the runtimes the spec
-    offers as tools — the runtime ARN and the endpoint its production traffic uses.
+    offers as tools — the runtime ARN and both endpoints the shared call core may use
+    (it probes `live`, then DEFAULT, for every target; the stored qualifier is not read).
 
     The ARNs are server-owned (``services.agent_tools`` resolves them from the ledger
     on save and again in the generate stage, before this runs), and only ARNs of
@@ -506,8 +511,8 @@ def _agent_tool_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
     def resources(group: list) -> list[str]:
         arns: set[str] = set()
         for ref in group:
-            arns.add(ref.runtime_arn)
-            arns.add(f"{ref.runtime_arn}/runtime-endpoint/{ref.qualifier}")
+            arns |= {ref.runtime_arn, f"{ref.runtime_arn}/runtime-endpoint/DEFAULT",
+                     f"{ref.runtime_arn}/runtime-endpoint/live"}
         return sorted(arns)
 
     statements: list[dict[str, Any]] = [{
@@ -525,6 +530,46 @@ def _agent_tool_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
             "Resource": resources(for_user),
         })
     return statements
+
+
+def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, Any]]:
+    """Delegation (ADR-0002): search this workspace's Registry, invoke the Specialists.
+
+    An empty allow-list means any agent of this account and region (discovery
+    decides); a non-empty one grants exactly the resolved ARNs of this account and
+    region (server-owned, ``services.delegation``). An isolated project's boundary
+    caps both to the project's tagged agents (``project_iam``).
+    """
+    if spec.delegation is None:
+        return []
+    acct = f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}"
+    out: list[dict[str, Any]] = []
+    if ctx.registry_arn:
+        out.append({"Sid": "DelegationDiscover", "Effect": "Allow",
+                    "Action": ["agent-registry:SearchDiscoverableRegistryRecords"],
+                    "Resource": [ctx.registry_arn]})
+    if spec.delegation.allow:
+        mine = [a for a in spec.delegation.allow if a.arn and a.arn.startswith(f"{acct}:")]
+        runtimes = sorted({r for a in mine if a.kind == "runtime"
+                           for r in (a.arn, f"{a.arn}/runtime-endpoint/*")})
+        harnesses = sorted({r for a in mine if a.kind == "harness"
+                            for r in (a.arn, f"{a.arn}/harness-endpoint/*")})
+    else:
+        runtimes, harnesses = [f"{acct}:runtime/*"], [f"{acct}:harness/*"]
+    if runtimes:
+        out.append({"Sid": "DelegationInvokeRuntimes", "Effect": "Allow",
+                    "Action": ["bedrock-agentcore:InvokeAgentRuntime",
+                               "bedrock-agentcore:InvokeAgentRuntimeForUser"],
+                    "Resource": runtimes})
+    if harnesses:
+        # InvokeHarness has the dependent action InvokeAgentRuntime on the harness
+        # (Service Authorization Reference; ForUser for a runtimeUserId call)
+        out.append({"Sid": "DelegationInvokeHarnesses", "Effect": "Allow",
+                    "Action": ["bedrock-agentcore:InvokeHarness",
+                               "bedrock-agentcore:InvokeAgentRuntime",
+                               "bedrock-agentcore:InvokeAgentRuntimeForUser"],
+                    "Resource": harnesses})
+    return out
 
 
 def _preset_kb_oauth_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, Any]]:
@@ -678,6 +723,7 @@ def policy_document(
     # independent of) the family-wide gateway grant below.
     statements.extend(_tool_auth_statements(spec, ctx))
     statements.extend(_agent_tool_statements(spec, ctx))
+    statements.extend(_delegation_statements(spec, ctx))
     if system_preset and spec.knowledge_bases:
         statements.extend(_preset_kb_oauth_statements(spec, ctx))
     elif _uses_gateway(spec):

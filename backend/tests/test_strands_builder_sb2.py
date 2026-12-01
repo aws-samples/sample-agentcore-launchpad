@@ -188,10 +188,13 @@ def test_agent_tools_grant_exactly_their_runtimes():
     ])
     statements = {s["Sid"]: s for s in agent_iam._agent_tool_statements(spec, _ctx())}
     assert statements["AgentToolsInvoke"]["Action"] == ["bedrock-agentcore:InvokeAgentRuntime"]
+    # the call core probes `live` then DEFAULT for every target, whatever the stored
+    # qualifier says, so both endpoints are granted for each ref
     assert statements["AgentToolsInvoke"]["Resource"] == sorted([
-        ARN, f"{ARN}/runtime-endpoint/DEFAULT", ARN2, f"{ARN2}/runtime-endpoint/live"])
+        ARN, f"{ARN}/runtime-endpoint/DEFAULT", f"{ARN}/runtime-endpoint/live",
+        ARN2, f"{ARN2}/runtime-endpoint/DEFAULT", f"{ARN2}/runtime-endpoint/live"])
     assert statements["AgentToolsInvokeForUser"]["Resource"] == [
-        ARN2, f"{ARN2}/runtime-endpoint/live"]
+        ARN2, f"{ARN2}/runtime-endpoint/DEFAULT", f"{ARN2}/runtime-endpoint/live"]
     doc = agent_iam.policy_document(spec, _ctx())
     assert any(s.get("Sid") == "AgentToolsInvoke" for s in doc["Statement"])
     # nothing for a spec without agent tools

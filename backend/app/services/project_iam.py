@@ -108,6 +108,10 @@ class BoundaryInputs:
     # the workspace's agent-files bucket, set only when a project agent has a session
     # output folder (`filesystem.outputs`): its mount runs under this boundary too
     agent_files_bucket: str = ""
+    # Delegation (ADR-0002): set when a project agent has `delegation`; the registry
+    # its `discover_agents` searches is the workspace's
+    delegation: bool = False
+    registry_arn: str = ""
 
     @property
     def partition(self) -> str:
@@ -402,6 +406,27 @@ def boundary_policy_document(inp: BoundaryInputs) -> dict[str, Any]:
         "Condition": {"StringEquals": {"cloudwatch:namespace": "bedrock-agentcore"}},
     })
 
+    # ---- delegation (ADR-0002) ----
+    # A delegating agent's own grant is the account family (or its allow-list); the
+    # boundary caps the invoke side to the project's tagged agents. Runtimes ride
+    # ProjectTagged (InvokeAgentRuntime + ForUser); a Harness also needs
+    # InvokeHarness, whose dependent InvokeAgentRuntime is in ProjectTagged too.
+    if inp.delegation:
+        if inp.registry_arn:
+            statements.append({
+                "Sid": "DelegationDiscover", "Effect": "Allow",
+                "Action": ["agent-registry:SearchDiscoverableRegistryRecords"],
+                "Resource": [inp.registry_arn],
+            })
+        statements.append({
+            # TO VERIFY: InvokeHarness honours aws:ResourceTag (harnesses are tagged
+            # at create like runtimes). Fallback: the project's harness ARNs, listed.
+            "Sid": "DelegationHarnessTagged", "Effect": "Allow",
+            "Action": ["bedrock-agentcore:InvokeHarness"],
+            "Resource": "*",
+            "Condition": _tagged(pid),
+        })
+
     for build in EXTRA_BOUNDARY_STATEMENT_BUILDERS:
         statements.extend(build(inp) or [])
     return {"Version": "2012-10-17", "Statement": statements}
@@ -425,10 +450,13 @@ class _Needs:
     oauth2: set[str] = field(default_factory=set)
     api_key: set[str] = field(default_factory=set)
     outputs: bool = False
+    delegation: bool = False
 
     def add_spec(self, spec: Any) -> None:
         if getattr(getattr(spec, "filesystem", None), "outputs", None) is not None:
             self.outputs = True
+        if getattr(spec, "delegation", None) is not None:
+            self.delegation = True
         for kb in getattr(spec, "knowledge_bases", None) or []:
             self.kb_ids.add(kb.kb_id)
         for tool in getattr(spec, "tools", None) or []:
@@ -503,6 +531,8 @@ def inputs_for(project_id: str, workspace: Any, *, extra_specs: Iterable[Any] = 
         api_key_connections=tuple(sorted(needs.api_key)),
         application_inference_profiles=profiles,
         agent_files_bucket=(resources.get("agent_files_bucket", "") if needs.outputs else ""),
+        delegation=needs.delegation,
+        registry_arn=resources.get("registry_arn", ""),
     )
 
 
