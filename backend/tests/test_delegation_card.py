@@ -68,3 +68,37 @@ def test_register_agent_record_plain_agent_is_iam_without_runtime_user(monkeypat
     assert meta["launchpad.agent_id"] == "agent-456"
     assert meta["launchpad.inbound"] == "iam"
     assert meta["launchpad.runtime_user"] == "false"
+
+
+# ─── a delegating agent's card skills ─────────────────────────────────────────
+ROUTING = {"id": "delegate", "name": "Delegate to specialists",
+           "description": "Finds published specialist agents and hands questions to the "
+                          "best match", "tags": ["routing"]}
+
+
+def test_routing_agent_card_advertises_routing_not_the_template_tools():
+    """A delegation-only zip agent has no calculator / clock (the Strands glue drops
+    the template fallback), so its card must not offer them."""
+    spec = {"name": "front-desk", "method": "zip_runtime", "delegation": {"allow": []}}
+    assert reg.derive_card_skills(spec) == [ROUTING]
+
+
+def test_hybrid_delegating_agent_keeps_its_skills_plus_routing():
+    spec = {"name": "hr", "method": "zip_runtime", "delegation": {"allow": []},
+            "tools": [{"type": "gateway", "name": "crm"}],
+            "knowledge_bases": [{"kb_id": "KB1", "name": "handbook",
+                                 "description": "HR handbook"}]}
+    assert [s["id"] for s in reg.derive_card_skills(spec)] == ["crm", "handbook", "delegate"]
+    assert reg.derive_card_skills(spec)[-1] == ROUTING
+
+
+def test_container_delegator_gets_the_routing_skill():
+    spec = {"name": "desk", "method": "container", "delegation": {}}
+    assert reg.derive_card_skills(spec) == [ROUTING]
+
+
+def test_non_delegating_cards_are_unchanged():
+    assert [s["id"] for s in reg.derive_card_skills({"method": "zip_runtime"})] == [
+        "calculator", "current-time",
+    ]
+    assert reg.derive_card_skills({"method": "container", "delegation": None}) == []

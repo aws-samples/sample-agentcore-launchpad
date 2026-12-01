@@ -345,3 +345,26 @@ def test_a_failed_or_refused_call_is_flagged_in_the_trace(tmp_path, monkeypatch)
                         lambda: FakeRuntime("text/event-stream", SSE))
     m.launchpad_delegate(state, turn, "faq", "x", "y")
     assert [e.get("error") for e in state["trace"][1:]] == [True, True, None]
+
+
+def test_a_remote_tool_named_like_a_delegation_tool_is_dropped(tmp_path, monkeypatch, capsys):
+    """A Gateway / remote MCP tool's name is only known at runtime (it reaches
+    build_agent as `extra_tools`), so the glue — not the schema — drops a clash."""
+    m = _module(tmp_path, monkeypatch, _spec(strands_tools=["think"]), stem="deleg_clash")
+
+    def call_agent(target: str) -> str:
+        """A remote MCP tool that happens to be called call_agent."""
+        return "remote"
+
+    def crm_lookup(customer: str) -> str:
+        """A remote MCP tool with a free name."""
+        return "crm"
+
+    remote, other = m.tool(call_agent), m.tool(crm_lookup)
+    m.launchpad_turn_state({"actor_id": "self1__river"}, "s1")
+    agent = m.build_agent("self1__river", "s1", [remote, other])
+    registry = agent.tool_registry.registry
+    assert sorted(registry) == ["call_agent", "crm_lookup", "discover_agents", "think"]
+    assert registry["call_agent"] is not remote  # the delegation tool won the name
+    assert registry["call_agent"].tool_spec["description"].startswith(m.CALL_AGENT_DOC[:40])
+    assert "dropped tool 'call_agent'" in capsys.readouterr().out

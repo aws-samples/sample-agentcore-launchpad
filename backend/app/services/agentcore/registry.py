@@ -73,6 +73,12 @@ ZIP_TEMPLATE_SKILLS: list[dict[str, Any]] = [
     {"id": "current-time", "name": "current time",
      "description": "Report the current UTC date and time", "tags": ["time"]},
 ]
+# a delegating agent (spec.delegation) hands questions on via discover_agents / call_agent
+ROUTING_SKILL: dict[str, Any] = {
+    "id": "delegate", "name": "Delegate to specialists",
+    "description": "Finds published specialist agents and hands questions to the best match",
+    "tags": ["routing"],
+}
 
 
 def _skill_id(name: str) -> str:
@@ -88,7 +94,8 @@ def derive_card_skills(spec: dict[str, Any]) -> list[dict[str, Any]]:
     Explicit ``a2a_skills`` win; otherwise a best-effort derivation from what
     the spec declares: tools, knowledge bases (name+description carry real
     routing signal), attached agent skills, plus the zip template's baked-in
-    tools for template-generated agents.
+    tools for template-generated agents — or, for a delegating agent (which has
+    none of those), one routing skill after whatever else it has.
     """
     explicit = spec.get("a2a_skills") or []
     if explicit:
@@ -115,12 +122,21 @@ def derive_card_skills(spec: dict[str, Any]) -> list[dict[str, Any]]:
             str(kb.get("description") or "knowledge base retrieval"), "knowledge")
     for path in spec.get("skills") or []:
         add(str(path).rstrip("/").rsplit("/", 1)[-1], "agent skill", "skill")
-    if (spec.get("method") == "zip_runtime"
+    # presence, not truthiness: `{}` / an empty allow-list is Delegation to any card
+    delegating = spec.get("delegation") is not None
+    # a delegating agent never has the calculator / clock: the Strands glue drops that
+    # fallback when nothing else is chosen, and any toolkit / strands tool replaces it
+    if (spec.get("method") == "zip_runtime" and not delegating
             and not spec.get("code") and not spec.get("code_bundle")):
         for skill in ZIP_TEMPLATE_SKILLS:
             if skill["id"] not in seen:
                 seen.add(skill["id"])
                 out.append(dict(skill))
+    if delegating:
+        sid, n = ROUTING_SKILL["id"], 2
+        while sid in seen:  # a tool / KB that happens to be named "delegate"
+            sid, n = f"{ROUTING_SKILL['id']}-{n}", n + 1
+        out.append({**ROUTING_SKILL, "id": sid, "tags": list(ROUTING_SKILL["tags"])})
     return out
 
 

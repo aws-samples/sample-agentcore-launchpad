@@ -47,12 +47,29 @@ def _launchpad_delegation_tools(state: dict[str, Any], turn: dict[str, Any]) -> 
 _launchpad_sb2_builder_kwargs = launchpad_builder_kwargs
 
 
+def _launchpad_without_delegation_names(tools: list) -> list:
+    """Drop a tool that already takes a delegation tool's name. The spec refuses such
+    names where it can see them; a Gateway / remote MCP tool's name is only known
+    here, at runtime, and two tools of one name would shadow each other."""
+    kept = []
+    for existing in tools:
+        name = getattr(existing, "tool_name", None)
+        if name in ("discover_agents", "call_agent"):
+            print(f"[delegation] dropped tool {name!r}: the name is taken by delegation",
+                  flush=True)
+            continue
+        kept.append(existing)
+    return kept
+
+
 def launchpad_builder_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:  # noqa: F811
     """SB-2's options, then this turn's delegation tools. With no toolkit and no
     strands tool chosen, the template's calculator / clock fallback is dropped: a
-    routing agent has only the two delegation tools (and whatever else it mounts)."""
+    routing agent has only the two delegation tools (and whatever else it mounts).
+    Gateway / MCP tools arrive here too (``build_agent``'s ``extra_tools``), so one
+    named like a delegation tool is dropped before the two are appended."""
     kwargs = _launchpad_sb2_builder_kwargs(kwargs)
-    tools = list(kwargs.get("tools") or [])
+    tools = _launchpad_without_delegation_names(list(kwargs.get("tools") or []))
     if not TOOLKIT_TOOLS and not STRANDS_TOOLS:
         tools = [t for t in tools if t is not calculator and t is not current_utc_time]
     state = _LAUNCHPAD_DELEGATION_STATE.get()
