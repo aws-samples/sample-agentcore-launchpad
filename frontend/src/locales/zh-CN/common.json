@@ -17593,7 +17593,8 @@
       "native": "原生执行",
       "template": "模板工具",
       "allowed": "允许的工具",
-      "code": "代码中的工具"
+      "code": "代码中的工具",
+      "delegation": "委派"
     },
     "gatewayVia": "经网关 {{gateway}}",
     "gatewayAll": "该记录的全部工具",
@@ -18204,6 +18205,25 @@
     "models.open": "去模型设置",
     "network.open": "去网络配置档",
     "storage.open": "去存储目录"
+  },
+  "delegation": {
+    "label": "委派给其他 Agent",
+    "hint": "运行时在注册中心发现已发布的 Agent，把问题转给最合适的一个（支持 A2A 协议）。",
+    "allowLabel": "只委派给这些 Agent（可选）",
+    "allowAllHint": "留空：本项目所有已发布的 Agent 都可被选中。",
+    "add": "添加 Agent",
+    "none": "没有可委派的其他已部署 Agent",
+    "blocked": "本项目有 {{count}} 个 Agent 不能被委派",
+    "tooMany": "列表最多 {{max}} 个 Agent。",
+    "reviewLabel": "委派",
+    "reviewAll": "任意已发布的 Agent",
+    "block": {
+      "self": "就是正在编辑的这个 Agent。",
+      "not_agent": "只能委派给 AgentCore Runtime 或 Harness 上的 Agent。",
+      "not_deployed": "尚未部署。",
+      "protocol": "这是 MCP 服务器，是工具服务而不是 Agent。",
+      "jwt_inbound": "只接受 JWT 令牌；本 Agent 用 IAM 签名调用。"
+    }
   },
   "strandsBuilder": {
     "group": {

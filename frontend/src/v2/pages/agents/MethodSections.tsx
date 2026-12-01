@@ -64,6 +64,7 @@ import { useAuth } from "../../../auth/auth-context";
 import { HintLabel } from "../../Glossary";
 import { Alert, Button, Card, Field, LinkButton, OptionCard, Segmented, Select, Spin, Tag } from "../../ui";
 import { useNetworkProfiles } from "../../../lib/useNetworkProfiles";
+import { DelegationField } from "./DelegationField";
 import { NetworkSection } from "./NetworkSection";
 import { StrandsToolPicker } from "./StrandsSections";
 import { CheckList, type SectionProps, type WizardUi } from "./wizardKit";
@@ -369,6 +370,7 @@ export function StrandsToolsCard(props: SectionProps & { touched?: boolean }) {
           </Field>
         ) : (
           <>
+            <DelegationField {...props} />
             <GatewayField {...props} />
             <Field label={t("v2.agents.wizard.toolkits")} hint={t("create.configure.toolkitNote")}>
               <div className="v2-checks" data-testid="v2-agent-toolkits">
@@ -422,6 +424,7 @@ export function ContainerToolsCard(props: SectionProps) {
           </div>
         </Field>
         <RemoteMcpField {...props} />
+        <DelegationField {...props} />
         <Field label={t("v2.agents.wizard.gateways")}>
           <span className="v2-muted">{t("v2.agents.wizard.gatewayContainer")}</span>
         </Field>

@@ -600,3 +600,59 @@ describe("byoc builtin tool permissions", () => {
     expect(formFromStoredSpec("zip_runtime", "z", { ...stored, method: "zip_runtime" }).form.byocBuiltins).toEqual([]);
   });
 });
+
+describe("Delegation in the form (GLOSSARY.md)", () => {
+  const on = (method: "zip_runtime" | "container" | "harness") => ({
+    ...emptyAgentForm(method),
+    name: "router",
+    systemPrompt: "Route every question.",
+    delegation: { allow: [] },
+  });
+  const STORED_DELEGATING = { ...STORED, delegation: { allow: [{ agent_id: "faq-id", kind: "runtime", arn: "arn:rt" }] } };
+
+  it("posts an empty allow-list for an HTTP zip_runtime and a container form", () => {
+    expect(buildAgentSpec(on("zip_runtime"), CATALOGS).delegation).toEqual({ allow: [] });
+    expect(buildAgentSpec(on("container"), CATALOGS).delegation).toEqual({ allow: [] });
+  });
+
+  it("posts null where the method or protocol cannot carry it", () => {
+    expect(buildAgentSpec(on("harness"), CATALOGS)).toHaveProperty("delegation", null);
+    expect(buildAgentSpec({ ...on("zip_runtime"), protocol: "a2a" }, CATALOGS)).toHaveProperty("delegation", null);
+    expect(buildAgentSpec({ ...on("zip_runtime"), delegation: null }, CATALOGS)).toHaveProperty("delegation", null);
+  });
+
+  it("sends agent ids only", () => {
+    const form = { ...on("zip_runtime"), delegation: { allow: [{ agentId: "faq-id", label: "FAQ" }] } };
+    expect(buildAgentSpec(form, CATALOGS).delegation).toEqual({ allow: [{ agent_id: "faq-id" }] });
+  });
+
+  it("never states the key on a form that does not own it", () => {
+    // the classic wizard's form has no delegation input
+    const classic = { ...load(STORED), delegation: undefined };
+    expect(buildAgentSpec(classic, CATALOGS)).not.toHaveProperty("delegation");
+    // byoc has no Delegation at all
+    expect(buildAgentSpec({ ...emptyAgentForm("byoc"), name: "b" }, CATALOGS)).not.toHaveProperty("delegation");
+  });
+
+  it("carries the stored value through a classic re-publish", () => {
+    const classic = { ...load(STORED_DELEGATING), delegation: undefined };
+    const spec = republishSpec(buildAgentSpec(classic, CATALOGS), STORED_DELEGATING);
+    expect(spec.delegation).toEqual(STORED_DELEGATING.delegation);
+  });
+
+  it("lets the V2 form switch a stored Delegation off on re-publish", () => {
+    const v2 = { ...load(STORED_DELEGATING), delegation: null };
+    expect(republishSpec(buildAgentSpec(v2, CATALOGS), STORED_DELEGATING)).toHaveProperty("delegation", null);
+  });
+
+  it("reads a stored spec back", () => {
+    expect(load(STORED_DELEGATING).delegation).toEqual({ allow: [{ agentId: "faq-id", label: "faq-id" }] });
+    expect(load(STORED).delegation).toBeNull();
+  });
+
+  it("refuses an allow-list over the cap", () => {
+    const allow = Array.from({ length: 21 }, (_, i) => ({ agentId: `a${i}`, label: `a${i}` }));
+    expect(valid(on("zip_runtime"), CONNECTIONS)).toBe(true);
+    expect(valid({ ...on("zip_runtime"), delegation: { allow } }, CONNECTIONS)).toBe(false);
+  });
+});

@@ -17593,7 +17593,8 @@
       "native": "Native execution",
       "template": "Template tools",
       "allowed": "Allowed tools",
-      "code": "Tools in code"
+      "code": "Tools in code",
+      "delegation": "Delegation"
     },
     "gatewayVia": "via gateway {{gateway}}",
     "gatewayAll": "every tool of the record",
@@ -18204,6 +18205,25 @@
     "models.open": "Open model settings",
     "network.open": "Open network profiles",
     "storage.open": "Open storage"
+  },
+  "delegation": {
+    "label": "Delegate to other agents",
+    "hint": "At question time, finds published agents in the Registry and hands the question to the best match (A2A supported).",
+    "allowLabel": "Only these agents (optional)",
+    "allowAllHint": "Empty: every published agent of this project can be chosen.",
+    "add": "Add agent",
+    "none": "No other deployed agent can be delegated to",
+    "blocked": "{{count}} agents of this project cannot be delegated to",
+    "tooMany": "At most {{max}} agents can be on the list.",
+    "reviewLabel": "Delegation",
+    "reviewAll": "Any published agent",
+    "block": {
+      "self": "This is the agent being edited.",
+      "not_agent": "Only AgentCore Runtime and Harness agents can be delegated to.",
+      "not_deployed": "Not deployed.",
+      "protocol": "An MCP server is a tool server, not an agent.",
+      "jwt_inbound": "Accepts JWT bearer tokens only; this agent signs with IAM."
+    }
   },
   "strandsBuilder": {
     "group": {

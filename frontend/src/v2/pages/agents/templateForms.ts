@@ -17,6 +17,8 @@ export function formFromTemplate(template: AgentTemplateInfo): AgentForm {
     toolkits: template.toolkits as Toolkit[],
     longTerm: template.memory_long_term,
     guardrail: template.guardrail ? "anonymize" : "off",
+    // the Routing agent preset: Delegation on, no allow-list (every discoverable card)
+    delegation: template.delegation ? { allow: [] } : null,
   };
 }
 

@@ -16,6 +16,7 @@ import {
   toolkitToolNames,
 } from "../../../lib/agent-spec";
 import type { InboundAuth } from "../../../lib/api";
+import { delegationSupported } from "../../../lib/delegation";
 import { runtimeConfigSupported } from "../../../lib/runtime-config";
 import { networkProfilesApi } from "../../../lib/api/projects";
 import { mcpStdioArgs } from "../../../lib/mcp-stdio";
@@ -214,6 +215,19 @@ export function WizardReview({
           ),
         }]
       : [];
+    // Delegation: a row only when it is on (HTTP Strands / container)
+    const delegation = form.delegation && delegationSupported(form)
+      ? [{
+          label: t("delegation.reviewLabel"),
+          value: (
+            <span data-testid="v2-agent-review-delegation">
+              {form.delegation.allow.length
+                ? form.delegation.allow.map((r) => r.label).join(" · ")
+                : t("delegation.reviewAll")}
+            </span>
+          ),
+        }]
+      : [];
     const common = [
       { label: t("v2.agents.wizard.skills"), value: list(skillNames) },
       { label: t("v2.agents.kbTitle"), value: kbValue },
@@ -271,6 +285,7 @@ export function WizardReview({
           ]),
         },
         ...strandsReviewItems(strands, t),
+        ...delegation,
         ...(a2a
           ? [{ label: t("v2.agents.wizard.a2aSkills"), value: list(form.a2aSkills.filter((s) => s.name.trim()).map((s) => s.name.trim())) }]
           : [{ label: t("v2.agents.wizard.toolkits"), value: list(form.toolkits) }]),
@@ -285,6 +300,7 @@ export function WizardReview({
         ...model,
         { label: t("v2.agents.wizard.remoteMcp"), value: list(form.selectedMcp) },
         { label: t("v2.agents.wizard.mcpJson"), value: form.mcpServers.trim() ? t("v2.agents.wizard.set") : none },
+        ...delegation,
         ...common,
         {
           label: t("v2.agents.wizard.fsTitle"),
