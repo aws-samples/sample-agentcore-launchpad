@@ -961,7 +961,8 @@ def test_allow_list_grants_exact_arns_of_this_account_only():
                      {"agent_id": "c", "kind": "runtime",
                       "arn": "arn:aws:bedrock-agentcore:us-east-1:999988887777:runtime/x"}]))
     assert s["DelegationInvokeRuntimes"]["Resource"] == [RT, f"{RT}/runtime-endpoint/*"]
-    assert s["DelegationInvokeHarnesses"]["Resource"] == [HA, f"{HA}/*"]  # Task 0 settles the child form
+    assert s["DelegationInvokeHarnesses"]["Resource"] == [HA, f"{HA}/harness-endpoint/*"]
+    assert "bedrock-agentcore:InvokeAgentRuntime" in s["DelegationInvokeHarnesses"]["Action"]
 
 
 def test_no_statements_without_delegation():
@@ -1011,7 +1012,7 @@ def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
         runtimes = sorted({r for a in mine if a.kind == "runtime"
                            for r in (a.arn, f"{a.arn}/runtime-endpoint/*")})
         harnesses = sorted({r for a in mine if a.kind == "harness"
-                            for r in (a.arn, f"{a.arn}/*")})
+                            for r in (a.arn, f"{a.arn}/harness-endpoint/*")})
     else:
         runtimes, harnesses = [f"{acct}:runtime/*"], [f"{acct}:harness/*"]
     if runtimes:
@@ -1020,8 +1021,12 @@ def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
                                "bedrock-agentcore:InvokeAgentRuntimeForUser"],
                     "Resource": runtimes})
     if harnesses:
+        # InvokeHarness has the dependent action InvokeAgentRuntime on the harness (spike)
         out.append({"Sid": "DelegationInvokeHarnesses", "Effect": "Allow",
-                    "Action": ["bedrock-agentcore:InvokeHarness"], "Resource": harnesses})
+                    "Action": ["bedrock-agentcore:InvokeHarness",
+                               "bedrock-agentcore:InvokeAgentRuntime",
+                               "bedrock-agentcore:InvokeAgentRuntimeForUser"],
+                    "Resource": harnesses})
     return out
 ```
 
@@ -1030,7 +1035,8 @@ def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
   `inputs_for` passes `registry_arn=resources.get("registry_arn", "")` and `delegation=needs.delegation`.
   The boundary document appends, only when `inp.delegation`:
   `{"Sid": "DelegationDiscover", … "Resource": [inp.registry_arn]}` (when set), and
-  `{"Sid": "DelegationHarnessTagged", "Effect": "Allow", "Action": ["bedrock-agentcore:InvokeHarness"], "Resource": "*", "Condition": _tagged(pid)}`.
+  `{"Sid": "DelegationHarnessTagged", "Effect": "Allow", "Action": ["bedrock-agentcore:InvokeHarness"], "Resource": "*", "Condition": _tagged(pid)}`
+  (its dependent `InvokeAgentRuntime` is already in `ProjectTagged`).
   Runtimes are already covered by `ProjectTagged` (`InvokeAgentRuntime` + `ForUser`).
   Add a `# TO VERIFY` note that Harness honours `aws:ResourceTag`, as the neighbouring rows have,
   and verify it in Task 17.
@@ -2350,5 +2356,20 @@ Record findings in memory: a `delegation-live-facts` file, linked to
 
 ## Spike findings
 
-_(filled in by Task 0)_
+Settled 2026-12-01 on dev (434444145045 / us-west-2), `scripts/e2e_delegation_probe.py`:
+
+- `InvokeAgentRuntime(qualifier="live")` on a runtime without that endpoint →
+  `ResourceNotFoundException`, message "No endpoint or agent found with qualifier 'live' for agent '<arn>'".
+  DEFAULT answers. `_NO_ENDPOINT_CODES = {"ResourceNotFoundException"}` stands.
+- `InvokeHarness(qualifier="live")` on a harness without that endpoint → `ResourceNotFoundException`,
+  message "Harness not found." (the same code as a deleted harness: the DEFAULT retry then fails too,
+  and that error is surfaced). DEFAULT answers.
+- Service Authorization Reference: `InvokeHarness` authorizes on `harness*` **and** `harness-endpoint*`
+  (`arn:…:harness/<id>/harness-endpoint/<name>`), with **dependent action `bedrock-agentcore:InvokeAgentRuntime`**
+  (the Harness devguide says the same: InvokeHarness needs both actions on the harness ARN).
+  `InvokeAgentRuntime` authorizes on `runtime*` + `runtime-endpoint*` (`…:runtime/<id>/runtime-endpoint/<name>`).
+- `agent-registry:SearchDiscoverableRegistryRecords` is authorized at the **registry** level only
+  (record-level Allow/Deny is ignored). The registry ARN is `arn:aws:agent-registry:<region>:<acct>:registry/<id>`
+  (`resources["registry_arn"]`).
+- Dev has no agent with `endpoint_mode=live`: the `live` happy path is verified in Task 17.
 
