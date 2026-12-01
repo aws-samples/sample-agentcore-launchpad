@@ -2976,6 +2976,8 @@
     "byoc.zip_invalid": "上传的文件不是有效的 zip 压缩包。",
     "byoc.zip_too_many_entries": "该 zip 中的文件过多。",
     "byoc.zip_uncompressed_too_large": "该 zip 解压后过大。",
+    "byoc.image_architecture_mismatch": "镜像不是为该 Agent 的 CPU 架构构建的。请选择匹配的架构，或推送对应架构的镜像。",
+    "byoc.invalid_image_uri": "请输入当前工作区账号和区域下的私有 ECR 镜像 URI。",
     "canary.action_in_flight": "金丝雀的某个操作仍在运行——请等待其完成。",
     "canary.agent_not_active": "金丝雀 Agent 必须处于运行状态。",
     "canary.agent_unsupported": "该 Agent 不支持金丝雀发布。",
@@ -3306,6 +3308,8 @@
     "promotion.snapshot_not_found": "该 Agent 的这个发布快照不存在。",
     "promotion.system_managed": "系统托管的 Agent 不在工作区之间晋级。",
     "promotion.target_busy": "目标工作区中已有该 Agent 的另一次发布正在执行。",
+    "promotion.cpu_architecture_unavailable": "该发布包运行在 X86_64 上，目标工作区所在区域不提供该架构。",
+    "promotion.cpu_architecture_immutable": "目标工作区中的同名 Agent 运行在另一种 CPU 架构上，且无法更改。",
     "recommendation.accept_kind": "只有系统提示词推荐才能接受为 Harness 版本。",
     "recommendation.accept_not_harness": "接受推荐会发布新的 Harness 版本——该运行的 Agent 不是平台的 Harness Agent。",
     "recommendation.accept_prompt_empty": "审阅后的提示词为空。",
@@ -3521,6 +3525,8 @@
     "agent.prompt_drift_stale": "你审阅提示词之后，AWS 又发布了新的 Harness 版本。请重新审阅后再导回。",
     "agent.prompt_drift_unsupported": "这个 Agent 的提示词无法从 AWS 回读。",
     "agent.prompt_in_sync": "Launchpad 里的提示词已经和 AWS 一致，没有需要导回的内容。",
+    "agent.cpu_architecture_unavailable": "当前工作区所在区域不提供 X86_64 CPU 架构，请使用 ARM64。",
+    "agent.cpu_architecture_immutable": "CPU 架构在创建 Agent 的 runtime 时确定。如需其他架构，请新建 Agent。",
     "costs.bad_period": "请选择 1 到 92 天、且不从未来开始的自定义区间（日期格式 YYYY-MM-DD）。",
     "storage.agent_files_unavailable": "该工作空间还没有 Agent 文件存储桶——请管理员创建（default 工作空间：`cdk deploy`；其他工作空间：`POST /api/workspaces/{id}/agent-files/repair`），之后才能开启会话输出文件。",
     "chat.invalid_file_path": "该文件路径不在本会话的输出文件夹内。",
@@ -6698,7 +6704,19 @@
           "keep": "保留现有配置",
           "preserveHint": "选择新的平台和计费模型前，现有配置保持不变。选择按量计费会移除已有的承诺基线。",
           "v2Hint": "V2 需要准备快照，创建与更新可能耗时数分钟。Agent 应在初始化完成后报告健康状态。可用性取决于 AWS 区域。",
-          "docs": "查看 AWS 平台与计费指南"
+          "docs": "查看 AWS 平台与计费指南",
+          "cpu": "CPU 架构",
+          "cpuHint": "创建 runtime 时确定，之后不可更改。只有代码、wheel 或镜像是为 x86（linux/amd64）构建的，才需要选择 X86_64。",
+          "arm64": "ARM64（Graviton）— 默认",
+          "x86": "X86_64（仅 V2）",
+          "x86Region": "{{region}} 不提供 X86_64。",
+          "cpuLocked": "Agent 创建后无法更改 CPU 架构。",
+          "cpuReupload": "已按 {{cpu}} 重新检查已上传 zip 的依赖。",
+          "imageChecking": "正在检查镜像支持的 CPU 架构…",
+          "imageRuns": "镜像支持 {{platforms}}。",
+          "imagePicked": "已按镜像将 CPU 架构设为 {{cpu}}。",
+          "imageMismatch": "该镜像为 {{platforms}} 构建，无法在 {{cpu}} 上运行。请选择匹配的 CPU 架构，或推送对应架构的镜像。",
+          "imageUnreadable": "无法读取镜像的架构（{{error}}）。请确认镜像是为 {{platform}} 构建的。"
         },
         "stepMethod": "选择方式",
         "stepConfig": "配置",
@@ -7169,7 +7187,8 @@
         }
       },
       "evaluate": "评估",
-      "evaluateHint": "为该 Agent 新建一次评估任务"
+      "evaluateHint": "为该 Agent 新建一次评估任务",
+      "cpuArchitecture": "CPU 架构"
     },
     "data": {
       "title": "数据中心",

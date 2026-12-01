@@ -513,7 +513,20 @@ JSON 或 SSE,并不规定键名。对话、公开 `/v1` API 与评估回放共�
 `message`、`content`、`completion`、`reply`,其下嵌套的 `{"text"}` 块同样算)
 显示;一个都没有的则原样渲染为紧凑 JSON,而不是空白一轮(2026-09-18 实测:
 CrewAI agent 返回 `{"answer", "session_id", "turns"}` 曾显示为空回复且无报错)。
-`{"error": …}` 作为失败轮次呈现。三种构件类型,同一个 `spec.byoc` 配置块
+`{"error": …}` 作为失败轮次呈现。
+
+**CPU 架构**(`runtime_config.cpu_architecture`):BYOC agent 可以选 X86_64 代替默认的
+ARM64,仅限平台版本 V2、仅限 AWS 列出的 14 个区域(`agentcore/runtime.X86_REGIONS`)。
+CPU 架构在创建 runtime 时确定,之后不可更改:重新部署、回滚、canary 如果换了架构会被拒绝
+(`409 agent.cpu_architecture_immutable`),平台不会删掉重建。实测(2026-12-01):
+UpdateAgentRuntime 不传 `cpuConfigurations` 等于请求 ARM64,x86 runtime 会拒绝,
+所以每次更新都要带上 X86_64;镜像架构不匹配时 AWS 在创建阶段直接拒绝。`code_zip` 按
+`x86_64-manylinux_2_28` 解析依赖;`container_source` 复用同一个 CodeBuild 项目,
+按次覆盖为 x86 构建环境;`container_image` 在 generate 阶段读镜像 manifest,
+不匹配就拒绝(`409 byoc.image_architecture_mismatch`),读不到只记警告。详见英文版
+"CPU architecture" 一节。
+
+三种构件类型,同一个 `spec.byoc` 配置块
 (`backend/app/schemas/agent.py::ByocConfig`):
 
 | `artifact_kind` | 输入 | 到 Runtime 的路径 |

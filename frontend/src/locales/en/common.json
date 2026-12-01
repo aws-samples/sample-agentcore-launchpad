@@ -2976,6 +2976,8 @@
     "byoc.zip_invalid": "The uploaded file is not a valid zip archive.",
     "byoc.zip_too_many_entries": "The zip has too many files.",
     "byoc.zip_uncompressed_too_large": "The zip is too large once uncompressed.",
+    "byoc.image_architecture_mismatch": "The image is not built for the agent's CPU architecture. Choose the matching architecture or push an image for it.",
+    "byoc.invalid_image_uri": "Enter a private ECR image URI in this workspace's account and Region.",
     "canary.action_in_flight": "A canary action is still running — wait for it to finish.",
     "canary.agent_not_active": "The canary agent must be active.",
     "canary.agent_unsupported": "This agent does not support a canary.",
@@ -3306,6 +3308,8 @@
     "promotion.snapshot_not_found": "This publish snapshot of the agent does not exist.",
     "promotion.system_managed": "System-managed agents are not promoted between workspaces.",
     "promotion.target_busy": "Another release of this agent is already executing in the target workspace.",
+    "promotion.cpu_architecture_unavailable": "The bundle runs on X86_64, which the target workspace's Region does not offer.",
+    "promotion.cpu_architecture_immutable": "The agent in the target workspace runs on another CPU architecture, which cannot change.",
     "recommendation.accept_kind": "Only a system-prompt recommendation can be accepted into a Harness version.",
     "recommendation.accept_not_harness": "Accepting a recommendation publishes a new Harness version — this run's agent is not a platform Harness agent.",
     "recommendation.accept_prompt_empty": "The reviewed prompt is empty.",
@@ -3521,6 +3525,8 @@
     "agent.prompt_drift_stale": "AWS has published a newer Harness version since you reviewed the prompt. Review it again before adopting.",
     "agent.prompt_drift_unsupported": "This agent's prompt cannot be read back from AWS.",
     "agent.prompt_in_sync": "The prompt in Launchpad already matches AWS; there is nothing to adopt.",
+    "agent.cpu_architecture_unavailable": "The X86_64 CPU architecture is not offered in this workspace's Region. Use ARM64.",
+    "agent.cpu_architecture_immutable": "The CPU architecture is fixed when the agent's runtime is created. Create a new agent to use another one.",
     "costs.bad_period": "Pick a custom period of 1 to 92 days that does not start in the future (dates as YYYY-MM-DD).",
     "storage.agent_files_unavailable": "This workspace has no agent-files bucket yet — an administrator creates it (the default workspace: `cdk deploy`; any other: `POST /api/workspaces/{id}/agent-files/repair`), then session output files can be turned on.",
     "chat.invalid_file_path": "That file path is not inside this session's output folder.",
@@ -6698,7 +6704,19 @@
           "keep": "Keep existing settings",
           "preserveHint": "Existing settings stay unchanged until you select a replacement platform and billing model. Choosing consumption removes any committed baseline.",
           "v2Hint": "V2 prepares a snapshot: creation and updates can take several minutes. Your agent must finish initialization before reporting healthy. Availability depends on the AWS Region.",
-          "docs": "Read the AWS platform and billing guide"
+          "docs": "Read the AWS platform and billing guide",
+          "cpu": "CPU architecture",
+          "cpuHint": "Fixed when the runtime is created. Choose X86_64 only for code, wheels or an image built for x86 (linux/amd64).",
+          "arm64": "ARM64 (Graviton) — default",
+          "x86": "X86_64 (V2 only)",
+          "x86Region": "X86_64 is not offered in {{region}}.",
+          "cpuLocked": "The CPU architecture cannot change after the agent is created.",
+          "cpuReupload": "The staged zip's requirements were re-checked for {{cpu}}.",
+          "imageChecking": "Checking which CPU architectures the image supports…",
+          "imageRuns": "The image supports {{platforms}}.",
+          "imagePicked": "CPU architecture set to {{cpu}} to match the image.",
+          "imageMismatch": "This image is built for {{platforms}} and cannot run on {{cpu}}. Choose the matching CPU architecture or push an image for it.",
+          "imageUnreadable": "Could not read the image's architecture ({{error}}). Make sure it is built for {{platform}}."
         },
         "stepMethod": "Creation method",
         "stepConfig": "Configure",
@@ -7169,7 +7187,8 @@
         }
       },
       "evaluate": "Evaluate",
-      "evaluateHint": "Create an evaluation task for this agent"
+      "evaluateHint": "Create an evaluation task for this agent",
+      "cpuArchitecture": "CPU architecture"
     },
     "data": {
       "title": "Data center",

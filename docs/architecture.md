@@ -140,7 +140,7 @@ type fails the suite until the inventory classifies it.
 | Stage | 方式B — harness | zip_runtime / 方式C — studio | 方式A — container | byoc — bring your own code |
 |---|---|---|---|---|
 | **generate** | Build `CreateHarness` request from the AgentSpec | Render the Strands template (studio: adapt user code verbatim) | Assemble ARM64 build context (Dockerfile + `main.py` + `.claude` scaffold) | *No code generated.* Verify the staged upload (or the ECR image) and stamp server-verified provenance (sha256, uploader, timestamp) onto the spec |
-| **package** | *skipped* (no artifact) | resolve → hashed lock → `--require-hashes` install of ARM64 wheels → zip → S3 | zip context → S3 → CodeBuild (docker build+push) → ECR → resolve digest → scan gate | `code_zip`: download → safe-extract → verify entrypoint → resolve the zip's `requirements.txt` for linux/aarch64 (hashed lock) → zip → S3. `container_source`: verify Dockerfile → same CodeBuild → ECR → digest → scan gate as 方式A. `container_image`: *skipped* |
+| **package** | *skipped* (no artifact) | resolve → hashed lock → `--require-hashes` install of ARM64 wheels → zip → S3 | zip context → S3 → CodeBuild (docker build+push) → ECR → resolve digest → scan gate | `code_zip`: download → safe-extract → verify entrypoint → resolve the zip's `requirements.txt` for linux/aarch64, or linux/x86_64 for an X86_64 agent (hashed lock) → zip → S3. `container_source`: verify Dockerfile → same CodeBuild → ECR → digest → scan gate as 方式A. `container_image`: *skipped* |
 | **provision** | Reuse the shared execution role | Reuse the shared execution role | Reuse the shared execution role | Per-agent least-privilege role (same machinery) |
 | **deploy** | `CreateHarness` + poll READY | `CreateAgentRuntime` + poll READY | `CreateAgentRuntime(containerConfiguration)` + poll READY | `CreateAgentRuntime` — `codeConfiguration` (user's Python version + entrypoint; ADOT launcher only when the bundle ships it) or `containerConfiguration` — + poll READY |
 | **register** | A2A registry record, auto-submitted; skipped when Registry was explicitly unavailable at bootstrap | A2A registry record, auto-submitted; skipped when Registry was explicitly unavailable at bootstrap | A2A registry record, auto-submitted; skipped when Registry was explicitly unavailable at bootstrap | Same shared register stage — byoc agents are runtime-backed for chat/versions/observability |
@@ -382,6 +382,42 @@ existing bounded wait permits 1200 seconds. The UI links to the
 and explains region availability and baseline charges during idle session time.
 Runtime charges are separate from the console's token-cost estimates. SDK shape
 validation and deployment tests are hermetic; no live V2 deployment is implied.
+
+### CPU architecture (`runtime_config.cpu_architecture`)
+
+A BYOC agent (any artifact kind, including hosted MCP servers) may run on
+**X86_64** instead of the default **ARM64** — the reason to need it is code the
+member brings: an x86-only wheel, a vendor binary, an existing `linux/amd64`
+image. `cpu_architecture` lives in `runtime_config`, requires platform version
+V2, and is refused for the platform-generated methods (`container`,
+`zip_runtime`, `studio` build for ARM64) and for Harness (no such API field).
+ARM64 is never dumped, so stored specs and fixtures are unchanged. X86_64 is
+offered only in the Regions AWS lists (`agentcore/runtime.X86_REGIONS`, mirrored
+in `frontend/src/lib/runtime-config.ts` and pinned by a test); elsewhere create is
+refused `422 agent.cpu_architecture_unavailable`.
+
+The CPU architecture is **fixed at create**: AWS cannot change it, and the
+platform never recreates a runtime to do so — a redeploy, rollback or canary that
+names another one is refused (`409 agent.cpu_architecture_immutable`), and the
+wizard shows it read-only on an edit. Live-probed traps
+(`backend/scripts/probe_runtime_x86.py`, 2026-12-01): an `UpdateAgentRuntime`
+that **omits `cpuConfigurations` requests ARM64** and is refused on an x86 runtime,
+so `runtime_config_kwargs` sends `[{"architecture": "X86_64"}]` on create *and every
+update* (a legacy spec echoes the live runtime's); `GetAgentRuntime` reports the
+field for ARM64 runtimes too; AWS refuses a container image built for another
+architecture at create ("Architecture incompatible … Supported platforms").
+
+What each BYOC artifact kind does for X86_64:
+
+| Kind | Build |
+|---|---|
+| `code_zip` | `requirements.txt` resolved and installed for `x86_64-manylinux_2_28` (the x86 runtime is Amazon Linux 2023 with glibc 2.34, like aarch64); the upload-time dry resolve takes `?cpu_architecture=` and the wizard re-checks a staged zip when the choice changes |
+| `container_source` (and the Node stdio bridge) | the same `launchpad-agent-builder` CodeBuild project, with a per-build environment override (`LINUX_CONTAINER`, `amazonlinux-x86_64-standard:5.0`) and `DOCKER_PLATFORM=linux/amd64` for the platform buildspec — no second project in any workspace |
+| `container_image` | the generate stage reads the image's platforms (`ecr.image_platforms`: an index's entries, or a single image's config blob) and refuses a mismatch (`409 byoc.image_architecture_mismatch`); an unreadable image (a spoke reads only the Launchpad repositories) only logs a warning. The wizard reads the same through `GET /api/agents/byoc/image-platforms` and preselects a single-architecture image's CPU architecture |
+
+A promotion checks the target first (`promotion.assert_cpu_architecture_fits`, at
+request and at execution): X86_64 into a Region without it, or into a target agent
+on the other CPU architecture, is refused before any artifact moves.
 
 ### File systems (`AgentSpec.filesystem`)
 
@@ -790,7 +826,7 @@ artifact kinds, one `spec.byoc` block (`backend/app/schemas/agent.py::ByocConfig
 | `artifact_kind` | Input | Path to Runtime |
 |---|---|---|
 | `code_zip` | zip of Python source (staged via `POST /api/agents/uploads`) | S3 → `CreateAgentRuntime(codeConfiguration)` with the member's Python version + entrypoint; the platform resolves the zip's `requirements.txt` into the bundle for linux/aarch64 (hashed lock, wheels only — nothing is executed) |
-| `container_source` | zip carrying a Dockerfile | the shared `launchpad-agent-builder` CodeBuild project (ARM64) → ECR `launchpad-agents:{name}-v{version}` → `containerConfiguration`, including the digest pin and image-scan gate the container method uses |
+| `container_source` | zip carrying a Dockerfile | the shared `launchpad-agent-builder` CodeBuild project (ARM64, or its x86 environment override for an X86_64 agent) → ECR `launchpad-agents:{name}-v{version}` → `containerConfiguration`, including the digest pin and image-scan gate the container method uses |
 | `container_image` | an existing image URI | verified with `ecr.describe_images` — must live in this workspace's account+region; public registries and other accounts are refused — then deployed as-is |
 
 **Telemetry.** Observability and evaluation read the spans an agent exports to

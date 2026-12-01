@@ -238,7 +238,7 @@ def _fetch_config(url: str) -> dict[str, Any]:
 
 def image_platforms(
     client: Any, repository: str, image_id: dict[str, str],
-    fetch: Callable[[str], dict[str, Any]] = _fetch_config,
+    fetch: Callable[[str], dict[str, Any]] | None = None,
 ) -> set[str]:
     """The ``os/architecture`` set an ECR image runs on: every platform of a
     multi-architecture index (attestation entries ``unknown/unknown`` dropped), or the
@@ -270,7 +270,7 @@ def image_platforms(
             raise ImagePlatformUnreadable("the image manifest has no config")
         url = client.get_download_url_for_layer(
             repositoryName=repository, layerDigest=config_digest)["downloadUrl"]
-        config = fetch(url)
+        config = (fetch or _fetch_config)(url)
     except ImagePlatformUnreadable:
         raise
     except Exception as exc:  # noqa: BLE001 — every read failure is "unreadable"

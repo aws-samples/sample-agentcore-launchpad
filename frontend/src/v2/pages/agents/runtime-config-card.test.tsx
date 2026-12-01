@@ -85,6 +85,30 @@ describe("Runtime configuration card", () => {
     expect(set).toHaveBeenCalledWith({ runtimeConfig: null });
   });
 
+  it("offers the CPU architecture to BYOC only and moves to V2 for X86_64", () => {
+    render(form());
+    expect(controls.has("v2-agent-cpu-architecture")).toBe(false);
+    controls.clear();
+    const byoc = { ...emptyAgentForm("byoc"), name: "byoc-agent" };
+    const onCpu = vi.fn();
+    const set = vi.fn();
+    renderToStaticMarkup(<RuntimeConfigCard form={byoc} set={set} touched={false} onCpuArchitecture={onCpu} />);
+    expect(control("v2-agent-cpu-architecture").value).toBe("ARM64");
+    control("v2-agent-cpu-architecture").onChange("X86_64");
+    expect(set).toHaveBeenCalledWith({ runtimeConfig: { ...byoc.runtimeConfig, platform_version: "V2", cpu_architecture: "X86_64" } });
+    expect(onCpu).toHaveBeenCalledWith("X86_64");
+  });
+
+  it("locks the CPU architecture on an edit and keeps an x86 agent on V2", () => {
+    const x86 = { ...emptyAgentForm("byoc"), name: "byoc-agent",
+      runtimeConfig: { platform_version: "V2" as const, billing_model: "consumption" as const, minimum_memory_mib: null, cpu_architecture: "X86_64" as const } };
+    const { html } = render(x86, true);
+    expect(control("v2-agent-cpu-architecture").disabled).toBe(true);
+    expect(control("v2-agent-cpu-architecture").value).toBe("X86_64");
+    expect(control("v2-agent-platform-version").options.find((o) => o.value === "V1")?.disabled).toBe(true);
+    expect(html).toContain("cannot change after the agent is created");
+  });
+
   it("does not expose unsupported controls for Harness", () => {
     expect(render({ ...form(), method: "harness" }).html).toBe("");
     expect(controls.size).toBe(0);

@@ -15,6 +15,7 @@ import {
   errorMessage,
   type InboundAuth,
   type JobInfo,
+  type RuntimeConfigInput,
   type StageInfo,
 } from "../../lib/api";
 import {
@@ -26,6 +27,7 @@ import {
   useDeployProgress,
 } from "../../lib/agent-admin";
 import { bearerInvokeUrl, inboundCapable } from "../../lib/inbound-auth";
+import { cpuArchitectureOf, runtimeConfigSupported } from "../../lib/runtime-config";
 import { useAgentProjectPick } from "../../lib/useAgentProjectPick";
 import { creatorLabel, fmtTime } from "../format";
 import { AgentIdentity } from "./agents/AgentIdentity";
@@ -659,6 +661,10 @@ function AgentDetail({ id }: { id: string }) {
               label: t("v2.agents.protocol"),
               value: String(spec.protocol ?? "http").toUpperCase(),
             },
+            ...(runtimeConfigSupported(agent.method) ? [{
+              label: t("v2.agents.cpuArchitecture"),
+              value: <span className="mono">{cpuArchitectureOf(spec.runtime_config as RuntimeConfigInput | null | undefined)}</span>,
+            }] : []),
             { label: t("v2.common.creator"), value: creatorLabel(agent) },
             { label: t("v2.common.createdAt"), value: fmtTime(agent.created_at) },
             { label: t("v2.agents.colUpdated"), value: fmtTime(agent.updated_at) },

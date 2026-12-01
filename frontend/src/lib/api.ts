@@ -1056,6 +1056,19 @@ export interface RuntimeConfigInput {
   platform_version: "V1" | "V2";
   billing_model: "consumption" | "committed_baseline";
   minimum_memory_mib?: number | null;
+  /** Fixed at create; absent = ARM64 (the server never echoes the default). */
+  cpu_architecture?: CpuArchitecture;
+}
+
+/** The CPU architecture an agent's Runtime executes; X86_64 is V2 + BYOC only. */
+export type CpuArchitecture = "ARM64" | "X86_64";
+
+/** GET /api/agents/byoc/image-platforms — what a brought ECR image runs on. */
+export interface ByocImagePlatforms {
+  readable: boolean;
+  platforms: string[];
+  cpu_architectures: CpuArchitecture[];
+  error: string | null;
 }
 
 /** SB-1: the Strands builder's optional fields (tools, model parameters, conversation,
@@ -6407,12 +6420,18 @@ export const api = {
   deleteUser: (id: string) =>
     request<{ ok: boolean }>(`/api/users/${id}`, { method: "DELETE" }),
   /** Stage a BYOC source zip; the returned upload_id goes into spec.byoc. */
-  uploadByocArtifact: (file: File, pythonVersion?: ByocPythonVersion) => {
+  uploadByocArtifact: (file: File, pythonVersion?: ByocPythonVersion, cpuArchitecture?: CpuArchitecture) => {
     const form = new FormData();
     form.append("file", file);
-    const query = pythonVersion ? `?python_version=${pythonVersion}` : "";
+    const params = new URLSearchParams();
+    if (pythonVersion) params.set("python_version", pythonVersion);
+    // the requirements dry-resolve targets this CPU architecture's wheels (default ARM64)
+    if (cpuArchitecture && cpuArchitecture !== "ARM64") params.set("cpu_architecture", cpuArchitecture);
+    const query = params.size ? `?${params.toString()}` : "";
     return requestForm<ByocUploadInfo>(`/api/agents/uploads${query}`, form);
   },
+  byocImagePlatforms: (imageUri: string) =>
+    request<ByocImagePlatforms>(`/api/agents/byoc/image-platforms?image_uri=${encodeURIComponent(imageUri)}`),
   getByocUpload: (uploadId: string) =>
     request<ByocUploadInfo>(`/api/agents/uploads/${encodeURIComponent(uploadId)}`),
   createAgent: (spec: AgentSpecInput) =>
