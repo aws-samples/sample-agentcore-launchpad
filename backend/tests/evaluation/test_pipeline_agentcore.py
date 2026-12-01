@@ -33,6 +33,14 @@ def _row(sid, *, service=SERVICE, errors=0, traces=1, minutes_ago=60.0):
             "traces": traces, "first": _iso(minutes_ago + 2), "last": _iso(minutes_ago)}
 
 
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch):
+    """The routes judge freshness against the same instant ROWS was built from. ROWS is
+    built at import, and under `pytest -n auto` on a loaded box a test can run 40
+    minutes after collection — a "2 minutes ago" row is then no longer too fresh."""
+    monkeypatch.setattr(pipeline_routers, "_now", lambda: NOW)
+
+
 ROWS = [
     _row("sess-one-aaaaaaaa", traces=1, minutes_ago=30),
     _row("sess-two-bbbbbbbb", traces=3, minutes_ago=40),
