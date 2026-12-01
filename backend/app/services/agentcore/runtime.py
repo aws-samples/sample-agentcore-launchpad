@@ -90,6 +90,7 @@ def create_code_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """CreateAgentRuntime from a zip on S3, instrumented via ADOT.
 
@@ -103,8 +104,10 @@ def create_code_runtime(
     (`deployer/filesystem.py`) is the session storage plus any S3 Files / EFS
     mounts; the latter need ``vpc`` (storage-mounts §3.2). ``tags`` are added to
     the `launchpad:*` project tags the environment's span attributes imply
-    (`_runtime_tags`). ``platform_version`` and ``resource_configurations`` are
-    optional passthroughs: callers without them (workers/probes) keep AWS defaults.
+    (`_runtime_tags`). ``platform_version``, ``resource_configurations`` and
+    ``cpu_configurations`` (the CPU architecture, ``[{"architecture": "X86_64"}]``;
+    immutable after create) are optional passthroughs: callers without them
+    (workers/probes) keep AWS defaults (V1, consumption, ARM64).
     An update preserves an omitted platform but resets omitted resources to
     consumption; agent deployers resolve preservation before calling here."""
     _check_mounts_network(filesystem_configurations, vpc)
@@ -127,11 +130,28 @@ def create_code_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     if filesystem_configurations:
         params["filesystemConfigurations"] = filesystem_configurations
     if resource_tags := _runtime_tags(environment, tags):
         params["tags"] = resource_tags
     return client.create_agent_runtime(**params)
+
+
+# Regions where Runtime V2 offers the X86_64 CPU architecture (GA 2026-11, What's New
+# "agentcore-runtime-x86-support"). Elsewhere the console does not offer it and the
+# platform refuses it before any AWS call; a refusal AWS still returns surfaces as is.
+X86_REGIONS = frozenset({
+    "us-east-1", "us-east-2", "us-west-2", "ca-central-1", "sa-east-1",
+    "eu-central-1", "eu-west-1", "eu-west-2", "eu-west-3",
+    "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2",
+})
+
+
+def x86_available(region: str) -> bool:
+    """Whether a Runtime in ``region`` may run on the X86_64 CPU architecture."""
+    return region in X86_REGIONS
 
 
 def _runtime_tags(
@@ -218,6 +238,7 @@ def create_container_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """CreateAgentRuntime from an ECR image (Claude SDK container path).
 
@@ -249,6 +270,8 @@ def create_container_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     if resource_tags := _runtime_tags(environment, tags):
         params["tags"] = resource_tags
     return client.create_agent_runtime(**params)
@@ -294,6 +317,7 @@ def update_code_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """UpdateAgentRuntime with a new zip artifact — publishes a new version in
     place (same agentRuntimeId/ARN; the DEFAULT endpoint auto-rolls to it).
@@ -331,6 +355,8 @@ def update_code_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     if filesystem_configurations:
         params["filesystemConfigurations"] = filesystem_configurations
     response = client.update_agent_runtime(**params)
@@ -353,6 +379,7 @@ def update_container_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """UpdateAgentRuntime with a new container image — new version, same ARN.
     NB: a version bump resets managed session storage (documented UI note).
@@ -381,6 +408,8 @@ def update_container_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     response = client.update_agent_runtime(**params)
     _tag_updated_runtime(client, response, environment, tags)
     return response

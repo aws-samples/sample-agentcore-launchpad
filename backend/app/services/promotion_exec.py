@@ -1183,6 +1183,11 @@ def admit(
             db, promotion.project_id, promotion.target_workspace_id,
         )
     if bundle is not None:
+        target = db.get(Workspace, promotion.target_workspace_id)
+        if target is not None:
+            from app.services.promotion import assert_cpu_architecture_fits
+
+            assert_cpu_architecture_fits(db, bundle, target)
         resource_mapping.assert_network_mapped(
             db, bundle.spec or {}, source_workspace_id=bundle.workspace_id,
             target_workspace_id=promotion.target_workspace_id,

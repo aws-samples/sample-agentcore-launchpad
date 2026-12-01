@@ -2,6 +2,7 @@ version: 0.2
 
 # Env expected via start_build environmentVariablesOverride:
 #   AWS_REGION, ECR_REGISTRY, ECR_REPO, IMAGE_TAG
+#   DOCKER_PLATFORM (linux/arm64, or linux/amd64 on the x86 build environment override)
 phases:
   pre_build:
     commands:
@@ -9,8 +10,8 @@ phases:
       - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY
   build:
     commands:
-      - echo "building $ECR_REPO:$IMAGE_TAG (linux/arm64)"
-      - docker build --platform linux/arm64 -t $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG .
+      - echo "building $ECR_REPO:$IMAGE_TAG (${DOCKER_PLATFORM:-linux/arm64})"
+      - docker build --platform ${DOCKER_PLATFORM:-linux/arm64} -t $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG .
   post_build:
     commands:
       - docker push $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG

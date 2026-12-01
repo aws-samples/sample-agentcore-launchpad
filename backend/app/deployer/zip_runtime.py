@@ -94,6 +94,7 @@ def _compile_lock(
     build_dir: Path,
     compile_runner: Callable[..., Any],
     python_version: str | None = None,
+    cpu_architecture: str = "ARM64",
 ) -> Path:
     """Resolve the declared requirements into a fully hashed lockfile.
 
@@ -116,7 +117,7 @@ def _compile_lock(
             "uv", "pip", "compile", str(declared), "--no-config",
             "--generate-hashes", "--quiet",
             "--python-version", python_version or TARGET_PYTHON,
-            "--python-platform", uv_platform(),
+            "--python-platform", uv_platform(cpu_architecture),
             # The install below is binary-only. Resolve from that same artifact
             # set, or uv can lock an sdist-only release that pip then cannot
             # install for the Runtime's ARM64 binary-only target.
@@ -134,6 +135,7 @@ def _compile_lock(
                 raw,
                 python_version=python_version or TARGET_PYTHON,
                 hints=RESOLVE_FIX_HINTS,
+                cpu_architecture=cpu_architecture,
             ),
             raw,
         )

@@ -1,10 +1,11 @@
 # stdio MCP server (Python) behind the streamable-HTTP bridge — AgentCore
-# Runtime MCP contract: linux/arm64, 0.0.0.0:8000/mcp.
+# Runtime MCP contract: linux/arm64 (or linux/amd64 for an X86_64 agent — the
+# platform buildspec passes `docker build --platform`), 0.0.0.0:8000/mcp.
 #
 # Build context: your server's files + requirements.txt (optional) +
 # mcp_stdio_bridge.py from this directory. The stdio command comes from
 # MCP_STDIO_COMMAND (JSON array) — set below, or per deploy as runtime env.
-FROM --platform=linux/arm64 python:3.13-slim-bookworm
+FROM python:3.13-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

@@ -273,7 +273,8 @@ def _requirements_text(path: Path, root: str) -> str | None:
 
 
 def check_requirements(
-    path: Path, root: str, python_version: str = "PYTHON_3_13"
+    path: Path, root: str, python_version: str = "PYTHON_3_13",
+    cpu_architecture: str = "ARM64",
 ) -> dict[str, Any]:
     """Dry-resolve the zip's requirements.txt against the deploy target, so the
     wizard surfaces an unresolvable file before a deploy is even attempted:
@@ -287,6 +288,7 @@ def check_requirements(
         text,
         python_version=requirements_txt.pip_python_version(python_version or TARGET_PYTHON),
         hints=requirements_txt.RESOLVE_FIX_HINTS,
+        cpu_architecture=cpu_architecture,
     )
 
 
@@ -319,6 +321,7 @@ def stage_upload(
     uploaded_by: str,
     uploaded_at: str,
     python_version: str = "PYTHON_3_13",
+    cpu_architecture: str = "ARM64",
     s3_client: Any = None,
 ) -> dict[str, Any]:
     """Validate the staged temp zip, store object + manifest to S3, return the
@@ -332,8 +335,9 @@ def stage_upload(
     report = validate_and_detect(tmp_zip)
     if report["detected"]["has_requirements"]:
         report["detected"]["requirements"] = check_requirements(
-            tmp_zip, report["root_prefix"], python_version
+            tmp_zip, report["root_prefix"], python_version, cpu_architecture
         )
+        report["detected"]["requirements"]["cpu_architecture"] = cpu_architecture
     else:
         report["detected"]["requirements"] = {
             "status": "skipped", "package_count": None,

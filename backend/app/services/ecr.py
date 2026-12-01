@@ -15,6 +15,7 @@ constructs its own `s3`/`codebuild` clients the same way. Injection is what make
 these testable against a stub.
 """
 
+import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -197,3 +198,95 @@ def format_counts(counts: dict[str, int]) -> str:
         key=lambda item: (order.index(item[0].upper()) if item[0].upper() in order else 99),
     )
     return ", ".join(f"{severity} {count}" for severity, count in ranked) or "none"
+
+
+# ---- image platforms (the CPU architecture a brought image was built for) ----------
+
+# Every manifest shape ECR may return; without acceptedMediaTypes BatchGetImage
+# converts an OCI image to a Docker v2 manifest and may hide an index.
+MANIFEST_MEDIA_TYPES = [
+    "application/vnd.docker.distribution.manifest.v2+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.oci.image.index.v1+json",
+]
+_INDEX_TYPES = frozenset({
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.index.v1+json",
+})
+# The image-config `architecture` (GOARCH) a Runtime CPU architecture executes.
+IMAGE_ARCH = {"ARM64": "arm64", "X86_64": "amd64"}
+CONFIG_MAX_BYTES = 4 * 1024 * 1024
+
+
+class ImagePlatformUnreadable(RuntimeError):
+    """The image's manifest or config could not be read (no permission, gone, API
+    error). Distinct from "read and mismatched" so a caller can degrade to a warning."""
+
+
+def _fetch_config(url: str) -> dict[str, Any]:
+    """GET a config blob through its presigned layer URL (no AWS credentials)."""
+    import httpx
+
+    with httpx.Client(timeout=20, follow_redirects=True) as client:
+        res = client.get(url)
+        res.raise_for_status()
+        if len(res.content) > CONFIG_MAX_BYTES:
+            raise ValueError("image config larger than 4 MiB")
+        return res.json()
+
+
+def image_platforms(
+    client: Any, repository: str, image_id: dict[str, str],
+    fetch: Callable[[str], dict[str, Any]] = _fetch_config,
+) -> set[str]:
+    """The ``os/architecture`` set an ECR image runs on: every platform of a
+    multi-architecture index (attestation entries ``unknown/unknown`` dropped), or the
+    one platform in a single image's config blob. ``image_id`` is a BatchGetImage
+    ``imageIds`` entry (``{"imageDigest": …}`` or ``{"imageTag": …}``). Raises
+    `ImagePlatformUnreadable` when any read fails."""
+    try:
+        res = client.batch_get_image(repositoryName=repository, imageIds=[image_id],
+                                     acceptedMediaTypes=MANIFEST_MEDIA_TYPES)
+        images = res.get("images") or []
+        if not images:
+            failure = (res.get("failures") or [{}])[0]
+            raise ImagePlatformUnreadable(
+                f"{failure.get('failureCode') or 'ImageNotFound'}: "
+                f"{failure.get('failureReason') or 'no manifest returned'}")
+        manifest = json.loads(images[0].get("imageManifest") or "{}")
+        media = images[0].get("imageManifestMediaType") or manifest.get("mediaType") or ""
+        if media in _INDEX_TYPES or "manifests" in manifest:
+            platforms = {
+                f"{p.get('os')}/{p.get('architecture')}"
+                for m in manifest.get("manifests") or []
+                if (p := m.get("platform") or {}).get("architecture") not in (None, "unknown")
+            }
+            if not platforms:
+                raise ImagePlatformUnreadable("the image index names no platform")
+            return platforms
+        config_digest = (manifest.get("config") or {}).get("digest")
+        if not config_digest:
+            raise ImagePlatformUnreadable("the image manifest has no config")
+        url = client.get_download_url_for_layer(
+            repositoryName=repository, layerDigest=config_digest)["downloadUrl"]
+        config = fetch(url)
+    except ImagePlatformUnreadable:
+        raise
+    except Exception as exc:  # noqa: BLE001 — every read failure is "unreadable"
+        code = (getattr(exc, "response", None) or {}).get("Error", {}).get("Code")
+        raise ImagePlatformUnreadable(code or f"{type(exc).__name__}: {exc}") from exc
+    arch = config.get("architecture")
+    if not arch:
+        raise ImagePlatformUnreadable("the image config names no architecture")
+    return {f"{config.get('os') or 'linux'}/{arch}"}
+
+
+def runs_on(platforms: set[str], cpu_architecture: str) -> bool:
+    """Whether an image with ``platforms`` runs on a Runtime of ``cpu_architecture``."""
+    return f"linux/{IMAGE_ARCH[cpu_architecture]}" in platforms
+
+
+def cpu_architectures(platforms: set[str]) -> list[str]:
+    """The Runtime CPU architectures an image with ``platforms`` can run on."""
+    return [cpu for cpu in IMAGE_ARCH if runs_on(platforms, cpu)]

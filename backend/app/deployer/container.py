@@ -85,8 +85,11 @@ def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
     return StageResult(detail=f"container context · {len(files)} files")
 
 
-def build_and_push_image(ctx: StageContext, agent: Agent, archive: str) -> tuple[str, float]:
-    """Upload one build-context archive → CodeBuild (ARM64) → ECR; pin + gate.
+def build_and_push_image(
+    ctx: StageContext, agent: Agent, archive: str, *, cpu_architecture: str = "ARM64"
+) -> tuple[str, float]:
+    """Upload one build-context archive → CodeBuild (ARM64, or the x86 build environment
+    for an X86_64 BYOC agent) → ECR; pin + gate.
 
     The build/wait/digest/scan sequence shared by the container method and BYOC
     ``container_source``: uploads ``archive`` to ``builds/{agent.name}/source.zip``
@@ -124,8 +127,9 @@ def build_and_push_image(ctx: StageContext, agent: Agent, archive: str) -> tuple
         ecr_registry=registry,
         ecr_repo=repo,
         image_tag=tag,
+        cpu_architecture=cpu_architecture,
     )
-    ctx.log(f"codebuild started · {build_id}")
+    ctx.log(f"codebuild started · {build_id} · {cb.DOCKER_PLATFORM[cpu_architecture]}")
     cb.wait_build(codebuild, build_id, on_phase=lambda p: ctx.log(f"codebuild phase: {p}"))
     mins = (time.monotonic() - t0) / 60
 
