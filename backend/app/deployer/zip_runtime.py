@@ -588,6 +588,41 @@ def _resolve_agent_tools(agent: Agent, spec: AgentSpec) -> AgentSpec:
     return resolved
 
 
+def resolve_delegation(agent: Agent, spec: AgentSpec, log: Callable[[str], None]) -> AgentSpec:
+    """Delegation (ADR-0002): refuse it under the shared execution role, re-read the
+    allow-list's ``kind`` / ``arn`` from the ledger — dropping, with a log line, an
+    agent deleted or made ineligible since the save — and store it on the row, so the
+    provision stage grants exactly the resolved Specialists. Shared by the container
+    method's generate stage. Errors surface as ``RuntimeError`` so the job fails
+    readably."""
+    if spec.delegation is None:
+        return spec
+    from sqlalchemy.orm import object_session
+
+    from app.core.errors import AppError
+    from app.core.project_scope import project_context
+    from app.services import delegation
+
+    db = object_session(agent)
+    if db is None:
+        raise RuntimeError("agent row is detached — cannot resolve its delegation allow-list")
+    try:
+        delegation.refuse_shared_role(spec)
+        # the worker has no current project: bind the agent's, as the save path had
+        with project_context(agent.project_id):
+            resolved = delegation.resolved_spec(
+                db, spec, agent_id=agent.id, workspace_id=agent.workspace_id,
+                drop_ineligible=True, log=log,
+            )
+    except AppError as err:
+        raise RuntimeError(str(err)) from err
+    allow = resolved.delegation.model_dump() if resolved.delegation else None
+    if allow != (agent.spec or {}).get("delegation"):
+        # the pipeline commits with the stage's status, before provision reads the row
+        agent.spec = {**(agent.spec or {}), "delegation": allow}
+    return resolved
+
+
 def _gate_custom_tools(agent: Agent, spec: AgentSpec) -> AgentSpec:
     """strands-builder SB-3: refuse an unapproved custom tool version or a sandbox
     tool the workspace does not allow, and store the Code Interpreter id the
@@ -805,9 +840,8 @@ def _deploy_spec(spec: dict[str, Any], workspace: WorkspaceContext) -> AgentSpec
 
 
 def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
-    spec = _gate_custom_tools(
-        agent, _resolve_agent_tools(agent, _deploy_spec(agent.spec, ctx.workspace))
-    )
+    spec = _resolve_agent_tools(agent, _deploy_spec(agent.spec, ctx.workspace))
+    spec = _gate_custom_tools(agent, resolve_delegation(agent, spec, ctx.log))
     code, source = _generate_code(spec)
     ctx.scratch["code"] = code
     ctx.log(f"{source} · {len(code)} bytes · model {spec.model_id}")

@@ -67,6 +67,7 @@ from app.services import (
     runtime_logs,
     snapshots,
 )
+from app.services import delegation as delegation_service
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agent_versions import list_agent_versions
 from app.services.agentcore import harness as harness_api
@@ -296,6 +297,23 @@ def _resolve_agent_tools(
     return agent_tools.resolved_spec(db, spec, agent_id=agent_id, workspace_id=ws.id)
 
 
+def _resolve_delegation(
+    db: Session, spec: AgentSpec, ws: WorkspaceScope, agent_id: str | None, viewer: Viewer
+) -> AgentSpec:
+    """Delegation (ADR-0002) at save time, before any AWS call: refused under the
+    shared execution role (422); every allow-listed id must be an agent the caller
+    sees (404 otherwise, the answer a missing id gets), then its kind / ARN are read
+    from the ledger — an ineligible one answers 422 (the deploy re-checks)."""
+    if spec.delegation is None:
+        return spec
+    delegation_service.refuse_shared_role(spec)
+    for ref in spec.delegation.allow:
+        if agent_access.agent_in(db, ws.id, ref.agent_id, viewer=viewer) is None:
+            raise NotFoundError("delegation.not_found", f"agent {ref.agent_id!r} not found",
+                                {"agent_id": ref.agent_id})
+    return delegation_service.resolved_spec(db, spec, agent_id=agent_id, workspace_id=ws.id)
+
+
 def _gate_custom_tools(
     db: Session, spec: AgentSpec, ws: WorkspaceScope, project_id: str | None
 ) -> AgentSpec:
@@ -455,6 +473,7 @@ def start_create(
     agent_access.check_pins(db, viewer, ws.context, spec.model_dump())
     _validate_tool_auth(db, spec, ws)
     spec = _resolve_agent_tools(db, spec, ws, None)
+    spec = _resolve_delegation(db, spec, ws, None, viewer)
     spec = _gate_custom_tools(db, spec, ws, current_project())
     spec = _server_owned_mcp(spec, None)
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55);
@@ -1159,6 +1178,7 @@ def _start_redeploy(
     )
     _validate_tool_auth(db, spec, ws)
     spec = _resolve_agent_tools(db, spec, ws, agent.id)
+    spec = _resolve_delegation(db, spec, ws, agent.id, viewer)
     spec = _gate_custom_tools(db, spec, ws, agent.project_id)
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55) —
     # refused before the stored spec changes, so a refusal leaves the agent as is

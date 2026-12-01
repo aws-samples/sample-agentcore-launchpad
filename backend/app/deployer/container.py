@@ -36,7 +36,7 @@ from app.services.agentcore.client import control_client
 from app.services.workspace import WorkspaceContext
 from app.templates.claude_sdk_agent import TEMPLATE_DIR, assemble_build_context
 
-from .zip_runtime import bundle_skill_paths_into, sanitize_runtime_name
+from .zip_runtime import bundle_skill_paths_into, resolve_delegation, sanitize_runtime_name
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,9 @@ def _build_context(
 
 
 def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
-    spec = AgentSpec(**agent.spec)
+    # the provision stage re-reads AgentSpec(**agent.spec): the resolved allow-list is
+    # stored on the row before it derives the role
+    spec = resolve_delegation(agent, AgentSpec(**agent.spec), ctx.log)
     context_dir = _build_context(spec, agent, ctx.log, ctx.workspace)
     files = sorted(str(p.relative_to(context_dir)) for p in context_dir.rglob("*") if p.is_file())
     ctx.scratch["context_dir"] = str(context_dir)
