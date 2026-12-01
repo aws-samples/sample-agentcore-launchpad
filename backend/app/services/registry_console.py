@@ -148,6 +148,96 @@ def register_agent_record(
     return {"record_id": record_id, "created": created}
 
 
+# A refresh never touches these: REJECTED is a governance decision an update would
+# erase (the record would read DRAFT again), DEPRECATED is terminal (AWS refuses the
+# update). Neither is discoverable, so a fresh card would serve no one.
+_REFRESH_LEAVES = frozenset({"REJECTED", "DEPRECATED"})
+
+
+def refresh_agent_cards(
+    db: Any,
+    workspace: WorkspaceContext,
+    *,
+    dry_run: bool = False,
+    log: Callable[[str], None] = logger.info,
+) -> list[dict[str, Any]]:
+    """Rewrite the Agent card of every active agent of ``workspace`` into its own
+    Registry, keeping each record's approval (the ADR-0002 card backfill: existing
+    cards gain ``launchpad.agent_id``). Admin-run only — never on startup.
+
+    Per agent, in this order: refresh only a record the deploy ``register`` stage
+    created (``registry_record_id`` set) and that still holds the name (a refresh
+    never creates a record); settle it before reading its status; leave a REJECTED or
+    DEPRECATED one alone; rewrite the card from the real ledger row (project,
+    inbound mode, spec); settle again; and only a record that was APPROVED before is
+    published again (an update sends it back to DRAFT, while the data plane keeps
+    serving the old revision). A DRAFT or PENDING_APPROVAL record is never approved.
+    ``dry_run`` reads but writes nothing. One agent's failure is reported and the
+    rest go on. Returns one ``{agent_id, name, before, after, action, detail}`` per
+    agent considered (``action``: refreshed | re-approved | would-refresh | skipped |
+    failed)."""
+    from app.core.project_scope import project_context
+
+    client = registry_control_client(workspace)
+    registry_id = _registry_id(workspace)
+    results: list[dict[str, Any]] = []
+    with project_context(None):  # every project's agents, isolated ones included
+        agents = (
+            db.query(Agent)
+            .filter(Agent.workspace_id == workspace.id, Agent.status == "active")
+            .order_by(Agent.name)
+            .all()
+        )
+        for agent in agents:
+            row = {"agent_id": agent.id, "name": agent.name, "before": None,
+                   "after": None, "action": "skipped", "detail": ""}
+            results.append(row)
+            try:
+                _refresh_one(db, workspace, client, registry_id, agent, row, dry_run)
+            except Exception as exc:  # noqa: BLE001 - reported per agent, the loop goes on
+                db.rollback()
+                row.update(action="failed", detail=f"{type(exc).__name__}: {exc}")
+            log(f"{agent.name:28s} {row['before'] or '—':18s} → {row['after'] or '—':18s} "
+                f"{row['action']}{' · ' + row['detail'] if row['detail'] else ''}")
+    return results
+
+
+def _refresh_one(
+    db: Any, workspace: WorkspaceContext, client: Any, registry_id: str,
+    agent: Agent, row: dict[str, Any], dry_run: bool,
+) -> None:
+    skills = [s["id"] for s in reg.derive_card_skills(agent.spec or {})]
+    if not agent.registry_record_id:
+        row["detail"] = "never registered (a redeploy registers it)"
+        return
+    existing = reg.find_record(client, registry_id, agent.name, "A2A")
+    if existing is None:
+        row["detail"] = "no record of this name in the Registry"
+        return
+    # a record still UPDATING from an earlier write would hide that it was APPROVED
+    before = reg.wait_record_settled(client, registry_id, existing["recordId"]).get("status")
+    row["before"] = before
+    if before in _REFRESH_LEAVES:
+        row["detail"] = f"{before} record left alone"
+        return
+    if dry_run:
+        row.update(action="would-refresh", after=before, detail=f"skills={json.dumps(skills)}")
+        return
+    # the existing record is live, so this updates it; auto-submit only applies to new
+    result = register_agent_record(agent, workspace, auto_submit=False)
+    record_id = result["record_id"]
+    if agent.registry_record_id != record_id:
+        # the deploy register stage records the id the upsert landed on; do the same
+        agent.registry_record_id = record_id
+        db.commit()
+    after = reg.wait_record_settled(client, registry_id, record_id).get("status")
+    row.update(action="refreshed", after=after, detail=f"skills={json.dumps(skills)}")
+    if before == "APPROVED" and after in reg.REPUBLISHABLE:
+        reg.republish_record(client, registry_id, record_id)
+        row.update(action="re-approved",
+                   after=reg.get_record(client, registry_id, record_id).get("status"))
+
+
 def _record_project(
     agent: Agent, workspace: WorkspaceContext
 ) -> tuple[str | None, dict[str, str] | None]:
