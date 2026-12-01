@@ -189,6 +189,25 @@ describe("Delegation group", () => {
     }
   });
 
+  it("the version-difference banner names an empty allow-list, never `*`, in both cards", () => {
+    const versions: VersionPair = { candidateVersion: "5", liveVersion: "4", candidateSpec: { delegation: { allow: [] } }, liveSpec: {} };
+    const a = delegating([]);
+    const v2Diff = renderToStaticMarkup(
+      <MemoryRouter>
+        <ToolsCardV2View agent={a} facts={FACTS} telemetry={tel({})} versions={versions} />
+      </MemoryRouter>,
+    );
+    for (const html of [v3(a, FACTS, tel({}), versions), v2Diff]) {
+      expect(html).toContain("The candidate adds: Any published agent.");
+      expect(html).not.toContain("adds: *");
+    }
+    // a non-empty list keeps its ids; removing it names it the same way
+    const removed: VersionPair = { ...versions, candidateSpec: {}, liveSpec: { delegation: { allow: [] } } };
+    expect(v3(agent("zip_runtime", {}), FACTS, tel({}), removed)).toContain("The candidate removes: Any published agent.");
+    const listed: VersionPair = { ...versions, candidateSpec: { delegation: { allow: [{ agent_id: "ag-1" }] } } };
+    expect(v3(a, FACTS, tel({}), listed)).toContain("The candidate adds: ag-1.");
+  });
+
   it("no Delegation, no group", () => {
     expect(v3(agent("zip_runtime", {}), FACTS, tel({}))).not.toContain("tools-delegation");
     expect(v2(agent("zip_runtime", {}))).not.toContain("tools-delegation");
