@@ -63,7 +63,7 @@ def _in_current_project(row: Agent) -> bool:
 
 # lenient (a stored id) drops only these; any other reason is transient (a deploy in
 # flight, a failed one, an inbound-auth switch) and the ledger's facts are kept
-_DROP_REASONS = frozenset({"missing", "not_agent"})
+_DROP_REASONS = frozenset({"not_agent"})
 
 
 def _ineligible(row: Agent, reason: str) -> AppError:
@@ -104,22 +104,26 @@ def resolve_allow(
         missing = (row is None or row.status == "deleted"
                    or bool(workspace_id and row.workspace_id != workspace_id)
                    or not _in_current_project(row))
-        reason = "missing" if missing else eligibility(row)
+        lenient = drop_ineligible or ref.agent_id in lenient_ids
+        if missing:
+            if not lenient:
+                raise not_found(ref.agent_id)
+            if log:
+                log(f"delegation: allow-listed agent {ref.agent_id} dropped (missing)")
+            continue
+        reason = eligibility(row)
         if reason is None:
             out.append(_ref(row))
             continue
-        if drop_ineligible or ref.agent_id in lenient_ids:
-            if reason in _DROP_REASONS or not row.arn:
-                if log:
-                    log(f"delegation: allow-listed agent {ref.agent_id} dropped ({reason})")
-                continue
+        if not lenient:
+            raise _ineligible(row, reason)
+        if reason in _DROP_REASONS or not row.arn:
             if log:
-                log(f"delegation: allow-listed agent {ref.agent_id} kept ({reason})")
-            out.append(_ref(row))
+                log(f"delegation: allow-listed agent {ref.agent_id} dropped ({reason})")
             continue
-        if reason == "missing":
-            raise not_found(ref.agent_id)
-        raise _ineligible(row, reason)
+        if log:
+            log(f"delegation: allow-listed agent {ref.agent_id} kept ({reason})")
+        out.append(_ref(row))
     if spec.delegation.allow and not out:
         raise AppError(
             "delegation.allow_emptied",
