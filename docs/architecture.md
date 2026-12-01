@@ -430,7 +430,7 @@ counts as the platform's and is detached, not kept as an external mount; the can
 uses the same published paths (`optimization/canary_infra._candidate_mounts`). Turning one off
 never touches the other's entry.
 
-| Method | Managed session storage | S3 bucket session output folder | BYO S3 Files / EFS (+ VPC) | Where it is sent |
+| Method | Managed session storage | S3 bucket session output folder | BYO S3 Files / EFS (VPC or endpoint mount) | Where it is sent |
 |---|---|---|---|---|
 | `harness` | yes | no (`BUCKET_MOUNT_UNSUPPORTED`) | yes (probe P3/P4 pending) | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
 | `zip_runtime` / `studio` | yes | yes, platform V2 | yes (probe P1/P2 pending) | `CreateAgentRuntime` / `UpdateAgentRuntime` |
@@ -448,12 +448,55 @@ at all before; it now sends the spec's list (session storage included) on create
 and on every update, so an existing BYOC agent gains `/mnt/workspace` on its next
 re-publish.
 
-**Mounts need the agent's network.** An S3 Files / EFS mount target is reached
-from the runtime's ENIs, so a spec with a BYO mount must name a network
-(`spec.network`, a network profile — see *Agent network* below); a PUBLIC one is
-refused (422), and `runtime.py` refuses the combination again before any
-Create/Update call. The mount rides the same `spec_vpc` placement every method
-already uses; there is no container-only VPC path any more.
+**VPC mounts and endpoint mounts.** An S3 Files / EFS access point is reached one of two
+ways (GLOSSARY.md):
+
+- a **VPC mount** — the agent has a network (`spec.network`, a network profile — see
+  *Agent network* below) and reaches the file system's mount targets from the runtime's
+  ENIs over TCP 2049. The mount rides the same `spec_vpc` placement every method already
+  uses; there is no container-only VPC path any more.
+- an **endpoint mount** — the agent has no network (PUBLIC) and runs on Runtime
+  **platform V2**: AgentCore mounts the access point through the service's regional
+  endpoint over TLS with the execution role (AgentCore Preview, 2026-11; devguide
+  runtime-filesystem-configurations, "PUBLIC mount flow"). No subnet, security group,
+  mount target or Availability Zone alignment is involved; the access point must be in
+  the agent's account and Region. The `filesystemConfigurations` entry is the same.
+
+`schemas/agent.endpoint_mount_refusal(method, platform)` is the one gate: a PUBLIC spec
+with an S3 Files / EFS mount is refused (422 "…are endpoint mounts: … — switch the agent
+to Runtime platform V2, or choose a network profile") when its `runtime_config` says V1
+or names no platform at all (a legacy spec keeps whatever platform AWS gave it, so it is
+not guessed); the Harness, which has no platform setting, takes them; a method a probe
+refutes goes into `ENDPOINT_MOUNT_UNSUPPORTED` with its reason. `runtime.py`
+(`_check_mounts_network`) refuses PUBLIC + NFS again unless the call sends
+`platformVersion: V2`, and a PUBLIC re-publish (and canary candidate) keeps an externally
+added S3 Files / EFS mount only when the spec is on V2 (`deployer/filesystem.endpoint_capable`).
+The agent's storage card says which route its mounts take (`nfs_route: vpc | endpoint`),
+and the V2 wizard and agent detail label each one "Endpoint mount" / "VPC mount".
+
+**IAM per route.** Both routes get the VPC-mount statements. An agent with endpoint
+mounts (`AgentSpec.endpoint_mounts`) also gets, in the same `launchpad-fs-<agent>`
+policy: every client action under the endpoint's own IAM name too
+(`s3files-endpoint:ClientMount` / `elasticfilesystem-endpoint:ClientMount`, plus
+`…:ClientWrite` for read-write, next to their twins under the same `AccessPointArn`
+condition) and `CreateMountSession` (on the S3 Files file systems; `*` for EFS, whose
+access point ARN names no file system — the action only hands out connection details),
+plus EFS `DescribeAccessPoints`. The wildcards `s3files:Client*` /
+`elasticfilesystem:Client*` match neither the `-endpoint` names nor `CreateMountSession`,
+so the isolated-project permissions boundary (`project_iam`, `WorkspaceWide`) lists them
+explicitly. A VPC agent never gets them. A file system **resource policy** must allow the
+execution role endpoint access (EFS's default policy allows mount targets only, so a
+same-account identity policy is what grants it); the preflight says so as an info line
+(`storage.endpoint_policy`), as the platform cannot read every such policy. Endpoint
+mount failures answer like an S3 bucket mount's: `424` with "EFS mount failed: …" /
+"S3 Files mount failed: …", which `services/mount_failure.py` names
+`424 agent.mount_failed`.
+
+Live facts (`backend/scripts/probe_endpoint_mounts.py`, 2026-12-01, us-west-2, see the PR
+for the full table): a PUBLIC V2 zip runtime mounts both an EFS and an S3 Files access
+point whose file systems have **no mount target**, reads and writes them (the zip runtime
+runs as uid 991, `agentcore-runtime-user`; the access point's POSIX identity applies), and
+the S3 Files write reaches the bucket within about 90 s.
 
 **S3 bucket mounts (`s3BucketMount`) are not NFS.** AgentCore Runtime V2 mounts an S3
 bucket prefix itself (Mountpoint for S3; botocore ≥ 1.44.6), on PUBLIC and VPC networks.
@@ -504,8 +547,8 @@ stay as an administrator set them, or remove them. The execution role gets the
 
 **The console creates S3 Files storage** (storage-mounts §7,
 `services/storage_provision.py`, `POST /api/storage-mounts/provision`). An administrator
-names an id, a network profile and the access point's POSIX identity and root
-directory; the Job `storage_provision` makes a new versioned bucket
+names an id, a network profile (or `endpoint_only`, below) and the access point's POSIX
+identity and root directory; the Job `storage_provision` makes a new versioned bucket
 (`launchpad-s3files-<account>-<hash>`), an S3 file system on it, a security group
 `launchpad-mt-<id>` admitting TCP 2049 from the profile's security groups and holding
 no outbound rule (the allow-all rule a new group starts with is revoked: the group is
@@ -539,6 +582,14 @@ mount targets' ENIs with the caller's credentials), and security-group changes o
 groups tagged `launchpad:managed`. The workshop stack's instance role gets the same set
 in its own `WorkshopInstanceStoragePolicy`.
 
+An **endpoint-only** create (`endpoint_only: true`, no `network_profile_id`; exactly one
+of the two) skips the security-group and mount-targets stages and registers the entry with
+no network profile: its file system is reachable by endpoint mounts only (PUBLIC agents on
+platform V2), which the probe showed work without any mount target. A VPC agent cannot
+mount it until someone adds mount targets. The check no longer blocks a file system without
+a mount target (`mount_targets` is an info result saying only endpoint mounts reach it); a
+VPC agent's preflight still blocks on it. The teardown has nothing network-side to delete.
+
 **The storage catalog** (storage-mounts §4, SM-2, `services/storage_mounts.py`,
 [api.md](api.md#console-storage-catalog-api)). An administrator registers an S3 Files
 or EFS access point, or an S3 bucket prefix (below), once per workspace as a catalog entry (`storage_mounts`: id, kind,
@@ -552,7 +603,10 @@ reads the access point, file system and mount targets through the workspace's
 read-only describe calls; the **preflight** (`POST /api/storage-mounts/preflight` from
 the wizard, and again at deploy time, `409 storage.preflight_failed`) runs each mount
 against the spec's network profile: same VPC, a mount target in every subnet's AZ, NFS
-(TCP 2049) out of the agent's security groups and into the mount targets'. **IAM is per
+(TCP 2049) out of the agent's security groups and into the mount targets'. A spec without
+a profile gets the endpoint-mount checks instead: none of those network checks, a block for
+an access point outside the agent's account / Region (`storage.endpoint_scope`), and the
+resource-policy hint (`storage.endpoint_policy`). **IAM is per
 mode**: `storage_iam_statements` grants `ClientMount` for every mount and adds
 `ClientWrite` only for `rw` ones (inline mounts stay read-write). On **promotion** a
 catalog mount is a resource-mapping reference of kind `storage`: the catalog id is the
@@ -585,7 +639,8 @@ re-publish merge, the canary candidate and the session-id guard.
   explicitly) and is refused on the managed Harness (`422 storage.method_unsupported`, from
   `BUCKET_MOUNT_UNSUPPORTED`: probe P3 showed the backing runtime fails `CREATE_FAILED`; a
   passing re-probe lifts it by deleting that row). The architect proposes only Harness agents,
-  so it never lists these entries. S3 bucket mounts need no VPC; S3 Files / EFS still do.
+  so it never lists these entries. S3 bucket mounts need no VPC; S3 Files / EFS need one
+  or Runtime platform V2 (endpoint mounts, above).
   Every `filesystemConfigurations` entry, session storage included, counts against
   AgentCore's limit of five.
 - **IAM** (`storage_iam_statements` → `launchpad-fs-<agent>`, shapes from probe P4):
