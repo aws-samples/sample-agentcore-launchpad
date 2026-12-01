@@ -263,6 +263,7 @@ ROLE_CTX = agent_iam.RoleContext(
 
 
 S3_AP = f"arn:aws:s3files:{REGION}:{ACCT}:file-system/fs-1/access-point/ap-1"
+EFS_AP = f"arn:aws:elasticfilesystem:{REGION}:{ACCT}:access-point/fsap-1"
 
 
 def _specs() -> list[AgentSpec]:
@@ -284,6 +285,12 @@ def _specs() -> list[AgentSpec]:
         AgentSpec(**base, method="container", filesystem={"s3_files": [{
             "access_point_arn": S3_AP, "mount_path": "/mnt/a"}]},
                   network={"subnets": ["subnet-1"], "security_groups": ["sg-1"]}),
+        # endpoint mounts (PUBLIC, platform V2): the *-endpoint client actions and
+        # CreateMountSession, which `*:Client*` in the boundary does not match
+        AgentSpec(**base, method="zip_runtime",
+                  runtime_config={"platform_version": "V2", "billing_model": "consumption"},
+                  filesystem={"s3_files": [{"access_point_arn": S3_AP, "mount_path": "/mnt/a"}],
+                              "efs": [{"access_point_arn": EFS_AP, "mount_path": "/mnt/b"}]}),
     ]
 
 

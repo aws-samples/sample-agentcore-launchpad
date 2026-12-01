@@ -38,6 +38,7 @@ import { evaluateAgentPath } from "./tasks/urls";
 import { AgentWizard } from "./agents/AgentWizard";
 import { ProjectField } from "./agents/ProjectCard";
 import { IntegrationCard } from "./agents/IntegrationCard";
+import { MountsCard } from "./agents/MountsCard";
 import { ReleaseCard } from "./agents/ReleaseCard";
 import { SnapshotsCard } from "./agents/SnapshotsCard";
 import { ToolsCard } from "./agents/ToolsCard";
@@ -701,6 +702,7 @@ function AgentDetail({ id }: { id: string }) {
       )}
       {hasResource && agent.status !== "deploying" && <VersionsCard agentId={agent.id} />}
       <RuntimeLogsCard agentId={agent.id} hosted={!!agent.arn} status={agent.status} />
+      {agent.method !== "discovered_runtime" && <MountsCard agentId={agent.id} />}
       {agent.method !== "discovered_runtime" && (
         <SnapshotsCard
           agentId={agent.id}

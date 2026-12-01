@@ -20,6 +20,13 @@ system, and registers the result in the storage catalog with `origin="platform"`
 * **mount-targets**: one per Availability Zone of the profile's subnets.
 * **access-point**: the POSIX identity and root directory the form names.
 
+An **endpoint-only** create (``request["endpoint_only"]``, no network profile) skips the
+security-group and mount-targets stages: the file system is then reachable through the
+regional S3 Files endpoint only, i.e. by endpoint mounts of PUBLIC agents on Runtime
+platform V2 (probed live 2026-12-01, `scripts/probe_endpoint_mounts.py`: a file system
+with no mount target mounts and syncs). It registers with no network profile; a VPC
+agent cannot mount it until someone adds mount targets.
+
 `POST /api/storage-mounts/{id}/teardown` queues the same job type with `op=delete`:
 
     validate → access-point → mount-targets → file-system → security-group → archive
@@ -321,12 +328,13 @@ def queue_create(db: Session, workspace: Any, request: dict[str, Any], actor: st
             raise AppError("storage.id_exists",
                            f"storage '{storage_id}' is already registered in this workspace",
                            {"storage_id": storage_id}, status_code=409)
-        profile_id = request["network_profile_id"]
-        profile = db.get(NetworkProfile, profile_id)
-        if profile is None or profile.workspace_id != workspace.id or profile.archived_at:
-            raise NotFoundError("network_profile.not_found",
-                                f"network profile '{profile_id}' not found",
-                                {"profile_id": profile_id})
+        profile_id = request.get("network_profile_id")
+        if not request.get("endpoint_only"):
+            profile = db.get(NetworkProfile, profile_id)
+            if profile is None or profile.workspace_id != workspace.id or profile.archived_at:
+                raise NotFoundError("network_profile.not_found",
+                                    f"network profile '{profile_id}' not found",
+                                    {"profile_id": profile_id})
         _sync_role(workspace.resources)
         for project_id in request.get("project_ids") or []:
             from app.services.network_profiles import assert_project_in_workspace
@@ -509,10 +517,17 @@ class _Run:
 # ── create stages ────────────────────────────────────────────────────────────
 
 
+def _endpoint_only(run: _Run) -> bool:
+    return bool(run.request.get("endpoint_only"))
+
+
 def _stage_validate_create(run: _Run) -> str:
     from app.models.network import NetworkProfile
 
     request = run.request
+    if _endpoint_only(run):
+        run.record(sync_role_arn=_sync_role(run.workspace.resources), subnets=[])
+        return "endpoint only: no network profile, no mount target"
     profile = run.db.get(NetworkProfile, request["network_profile_id"])
     if profile is None or profile.archived_at:
         raise ProvisionError(f"network profile '{request['network_profile_id']}' is gone")
@@ -610,6 +625,8 @@ def _stage_file_system(run: _Run) -> str:
 
 
 def _stage_security_group(run: _Run) -> str:
+    if _endpoint_only(run):
+        return "skipped: endpoint only (no mount target to guard)"
     ec2 = run.ec2()
     res = run.resources
     name = security_group_name(run.storage_id)
@@ -670,6 +687,8 @@ def _mount_targets(client: Any, fs_id: str) -> list[dict[str, Any]]:
 
 
 def _stage_mount_targets(run: _Run) -> str:
+    if _endpoint_only(run):
+        return "skipped: endpoint only (agents mount through the regional endpoint)"
     client = run.s3files()
     res = run.resources
     fs_id = res["file_system_id"]

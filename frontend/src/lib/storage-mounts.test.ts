@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import en from "../locales/en/common.json";
 import zh from "../locales/zh-CN/common.json";
-import { BYO_MOUNT_METHODS, bucketMountIssue, byoMethod, byoRowsMode, mountNeedsProfile } from "./storage-mounts";
+import { BYO_MOUNT_METHODS, bucketMountIssue, byoMethod, byoRowsMode, endpointMountIssue, mountNeedsProfile, mountRoute } from "./storage-mounts";
 
 describe("BYO mount methods (storage-mounts §3)", () => {
   it("lists every method, as the backend does", () => {
@@ -25,14 +25,36 @@ describe("byoRowsMode (D-2: inline mounts are admin-only)", () => {
 });
 
 describe("mountNeedsProfile", () => {
-  it("asks for a profile when a non-container agent mounts without one", () => {
-    expect(mountNeedsProfile({ method: "harness", networkProfileId: "", hasByo: true })).toBe(true);
+  const V2 = { platform_version: "V2" };
+  it("asks for a profile when a non-container agent cannot mount over the endpoint", () => {
+    expect(mountNeedsProfile({ method: "zip_runtime", networkProfileId: "", hasByo: true })).toBe(true);
+    expect(mountNeedsProfile({ method: "zip_runtime", networkProfileId: "", hasByo: true, runtimeConfig: { platform_version: "V1" } })).toBe(true);
     expect(mountNeedsProfile({ method: "byoc", networkProfileId: "np-1", hasByo: true })).toBe(false);
     expect(mountNeedsProfile({ method: "zip_runtime", networkProfileId: "", hasByo: false })).toBe(false);
   });
 
+  it("does not on platform V2 or for the Harness: those are endpoint mounts", () => {
+    expect(mountNeedsProfile({ method: "zip_runtime", networkProfileId: "", hasByo: true, runtimeConfig: V2 })).toBe(false);
+    expect(mountNeedsProfile({ method: "harness", networkProfileId: "", hasByo: true })).toBe(false);
+  });
+
   it("leaves a container's legacy inline network to the storage card", () => {
     expect(mountNeedsProfile({ method: "container", networkProfileId: "", hasByo: true })).toBe(false);
+  });
+});
+
+describe("endpointMountIssue / mountRoute", () => {
+  it("needs V2 on a Runtime method, nothing on the Harness", () => {
+    expect(endpointMountIssue("zip_runtime", { platform_version: "V2" })).toBeNull();
+    expect(endpointMountIssue("byoc", { platform_version: "V1" })).toBe("needsV2");
+    expect(endpointMountIssue("container", null)).toBe("needsV2");
+    expect(endpointMountIssue("harness", null)).toBeNull();
+  });
+
+  it("routes through the VPC with a profile or inline ids, else the endpoint", () => {
+    expect(mountRoute({ networkProfileId: "np-1" })).toBe("vpc");
+    expect(mountRoute({ networkProfileId: "", inlineVpc: true })).toBe("vpc");
+    expect(mountRoute({ networkProfileId: "" })).toBe("endpoint");
   });
 });
 

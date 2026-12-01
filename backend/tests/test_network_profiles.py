@@ -55,7 +55,8 @@ def test_the_spec_names_its_network_one_way_only():
                        "security_groups": SGS})
     with pytest.raises(ValidationError):
         _spec(network={"profile_id": "Bad Id!"})
-    with pytest.raises(ValidationError, match="require VPC network"):
+    # no network: an endpoint mount, which needs an explicit Runtime platform V2
+    with pytest.raises(ValidationError, match="are endpoint mounts"):
         _spec(filesystem=BYO)
 
 

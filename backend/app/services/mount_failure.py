@@ -3,7 +3,10 @@
 An ``s3BucketMount`` is mounted at invoke time (not during init), with a 30 s timeout
 per mount; a failure answers ``InvokeAgentRuntime`` HTTP **424** with a message such as
 "S3 mount failed: access denied" / "the S3 bucket was not found" / "the mount
-configuration was rejected" (cross-Region without ``s3BucketRegion``). Left alone it is
+configuration was rejected" (cross-Region without ``s3BucketRegion``). An endpoint mount
+of S3 Files / EFS (a PUBLIC agent on platform V2) fails the same way, as "S3 Files mount
+failed: access denied" / "EFS mount failed: access denied" (devguide
+runtime-filesystem-configurations, "Troubleshoot"). Left alone it is
 a bare 500 on the console and ``/v1``; ``mount_failure`` names it
 (``agent.mount_failed``, 424) with AWS's reason, so the person can fix the bucket,
 the role or the Region instead of retrying.
@@ -22,13 +25,14 @@ from app.core.errors import AppError, aws_error_message
 MOUNT_FAILED = "agent.mount_failed"
 
 _FAILED_DEPENDENCY = 424
-_REASON = re.compile(r"S3 mount failed:?\s*(.*)", re.IGNORECASE | re.DOTALL)
+_REASON = re.compile(r"(?:S3|S3 Files|EFS) mount failed:?\s*(.*)", re.IGNORECASE | re.DOTALL)
 
 
 def mount_failure(exc: BaseException) -> AppError | None:
     """The named 424 for a turn whose runtime mount failed, else ``None``.
 
-    Matches on the text "S3 mount failed" only (a streamed or bearer-invoke failure
+    Matches on the text "S3 mount failed" / "S3 Files mount failed" / "EFS mount failed"
+    only (a streamed or bearer-invoke failure
     keeps only the text). HTTP 424 alone is NOT enough: it is AgentCore's generic
     ``RuntimeClientError`` — every agent-container failure ("Received error (500) from
     runtime") answers 424 too, and must keep its existing handling. The reason is

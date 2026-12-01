@@ -110,7 +110,7 @@ def create_code_runtime(
     (workers/probes) keep AWS defaults (V1, consumption, ARM64).
     An update preserves an omitted platform but resets omitted resources to
     consumption; agent deployers resolve preservation before calling here."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeName": runtime_name,
         "agentRuntimeArtifact": _code_artifact(
@@ -195,15 +195,21 @@ def _byo_entries(filesystem_configurations: list[dict[str, Any]] | None) -> bool
 
 
 def _check_mounts_network(
-    filesystem_configurations: list[dict[str, Any]] | None, vpc: dict[str, Any] | None
+    filesystem_configurations: list[dict[str, Any]] | None, vpc: dict[str, Any] | None,
+    platform_version: str | None = None,
 ) -> None:
-    """S3 Files / EFS mounts are reached from the runtime's ENIs, so they need VPC
-    mode (design storage-mounts §3.2). `AgentSpec` already refuses the combination;
-    this keeps any other caller from sending a request the service rejects late."""
-    if _byo_entries(filesystem_configurations) and not vpc:
+    """An S3 Files / EFS mount is a VPC mount (through mount targets, from the
+    runtime's ENIs; design storage-mounts §3.2) or, on PUBLIC, an endpoint mount
+    through the regional endpoint, which AgentCore accepts on platform V2 only
+    ("requires platform version V2"). `AgentSpec` already refuses the combination;
+    this keeps any other caller from sending a request the service rejects late. An
+    update that omits ``platform_version`` (a legacy agent keeping AWS's) is refused
+    too: the platform it lands on is not known here."""
+    if _byo_entries(filesystem_configurations) and not vpc and platform_version != "V2":
         raise ValueError(
-            "S3 Files / EFS mounts need the runtime in a VPC — give the agent a "
-            "network profile"
+            "S3 Files / EFS mounts need the runtime in a VPC (a VPC mount) or on "
+            "platform version V2 (an endpoint mount) — give the agent a network "
+            "profile or switch it to V2"
         )
 
 
@@ -246,7 +252,7 @@ def create_container_runtime(
     Lab exec worker caps sessions at 8h and reaps idle ones at 5min).
     ``protocol`` and ``tags`` as ``create_code_runtime`` (None / "http" = the HTTP
     default)."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeName": runtime_name,
         "agentRuntimeArtifact": {
@@ -335,7 +341,7 @@ def update_code_runtime(
     in place. Whether the service accepts PUBLIC→VPC (or a subnet change) on
     UpdateAgentRuntime is unverified live; a refusal surfaces as the update's
     error."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeId": runtime_id,
         "agentRuntimeArtifact": _code_artifact(
@@ -386,7 +392,7 @@ def update_container_runtime(
     Authorizer semantics as ``update_code_runtime``: echo to keep, omit to
     return the runtime to IAM/SigV4. ``protocol`` must be echoed too: an omitted
     protocolConfiguration resets the runtime to HTTP."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeId": runtime_id,
         "agentRuntimeArtifact": {"containerConfiguration": {"containerUri": container_uri}},

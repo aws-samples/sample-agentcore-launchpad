@@ -3,9 +3,10 @@
 One mapping for every method that mounts storage: the container runtime, the
 Strands zip runtime, BYOC and the managed Harness (inside its
 ``environment.agentCoreRuntimeEnvironment``). BYO mounts (S3 Files / EFS) are
-accepted on every method of ``schemas/agent.BYO_MOUNT_METHODS``, inside the agent's
-network profile (storage-mounts §3) — ``AgentSpec`` refuses them on any other method
-and without a VPC network — next to the managed session storage entry.
+accepted on every method of ``schemas/agent.BYO_MOUNT_METHODS``, next to the managed
+session storage entry: as VPC mounts inside the agent's network profile (storage-mounts
+§3), or as endpoint mounts from a PUBLIC agent on platform V2 — ``AgentSpec`` refuses
+them on any other method, and on PUBLIC without V2.
 
 Update semantics differ per API (probed live 2026-10-04, us-west-2):
 UpdateAgentRuntime *clears* an omitted ``filesystemConfigurations``, while
@@ -13,7 +14,7 @@ UpdateHarness *keeps* an omitted ``environment`` and replaces the list wholesale
 when one is sent (``[]`` detaches everything).
 """
 
-from app.schemas.agent import AgentSpec
+from app.schemas.agent import AgentSpec, endpoint_mount_refusal
 from app.services.agentcore.filesystem_kinds import (  # noqa: F401 — re-exported
     BYO_KINDS,
     NFS_KINDS,
@@ -123,10 +124,11 @@ def runtime_update_mounts(control, runtime_id: str, spec: AgentSpec, *, managed_
                           agent_id: str | None = None) -> list[dict] | None:
     """``filesystemConfigurations`` for an UpdateAgentRuntime: the spec's entries plus
     the mounts on the live runtime that the platform did not set. Without them the
-    update would detach a mount added in the AWS console. A runtime moving to PUBLIC
-    cannot keep an NFS-backed mount (S3 Files / EFS: AWS refuses one outside a VPC):
-    those are detached and the deploy log says so. An external ``s3BucketMount`` works
-    on PUBLIC and is kept."""
+    update would detach a mount added in the AWS console. On PUBLIC an NFS-backed mount
+    (S3 Files / EFS) can only be an endpoint mount, which needs platform V2: a PUBLIC
+    runtime the spec keeps on V2 keeps them, any other PUBLIC runtime has them detached
+    and the deploy log says so. An external ``s3BucketMount`` works on PUBLIC and is
+    kept."""
     from app.services.agentcore import runtime as rt
 
     platform = filesystem_configurations(spec, agent_id)
@@ -135,14 +137,24 @@ def runtime_update_mounts(control, runtime_id: str, spec: AgentSpec, *, managed_
     detail = live_runtime if live_runtime is not None else rt.get_runtime(control, runtime_id)
     live = detail.get("filesystemConfigurations") or []
     kept = external_entries(live, platform, managed_paths)
-    if vpc is None:
+    detach = vpc is None and not endpoint_capable(spec)
+    if detach:
         for fs in kept:
             if needs_vpc(fs):
-                log(f"mount {mount_path(fs)}: set outside the platform, detached: S3 Files "
-                    "/ EFS need a VPC and the runtime now runs on the PUBLIC network")
+                log(f"mount {mount_path(fs)}: set outside the platform, detached: on the "
+                    "PUBLIC network S3 Files / EFS mount through the regional endpoint, "
+                    "which needs Runtime platform V2")
         kept = [fs for fs in kept if not needs_vpc(fs)]
     for fs in kept:
         log(f"mount {mount_path(fs)}: set outside the platform, kept on this update")
     merged = merge_live(live, platform, managed_paths=managed_paths, on_conflict=log)
-    merged = [*platform, *kept] if vpc is None else merged
+    merged = [*platform, *kept] if detach else merged
     return merged or None
+
+
+def endpoint_capable(spec: AgentSpec) -> bool:
+    """A PUBLIC agent of this spec may carry endpoint mounts (its method and Runtime
+    platform take them, `schemas/agent.endpoint_mount_refusal`) — whether or not its own
+    spec has any; an external one on the live runtime is kept on that ground."""
+    return endpoint_mount_refusal(str(getattr(spec, "method", "") or ""),
+                                  getattr(spec, "platform_version", None)) is None

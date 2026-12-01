@@ -8,8 +8,9 @@ import {
   byocModelList,
   contextLayerSupported,
   contextLayerVia,
-  hasNfsMounts,
+  inlineVpcSet,
   managedGatewayAttached,
+  nfsMountRoutes,
   pythonLabel,
   resolveKb,
   skillNameFromPath,
@@ -305,6 +306,8 @@ export function WizardReview({
   // every method deploys into the chosen network profile (projects §12.6); none ⇒ PUBLIC,
   // except a container's legacy inline subnets (BYO mounts, no profile)
   const profile = form.networkProfileId ? profiles.data?.profiles.find((p) => p.id === form.networkProfileId) : null;
+  // each S3 Files / EFS mount says how it is reached (GLOSSARY: endpoint / VPC mount)
+  const routes = nfsMountRoutes(form);
   items = [
     ...items,
     {
@@ -313,10 +316,25 @@ export function WizardReview({
         ? profile
           ? <>{profile.name} · {mono(profile.id)}</>
           : t("v2.agents.wizard.networkProfile", { id: form.networkProfileId })
-        : method === "container" && hasNfsMounts(form)
+        : method === "container" && inlineVpcSet(form) && routes.length > 0
           ? mono(`${form.vpcSubnets} · ${form.vpcSgs}`)
           : t("network.public"),
     },
+    ...(routes.length > 0
+      ? [{
+          label: t("storage.mount.route.label"),
+          value: (
+            <span data-testid="v2-agent-review-mount-routes">
+              {routes.map((r, i) => (
+                <span key={`${r.path}-${i}`}>
+                  {i > 0 && " · "}
+                  {mono(r.path)} {r.label} · {t(`storage.mount.route.${r.route}`)}
+                </span>
+              ))}
+            </span>
+          ),
+        }]
+      : []),
   ];
 
   const inboundShown = inboundCapable(method, form.protocol) && !!form.inbound;

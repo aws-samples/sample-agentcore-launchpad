@@ -318,6 +318,35 @@ def test_a_create_builds_everything_and_registers_a_platform_entry(aws):
         db.close()
 
 
+def test_an_endpoint_only_create_makes_no_mount_target_or_group(aws):
+    # endpoint mounts reach an S3 file system with no mount target (probed 2026-12-01),
+    # so the console may build one with no network at all
+    job_id, _ = _queue(aws, network_profile_id=None, endpoint_only=True)
+    out = _run(aws, job_id)
+    assert out["status"] == "succeeded", out
+    stages = {s["name"]: s for s in out["stages"]}
+    assert "endpoint only" in stages["security-group"]["detail"]
+    assert "endpoint only" in stages["mount-targets"]["detail"]
+    assert not aws.s3files.mts and not aws.ec2.groups
+    assert len(aws.s3files.aps) == 1
+    entry = _entry()
+    assert entry.origin == "platform" and entry.network_profile_id is None
+    # the teardown has no mount target or group to delete either
+    out = _run(aws, _delete(aws))
+    assert out["status"] == "succeeded", out
+    assert "delete_mount_target" not in aws.s3files.calls
+    assert _entry() is None
+
+
+def test_a_mount_target_less_file_system_is_not_blocked():
+    facts = {"access_point": {"status": "available"}, "file_system": {"status": "available"},
+             "mount_targets": []}
+    results = {r["check"]: r for r in storage_mounts.storage_results(facts)}
+    assert results["mount_targets"]["severity"] == "info"
+    assert "endpoint mounts" in results["mount_targets"]["message"]
+    assert storage_mounts.status_of(list(results.values())) == "ok"
+
+
 def test_a_failed_stage_resumes_without_making_anything_twice(aws):
     aws.s3files.fail_mount_target_once = True
     job_id, _ = _queue(aws)
@@ -443,6 +472,13 @@ def test_the_routes_queue_and_report(client, aws, monkeypatch):
         assert bad.status_code == 422, root
     gone = client.post("/api/storage-mounts/missing/teardown", json={"confirm": "missing"})
     assert gone.status_code == 404
+    # one route: a network profile (VPC mounts) or endpoint_only, never both or neither
+    for body in (_request(endpoint_only=True), _request(network_profile_id=None)):
+        assert client.post("/api/storage-mounts/provision", json=body).status_code == 422
+    res = client.post("/api/storage-mounts/provision",
+                      json=_request(id="lake", network_profile_id=None, endpoint_only=True,
+                                    project_ids=[]))
+    assert res.status_code == 202, res.text
 
 
 # ── plan (what the dialog shows before a create) ─────────────────────────────
