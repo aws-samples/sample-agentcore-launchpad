@@ -1336,7 +1336,7 @@ def preflight_spec(db: Session, ctx: Any, spec: dict[str, Any],
         if refusal is not None:
             results.extend({**_result(
                 "storage.network", "block",
-                f"S3 Files / EFS mounts without a network profile are endpoint mounts: "
+                f"S3 Files / EFS mounts without a network profile are endpoint mounts, and "
                 f"{refusal} — switch the agent to Runtime platform V2, or choose a "
                 "network profile (VPC mount)"), "storage_id": m["storage_id"]}
                 for m, _e in nfs)

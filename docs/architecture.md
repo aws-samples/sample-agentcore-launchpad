@@ -432,7 +432,7 @@ never touches the other's entry.
 
 | Method | Managed session storage | S3 bucket session output folder | BYO S3 Files / EFS (VPC or endpoint mount) | Where it is sent |
 |---|---|---|---|---|
-| `harness` | yes | no (`BUCKET_MOUNT_UNSUPPORTED`) | yes (probe P3/P4 pending) | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
+| `harness` | yes | no (`BUCKET_MOUNT_UNSUPPORTED`) | yes (endpoint mounts probed live 2026-12-01; VPC probe P3/P4 pending) | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
 | `zip_runtime` / `studio` | yes | yes, platform V2 | yes (probe P1/P2 pending) | `CreateAgentRuntime` / `UpdateAgentRuntime` |
 | `container` | yes | yes, platform V2 | yes (probed live 2026-07-13) | `CreateAgentRuntime` / `UpdateAgentRuntime` |
 | `byoc` (code zip, image; agents and MCP servers) | yes | yes, platform V2 | yes (probe P5 pending) | `CreateAgentRuntime` / `UpdateAgentRuntime` |
@@ -463,8 +463,10 @@ ways (GLOSSARY.md):
   the agent's account and Region. The `filesystemConfigurations` entry is the same.
 
 `schemas/agent.endpoint_mount_refusal(method, platform)` is the one gate: a PUBLIC spec
-with an S3 Files / EFS mount is refused (422 "…are endpoint mounts: … — switch the agent
-to Runtime platform V2, or choose a network profile") when its `runtime_config` says V1
+with an S3 Files / EFS mount is refused ("…are endpoint mounts, and they need Runtime
+platform version V2 … — switch the agent to Runtime platform V2, or choose a network
+profile": 422 for an inline mount, 409 `storage.preflight_failed` for a catalog one, both
+before any job starts) when its `runtime_config` says V1
 or names no platform at all (a legacy spec keeps whatever platform AWS gave it, so it is
 not guessed); the Harness, which has no platform setting, takes them; a method a probe
 refutes goes into `ENDPOINT_MOUNT_UNSUPPORTED` with its reason. `runtime.py`
@@ -493,10 +495,26 @@ mount failures answer like an S3 bucket mount's: `424` with "EFS mount failed: �
 `424 agent.mount_failed`.
 
 Live facts (`backend/scripts/probe_endpoint_mounts.py`, 2026-12-01, us-west-2, see the PR
-for the full table): a PUBLIC V2 zip runtime mounts both an EFS and an S3 Files access
-point whose file systems have **no mount target**, reads and writes them (the zip runtime
-runs as uid 991, `agentcore-runtime-user`; the access point's POSIX identity applies), and
-the S3 Files write reaches the bucket within about 90 s.
+for the full table):
+
+- A PUBLIC V2 zip runtime mounts both an EFS and an S3 Files access point whose file
+  systems have **no mount target**, and reads and writes them (the zip runtime runs as uid
+  991, `agentcore-runtime-user`; the access point's POSIX identity applies). The S3 Files
+  write reaches the bucket within about 90 s.
+- **Harness: supported.** CreateHarness with a PUBLIC environment and both entries reaches
+  READY; the backing runtime is V2 / PUBLIC and carries both entries, and the harness's shell
+  writes through both mounts.
+- **V1 or no `platformVersion`** (AWS's default is V1): CreateAgentRuntime refuses with
+  `ValidationException` "Filesystem configurations with EFS or S3 Files access points in
+  PUBLIC network mode require platformVersion V2. Use platformVersion V2 or VPC network
+  mode."
+- **Without the endpoint actions** (the VPC-mount statements only) the runtime is created
+  and READY, but the first invoke hangs about 180 s and answers `409
+  RetryableConflictException` "Session operation in progress, please retry" — for
+  `InvokeAgentRuntime` and `InvokeAgentRuntimeCommand` alike, not the documented `424 …
+  mount failed`. A missing endpoint grant therefore looks like a stuck session.
+- **Read-only** (the endpoint actions without any `ClientWrite`): the mount works and writes
+  fail, so `ro` catalog mounts need no write grant.
 
 **S3 bucket mounts (`s3BucketMount`) are not NFS.** AgentCore Runtime V2 mounts an S3
 bucket prefix itself (Mountpoint for S3; botocore ≥ 1.44.6), on PUBLIC and VPC networks.

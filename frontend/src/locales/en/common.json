@@ -17843,7 +17843,7 @@
   "storage": {
     "mount": {
       "note": "Managed session storage persists files under its mount path across stop/resume of the same session (14-day idle expiry); every re-publish resets it. S3 Files / EFS mounts are shared across sessions: a VPC mount in the agent's network profile, or an endpoint mount without one (Runtime platform V2).",
-      "noteByo": "S3 Files / EFS mounts are VPC mounts when the agent has a network profile (TCP 2049 egress to the mount targets required) and endpoint mounts when it has none (Runtime platform V2: through the regional endpoint, no mount target needed). The execution role is granted mount permissions automatically, and the agent is told the mounted paths. Re-publish resets managed session storage only.",
+      "noteByo": "S3 Files / EFS mounts are VPC mounts with a network profile (TCP 2049 to the mount targets) or endpoint mounts without one (Runtime platform V2). The execution role is granted mount permissions automatically, and the agent is told the mounted paths. Re-publish resets managed session storage only.",
       "adminOnly": "S3 Files / EFS mounts are set by an administrator. You can re-publish with them or remove them; ask an administrator to add or change one.",
       "askAdmin": "Need a shared S3 Files / EFS directory? An administrator can add the mount.",
       "needsProfile": "S3 Files / EFS mounts need the agent in a VPC — choose a network profile in the network step.",

@@ -507,7 +507,9 @@ BUCKET_MOUNT_UNSUPPORTED: dict[str, str] = {
 # EFS access point mounted through the service's regional endpoint from a PUBLIC agent
 # on Runtime platform V2 (AgentCore Preview, 2026-11); a *VPC mount* reaches it through
 # mount targets from an agent in a VPC (GLOSSARY.md). Empty: every method of
-# BYO_MOUNT_METHODS takes one (live probe `scripts/probe_endpoint_mounts.py`).
+# BYO_MOUNT_METHODS takes one — live probe `scripts/probe_endpoint_mounts.py`, 2026-12-01:
+# a zip runtime and a Harness (its backing runtime is V2 / PUBLIC with both entries) read
+# and write EFS and S3 Files access points whose file systems have no mount target.
 ENDPOINT_MOUNT_UNSUPPORTED: dict[str, str] = {}
 
 
@@ -525,9 +527,8 @@ def endpoint_mount_refusal(method: str, platform_version: str | None) -> str | N
     if platform_version == "V2":
         return None
     if platform_version == "V1":
-        return "endpoint mounts need Runtime platform version V2 and this agent runs on V1"
-    return ("endpoint mounts need Runtime platform version V2 and this agent has no "
-            "Runtime platform set")
+        return "they need Runtime platform version V2 and this agent runs on V1"
+    return "they need Runtime platform version V2 and this agent has no Runtime platform set"
 
 
 class FilesystemConfig(BaseModel):
@@ -1402,8 +1403,8 @@ class AgentSpec(BaseModel):
             refusal = endpoint_mount_refusal(self.method, self.platform_version)
             if refusal is not None:
                 raise ValueError(
-                    f"S3 Files / EFS mounts without a network profile are endpoint mounts: "
-                    f"{refusal} — switch the agent to Runtime platform V2, or choose a "
+                    f"S3 Files / EFS mounts without a network profile are endpoint mounts, "
+                    f"and {refusal} — switch the agent to Runtime platform V2, or choose a "
                     "network profile (VPC mount)"
                 )
         return self

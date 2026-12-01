@@ -186,8 +186,10 @@ class E2E:
         refused = self.client.post("/api/agents", json=self.spec(
             name=f"e2e-epm-v1-{self.suffix}",
             runtime_config={**V2, "platform_version": "V1"}))
-        check(refused.status_code == 422 and "endpoint mounts" in refused.text,
-              f"V1 agent with the mount refused: {refused.status_code} {refused.text[:160]}")
+        # refused before any job: the catalog reference is stamped (kind known) and
+        # preflighted at create, 409 storage.preflight_failed
+        check(refused.status_code in (409, 422) and "endpoint mounts" in refused.text,
+              f"V1 agent with the mount refused: {refused.status_code} {refused.text[:200]}")
 
         body = self.api("POST", "/api/agents", json=self.spec())
         self.agent_id = body["agent"]["id"]

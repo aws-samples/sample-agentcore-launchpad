@@ -244,6 +244,15 @@ class Probe:
             {"Effect": "Allow", "Action": ["bedrock:InvokeModel",
                                            "bedrock:InvokeModelWithResponseStream"],
              "Resource": "*"},
+            # the Harness (probe C) keeps its conversation in a memory of its own
+            {"Effect": "Allow", "Action": ["bedrock-agentcore:CreateEvent",
+                                           "bedrock-agentcore:GetEvent",
+                                           "bedrock-agentcore:ListEvents",
+                                           "bedrock-agentcore:ListSessions",
+                                           "bedrock-agentcore:RetrieveMemoryRecords",
+                                           "bedrock-agentcore:ListMemoryRecords"],
+             "Resource": f"arn:aws:bedrock-agentcore:{self.ws.region}:"
+                         f"{self.ws.account_id}:memory/*"},
             {"Effect": "Allow", "Action": ["s3:GetObject"],
              "Resource": f"arn:aws:s3:::{self.code_bucket}/{self.code_key}"},
             {"Effect": "Allow", "Action": s3f, "Resource": [self.s3f_fs_arn],

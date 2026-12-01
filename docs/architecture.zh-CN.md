@@ -285,7 +285,7 @@ canary 候选版本使用同样的已发布路径（`optimization/canary_infra._
 
 | 方式 | 托管会话存储 | S3 bucket 会话输出文件夹 | 自带 S3 Files / EFS（VPC 挂载或端点挂载） | 发送位置 |
 |---|---|---|---|---|
-| `harness` | 支持 | 不支持（`BUCKET_MOUNT_UNSUPPORTED`） | 支持（P3 / P4 探测待做） | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
+| `harness` | 支持 | 不支持（`BUCKET_MOUNT_UNSUPPORTED`） | 支持（端点挂载 2026-12-01 实测；VPC 的 P3 / P4 探测待做） | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
 | `zip_runtime` / `studio` | 支持 | 支持，平台版本 V2 | 支持（P1 / P2 探测待做） | `CreateAgentRuntime` / `UpdateAgentRuntime` |
 | `container` | 支持 | 支持，平台版本 V2 | 支持（2026-07-13 实测） | `CreateAgentRuntime` / `UpdateAgentRuntime` |
 | `byoc`（代码 zip、镜像；Agent 与 MCP 服务器） | 支持 | 支持，平台版本 V2 | 支持（P5 探测待做） | `CreateAgentRuntime` / `UpdateAgentRuntime` |
@@ -308,7 +308,7 @@ P4 Harness 由 PUBLIC 重新发布到 VPC、P5 BYOC 镜像、P8 只读）。探�
 
 `schemas/agent.endpoint_mount_refusal(method, platform)` 是唯一的判定：PUBLIC 且带 S3 Files / EFS 挂载的 spec，
 如果 `runtime_config` 是 V1，或根本没有指定平台（旧 spec 沿用 AWS 当初给的平台，因此不做猜测），就会被拒绝
-（422 “…are endpoint mounts: … — switch the agent to Runtime platform V2, or choose a network profile”）；Harness 没有平台设置，
+（“…are endpoint mounts, and they need Runtime platform version V2 … — switch the agent to Runtime platform V2, or choose a network profile”：内联挂载返回 422，目录挂载返回 409 `storage.preflight_failed`，都在任何作业开始之前）；Harness 没有平台设置，
 可以使用；探测否定的方式会连同原因写入 `ENDPOINT_MOUNT_UNSUPPORTED`。`runtime.py`（`_check_mounts_network`）
 除非调用发送 `platformVersion: V2`，否则再拒绝一次 PUBLIC + NFS；PUBLIC 重新发布（以及 canary 候选版本）只有在 spec
 使用 V2 时才保留外部添加的 S3 Files / EFS 挂载（`deployer/filesystem.endpoint_capable`）。Agent 的存储卡片说明挂载走哪条路径
@@ -324,9 +324,19 @@ P4 Harness 由 PUBLIC 重新发布到 VPC、P5 BYOC 镜像、P8 只读）。探�
 平台读不到所有这类策略，所以预检以提示行说明（`storage.endpoint_policy`）。端点挂载失败的表现与 S3 桶挂载相同：`424`，
 消息为 “EFS mount failed: …” / “S3 Files mount failed: …”，`services/mount_failure.py` 将其转为 `424 agent.mount_failed`。
 
-线上实测（`backend/scripts/probe_endpoint_mounts.py`，2026-12-01，us-west-2，完整结果见 PR）：PUBLIC V2 的 zip 运行时能挂载
-文件系统**没有任何挂载目标**的 EFS 与 S3 Files 接入点并读写（zip 运行时以 uid 991 `agentcore-runtime-user` 运行，以接入点的
-POSIX 身份为准），S3 Files 的写入约 90 秒内同步到存储桶。
+线上实测（`backend/scripts/probe_endpoint_mounts.py`，2026-12-01，us-west-2，完整结果见 PR）：
+
+- PUBLIC V2 的 zip 运行时能挂载文件系统**没有任何挂载目标**的 EFS 与 S3 Files 接入点并读写（zip 运行时以 uid 991
+  `agentcore-runtime-user` 运行，以接入点的 POSIX 身份为准）。S3 Files 的写入约 90 秒内同步到存储桶。
+- **Harness：支持。** 用 PUBLIC 环境加上两个条目调用 CreateHarness 能达到 READY；后台运行时是 V2 / PUBLIC 并带着两个条目，
+  Harness 的 shell 能经两个挂载写入。
+- **V1 或不指定 `platformVersion`**（AWS 默认是 V1）：CreateAgentRuntime 以 `ValidationException` 拒绝，消息为
+  “Filesystem configurations with EFS or S3 Files access points in PUBLIC network mode require platformVersion V2. Use
+  platformVersion V2 or VPC network mode.”
+- **缺少端点操作**（只有 VPC 挂载的语句）时，运行时能创建并 READY，但第一次调用会卡住约 180 秒，然后返回
+  `409 RetryableConflictException`（“Session operation in progress, please retry”）；`InvokeAgentRuntime` 与
+  `InvokeAgentRuntimeCommand` 都是如此，而不是文档里的 `424 … mount failed`。因此缺少端点授权看起来像会话卡住。
+- **只读**（有端点操作但没有任何 `ClientWrite`）：挂载成功，写入失败，所以 `ro` 目录挂载不需要写权限。
 
 **S3 存储桶挂载（`s3BucketMount`）不是 NFS。** AgentCore Runtime V2 自己挂载 S3 桶前缀（Mountpoint
 for S3；botocore ≥ 1.44.6），PUBLIC 和 VPC 网络都可用。所有挂载类型由同一个叶子模块分类
