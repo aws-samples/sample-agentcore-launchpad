@@ -143,7 +143,7 @@ def a2a_demo(
     if agent is None or agent.status != "active" or not agent.arn:
         raise AppError("registry.a2a_demo_agent", "agent not found or not active",
                        status_code=404)
-    if not (agent.spec or {}).get("delegation"):
+    if (agent.spec or {}).get("delegation") is None:
         raise AppError("registry.a2a_demo_unsupported",
                        "the demo drives agents that delegate to other agents",
                        status_code=400)
