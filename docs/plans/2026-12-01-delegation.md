@@ -2345,7 +2345,10 @@ Run the stack (`./start.py`), then check each item in the browser (V2 and V3) an
    - A container router (method `container`) passes items 3 and 6.
 8. **Hop limit**: router → router → router; the third hop answers
    "refused: agents calling agents stops at depth 3".
-9. **Agent tools regression**: an existing SB-2 agent tool still answers, and its Specialist's
+9. **Boundary tags (isolated project)**:
+   - `InvokeHarness` honours `aws:ResourceTag/launchpad:project` (the `DelegationHarnessTagged` ceiling).
+   - A runtime's auto-created DEFAULT endpoint carries the project tag; if it doesn't, `ProjectTagged` denies DEFAULT calls inside an isolated project.
+10. **Agent tools regression**: an existing SB-2 agent tool still answers, and its Specialist's
    memory is now under the Specialist's scope.
 
 Record findings in memory: a `delegation-live-facts` file, linked to
