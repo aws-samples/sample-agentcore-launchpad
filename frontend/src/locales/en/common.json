@@ -10053,17 +10053,20 @@
       "currentSub": "Read-only · before/after reference",
       "demo": {
         "title": "A2A routing demo",
-        "ask": "Ask the front desk",
+        "ask": "Ask the routing agent",
         "agent": "Routing agent",
-        "agentHint": "Active zip-runtime or Studio agents; the front-desk agent is preselected",
-        "noAgents": "No eligible agent",
+        "agentHint": "Deployed agents with Delegation on; the first one is preselected",
+        "noAgents": "No agent delegates to other agents yet",
+        "noAgentsCta": "Create a Routing agent",
         "question": "Question",
         "send": "Ask",
         "asking": "Routing…",
         "flow": "Discover → select → invoke → respond",
         "flowSub": "The routing agent's own trace",
         "request": "Request",
-        "response": "Response"
+        "response": "Response",
+        "invokeFailed": "call failed",
+        "truncated": "The trace was cut short; later steps are not shown."
       },
       "attention": {
         "title": "Waiting on approval",

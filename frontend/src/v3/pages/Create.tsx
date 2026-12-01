@@ -32,11 +32,10 @@ import { Btn, Chip, Notice, PageHead, Panel, Skeleton } from "../ui";
 import { Term } from "../onboarding/Glossary";
 import { Select } from "../select";
 import { Chooser } from "./create/NewAgentChooser";
-import { readSkipped, writeSkipped } from "./create/chooser";
+import { BLANK, readSkipped, scenarioHref, writeSkipped } from "./create/chooser";
 import { useAgentProjectPick } from "../../lib/useAgentProjectPick";
 import { ProjectField } from "./create/ProjectField";
-
-const BLANK = "blank";
+import { ScenarioGallery } from "./create/ScenarioGallery";
 
 /** localStorage, or null where reading it throws (sandboxed frames, some private modes). */
 function browserStore(): Storage | null {
@@ -196,7 +195,7 @@ export function V3Create() {
   const projectId = project.projectId;
   const projectError = !projectId ? t("v3.create.project.err") : null;
   const valid = agentFormValid(form, catalogs, { knobIssues: [], byocUploading: false, connections: [] }) && !kbError && !projectError;
-  const fullForm = template ? `/v2/agents?view=new&scenario=${encodeURIComponent(template.key)}` : "/v2/agents?view=new&method=harness";
+  const fullForm = scenarioHref(template);
 
   const deploy = async () => {
     setTouched(true);
@@ -236,39 +235,7 @@ export function V3Create() {
             {templates.error ? <Notice s="act"><ApiErrorDetail error={templates.failure} /> <button type="button" className="v3-btn sm" onClick={templates.reload}>{t("v3.ux.retry")}</button></Notice> : templates.loading && !templates.data ? (
               <Skeleton rows={2} />
             ) : (
-              <div className="v3-scenarios" role="radiogroup" aria-label={t("v3.create.startFrom")}
-                onKeyDown={(e) => {
-                  if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(e.key)) return;
-                  const options = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-                  const index = options.indexOf(e.target as HTMLButtonElement);
-                  if (index < 0 || busy) return;
-                  e.preventDefault();
-                  const next = e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 :
-                    (index + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-                  options[next].focus();
-                  options[next].click();
-                }}>
-                {rows.map((r) => (
-                  <button key={r.key} type="button" role="radio" aria-checked={pick === r.key} tabIndex={pick === r.key ? 0 : -1} disabled={busy}
-                    className={pick === r.key ? "v3-scenario on" : "v3-scenario"} onClick={() => choose(r.key)}>
-                    <b>{t(r.label_key)}</b>
-                    <small>{t(r.description_key)}</small>
-                    <span className="tags">
-                      {r.method !== "harness" && <Chip>{t("v3.create.strands")}</Chip>}
-                      {r.knowledge === "required" && <Chip s="info">{t("templates.needsDocs")}</Chip>}
-                      {r.guardrail && <Chip s="ok">{t("templates.piiOn")}</Chip>}
-                    </span>
-                  </button>
-                ))}
-                {/* the catalogue carries its own blank start; older backends may not */}
-                {!rows.some((r) => r.key === BLANK) && (
-                  <button type="button" role="radio" aria-checked={pick === BLANK} tabIndex={pick === BLANK ? 0 : -1} disabled={busy}
-                    className={pick === BLANK ? "v3-scenario on" : "v3-scenario"} onClick={() => choose(BLANK)}>
-                    <b>{t("v3.create.blank")}</b>
-                    <small>{t("v3.create.blankSub")}</small>
-                  </button>
-                )}
-              </div>
+              <ScenarioGallery rows={rows} pick={pick} busy={busy} onChoose={choose} />
             )}
           </Panel>
 

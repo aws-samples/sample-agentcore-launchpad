@@ -21,7 +21,17 @@ export const KB_CODE_TOOLS = ["kb_search", "kb_deep_search"] as const;
 /** The Harness tool name of the managed KB gateway (`deployer/harness.py`). */
 export const KB_GATEWAY_TOOL = "launchpad_kb_gw";
 
-export type ToolGroup = "gateway" | "mcp" | "builtin" | "rest" | "kb" | "skill" | "toolkit" | "native" | "template";
+export type ToolGroup =
+  | "gateway"
+  | "mcp"
+  | "builtin"
+  | "rest"
+  | "kb"
+  | "skill"
+  | "toolkit"
+  | "native"
+  | "template"
+  | "delegation";
 
 /** One callable thing, keyed so two versions' sets can be compared. */
 export interface ToolItem {
@@ -66,6 +76,9 @@ export interface ToolsModel {
   toolkits: { name: string; tools: string[] }[];
   native: string[];
   template: string[];
+  /** Delegation (`discover_agents` / `call_agent`): the allow-list's agent ids, empty
+   *  = any published agent; null = off */
+  delegation: { allow: string[] } | null;
   /** Harness `allowed_tools` as written; null = derived (or not a Harness) */
   allowed: AllowedPattern[] | null;
   /** a Harness whose `allowed_tools` is derived from its attachments */
@@ -92,6 +105,7 @@ interface ToolSpec {
   knowledge_bases?: { kb_id: string; name?: string }[];
   code?: string | null;
   code_bundle?: Record<string, string> | null;
+  delegation?: { allow?: { agent_id: string }[] } | null;
 }
 
 const hostOf = (url: unknown): string | null => {
@@ -155,6 +169,9 @@ export function toolsModel(agent: Pick<AgentInfo, "method">, rawSpec: unknown): 
           };
         })
       : null;
+  // told by presence, as the backend does (lib/delegation `isDelegating`)
+  const delegation =
+    spec.delegation != null ? { allow: (spec.delegation.allow ?? []).map((entry) => String(entry.agent_id)) } : null;
   const codeDefined = (method === "byoc" && spec.protocol !== "mcp") || method === "discovered_runtime";
 
   const items: ToolItem[] = [
@@ -169,6 +186,11 @@ export function toolsModel(agent: Pick<AgentInfo, "method">, rawSpec: unknown): 
     ...toolkits.map((kit) => ({ key: `toolkit:${kit.name}`, group: "toolkit" as const, label: kit.name })),
     ...native.map((name) => ({ key: `native:${name}`, group: "native" as const, label: name })),
     ...template.map((name) => ({ key: `template:${name}`, group: "template" as const, label: name })),
+    // one item for the pair of tools; its key carries the allow-list, so a changed
+    // list is drift between versions
+    ...(delegation
+      ? [{ key: `delegation:${delegation.allow.join(",") || "*"}`, group: "delegation" as const, label: delegation.allow.join(", ") || "*" }]
+      : []),
   ];
   return {
     gateway,
@@ -181,6 +203,7 @@ export function toolsModel(agent: Pick<AgentInfo, "method">, rawSpec: unknown): 
     toolkits,
     native,
     template,
+    delegation,
     allowed,
     allowedDerived: method === "harness" && !Array.isArray(spec.allowed_tools),
     codeDefined,

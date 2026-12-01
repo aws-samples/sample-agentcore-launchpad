@@ -1,15 +1,18 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import { Btn, Chip, Panel, ViewHead } from "../../components";
 import type { AgentInfo } from "../../lib/api";
 import { api } from "../../lib/api";
+import { isDelegating } from "../../lib/delegation";
 
-// One DISCOVER or INVOKE record appended by the front-desk agent's tools —
-// the backend passes the agent's `a2a_trace` payload field through verbatim.
+// One DISCOVER or INVOKE record appended by a delegating agent's tools (or the
+// `truncated` marker once the trace hits its cap) — the backend passes the agent's
+// `delegation_trace` through verbatim.
 interface TraceEntry {
-  stage: "discover" | "invoke";
+  stage: "discover" | "invoke" | "truncated";
   query?: string;
   hits?: {
     name?: string;
@@ -22,6 +25,8 @@ interface TraceEntry {
   reason?: string;
   request_excerpt?: string;
   response_excerpt?: string;
+  /** invoke: the Specialist call failed or was refused; discover: why the search failed */
+  error?: boolean | string;
 }
 
 interface DemoResult {
@@ -56,6 +61,7 @@ function StageCard({ index, title, active, done, children }: {
 export function A2ADemoView({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation();
   const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [agentId, setAgentId] = useState("");
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,14 +70,11 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     void api.listAgents().then((res) => {
-      const eligible = res.agents.filter(
-        (a) => a.status === "active" && (a.method === "zip_runtime" || a.method === "studio"),
-      );
+      // the backend's rule: deployed, with Delegation on
+      const eligible = res.agents.filter(isDelegating);
       setAgents(eligible);
-      // the deployed routing agent is the natural default
-      const fd = eligible.find((a) => a.name.includes("front-desk")) ?? eligible[0];
-      setAgentId((prev) => prev || (fd?.id ?? ""));
-    }).catch(() => {});
+      setAgentId((prev) => prev || (eligible[0]?.id ?? ""));
+    }).catch(() => {}).finally(() => setLoaded(true));
   }, []);
 
   const ask = async () => {
@@ -97,8 +100,10 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
     }
   };
 
-  const discovers = result?.trace.filter((e) => e.stage === "discover") ?? [];
-  const invokes = result?.trace.filter((e) => e.stage === "invoke") ?? [];
+  const trace = result?.trace ?? [];
+  const discovers = trace.filter((e) => e.stage === "discover");
+  const invokes = trace.filter((e) => e.stage === "invoke");
+  const truncated = trace.some((e) => e.stage === "truncated");
   const excerpt: CSSProperties = {
     maxHeight: 120, overflow: "auto", whiteSpace: "pre-wrap", fontSize: 10.5, margin: 0,
   };
@@ -129,6 +134,12 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 </option>
               ))}
             </select>
+            {loaded && agents.length === 0 && (
+              <div className="dim" style={{ fontSize: 10.5, marginTop: 4 }} data-testid="a2a-demo-no-agents">
+                {t("v2.registry.demo.noAgents")} ·{" "}
+                <Link to="/v2/agents?view=new&scenario=routing-agent">{t("v2.registry.demo.noAgentsCta")}</Link>
+              </div>
+            )}
           </div>
           <div className="field">
             <label htmlFor="a2a-demo-q">{t("registry.a2aDemo.question")}</label>
@@ -200,7 +211,9 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
             {invokes.length === 0 && <span className="dim">—</span>}
             {invokes.map((v, i) => (
               <div key={i} style={{ marginBottom: 6 }} data-testid="demo-select">
-                <span className="selchip on" style={{ marginRight: 6 }}>{v.target}</span>
+                <span className="selchip on" style={{ marginRight: 6, ...(v.error === true ? { borderColor: "var(--crit)", color: "var(--crit)" } : {}) }}>
+                  {v.target}
+                </span>
                 <span className="dim" style={{ fontSize: 10.5 }}>{v.reason}</span>
               </div>
             ))}
@@ -216,6 +229,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 <Chip tone={v.transport === "a2a-jsonrpc" ? "good" : "muted"}>
                   {v.transport}
                 </Chip>
+                {v.error === true && <Chip tone="crit">{t("v2.registry.demo.invokeFailed")}</Chip>}
                 <div className="mono dim" style={{ fontSize: 10, margin: "4px 0 2px" }}>
                   {t("registry.a2aDemo.request")}
                 </div>
@@ -226,6 +240,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 <pre className="code" style={excerpt}>{v.response_excerpt}</pre>
               </div>
             ))}
+            {truncated && <div className="dim" style={{ fontSize: 10.5 }}>{t("v2.registry.demo.truncated")}</div>}
           </StageCard>
 
           <StageCard

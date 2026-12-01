@@ -129,6 +129,15 @@ export function wayHref(way: WayKey, defaults: WayDefaults = { kb: false }): str
   }
 }
 
+/** The launch page's blank start (no template). */
+export const BLANK = "blank";
+
+/** Where a picked scenario continues when it does not deploy from the quick form: the
+ *  V2 wizard seeded from it (`?scenario=`), e.g. the Routing agent; no pick = a blank
+ *  managed Harness. */
+export const scenarioHref = (template: { key: string } | null) =>
+  template ? `/v2/agents?view=new&scenario=${encodeURIComponent(template.key)}` : "/v2/agents?view=new&method=harness";
+
 /* ── capability comparison (workshop 20-build §0) ─────────────────────────── */
 
 /** The four build methods the workshop compares. */

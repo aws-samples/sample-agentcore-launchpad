@@ -1,11 +1,12 @@
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api, errorMessage, type RegistryA2ADemoResult } from "../../../lib/api";
 import { fmtDuration } from "../../format";
 import { useLoad } from "../../hooks";
 import { Alert, Button, Card, Field, FlowHeader, Select, Tag } from "../../ui";
+import { demoCandidates, ROUTING_AGENT_WIZARD, traceParts } from "./a2aDemo";
 
 function Stage({
   index,
@@ -30,21 +31,17 @@ function Stage({
 }
 
 /**
- * `?view=a2a-demo` — ask the front-desk routing agent; its tools search the
- * Registry (DISCOVER), pick a specialist by card (SELECT), call it over A2A
- * (INVOKE) and answer (RESPOND). The trace is the agent's `a2a_trace` verbatim.
+ * `?view=a2a-demo` — ask an agent with Delegation on; its tools search the
+ * Registry (DISCOVER), pick a Specialist by card (SELECT), call it (INVOKE) and
+ * answer (RESPOND). The trace is the agent's `delegation_trace` verbatim.
  */
 export function A2ADemo() {
   const { t } = useTranslation();
   const [, setParams] = useSearchParams();
-  const agents = useLoad(async () => {
-    const res = await api.listAgents();
-    return res.agents.filter((a) => a.status === "active" && (a.method === "zip_runtime" || a.method === "studio"));
-  }, "registry-demo-agents");
+  const agents = useLoad(async () => demoCandidates((await api.listAgents()).agents), "registry-demo-agents");
   const eligible = agents.data ?? [];
   const [picked, setPicked] = useState("");
-  // the deployed routing agent is the natural default
-  const agentId = picked || (eligible.find((a) => a.name.includes("front-desk")) ?? eligible[0])?.id || "";
+  const agentId = picked || eligible[0]?.id || "";
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,8 +60,7 @@ export function A2ADemo() {
     }
   };
 
-  const discovers = result?.trace.filter((e) => e.stage === "discover") ?? [];
-  const invokes = result?.trace.filter((e) => e.stage === "invoke") ?? [];
+  const { discovers, invokes, truncated } = traceParts(result?.trace);
   const dash = <span className="v2-muted">—</span>;
 
   return (
@@ -83,6 +79,11 @@ export function A2ADemo() {
                 onChange={(v) => setPicked(v)}
                 testId="v2-registry-demo-agent"
               />
+              {!agents.loading && eligible.length === 0 && (
+                <Link to={ROUTING_AGENT_WIZARD} data-testid="v2-registry-demo-create">
+                  {t("v2.registry.demo.noAgentsCta")}
+                </Link>
+              )}
             </Field>
             <Field label={t("v2.registry.demo.question")} required>
               <textarea
@@ -118,6 +119,7 @@ export function A2ADemo() {
                   <span className="v2-muted mono">
                     “{d.query}” · {t("registry.a2aDemo.hits", { n: (d.hits ?? []).length })}
                   </span>
+                  {typeof d.error === "string" && <Tag tone="red">{d.error}</Tag>}
                   {(d.hits ?? []).map((h) => (
                     <div key={h.name}>
                       <span className="v2-row">
@@ -135,7 +137,7 @@ export function A2ADemo() {
               {invokes.length === 0 && dash}
               {invokes.map((v, i) => (
                 <div key={i} className="v2-row" data-testid="v2-registry-demo-select">
-                  <Tag tone="blue">{v.target ?? "—"}</Tag>
+                  <Tag tone={v.error === true ? "red" : "blue"}>{v.target ?? "—"}</Tag>
                   <span className="v2-muted">{v.reason}</span>
                 </div>
               ))}
@@ -144,13 +146,17 @@ export function A2ADemo() {
               {invokes.length === 0 && dash}
               {invokes.map((v, i) => (
                 <div key={i} className="v2-stack" data-testid="v2-registry-demo-invoke">
-                  <Tag tone={v.transport === "a2a-jsonrpc" ? "green" : "gray"}>{v.transport ?? "—"}</Tag>
+                  <span className="v2-row">
+                    <Tag tone={v.transport === "a2a-jsonrpc" ? "green" : "gray"}>{v.transport ?? "—"}</Tag>
+                    {v.error === true && <Tag tone="red" testId="v2-registry-demo-invoke-error">{t("v2.registry.demo.invokeFailed")}</Tag>}
+                  </span>
                   <span className="v2-muted">{t("v2.registry.demo.request")}</span>
                   <pre className="v2-pre" style={{ maxHeight: 140 }}>{v.request_excerpt}</pre>
                   <span className="v2-muted">{t("v2.registry.demo.response")}</span>
                   <pre className="v2-pre" style={{ maxHeight: 140 }}>{v.response_excerpt}</pre>
                 </div>
               ))}
+              {truncated && <span className="v2-muted" data-testid="v2-registry-demo-truncated">{t("v2.registry.demo.truncated")}</span>}
             </Stage>
             <Stage index={4} title={t("registry.a2aDemo.stage.respond")} state={result ? "succeeded" : ""}>
               {result ? (

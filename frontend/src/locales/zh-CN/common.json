@@ -10053,17 +10053,20 @@
       "currentSub": "只读 · 编辑前后对照",
       "demo": {
         "title": "A2A 路由演示",
-        "ask": "询问前台",
+        "ask": "询问路由 Agent",
         "agent": "路由 Agent",
-        "agentHint": "运行中的 zip-runtime 或 Studio Agent；默认选中前台 Agent",
-        "noAgents": "没有可用的 Agent",
+        "agentHint": "已部署且开启委派的 Agent；默认选中第一个",
+        "noAgents": "还没有开启委派的 Agent",
+        "noAgentsCta": "创建路由 Agent",
         "question": "问题",
         "send": "提问",
         "asking": "路由中…",
         "flow": "发现 → 决策 → 调用 → 回答",
         "flowSub": "路由 Agent 自身的轨迹",
         "request": "请求",
-        "response": "响应"
+        "response": "响应",
+        "invokeFailed": "调用失败",
+        "truncated": "轨迹已截断，后续步骤未显示。"
       },
       "attention": {
         "title": "等待审批",

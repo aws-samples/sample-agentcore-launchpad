@@ -152,6 +152,49 @@ describe("V3 Tools & capabilities card", () => {
   });
 });
 
+describe("Delegation group", () => {
+  const delegating = (allow: { agent_id: string }[]) => agent("zip_runtime", { delegation: { allow } });
+  const v2 = (a: AgentInfo, agentNames?: Record<string, string>) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <ToolsCardV2View agent={a} facts={FACTS} telemetry={tel({})} agentNames={agentNames} />
+      </MemoryRouter>,
+    );
+  const v3Named = (a: AgentInfo, agentNames?: Record<string, string>) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <ToolsCardView agent={a} facts={FACTS} telemetry={tel({})} agentNames={agentNames} />
+      </MemoryRouter>,
+    );
+
+  it("an empty allow-list reads as any published agent, in both cards", () => {
+    for (const html of [v3(delegating([]), FACTS, tel({})), v2(delegating([]))]) {
+      expect(html).toContain('data-testid="tools-delegation"');
+      expect(html).toContain("Delegation");
+      expect(html).toContain("Any published agent");
+    }
+  });
+
+  it("an allow-list shows the agents: names when known, else the ids", () => {
+    const a = delegating([{ agent_id: "ag-1" }, { agent_id: "ag-2" }]);
+    for (const html of [v3(a, FACTS, tel({})), v2(a)]) {
+      expect(html).toContain('data-testid="tools-delegation"');
+      expect(html).toContain("ag-1");
+      expect(html).toContain("ag-2");
+      expect(html).not.toContain("Any published agent");
+    }
+    for (const html of [v3Named(a, { "ag-1": "HR specialist" }), v2(a, { "ag-1": "HR specialist" })]) {
+      expect(html).toContain("HR specialist");
+      expect(html).toContain("ag-2");
+    }
+  });
+
+  it("no Delegation, no group", () => {
+    expect(v3(agent("zip_runtime", {}), FACTS, tel({}))).not.toContain("tools-delegation");
+    expect(v2(agent("zip_runtime", {}))).not.toContain("tools-delegation");
+  });
+});
+
 describe("V2 card", () => {
   it("shows the same entries, warning and telemetry", () => {
     const html = renderToStaticMarkup(

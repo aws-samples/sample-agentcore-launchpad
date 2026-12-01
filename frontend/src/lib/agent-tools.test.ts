@@ -100,6 +100,25 @@ describe("toolsModel per method", () => {
     expect(model("byoc", { protocol: "mcp" }).codeDefined).toBe(false);
   });
 
+  it("lists delegation as its own group", () => {
+    const on = model("zip_runtime", { delegation: { allow: [{ agent_id: "a1" }, { agent_id: "a2", kind: "runtime" }] } });
+    expect(on.delegation).toEqual({ allow: ["a1", "a2"] });
+    expect(on.items.filter((item) => item.group === "delegation")).toEqual([
+      { key: "delegation:a1,a2", group: "delegation", label: "a1, a2" },
+    ]);
+    // an empty allow-list is "any published agent"
+    const any = model("container", { delegation: { allow: [] } });
+    expect(any.delegation).toEqual({ allow: [] });
+    expect(any.items).toEqual([{ key: "delegation:*", group: "delegation", label: "*" }]);
+    expect(model("zip_runtime", {}).delegation).toBeNull();
+    expect(model("zip_runtime", { delegation: null }).delegation).toBeNull();
+  });
+
+  it("a changed allow-list is drift between versions", () => {
+    const diff = diffTools(model("zip_runtime", { delegation: { allow: [] } }), model("zip_runtime", {}));
+    expect(diff.added.map((item) => item.key)).toEqual(["delegation:*"]);
+  });
+
   it("counts every item for the stats row", () => {
     expect(toolsCount({ method: "zip_runtime", spec: ZIP } as unknown as AgentInfo)).toBe(6);
     expect(toolsCount({ method: "byoc", spec: {} } as unknown as AgentInfo)).toBe(0);

@@ -5158,8 +5158,10 @@ export interface RegistryUpdateBody {
 }
 
 /** One DISCOVER or INVOKE step the front-desk agent's tools appended (`a2a_trace`). */
+/** One entry of a Delegation turn's trace (backend `delegation_support` template): a
+ *  discover or invoke, or the single `truncated` marker once the trace hit its cap. */
 export interface RegistryA2ATraceEntry {
-  stage: "discover" | "invoke";
+  stage: "discover" | "invoke" | "truncated";
   query?: string;
   hits?: {
     name?: string;
@@ -5172,11 +5174,15 @@ export interface RegistryA2ATraceEntry {
   reason?: string;
   request_excerpt?: string;
   response_excerpt?: string;
+  /** invoke: `true` when the Specialist call failed or was refused; discover: the
+   *  reason the Registry could not be searched */
+  error?: boolean | string;
 }
 
 export interface RegistryA2ADemoResult {
   answer: string;
   trace: RegistryA2ATraceEntry[];
+  session_id?: string;
   latency_ms: number;
 }
 
