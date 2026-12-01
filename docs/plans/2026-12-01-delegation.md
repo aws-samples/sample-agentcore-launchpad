@@ -2324,6 +2324,7 @@ git commit -m "feat(registry): admin card refresh covers every workspace and kee
   core (ADR-0001), the qualifier probe, actor scoping, IAM, the trace path, and cost
   attribution (Q16).
 - `docs/api.md` + `docs/api.zh-CN.md`: the `delegation` spec field. The `/v1` stream is unchanged.
+- `docs/api.md` / `docs/api.zh-CN.md` A2A-demo row (~:2775 / ~:2001): it still says "front-desk … with SigV4" and lists the removed 409/502 codes. Rewrite it: the route invokes through the shared chain, needs an agent with Delegation, and the trace is empty for canary-routed or screened turns.
 - `docs/a2a-demo.md`: the cast now names `front-desk` as a Routing agent created from the
   template (console or script). Add the Registry card backfill command. Governance is
   unchanged: REJECT and re-APPROVE.
