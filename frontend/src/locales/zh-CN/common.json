@@ -2977,7 +2977,6 @@
     "byoc.zip_too_many_entries": "该 zip 中的文件过多。",
     "byoc.zip_uncompressed_too_large": "该 zip 解压后过大。",
     "byoc.image_architecture_mismatch": "镜像不是为该 Agent 的 CPU 架构构建的。请选择匹配的架构，或推送对应架构的镜像。",
-    "byoc.invalid_image_uri": "请输入当前工作区账号和区域下的私有 ECR 镜像 URI。",
     "canary.action_in_flight": "金丝雀的某个操作仍在运行——请等待其完成。",
     "canary.agent_not_active": "金丝雀 Agent 必须处于运行状态。",
     "canary.agent_unsupported": "该 Agent 不支持金丝雀发布。",

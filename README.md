@@ -27,7 +27,8 @@ infrastructure (CDK). It delivers:
   **方式A — Other Agent SDK** (bring your own agent SDK — the Claude Agent SDK
   today — packaged into an ARM64 container image), or **BYOC — Bring Your Own
   Code** (upload a zip of your own agent code, or a Dockerfile build context,
-  or reference an existing private-ECR image; developers need no AWS access).
+  or reference an existing private-ECR image; developers need no AWS access —
+  ARM64 by default, or X86_64 on Runtime V2 for code built for x86).
   All of them converge into the same five-stage pipeline and land on AgentCore
   Runtime (方式A/C/BYOC) or the managed Harness service (方式B).
 - **Registry console.** A visual front end over AgentCore Registry for

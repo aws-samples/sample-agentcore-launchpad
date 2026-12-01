@@ -84,7 +84,10 @@ def test_wheel_platforms_follow_the_cpu_architecture():
 
 
 def test_code_zip_resolve_and_install_use_the_x86_platform(tmp_path):
-    (tmp_path / "requirements.txt").write_text("six==1.16.0\n")
+    src, build = tmp_path / "src", tmp_path / "build"
+    src.mkdir()
+    build.mkdir()
+    (src / "requirements.txt").write_text("six==1.16.0\n")
     calls = []
 
     def runner(argv, **_kw):
@@ -93,7 +96,7 @@ def test_code_zip_resolve_and_install_use_the_x86_platform(tmp_path):
             Path(argv[argv.index("-o") + 1]).write_text("six==1.16.0 --hash=sha256:abc\n")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    n = byoc.resolve_requirements_into(tmp_path, tmp_path, "PYTHON_3_13", lambda _m: None,
+    n = byoc.resolve_requirements_into(src, build, "PYTHON_3_13", lambda _m: None,
                                        pip_runner=runner, cpu_architecture="X86_64")
     assert n == 1
     compile_argv, install_argv = calls
@@ -343,8 +346,9 @@ def test_image_platforms_route(client, monkeypatch):
 
     monkeypatch.setattr(byoc, "image_architecture_report", bad)
     res = client.get("/api/agents/byoc/image-platforms", params={"image_uri": "nginx"})
-    assert res.status_code == 422
-    assert res.json()["code"] == "byoc.invalid_image_uri"
+    assert res.status_code == 200
+    assert res.json() == {"readable": False, "platforms": [], "cpu_architectures": [],
+                          "error": "not a private ECR image URI"}
 
 
 # ── promotion ────────────────────────────────────────────────────────────────

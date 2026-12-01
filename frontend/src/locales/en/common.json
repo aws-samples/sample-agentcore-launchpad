@@ -2977,7 +2977,6 @@
     "byoc.zip_too_many_entries": "The zip has too many files.",
     "byoc.zip_uncompressed_too_large": "The zip is too large once uncompressed.",
     "byoc.image_architecture_mismatch": "The image is not built for the agent's CPU architecture. Choose the matching architecture or push an image for it.",
-    "byoc.invalid_image_uri": "Enter a private ECR image URI in this workspace's account and Region.",
     "canary.action_in_flight": "A canary action is still running — wait for it to finish.",
     "canary.agent_not_active": "The canary agent must be active.",
     "canary.agent_unsupported": "This agent does not support a canary.",

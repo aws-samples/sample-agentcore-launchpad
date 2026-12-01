@@ -738,12 +738,14 @@ def byoc_image_platforms(
 ) -> dict[str, Any]:
     """What a brought ECR image runs on, so the wizard can preselect (and warn about)
     the agent's CPU architecture: ``{readable, platforms, cpu_architectures, error}``.
-    An image this workspace cannot read is ``readable: false``, not an error; a URI
-    outside the workspace's account/region is 422 ``byoc.invalid_image_uri``."""
+    An image this workspace cannot read — or a URI that is not a private ECR image in
+    the workspace's account and Region — is ``readable: false`` with the reason, never
+    an error (the deploy's generate stage is what refuses a bad URI)."""
     try:
         return byoc_method.image_architecture_report(ws.context, image_uri)
     except RuntimeError as exc:
-        raise AppError("byoc.invalid_image_uri", str(exc), status_code=422) from exc
+        return {"readable": False, "platforms": [], "cpu_architectures": [],
+                "error": str(exc)}
 
 
 @router.get("/agents/uploads/{upload_id}")
