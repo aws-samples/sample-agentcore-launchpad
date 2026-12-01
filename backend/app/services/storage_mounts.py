@@ -676,7 +676,9 @@ def _available(status: Any) -> bool:
 
 def storage_results(facts: dict[str, Any]) -> list[dict[str, Any]]:
     """The storage-only checks of an entry: the access point, its file system, mount
-    targets, and whether they sit in one VPC."""
+    targets, and whether they sit in one VPC. A file system without a mount target is
+    not blocked: endpoint mounts (PUBLIC agents on platform V2) reach it through the
+    regional endpoint (probed 2026-12-01); a VPC agent's preflight blocks on it."""
     out: list[dict[str, Any]] = []
     ap = facts.get("access_point")
     if ap is None:
@@ -693,10 +695,11 @@ def storage_results(facts: dict[str, Any]) -> list[dict[str, Any]]:
                        f"the file system is {fs.get('status') if fs else 'missing'}"))
     targets = [t for t in facts.get("mount_targets") or [] if _available(t.get("status"))]
     azs = sorted({t["availability_zone_id"] for t in targets if t.get("availability_zone_id")})
-    out.append(_result("mount_targets", "ok" if targets else "block",
+    out.append(_result("mount_targets", "ok" if targets else "info",
                        f"{len(targets)} available mount target(s) in {', '.join(azs)}"
                        if targets else "the file system has no available mount target — "
-                       "agents could not reach it", azs=azs))
+                       "only endpoint mounts (agents without a network profile, on Runtime "
+                       "platform V2) reach it; a VPC mount needs a mount target", azs=azs))
     vpcs = sorted({t["vpc_id"] for t in targets if t.get("vpc_id")})
     if len(vpcs) > 1:
         out.append(_result("mount_targets.vpc", "warn",

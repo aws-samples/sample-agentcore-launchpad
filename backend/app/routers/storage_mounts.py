@@ -97,14 +97,19 @@ class ProjectStorageBody(BaseModel):
 
 class ProvisionBody(BaseModel):
     """`POST …/provision` (storage-mounts §7): what the console builds — a new S3 file
-    system on a new bucket, reachable from one network profile — and the catalog fields
-    the result is registered with."""
+    system on a new bucket, reachable from one network profile (VPC mounts: mount
+    targets + their security group) or, with ``endpoint_only``, from no network at all
+    (endpoint mounts only: no mount target, no security group, no profile) — and the
+    catalog fields the result is registered with."""
 
     model_config = {"extra": "forbid"}
 
     id: str = Field(pattern=STORAGE_ID_PATTERN)
     name: str = Field(default="", max_length=64)
-    network_profile_id: str = Field(pattern=NETWORK_PROFILE_ID_RE)
+    network_profile_id: str | None = Field(default=None, pattern=NETWORK_PROFILE_ID_RE)
+    # endpoint mounts only (PUBLIC agents on Runtime platform V2, probed 2026-12-01: an
+    # S3 Files file system with no mount target mounts over the regional endpoint)
+    endpoint_only: bool = False
     max_mode: Mode = "ro"
     data_class: DataClass = "reference"
     # the access point's POSIX identity and root directory. The directory is created on
@@ -117,6 +122,13 @@ class ProvisionBody(BaseModel):
                                 pattern=r"^(/[A-Za-z0-9._-]+){1,4}$")
     # projects allowed to mount it once registered
     project_ids: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def _one_route(self) -> "ProvisionBody":
+        if self.endpoint_only == bool(self.network_profile_id):
+            raise ValueError("name a network_profile_id (VPC mounts) or set endpoint_only "
+                             "(endpoint mounts), not both or neither")
+        return self
 
 
 class ProvisionPlanBody(BaseModel):
