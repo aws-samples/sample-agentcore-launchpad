@@ -12,6 +12,7 @@ import types
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 from pydantic import ValidationError
 from strands.models.model import Model
 
@@ -387,6 +388,19 @@ class FakeRuntime:
         return {"contentType": self.content_type, "response": FakeStream(self.body)}
 
 
+class NoLiveRuntime(FakeRuntime):
+    """A runtime with no `live` endpoint: a qualified call is answered as AWS does."""
+
+    def invoke_agent_runtime(self, **params):
+        if params.get("qualifier") == "live":
+            self.calls.append(params)
+            raise ClientError(
+                {"Error": {"Code": "ResourceNotFoundException",
+                           "Message": "No endpoint or agent found with qualifier 'live'"}},
+                "InvokeAgentRuntime")
+        return super().invoke_agent_runtime(**params)
+
+
 SSE = (b'data: {"event": "delta", "text": "Paris "}\n\n'
        b'data: {"event": "heartbeat"}\n\n'
        b'data: {"event": "delta", "text": "is sunny."}\n\n'
@@ -398,6 +412,7 @@ def test_agent_tools_join_the_default_tools_and_call_the_runtime(tmp_path, monke
                               {"agent_id": "a2", "tool_name": "ask_peer",
                                "description": "Ask the A2A peer.", "runtime_arn": ARN2,
                                "protocol": "a2a"}])
+    monkeypatch.setenv("LAUNCHPAD_AGENT_ID", "self1")
     module = _load(spec, tmp_path, monkeypatch, "sb2_agents")
     agent = module.build_agent("u", "s")
     assert sorted(agent.tool_registry.registry) == [
@@ -408,18 +423,32 @@ def test_agent_tools_join_the_default_tools_and_call_the_runtime(tmp_path, monke
 
     fake = FakeRuntime("text/event-stream", SSE)
     monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
-    module.launchpad_turn_state({"actor_id": "alice"}, "sess-1")
+    # the platform sends this agent's own scope: the Specialist gets its own
+    module.launchpad_turn_state({"actor_id": "self1__alice"}, "sess-1")
     target = module.AGENT_TOOL_SPECS[0]
+    assert target == {
+        "name": "ask_helper", "description": "Ask the helper agent.", "agent_id": "a1",
+        "kind": "runtime", "arn": ARN, "protocol": "http", "runtime_user": True}
     assert module.launchpad_call_agent(target, "weather in Paris?") == "Paris is sunny."
     call = fake.calls[0]
     assert call["agentRuntimeArn"] == ARN and call["qualifier"] == "live"
     assert call["runtimeUserId"] == "alice"
     assert len(call["runtimeSessionId"]) == 64
     assert json.loads(call["payload"]) == {
-        "prompt": "weather in Paris?", "actor_id": "alice", "agent_tool_depth": 1}
+        "prompt": "weather in Paris?", "actor_id": "a1__alice", "agent_tool_depth": 1}
     # the same session continues the same sub-conversation
     module.launchpad_call_agent(target, "and tomorrow?")
     assert fake.calls[1]["runtimeSessionId"] == call["runtimeSessionId"]
+
+    # no live endpoint: the second call goes to DEFAULT (no qualifier at all)
+    fake = NoLiveRuntime("text/event-stream", SSE)
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
+    assert module.launchpad_call_agent(target, "weather in Paris?") == "Paris is sunny."
+    assert [c.get("qualifier") for c in fake.calls] == ["live", None]
+    assert "qualifier" not in fake.calls[1]
+    # never cached: the next call probes live again
+    module.launchpad_call_agent(target, "again?")
+    assert fake.calls[2]["qualifier"] == "live"
 
     a2a_body = {"jsonrpc": "2.0", "result": {"kind": "task", "artifacts": [
         {"parts": [{"kind": "text", "text": "Peer says hi."}]}]}}
@@ -430,6 +459,35 @@ def test_agent_tools_join_the_default_tools_and_call_the_runtime(tmp_path, monke
     assert sent["method"] == "message/send"
     assert sent["params"]["message"]["parts"] == [{"kind": "text", "text": "hi"}]
     assert "runtimeUserId" not in fake.calls[0]
+
+
+HA = f"arn:aws:bedrock-agentcore:{REGION}:{ACCT}:harness/hr_ab12cd-XyZ0123456"
+
+
+def test_harness_specialist_is_called_through_invoke_harness(tmp_path, monkeypatch):
+    module = _load(_spec(agent_tools=[_resolved()]), tmp_path, monkeypatch, "sb2_harness")
+
+    class FakeHarness:
+        def __init__(self):
+            self.calls: list[dict] = []
+
+        def invoke_harness(self, **params):
+            self.calls.append(params)
+            return {"stream": [{"contentBlockDelta": {"delta": {"text": "25 days"}}}]}
+
+    fake = FakeHarness()
+    monkeypatch.setattr(module, "_launchpad_runtime_client", lambda: fake)
+    target = {"name": "hr", "agent_id": "h1", "kind": "harness", "arn": HA,
+              "protocol": "http", "runtime_user": False}
+    reply = module.launchpad_invoke_agent(
+        target, "leave?", {"session_id": "s", "actor_id": "bob", "depth": 0})
+    assert reply == "25 days"
+    params = fake.calls[0]
+    assert params["harnessArn"] == HA and params["actorId"] == "h1__bob"
+    assert params["qualifier"] == "live" and "runtimeUserId" not in params
+    assert params["messages"] == [{"role": "user", "content": [{"text": "leave?"}]}]
+    # a Harness is a leaf: no depth travels with the call
+    assert "depth" not in json.dumps(params)
 
 
 def test_agent_tool_errors_and_depth(tmp_path, monkeypatch):

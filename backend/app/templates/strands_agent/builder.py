@@ -26,6 +26,7 @@ from pathlib import Path
 from app.schemas.agent import AgentSpec
 from app.schemas.custom_tool_code import tool_signature
 from app.schemas.strands_builder import DEFAULT_CODE_INTERPRETER_ID, SB2_FIELDS, SB3_FIELDS
+from app.templates.agent_call_support import CALL_CORE_MARKER, render_call_core
 
 BUILDER_TEMPLATE = Path(__file__).with_name("builder_support.py.tmpl")
 SB2_TEMPLATE = Path(__file__).with_name("builder_sb2.py.tmpl")
@@ -76,8 +77,6 @@ BUILDER_FIELDS = (
     "strands_tools", "strands_tool_config", "model_params", "conversation",
     "output_schema", "few_shot_examples", "prompt_variables", *SB2_FIELDS, *SB3_FIELDS,
 )
-# a turn of an agent-tool call waits at most this long for the other agent
-AGENT_TOOL_TIMEOUT_CEILING_S = 900
 
 
 def uses_builder(spec: AgentSpec) -> bool:
@@ -186,14 +185,18 @@ def render_sb3_source(spec: AgentSpec) -> str:
 
 def agent_tool_targets(spec: AgentSpec) -> list[dict[str, object]]:
     """The AGENT_TOOL_SPECS literal: the resolved targets only (a ref the ledger
-    never resolved has no ARN to call, and the deploy refuses it before render)."""
+    never resolved has no ARN to call, and the deploy refuses it before render).
+
+    Each is a call-core target (``agent_call_support.py.tmpl``). The stored
+    ``qualifier`` is not baked: the core probes ``live`` and falls back to DEFAULT."""
     return [
         {
             "name": ref.tool_name,
             "description": ref.description,
-            "runtime_arn": ref.runtime_arn,
+            "agent_id": ref.agent_id,
+            "kind": "runtime",
+            "arn": ref.runtime_arn,
             "protocol": ref.protocol,
-            "qualifier": ref.qualifier,
             "runtime_user": ref.runtime_user,
         }
         for ref in spec.agent_tools
@@ -218,10 +221,7 @@ def render_sb2_source(spec: AgentSpec) -> str:
             "__LAUNCHPAD_SB2_RETRY__",
             repr(spec.retry.model_dump() if spec.retry else {}),
         )
-        .replace(
-            "__LAUNCHPAD_SB2_AGENT_TOOL_TIMEOUT__",
-            repr(min(spec.timeout_seconds, AGENT_TOOL_TIMEOUT_CEILING_S)),
-        )
+        .replace(CALL_CORE_MARKER, render_call_core(spec.timeout_seconds).rstrip("\n"))
     )
 
 

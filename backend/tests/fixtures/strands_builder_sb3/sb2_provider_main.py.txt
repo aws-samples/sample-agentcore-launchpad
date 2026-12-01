@@ -1287,13 +1287,12 @@ def launchpad_complete_event(result: Any) -> dict[str, Any]:
 # a model outside Bedrock (its key read from the token vault per request),
 # tool-call hooks (approval list, per-turn cap, masked log) and throttling retry.
 # Same fail-soft rule as the blocks above: module scope holds baked literals and
-# definitions; every import that can fail is function-local.
+# definitions; every import that can fail is function-local. An agent tool's call
+# goes through the shared call core (agent_call_support.py.tmpl), rendered below.
 import fnmatch
-import hashlib
 import time
-import uuid
 
-# [{"name", "description", "runtime_arn", "protocol", "qualifier", "runtime_user"}] —
+# [{"name", "description", "agent_id", "kind", "arn", "protocol", "runtime_user"}] —
 # resolved from the ledger at deploy time; the calls run with this runtime's own role
 AGENT_TOOL_SPECS: list[dict[str, Any]] = []
 # {"kind": "anthropic" | "litellm", "connection", "base_url"} — the Connection NAME
@@ -1303,10 +1302,6 @@ MODEL_PROVIDER: dict[str, Any] = {'kind': 'anthropic', 'connection': 'anthropic-
 PROVIDER_MODEL_ID = 'claude-sonnet-4-5'
 TOOL_HOOKS: dict[str, Any] = {}
 RETRY: dict[str, int] = {}
-AGENT_TOOL_TIMEOUT_S = 600
-# A → B → C: a chain of agents-as-tools stops here (each hop sends its depth)
-AGENT_TOOL_MAX_DEPTH = 3
-AGENT_TOOL_RESULT_MAX_CHARS = 20000
 PROVIDER_KEY_TTL_S = 300
 _MASKED_ARGS = frozenset(
     {"password", "secret", "token", "api_key", "apikey", "authorization",
@@ -1522,6 +1517,28 @@ def launchpad_provider_model(params: dict[str, Any]) -> Any:
     )
 
 
+# ── Agents calling agents: one call core (ADR-0001) ───────────────────────────────
+# Shared by Agent tools (SB-2) and Delegation, in the Strands and the Claude Agent SDK
+# templates. Module scope holds only stdlib and literals; boto3 is imported per call.
+# The host template has already imported os, json and Any.
+# A target: {"name", "agent_id", "kind": "runtime"|"harness", "arn",
+#            "protocol": "http"|"a2a", "runtime_user": bool}
+# A turn:   {"session_id", "actor_id" (as received), "depth"}
+import hashlib
+import uuid
+
+AGENT_CALL_TIMEOUT_S = 600
+# A → B → C: a chain of agents calling agents stops here (each hop sends its depth)
+AGENT_TOOL_MAX_DEPTH = 3
+AGENT_TOOL_RESULT_MAX_CHARS = 20000
+LIVE_QUALIFIER = "live"
+SELF_AGENT_ID = os.environ.get("LAUNCHPAD_AGENT_ID", "")
+_ACTOR_SEP = "__"
+# what InvokeAgentRuntime / InvokeHarness answer for a qualifier naming no endpoint
+_NO_ENDPOINT_CODES = frozenset({"ResourceNotFoundException"})
+_HARNESS_STREAM_ERRORS = ("runtimeClientError", "internalServerException", "validationException")
+
+
 def _launchpad_runtime_client() -> Any:
     import boto3
     from botocore.config import Config
@@ -1530,19 +1547,47 @@ def _launchpad_runtime_client() -> Any:
         "bedrock-agentcore",
         region_name=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION"),
         config=Config(
-            read_timeout=AGENT_TOOL_TIMEOUT_S,
+            read_timeout=AGENT_CALL_TIMEOUT_S,
             connect_timeout=10,
             retries={"max_attempts": 2, "mode": "standard"},
         ),
     )
 
 
-def _launchpad_agent_session(target: dict[str, Any]) -> str:
+def launchpad_human_actor(actor: str) -> str:
+    """The person behind the actor this turn received (the platform sends
+    ``<this agent>__<human>``; a direct caller may send the bare human)."""
+    prefix = f"{SELF_AGENT_ID}{_ACTOR_SEP}" if SELF_AGENT_ID else ""
+    return actor[len(prefix):] if prefix and actor.startswith(prefix) else actor
+
+
+def launchpad_specialist_actor(human: str, agent_id: str) -> str:
+    """The Specialist remembers under its own scope, as when the platform calls it."""
+    return f"{agent_id}{_ACTOR_SEP}{human}" if agent_id else human
+
+
+def _launchpad_agent_session(turn: dict[str, Any], target: dict[str, Any]) -> str:
     """The target's session: stable per (this session, that agent), so a follow-up
     call continues its conversation. 64 hex characters (the API needs ≥ 33)."""
-    turn = _LAUNCHPAD_TURN.get()
-    seed = f"{turn.get('session_id') or uuid.uuid4().hex}|{target['runtime_arn']}"
+    seed = f"{turn.get('session_id') or uuid.uuid4().hex}|{target['arn']}"
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
+def _launchpad_no_such_endpoint(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    return code in _NO_ENDPOINT_CODES
+
+
+def _launchpad_with_live(call: Any) -> str:
+    """``live`` first, DEFAULT only when the agent has no live endpoint. Never cached:
+    a cached DEFAULT would outlive a later move to live and bypass the gate (ADR-0002)."""
+    try:
+        return call(LIVE_QUALIFIER)
+    except Exception as exc:
+        if not _launchpad_no_such_endpoint(exc):
+            raise
+    return call(None)
 
 
 def _launchpad_sse_text(lines: list[str]) -> str:
@@ -1594,17 +1639,11 @@ def _launchpad_a2a_text(body: Any) -> str:
     return "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
 
 
-def launchpad_call_agent(target: dict[str, Any], request: str) -> str:
-    """One InvokeAgentRuntime call of another agent, with this runtime's role."""
-    turn = _LAUNCHPAD_TURN.get()
-    depth = int(turn.get("depth") or 0)
-    if depth + 1 >= AGENT_TOOL_MAX_DEPTH:
-        return (
-            f"refused: agents calling agents stops at depth {AGENT_TOOL_MAX_DEPTH} — "
-            "answer without this agent"
-        )
-    session = _launchpad_agent_session(target)
-    actor = str(turn.get("actor_id") or "default")
+def _launchpad_runtime_text(
+    target: dict[str, Any], request: str, session: str, actor: str, human: str,
+    depth: int, qualifier: str | None,
+) -> str:
+    """One InvokeAgentRuntime call; an HTTP target receives the next depth."""
     if target["protocol"] == "a2a":
         payload: dict[str, Any] = {
             "jsonrpc": "2.0",
@@ -1618,35 +1657,88 @@ def launchpad_call_agent(target: dict[str, Any], request: str) -> str:
     else:
         payload = {"prompt": request, "actor_id": actor, "agent_tool_depth": depth + 1}
     params: dict[str, Any] = {
-        "agentRuntimeArn": target["runtime_arn"],
+        "agentRuntimeArn": target["arn"],
         "runtimeSessionId": session,
         "payload": json.dumps(payload).encode("utf-8"),
     }
-    if target.get("qualifier"):
-        params["qualifier"] = target["qualifier"]
+    if qualifier:
+        params["qualifier"] = qualifier
     if target.get("runtime_user"):
-        params["runtimeUserId"] = actor[:1024]
+        params["runtimeUserId"] = human[:1024]
+    response = _launchpad_runtime_client().invoke_agent_runtime(**params)
+    stream = response["response"]
+    if "text/event-stream" in str(response.get("contentType", "")).lower():
+        lines = [
+            raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+            for raw in stream.iter_lines()
+        ]
+        return _launchpad_sse_text(lines)
+    raw = stream.read()
     try:
-        response = _launchpad_runtime_client().invoke_agent_runtime(**params)
-        stream = response["response"]
-        if "text/event-stream" in str(response.get("contentType", "")).lower():
-            lines = [
-                raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-                for raw in stream.iter_lines()
-            ]
-            text = _launchpad_sse_text(lines)
+        body = json.loads(raw)
+    except ValueError:
+        body = raw.decode("utf-8", errors="replace")
+    return _launchpad_a2a_text(body) if target["protocol"] == "a2a" else _launchpad_body_text(body)
+
+
+def _launchpad_harness_text(
+    target: dict[str, Any], request: str, session: str, actor: str, human: str,
+    qualifier: str | None,
+) -> str:
+    """One InvokeHarness call. A Harness is a leaf (it cannot call agents in v1),
+    so no depth travels with it."""
+    params: dict[str, Any] = {
+        "harnessArn": target["arn"],
+        "runtimeSessionId": session,
+        "actorId": actor,
+        "messages": [{"role": "user", "content": [{"text": request}]}],
+    }
+    if qualifier:
+        params["qualifier"] = qualifier
+    if target.get("runtime_user"):
+        params["runtimeUserId"] = human[:1024]
+    parts: list[str] = []
+    for event in _launchpad_runtime_client().invoke_harness(**params)["stream"]:
+        if any(key in event for key in _HARNESS_STREAM_ERRORS):
+            raise RuntimeError("the harness stream reported an error")
+        text = event.get("contentBlockDelta", {}).get("delta", {}).get("text")
+        if text:
+            parts.append(text)
+    return "".join(parts).strip()
+
+
+def launchpad_invoke_agent(target: dict[str, Any], request: str, turn: dict[str, Any]) -> str:
+    """One call of another agent, with this runtime's role. Errors become text."""
+    depth = int(turn.get("depth") or 0)
+    if depth + 1 >= AGENT_TOOL_MAX_DEPTH:
+        return (
+            f"refused: agents calling agents stops at depth {AGENT_TOOL_MAX_DEPTH} — "
+            "answer without this agent"
+        )
+    session = _launchpad_agent_session(turn, target)
+    human = launchpad_human_actor(str(turn.get("actor_id") or "default"))
+    actor = launchpad_specialist_actor(human, str(target.get("agent_id") or ""))
+    try:
+        if target.get("kind") == "harness":
+            text = _launchpad_with_live(
+                lambda q: _launchpad_harness_text(target, request, session, actor, human, q)
+            )
         else:
-            raw = stream.read()
-            try:
-                body = json.loads(raw)
-            except ValueError:
-                body = raw.decode("utf-8", errors="replace")
-            text = _launchpad_a2a_text(body) if target["protocol"] == "a2a" else _launchpad_body_text(body)
+            text = _launchpad_with_live(
+                lambda q: _launchpad_runtime_text(
+                    target, request, session, actor, human, depth, q
+                )
+            )
     except Exception as exc:
-        print(f"[launchpad-agent-tool] {target['name']} failed: {type(exc).__name__}: {exc}",
+        print(f"[launchpad-agent-call] {target['name']} failed: {type(exc).__name__}: {exc}",
               flush=True)
         return f"error: the agent {target['name']} could not be called ({type(exc).__name__})"
     return (text or "(the agent returned no text)")[:AGENT_TOOL_RESULT_MAX_CHARS]
+
+
+def launchpad_call_agent(target: dict[str, Any], request: str) -> str:
+    """An Agent tool's call: the shared core with this turn's state."""
+    return launchpad_invoke_agent(target, request, _LAUNCHPAD_TURN.get())
 
 
 def _launchpad_make_agent_tool(target: dict[str, Any]) -> Any:
