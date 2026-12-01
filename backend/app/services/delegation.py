@@ -51,6 +51,7 @@ def resolve_allow(
     agent_id: str | None,
     workspace_id: str | None,
     drop_ineligible: bool = False,
+    lenient_ids: frozenset[str] = frozenset(),
     log: Callable[[str], None] | None = None,
 ) -> list[dict[str, Any]]:
     """The spec's allow-list as stored-spec dicts, ``kind`` / ``arn`` read from the
@@ -58,7 +59,9 @@ def resolve_allow(
 
     Strict (save): 404 for an id the current project cannot see, 422 for an ineligible
     or self-referencing one. ``drop_ineligible`` (deploy): a missing or ineligible id
-    is dropped and logged instead; self-reference still raises."""
+    is dropped and logged instead; self-reference still raises. ``lenient_ids`` (a
+    redeploy's already-stored ids) are dropped that way even on a strict save, so an
+    agent that became ineligible since never blocks a re-publish."""
     if spec.delegation is None:
         return []
     out: list[dict[str, Any]] = []
@@ -75,7 +78,7 @@ def resolve_allow(
             out.append({"agent_id": row.id, "kind": invoke_access.resource_kind(row),
                         "arn": row.arn})
             continue
-        if drop_ineligible:
+        if drop_ineligible or ref.agent_id in lenient_ids:
             if log:
                 log(f"delegation: allow-listed agent {ref.agent_id} dropped ({reason})")
             continue

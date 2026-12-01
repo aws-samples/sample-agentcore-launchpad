@@ -239,3 +239,93 @@ def test_create_hidden_allow_id_is_404(client, no_aws, monkeypatch):
     res = client.post("/api/agents", json=_body(target))
     assert res.status_code == 404, res.text
     assert res.json()["code"] == "delegation.not_found" and seen == [target]
+
+
+# ── redeploy: stored ids are lenient, added ids strict (as check_pins) ──────────
+
+
+def _activate(agent_id: str) -> None:
+    db = SessionLocal()
+    try:
+        row = db.get(Agent, agent_id)
+        row.status, row.resource_id, row.arn = "active", "spec_rt-1", RT
+        db.commit()
+    finally:
+        db.close()
+
+
+def _set_status(agent_id: str, status: str) -> None:
+    db = SessionLocal()
+    try:
+        db.get(Agent, agent_id).status = status
+        db.commit()
+    finally:
+        db.close()
+
+
+def _created_router(client, *ids) -> str:
+    res = client.post("/api/agents", json=_body(*ids))
+    assert res.status_code == 202, res.text
+    _activate(res.json()["agent"]["id"])
+    return res.json()["agent"]["id"]
+
+
+def test_redeploy_drops_a_stored_id_that_became_ineligible(client, no_aws):
+    keep, stale = _row("x-rd-keep"), _row("x-rd-stale")
+    router_id = _created_router(client, keep, stale)
+    _set_status(stale, "draft")  # undeployed since the save
+    res = client.post(f"/api/agents/{router_id}/redeploy", json=_body(keep, stale))
+    assert res.status_code == 202, res.text
+    assert res.json()["agent"]["spec"]["delegation"] == {
+        "allow": [{"agent_id": keep, "kind": "runtime", "arn": RT}]}
+
+
+def test_redeploy_skips_the_visibility_check_for_stored_ids_only(client, no_aws, monkeypatch):
+    stored, added = _row("x-rd-stored"), _row("x-rd-added")
+    router_id = _created_router(client, stored)
+    real = agents_router.agent_access.agent_in
+    asked: list[str] = []
+
+    def _hide_specialists(db, workspace_id, agent_id, *, viewer, include_deleted=False):
+        if agent_id in (stored, added):
+            asked.append(agent_id)
+            return None
+        return real(db, workspace_id, agent_id, viewer=viewer, include_deleted=include_deleted)
+
+    monkeypatch.setattr(agents_router.agent_access, "agent_in", _hide_specialists)
+    # the stored id, now hidden from this editor, keeps re-publishing
+    res = client.post(f"/api/agents/{router_id}/redeploy", json=_body(stored))
+    assert res.status_code == 202, res.text
+    assert asked == []
+    _activate(router_id)
+    # an id the redeploy ADDS still has to be visible
+    res = client.post(f"/api/agents/{router_id}/redeploy", json=_body(stored, added))
+    assert res.status_code == 404, res.text
+    assert res.json()["code"] == "delegation.not_found" and asked == [added]
+
+
+def test_redeploy_refuses_an_added_ineligible_id_and_self(client, no_aws):
+    router_id = _created_router(client)
+    target = _row("x-rd-mcp", spec={"protocol": "mcp"})
+    res = client.post(f"/api/agents/{router_id}/redeploy", json=_body(target))
+    assert res.status_code == 422 and res.json()["code"] == "delegation.protocol"
+    res = client.post(f"/api/agents/{router_id}/redeploy", json=_body(router_id))
+    assert res.status_code == 422 and res.json()["code"] == "delegation.self"
+
+
+def test_stored_ids_are_lenient_but_self_is_always_refused():
+    own = _row("x-lenient-self")
+    lines: list[str] = []
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            assert delegation.resolve_allow(
+                db, _spec("missing"), agent_id=None, workspace_id=DEFAULT_WORKSPACE_ID,
+                lenient_ids=frozenset({"missing"}), log=lines.append) == []
+            with pytest.raises(AppError, match="itself"):
+                delegation.resolve_allow(
+                    db, _spec(own), agent_id=own, workspace_id=DEFAULT_WORKSPACE_ID,
+                    lenient_ids=frozenset({own}))
+    finally:
+        db.close()
+    assert "missing" in lines[0]

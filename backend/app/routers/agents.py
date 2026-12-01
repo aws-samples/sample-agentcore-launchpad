@@ -298,20 +298,36 @@ def _resolve_agent_tools(
 
 
 def _resolve_delegation(
-    db: Session, spec: AgentSpec, ws: WorkspaceScope, agent_id: str | None, viewer: Viewer
+    db: Session,
+    spec: AgentSpec,
+    ws: WorkspaceScope,
+    agent_id: str | None,
+    viewer: Viewer,
+    previous_spec: dict[str, Any] | None = None,
 ) -> AgentSpec:
     """Delegation (ADR-0002) at save time, before any AWS call: refused under the
-    shared execution role (422); every allow-listed id must be an agent the caller
-    sees (404 otherwise, the answer a missing id gets), then its kind / ARN are read
-    from the ledger — an ineligible one answers 422 (the deploy re-checks)."""
+    shared execution role (422); every allow-listed id ADDED relative to
+    ``previous_spec`` must be an agent the caller sees (404 otherwise, the answer a
+    missing id gets) and eligible (422), then kind / ARN are read from the ledger. An
+    id already stored skips the visibility check and is dropped, not refused, when it
+    is gone or ineligible — as ``agent_access.check_pins`` treats stored pins, so a
+    re-publish never breaks on an agent the editor cannot see (the deploy re-checks)."""
     if spec.delegation is None:
         return spec
     delegation_service.refuse_shared_role(spec)
+    stored = ((previous_spec or {}).get("delegation") or {}).get("allow") or []
+    stored_ids = frozenset(
+        ref["agent_id"] for ref in stored if isinstance(ref, dict) and ref.get("agent_id")
+    )
     for ref in spec.delegation.allow:
+        if ref.agent_id in stored_ids:
+            continue
         if agent_access.agent_in(db, ws.id, ref.agent_id, viewer=viewer) is None:
             raise NotFoundError("delegation.not_found", f"agent {ref.agent_id!r} not found",
                                 {"agent_id": ref.agent_id})
-    return delegation_service.resolved_spec(db, spec, agent_id=agent_id, workspace_id=ws.id)
+    return delegation_service.resolved_spec(
+        db, spec, agent_id=agent_id, workspace_id=ws.id, lenient_ids=stored_ids
+    )
 
 
 def _gate_custom_tools(
@@ -1178,7 +1194,9 @@ def _start_redeploy(
     )
     _validate_tool_auth(db, spec, ws)
     spec = _resolve_agent_tools(db, spec, ws, agent.id)
-    spec = _resolve_delegation(db, spec, ws, agent.id, viewer)
+    spec = _resolve_delegation(
+        db, spec, ws, agent.id, viewer, previous_spec=agent.spec or {}
+    )
     spec = _gate_custom_tools(db, spec, ws, agent.project_id)
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55) —
     # refused before the stored spec changes, so a refusal leaves the agent as is
