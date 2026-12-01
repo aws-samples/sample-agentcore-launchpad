@@ -232,6 +232,132 @@ def test_mint_heals_a_twins_stale_pins_without_touching_the_ledger(
         db3.close()
 
 
+SPECIALIST_ARN = (
+    "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/specialist-abcdefghij"
+)
+DELEGATION = {"allow": [{"agent_id": "spec1", "kind": "runtime", "arn": SPECIALIST_ARN}]}
+
+
+def _delegating_agent(name: str, delegation: dict | None) -> str:
+    spec = {"system_prompt": "orig", "method": "zip_runtime", "name": name}
+    if delegation is not None:
+        spec["delegation"] = delegation
+    db = SessionLocal()
+    try:
+        agent = Agent(
+            workspace_id=DEFAULT_WORKSPACE_ID, name=name, method="zip_runtime",
+            status="active", arn=RUNTIME_ARN, resource_id=f"{name}-abcdefghij",
+            version="7", spec=spec,
+        )
+        db.add(agent)
+        db.commit()
+        return agent.id
+    finally:
+        db.close()
+
+
+def _mint(agent_id, spec, control, workspace, tmp_path):
+    db = SessionLocal()
+    try:
+        return infra.mint_candidate_version(
+            agent=db.get(Agent, agent_id), edited_spec=spec, control_client=control,
+            workspace=workspace, canary_id="candeleg", pip_runner=_fake_pip,
+            uploader=lambda *_a: None, build_root=tmp_path,
+        )
+    finally:
+        db.close()
+
+
+def test_mint_candidate_of_a_delegating_agent_names_its_agent_id(monkeypatch, tmp_path):
+    """A delegating candidate strips its own `<id>__` actor prefix and excludes itself
+    from discovery only when it knows its agent id — the same env a deploy sets."""
+    workspace = _workspace(monkeypatch, registry_id="reg-1")
+    agent_id = _delegating_agent("delegmint", DELEGATION)
+    control = MagicMock()
+    control.get_agent_runtime.return_value = {
+        "agentRuntimeVersion": "7", "status": "READY", "agentRuntimeArn": RUNTIME_ARN,
+    }
+    control.update_agent_runtime.return_value = {"agentRuntimeVersion": "8"}
+    spec = AgentSpec(name="delegmint", method="zip_runtime", system_prompt="edited",
+                     delegation=DELEGATION)
+
+    _, v_candidate, _ = _mint(agent_id, spec, control, workspace, tmp_path)
+
+    assert v_candidate == "8"
+    env = control.update_agent_runtime.call_args.kwargs["environmentVariables"]
+    assert env["LAUNCHPAD_AGENT_ID"] == agent_id
+    assert env["LAUNCHPAD_REGISTRY_ID"] == "reg-1"
+
+
+@pytest.mark.parametrize("edited", [
+    None,  # delegation switched off
+    {"allow": []},  # narrowed to "every discoverable card"
+    {"allow": [{"agent_id": "spec2", "kind": "runtime", "arn": SPECIALIST_ARN + "x"}]},
+])
+def test_mint_candidate_refuses_a_changed_delegation_allow_list(
+    monkeypatch, tmp_path, edited
+):
+    """The candidate runs under production's execution role, which grants exactly
+    production's allow-list — a release bundle that changes it must not be minted."""
+    workspace = _workspace(monkeypatch, registry_id="reg-1")
+    agent_id = _delegating_agent(f"delegchg{len(str(edited))}", DELEGATION)
+    control = MagicMock()
+    spec = AgentSpec(name="delegchg", method="zip_runtime", system_prompt="edited",
+                     delegation=edited)
+
+    with pytest.raises(RuntimeError, match="cannot change the delegation allow-list"):
+        _mint(agent_id, spec, control, workspace, tmp_path)
+    control.get_agent_runtime.assert_not_called()
+    control.update_agent_runtime.assert_not_called()
+
+
+def test_mint_candidate_refuses_switching_delegation_on(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, registry_id="reg-1")
+    agent_id = _delegating_agent("delegon", None)
+    spec = AgentSpec(name="delegon", method="zip_runtime", system_prompt="edited",
+                     delegation=DELEGATION)
+    with pytest.raises(RuntimeError, match="cannot change the delegation allow-list"):
+        _mint(agent_id, spec, MagicMock(), workspace, tmp_path)
+
+
+def test_mint_candidate_refuses_changed_agent_tool_targets(monkeypatch, tmp_path):
+    """Agent tools are granted by ARN on the same role: an edited description is fine,
+    a different target is not."""
+    tool = {"agent_id": "spec1", "tool_name": "ask_spec", "description": "Ask it",
+            "runtime_arn": SPECIALIST_ARN}
+    workspace = _workspace(monkeypatch)
+    db = SessionLocal()
+    try:
+        agent = Agent(
+            workspace_id=DEFAULT_WORKSPACE_ID, name="toolmint", method="zip_runtime",
+            status="active", arn=RUNTIME_ARN, resource_id="toolmint-abcdefghij",
+            version="7", spec={"name": "toolmint", "method": "zip_runtime",
+                               "system_prompt": "orig", "agent_tools": [tool]},
+        )
+        db.add(agent)
+        db.commit()
+        agent_id = agent.id
+    finally:
+        db.close()
+    control = MagicMock()
+    control.get_agent_runtime.return_value = {
+        "agentRuntimeVersion": "7", "status": "READY", "agentRuntimeArn": RUNTIME_ARN,
+    }
+    control.update_agent_runtime.return_value = {"agentRuntimeVersion": "8"}
+
+    reworded = AgentSpec(name="toolmint", method="zip_runtime", system_prompt="edited",
+                         agent_tools=[{**tool, "description": "Ask the specialist"}])
+    _mint(agent_id, reworded, control, workspace, tmp_path)
+    env = control.update_agent_runtime.call_args.kwargs["environmentVariables"]
+    assert env["LAUNCHPAD_AGENT_ID"] == agent_id
+
+    retargeted = AgentSpec(name="toolmint", method="zip_runtime", system_prompt="edited",
+                           agent_tools=[{**tool, "agent_id": "spec2",
+                                         "runtime_arn": SPECIALIST_ARN + "x"}])
+    with pytest.raises(RuntimeError, match="cannot change the Agent tools"):
+        _mint(agent_id, retargeted, MagicMock(), workspace, tmp_path)
+
+
 def test_mint_candidate_container_is_follow_up(monkeypatch, tmp_path):
     workspace = _workspace(monkeypatch)
     spec = AgentSpec(name="containeragent", method="container", system_prompt="p")
