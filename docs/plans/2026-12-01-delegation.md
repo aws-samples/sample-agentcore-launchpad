@@ -89,6 +89,16 @@ Before writing a fix, investigate how the canary role is derived. Then resolve b
 `agent_tools.resolved_spec` / `delegation.resolve_for_deploy` semantics, and pass
 `agent_id=<the champion's id>`. Add a test in `tests/optimization/`.
 
+### Task 19 (follow-up found in Task 7 review): a delegating agent's card and runtime tool-name clashes
+
+- `derive_card_skills` (`app/services/agentcore/registry.py:~118`) advertises the template's
+  calculator/clock skills for every zip agent. A delegation-only router drops those tools, so
+  its card should advertise a routing skill instead. Derive it from `spec.delegation` plus the
+  absence of other tools, and test it.
+- Remote MCP / gateway tools only reveal their names at runtime, so the schema cannot refuse
+  one named `call_agent` / `discover_agents`. In `launchpad_builder_kwargs`'s delegation
+  wrapper, drop such a tool with a log line before appending the delegation tools.
+
 ---
 
 ## Spike findings` section at the end of this plan,
