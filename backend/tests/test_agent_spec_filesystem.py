@@ -46,12 +46,41 @@ def test_mount_path_pattern_rejected(bad_path):
         FilesystemConfig(session_storage={"mount_path": bad_path})
 
 
-def test_byo_requires_network():
-    with pytest.raises(ValidationError, match="VPC network"):
+def test_byo_without_network_and_platform_is_refused():
+    # no network profile ⇒ an endpoint mount, which needs an explicit Runtime platform V2
+    with pytest.raises(ValidationError, match="no Runtime platform set.*choose a network "
+                                              "profile"):
         AgentSpec(
             **BASE,
             filesystem={"s3_files": [{"access_point_arn": S3_AP, "mount_path": "/mnt/data"}]},
         )
+
+
+def test_byo_on_v1_without_network_is_refused():
+    with pytest.raises(ValidationError, match="runs on V1.*switch the agent to Runtime "
+                                              "platform V2"):
+        AgentSpec(
+            **BASE, runtime_config={"platform_version": "V1", "billing_model": "consumption"},
+            filesystem={"efs": [{"access_point_arn": EFS_AP, "mount_path": "/mnt/data"}]},
+        )
+
+
+def test_byo_on_v2_without_network_is_an_endpoint_mount():
+    spec = AgentSpec(
+        **BASE, runtime_config={"platform_version": "V2", "billing_model": "consumption"},
+        filesystem={"s3_files": [{"access_point_arn": S3_AP, "mount_path": "/mnt/data"}],
+                    "efs": [{"access_point_arn": EFS_AP, "mount_path": "/mnt/tools"}]},
+    )
+    assert spec.network is None and spec.endpoint_mounts
+
+
+def test_byo_with_a_network_is_a_vpc_mount_on_any_platform():
+    spec = AgentSpec(
+        **BASE, runtime_config={"platform_version": "V2", "billing_model": "consumption"},
+        network={"profile_id": "np-0123456789ab"},
+        filesystem={"s3_files": [{"access_point_arn": S3_AP, "mount_path": "/mnt/data"}]},
+    )
+    assert not spec.endpoint_mounts
 
 
 def test_byo_with_network_ok():

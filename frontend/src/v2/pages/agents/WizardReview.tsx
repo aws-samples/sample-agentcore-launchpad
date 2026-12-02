@@ -8,8 +8,9 @@ import {
   byocModelList,
   contextLayerSupported,
   contextLayerVia,
-  hasNfsMounts,
+  inlineVpcSet,
   managedGatewayAttached,
+  nfsMountRoutes,
   pythonLabel,
   resolveKb,
   skillNameFromPath,
@@ -17,7 +18,7 @@ import {
 } from "../../../lib/agent-spec";
 import type { InboundAuth } from "../../../lib/api";
 import { delegationSupported } from "../../../lib/delegation";
-import { runtimeConfigSupported } from "../../../lib/runtime-config";
+import { cpuArchitectureOf, cpuArchitectureSupported, runtimeConfigSupported } from "../../../lib/runtime-config";
 import { networkProfilesApi } from "../../../lib/api/projects";
 import { mcpStdioArgs } from "../../../lib/mcp-stdio";
 import { inboundCapable, issuerMismatch, jwtSummary, wizardDeployedJwt } from "../../../lib/inbound-auth";
@@ -95,6 +96,9 @@ export function WizardReview({
   const runtimeItems = runtimeConfigSupported(method) ? [
     { label: t("v2.agents.wizard.runtime.platform"), value: runtime?.platform_version ?? t("v2.agents.wizard.runtime.keep") },
     { label: t("v2.agents.wizard.runtime.billing"), value: runtime ? t(`v2.agents.wizard.runtime.${runtime.billing_model === "consumption" ? "consumption" : "committed"}`) : t("v2.agents.wizard.runtime.keep") },
+    ...(cpuArchitectureSupported(method) ? [
+      { label: t("v2.agents.wizard.runtime.cpu"), value: <span className="mono">{cpuArchitectureOf(runtime)}</span> },
+    ] : []),
     ...(runtime?.billing_model === "committed_baseline" && runtime.minimum_memory_mib != null ? [
       { label: t("v2.agents.wizard.runtime.baseline"), value: t("v2.agents.wizard.runtime.baselineOption", { memory: runtime.minimum_memory_mib / 1024, cpu: runtime.minimum_memory_mib / 4096 }) },
       { label: t("v2.agents.wizard.runtime.billingNote"), value: t("v2.agents.wizard.runtime.baselineHint") },
@@ -318,6 +322,8 @@ export function WizardReview({
   // every method deploys into the chosen network profile (projects §12.6); none ⇒ PUBLIC,
   // except a container's legacy inline subnets (BYO mounts, no profile)
   const profile = form.networkProfileId ? profiles.data?.profiles.find((p) => p.id === form.networkProfileId) : null;
+  // each S3 Files / EFS mount says how it is reached (GLOSSARY: endpoint / VPC mount)
+  const routes = nfsMountRoutes(form);
   items = [
     ...items,
     {
@@ -326,10 +332,25 @@ export function WizardReview({
         ? profile
           ? <>{profile.name} · {mono(profile.id)}</>
           : t("v2.agents.wizard.networkProfile", { id: form.networkProfileId })
-        : method === "container" && hasNfsMounts(form)
+        : method === "container" && inlineVpcSet(form) && routes.length > 0
           ? mono(`${form.vpcSubnets} · ${form.vpcSgs}`)
           : t("network.public"),
     },
+    ...(routes.length > 0
+      ? [{
+          label: t("storage.mount.route.label"),
+          value: (
+            <span data-testid="v2-agent-review-mount-routes">
+              {routes.map((r, i) => (
+                <span key={`${r.path}-${i}`}>
+                  {i > 0 && " · "}
+                  {mono(r.path)} {r.label} · {t(`storage.mount.route.${r.route}`)}
+                </span>
+              ))}
+            </span>
+          ),
+        }]
+      : []),
   ];
 
   const inboundShown = inboundCapable(method, form.protocol) && !!form.inbound;

@@ -91,10 +91,11 @@ def _uploader_for(workspace: WorkspaceContext) -> Callable[[str, str, str], None
 def _candidate_mounts(live: dict, spec: Any, agent: Any, log: Any) -> list[dict] | None:
     """The candidate's mounts: the spec's, plus the live runtime's that the platform did
     not set (an AWS console mount), so a candidate does not lose them. Paths the current
-    spec names are the platform's; a candidate on the PUBLIC network keeps none of the
-    NFS-backed ones (S3 Files / EFS need a VPC) but keeps an ``s3BucketMount``."""
+    spec names are the platform's; a candidate on the PUBLIC network keeps the NFS-backed
+    ones (S3 Files / EFS) only as endpoint mounts, i.e. when the spec runs on platform V2,
+    and always keeps an ``s3BucketMount``."""
     from app.core.db import SessionLocal
-    from app.deployer.filesystem import merge_live, mount_path, needs_vpc
+    from app.deployer.filesystem import endpoint_capable, merge_live, mount_path, needs_vpc
     from app.deployer.mounts import manifest_paths, published_mount_paths
 
     # the paths ANY publish of this agent set, as the three main deployers use: after a
@@ -110,9 +111,10 @@ def _candidate_mounts(live: dict, spec: Any, agent: Any, log: Any) -> list[dict]
     merged = merge_live(live.get("filesystemConfigurations"), platform,
                         managed_paths=managed)
     kept = merged[len(platform):]
-    if any(needs_vpc(fs) for fs in kept) and spec_vpc(spec, agent.workspace_id) is None:
+    if (any(needs_vpc(fs) for fs in kept) and spec_vpc(spec, agent.workspace_id) is None
+            and not endpoint_capable(spec)):
         log("S3 Files / EFS mounts set outside the platform are not carried to a PUBLIC "
-            "candidate")
+            "candidate off platform V2")
         kept = [fs for fs in kept if not needs_vpc(fs)]
         merged = [*platform, *kept]
     for fs in kept:

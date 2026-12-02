@@ -181,13 +181,14 @@ def summarize_resolver_failure(
     *,
     python_version: str = TARGET_PYTHON,
     hints: Sequence[str] = (),
+    cpu_architecture: str = "ARM64",
 ) -> str:
     """A concise, package-naming summary of a failed uv/pip resolve.
 
     ``raw`` is the resolver's stderr/stdout. The output names the offending
     package(s) and the reason, then the fix hints — never the input list.
     """
-    platform = uv_platform()
+    platform = uv_platform(cpu_architecture)
     reasons: list[str] = []
     for pattern, template in _FAILURE_PATTERNS:
         for match in pattern.finditer(raw):
@@ -287,6 +288,7 @@ def preresolve(
     hints: Sequence[str] = (),
     runner: Callable[..., Any] = subprocess.run,
     timeout_s: float = PRERESOLVE_TIMEOUT_S,
+    cpu_architecture: str = "ARM64",
 ) -> dict[str, Any]:
     """Dry-resolve a requirements.txt against the deploy target, without
     installing anything: ``{status: ok|failed|skipped, package_count, error}``.
@@ -311,7 +313,7 @@ def preresolve(
                 [
                     "uv", "pip", "compile", str(src), "--no-config", "--quiet",
                     "--python-version", python_version,
-                    "--python-platform", uv_platform(),
+                    "--python-platform", uv_platform(cpu_architecture),
                     "--only-binary=:all:",
                     "--no-header", "--no-annotate",
                     "-o", str(out),
@@ -339,6 +341,7 @@ def preresolve(
                 (proc.stderr or proc.stdout or ""),
                 python_version=python_version,
                 hints=hints,
+                cpu_architecture=cpu_architecture,
             )
             return {"status": "failed", "package_count": None, "error": error}
         count = sum(

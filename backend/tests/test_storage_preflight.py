@@ -88,10 +88,12 @@ def _preflight(spec, project_id=TEST_PROJECT):
         db.close()
 
 
-def _spec_dict(*mounts, network="np-0123456789ab", method="container"):
+def _spec_dict(*mounts, network="np-0123456789ab", method="container", platform=None):
     return {"name": "fs-agent", "method": method, "system_prompt": "p",
             "filesystem": {"mounts": list(mounts)},
-            "network": {"profile_id": network} if network else None}
+            "network": {"profile_id": network} if network else None,
+            **({"runtime_config": {"platform_version": platform,
+                                   "billing_model": "consumption"}} if platform else {})}
 
 
 def _by_check(report):
@@ -192,6 +194,37 @@ def test_no_network_or_a_hidden_entry(aws):
         _preflight(_spec_dict({"storage_id": "datasets"}), project_id="alpha")
     assert caught.value.code == "storage.not_found"
     assert _preflight({"filesystem": {}}) == {"status": "ok", "results": []}
+
+
+def test_an_endpoint_mount_skips_the_network_checks(aws):
+    # PUBLIC + platform V2: S3 Files / EFS mount through the regional endpoint — no mount
+    # target, VPC, AZ, TCP 2049 or DNS check; POSIX and the resource-policy hint stay
+    _register("datasets")
+    _allow(TEST_PROJECT, "datasets")
+    _check("datasets")
+    aws["ec2_calls"].clear()
+    report = _preflight(_spec_dict({"storage_id": "datasets", "mode": "ro"}, network=None,
+                                   platform="V2"))
+    checks = _by_check(report)
+    assert report["status"] == "ok", report
+    assert set(checks) == {"storage.status", "storage.posix", "storage.endpoint_policy"}
+    assert checks["storage.endpoint_policy"]["severity"] == "info"
+    assert "s3files-endpoint" in checks["storage.endpoint_policy"]["message"]
+    assert aws["ec2_calls"] == []
+
+
+def test_an_endpoint_mount_needs_v2_and_the_workspace_account(aws):
+    _register("datasets")
+    _allow(TEST_PROJECT, "datasets")
+    v1 = _preflight(_spec_dict({"storage_id": "datasets"}, network=None, platform="V1"))
+    assert v1["status"] == "blocked"
+    assert "runs on V1" in _by_check(v1)["storage.network"]["message"]
+    other = S3_AP.replace("111122223333", "444455556677")
+    _register("elsewhere", other)
+    _allow(TEST_PROJECT, "datasets", "elsewhere")
+    report = _preflight(_spec_dict({"storage_id": "elsewhere"}, network=None, platform="V2"))
+    assert report["status"] == "blocked"
+    assert _by_check(report)["storage.endpoint_scope"]["severity"] == "block"
 
 
 def test_assert_preflight_refuses_with_409(aws):
@@ -318,6 +351,30 @@ def test_catalog_mounts_are_grouped_by_mode():
     assert efs["Condition"]["ArnEquals"]["elasticfilesystem:AccessPointArn"] == [EFS_AP]
     assert not any("ClientWrite" in a for s in statements for a in s["Action"]
                    if s is not rw)
+
+
+def test_endpoint_mounts_add_the_endpoint_actions_and_a_vpc_agent_never():
+    filesystem = {"mounts": [
+        {"storage_id": "ref", "mode": "ro", "kind": "s3files", "access_point_arn": S3_AP},
+        {"storage_id": "state", "mode": "rw", "kind": "efs", "access_point_arn": EFS_AP},
+    ]}
+    public = AgentSpec(name="fs-agent", method="container", system_prompt="p",
+                       filesystem=filesystem,
+                       runtime_config={"platform_version": "V2", "billing_model": "consumption"})
+    by_actions = {tuple(s["Action"]): s for s in service.storage_iam_statements(public)}
+    ro = by_actions[("s3files:ClientMount", "s3files-endpoint:ClientMount")]
+    assert ro["Condition"]["ArnEquals"]["s3files:AccessPointArn"] == [S3_AP]
+    fs_arn = S3_AP.split("/access-point/")[0]
+    assert by_actions[("s3files:CreateMountSession",)]["Resource"] == [fs_arn]
+    rw = by_actions[("elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite",
+                     "elasticfilesystem-endpoint:ClientMount",
+                     "elasticfilesystem-endpoint:ClientWrite")]
+    assert rw["Condition"]["ArnEquals"]["elasticfilesystem:AccessPointArn"] == [EFS_AP]
+    assert ("elasticfilesystem:CreateMountSession",
+            "elasticfilesystem:DescribeAccessPoints") in by_actions
+    vpc = _agent_spec(**filesystem)
+    actions = [a for s in service.storage_iam_statements(vpc) for a in s["Action"]]
+    assert not any("-endpoint:" in a or "CreateMountSession" in a for a in actions)
 
 
 # ── promotion (§6) ────────────────────────────────────────────────────────────

@@ -148,6 +148,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # BYOC artifact staging is one half of a deploy, so it carries deploy perms
     ("POST", "/api/agents/uploads"): PERM_AGENT_DEPLOY,
     ("GET", "/api/agents/uploads/{upload_id}"): MEMBER,
+    # reads one ECR image's manifest for the BYOC wizard's CPU-architecture pick
+    ("GET", "/api/agents/byoc/image-platforms"): MEMBER,
     ("GET", "/api/agents/{agent_id}"): MEMBER,
     ("GET", "/api/agents/{agent_id}/suggested-questions"): MEMBER,  # cached Converse call
     ("GET", "/api/agents/{agent_id}/identity"): MEMBER,

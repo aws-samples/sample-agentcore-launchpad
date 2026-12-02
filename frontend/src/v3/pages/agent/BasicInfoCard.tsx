@@ -4,11 +4,14 @@ import { Link } from "react-router-dom";
 
 import { methodLabel } from "../../../components/methodChipMeta";
 import type { AgentInfo } from "../../../lib/api";
+import { cpuArchitectureOf, runtimeConfigSupported } from "../../../lib/runtime-config";
 import { Chip, Panel } from "../../ui";
 import { Copyable } from "./Copyable";
 import { when } from "./format";
 
-/** Display name, resource name, id, method, protocol, creator, times, Registry record, ARN. */
+/** Display name, resource name, id, method, protocol, the CPU architecture (Runtime
+ *  methods: ARM64, or X86_64 for a BYOC agent created on it), creator, times, Registry
+ *  record, ARN. */
 export function BasicInfoCard({ agent }: { agent: AgentInfo }) {
   const { t } = useTranslation();
   const spec = (agent.spec ?? {}) as Record<string, unknown>;
@@ -18,6 +21,12 @@ export function BasicInfoCard({ agent }: { agent: AgentInfo }) {
     [t("v3.agent.basic.id"), <Copyable key="id" value={agent.id} label={t("v3.agent.basic.id")} />],
     [t("v3.agent.basic.method"), <Chip key="method">{methodLabel(agent.method)}</Chip>],
     [t("v3.agent.basic.protocol"), String(spec.protocol ?? "http").toUpperCase()],
+    ...(runtimeConfigSupported(agent.method)
+      ? [[t("v3.agent.basic.cpuArchitecture"),
+        <span key="cpu" className="mono" data-testid="v3-agent-cpu-architecture">
+          {cpuArchitectureOf(spec.runtime_config as Parameters<typeof cpuArchitectureOf>[0])}
+        </span>] as [string, ReactNode]]
+      : []),
     [t("v3.agent.basic.creator"), agent.created_by_name || "—"],
     [t("v3.agent.basic.created"), when(agent.created_at)],
     [t("v3.agent.basic.updated"), when(agent.updated_at)],

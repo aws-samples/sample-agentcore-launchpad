@@ -1,11 +1,12 @@
 # stdio MCP server (Node.js) behind the streamable-HTTP bridge — AgentCore
-# Runtime MCP contract: linux/arm64, 0.0.0.0:8000/mcp.
+# Runtime MCP contract: linux/arm64 (or linux/amd64 for an X86_64 agent — the
+# platform buildspec passes `docker build --platform`), 0.0.0.0:8000/mcp.
 #
 # Build context: your server's files (built JavaScript — no build step runs
 # here) + package.json / package-lock.json + mcp_stdio_bridge.py from this
 # directory. The bridge is Python standard library only; python3 is the one
 # extra package. The stdio command comes from MCP_STDIO_COMMAND (JSON array).
-FROM --platform=linux/arm64 node:22-bookworm-slim
+FROM node:22-bookworm-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 \

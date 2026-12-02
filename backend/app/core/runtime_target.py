@@ -48,17 +48,30 @@ def _glibc_minor(setting: str) -> int:
     return int(match.group("minor") or _MANYLINUX2014_MINOR)
 
 
-def uv_platform() -> str:
+# CPU architecture (runtime_config.cpu_architecture) → the wheel-tag machine name.
+_MACHINE = {"ARM64": "aarch64", "X86_64": "x86_64"}
+
+
+def machine(cpu_architecture: str = "ARM64") -> str:
+    """The wheel-tag machine (`aarch64` / `x86_64`) of a CPU architecture."""
+    try:
+        return _MACHINE[cpu_architecture]
+    except KeyError:
+        raise ValueError(f"unknown CPU architecture {cpu_architecture!r}") from None
+
+
+def uv_platform(cpu_architecture: str = "ARM64") -> str:
     """The single `--python-platform` value for `uv pip compile`.
 
     uv derives the whole compatible-tag set from one platform (a
     `aarch64-manylinux_2_28` resolve accepts `manylinux_2_17` wheels), so no
-    ladder is needed on this side.
+    ladder is needed on this side. The glibc level is the same for both CPU
+    architectures (the x86_64 Runtime image measured glibc 2.34 too, 2026-12-01).
     """
-    return f"aarch64-{get_settings().runtime_python_platform}"
+    return f"{machine(cpu_architecture)}-{get_settings().runtime_python_platform}"
 
 
-def pip_platforms() -> list[str]:
+def pip_platforms(cpu_architecture: str = "ARM64") -> list[str]:
     """Every `--platform` value the `pip install` step must pass.
 
     pip treats `--platform` tags as exact strings — it does NOT expand
@@ -67,15 +80,16 @@ def pip_platforms() -> list[str]:
     `manylinux_2_17`-only wheels most projects publish, undoing the resolve.
     """
     minor = _glibc_minor(get_settings().runtime_python_platform)
-    ladder = [f"manylinux_2_{m}_aarch64" for m in range(minor, _MANYLINUX2014_MINOR - 1, -1)]
+    arch = machine(cpu_architecture)
+    ladder = [f"manylinux_2_{m}_{arch}" for m in range(minor, _MANYLINUX2014_MINOR - 1, -1)]
     # the pre-PEP600 alias many wheel filenames still use (manylinux2014 == 2_17)
-    ladder.append("manylinux2014_aarch64")
+    ladder.append(f"manylinux2014_{arch}")
     return ladder
 
 
-def pip_platform_args() -> list[str]:
+def pip_platform_args(cpu_architecture: str = "ARM64") -> list[str]:
     """`--platform` argv fragments for a pip command line."""
     args: list[str] = []
-    for platform in pip_platforms():
+    for platform in pip_platforms(cpu_architecture):
         args += ["--platform", platform]
     return args

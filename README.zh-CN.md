@@ -21,7 +21,7 @@ Launchpad 由 React 控制台、FastAPI 后端和一套 CDK 共享基础设施�
   选择**方式A（其他 Agent SDK）**，自带 Agent SDK（目前为 Claude Agent
   SDK）并打包成 ARM64 容器镜像；也可以选择**自带代码（BYOC）**，上传自己编写的
   Agent 代码 zip 或 Dockerfile 构建上下文，或引用本账户私有 ECR 中的现有镜像，
-  开发者无需任何 AWS 权限。
+  开发者无需任何 AWS 权限。BYOC 默认 ARM64，为 x86 构建的代码可在 Runtime V2 上选择 X86_64。
   所有方式都进入同一条五阶段流水线，最终部署到 AgentCore Runtime
   （方式A/C/BYOC）或托管 Harness 服务（方式B）。
 - **注册中心。** 通过 AgentCore Registry 登记和查找三类资产：Agent（A2A）、
@@ -66,12 +66,6 @@ Launchpad 由 React 控制台、FastAPI 后端和一套 CDK 共享基础设施�
 > 下面的快速开始面向首次搭建的人类读者。
 
 ### 前置条件
-
-> [!IMPORTANT]
-> **部署前请先提升一项 AgentCore 服务配额。** 在 AWS 控制台打开
-> **Service Quotas → Amazon Bedrock AgentCore**，把
-> **Maximum tool-call/tool-list/tool-search payload size**（工具调用/工具列表/工具搜索
-> 载荷大小上限）从默认的 **6 MB** 提升到 **10 MB**。请在你部署的区域提交申请（默认为 `us-west-2`）。
 
 - AWS 账号已在 `us-west-2` 开启 Bedrock AgentCore 预览（Runtime、Harness、
   Gateway、Policy、Evaluation）；Agent Registry 已 GA（自 2026-08-06 起使用

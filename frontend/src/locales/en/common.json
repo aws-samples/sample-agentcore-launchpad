@@ -642,7 +642,7 @@
       },
       "byocKindDesc": {
         "code_zip": "A zip of Python source; deployed on the direct-code runtime (S3 → CreateAgentRuntime).",
-        "container_source": "A zip carrying a Dockerfile; built ARM64 on CodeBuild and pushed to ECR.",
+        "container_source": "A zip carrying a Dockerfile; built on CodeBuild for the agent's CPU architecture (ARM64 or X86_64) and pushed to ECR.",
         "container_image": "An image already in this account's private ECR; no build."
       },
       "byocUpload": "Source zip",
@@ -654,10 +654,10 @@
       "byocReqsOk": "requirements.txt resolves for the runtime target — {{count}} packages.",
       "byocReqsFailed": "requirements.txt does not resolve for the runtime target — the deploy would fail at the package stage:",
       "byocImageUri": "ECR image URI",
-      "byocImageHint": "A private ECR image in this account and region (ARM64). Public registries are refused.",
+      "byocImageHint": "A private ECR image in this account and region, built for the agent's CPU architecture (linux/arm64, or linux/amd64 for X86_64). Public registries are refused.",
       "byocEntrypoint": "Entrypoint",
       "byocPython": "Python version",
-      "byocInstallReqs": "resolve requirements.txt (linux/aarch64)",
+      "byocInstallReqs": "resolve requirements.txt (linux/aarch64, or linux/x86_64 for X86_64)",
       "byocRaw": "raw invoke contract",
       "byocRawHint": "Acknowledges that your code handles the invoke payload itself; the platform still sends {prompt, actor_id}.",
       "byocModels": "Allowed models",
@@ -673,7 +673,7 @@
       "byocEnvValue": "Value",
       "byocEnvAdd": "Add variable",
       "byocContract": "Runtime contract",
-      "byocContractBody": "ARM64 (aarch64) · listens on port 8080 · POST /invocations + GET /ping\nInvoke payload: {\"prompt\": \"...\", \"actor_id\": \"...\"}\nZip ≤ 250 MiB (≤ 750 MiB uncompressed) · code zip runs on the managed Python runtime\nThe bedrock-agentcore SDK (BedrockAgentCoreApp + @app.entrypoint) satisfies all of this.",
+      "byocContractBody": "ARM64 (aarch64) by default, or X86_64 on platform V2 · listens on port 8080 · POST /invocations + GET /ping\nInvoke payload: {\"prompt\": \"...\", \"actor_id\": \"...\"}\nZip ≤ 250 MiB (≤ 750 MiB uncompressed) · code zip runs on the managed Python runtime\nThe bedrock-agentcore SDK (BedrockAgentCoreApp + @app.entrypoint) satisfies all of this.",
       "memoryOff": "off",
       "memoryShortOffHint": "This agent was deployed without short-term memory; it stays off on redeploy."
     },
@@ -2983,6 +2983,7 @@
     "byoc.zip_invalid": "The uploaded file is not a valid zip archive.",
     "byoc.zip_too_many_entries": "The zip has too many files.",
     "byoc.zip_uncompressed_too_large": "The zip is too large once uncompressed.",
+    "byoc.image_architecture_mismatch": "The image is not built for the agent's CPU architecture. Choose the matching architecture or push an image for it.",
     "canary.action_in_flight": "A canary action is still running — wait for it to finish.",
     "canary.agent_not_active": "The canary agent must be active.",
     "canary.agent_unsupported": "This agent does not support a canary.",
@@ -3313,6 +3314,8 @@
     "promotion.snapshot_not_found": "This publish snapshot of the agent does not exist.",
     "promotion.system_managed": "System-managed agents are not promoted between workspaces.",
     "promotion.target_busy": "Another release of this agent is already executing in the target workspace.",
+    "promotion.cpu_architecture_unavailable": "The bundle runs on X86_64, which the target workspace's Region does not offer.",
+    "promotion.cpu_architecture_immutable": "The agent in the target workspace runs on another CPU architecture, which cannot change.",
     "recommendation.accept_kind": "Only a system-prompt recommendation can be accepted into a Harness version.",
     "recommendation.accept_not_harness": "Accepting a recommendation publishes a new Harness version — this run's agent is not a platform Harness agent.",
     "recommendation.accept_prompt_empty": "The reviewed prompt is empty.",
@@ -3528,6 +3531,8 @@
     "agent.prompt_drift_stale": "AWS has published a newer Harness version since you reviewed the prompt. Review it again before adopting.",
     "agent.prompt_drift_unsupported": "This agent's prompt cannot be read back from AWS.",
     "agent.prompt_in_sync": "The prompt in Launchpad already matches AWS; there is nothing to adopt.",
+    "agent.cpu_architecture_unavailable": "The X86_64 CPU architecture is not offered in this workspace's Region. Use ARM64.",
+    "agent.cpu_architecture_immutable": "The CPU architecture is fixed when the agent's runtime is created. Create a new agent to use another one.",
     "costs.bad_period": "Pick a custom period of 1 to 92 days that does not start in the future (dates as YYYY-MM-DD).",
     "storage.agent_files_unavailable": "This workspace has no agent-files bucket yet — an administrator creates it (the default workspace: `cdk deploy`; any other: `POST /api/workspaces/{id}/agent-files/repair`), then session output files can be turned on.",
     "chat.invalid_file_path": "That file path is not inside this session's output folder.",
@@ -6705,7 +6710,19 @@
           "keep": "Keep existing settings",
           "preserveHint": "Existing settings stay unchanged until you select a replacement platform and billing model. Choosing consumption removes any committed baseline.",
           "v2Hint": "V2 prepares a snapshot: creation and updates can take several minutes. Your agent must finish initialization before reporting healthy. Availability depends on the AWS Region.",
-          "docs": "Read the AWS platform and billing guide"
+          "docs": "Read the AWS platform and billing guide",
+          "cpu": "CPU architecture",
+          "cpuHint": "Fixed when the runtime is created. Choose X86_64 only for code, wheels or an image built for x86 (linux/amd64).",
+          "arm64": "ARM64 (Graviton) — default",
+          "x86": "X86_64 (V2 only)",
+          "x86Region": "X86_64 is not offered in {{region}}.",
+          "cpuLocked": "The CPU architecture cannot change after the agent is created.",
+          "cpuReupload": "The staged zip's requirements were re-checked for {{cpu}}.",
+          "imageChecking": "Checking which CPU architectures the image supports…",
+          "imageRuns": "The image supports {{platforms}}.",
+          "imagePicked": "CPU architecture set to {{cpu}} to match the image.",
+          "imageMismatch": "This image is built for {{platforms}} and cannot run on {{cpu}}. Choose the matching CPU architecture or push an image for it.",
+          "imageUnreadable": "Could not read the image's architecture ({{error}}). Make sure it is built for {{platform}}."
         },
         "stepMethod": "Creation method",
         "stepConfig": "Configure",
@@ -7176,7 +7193,8 @@
         }
       },
       "evaluate": "Evaluate",
-      "evaluateHint": "Create an evaluation task for this agent"
+      "evaluateHint": "Create an evaluation task for this agent",
+      "cpuArchitecture": "CPU architecture"
     },
     "data": {
       "title": "Data center",
@@ -13201,7 +13219,8 @@
         "arn": "ARN",
         "copy": "Copy {{label}}",
         "copied": "{{label}} copied",
-        "copyFailed": "Could not copy to the clipboard."
+        "copyFailed": "Could not copy to the clipboard.",
+        "cpuArchitecture": "CPU architecture"
       },
       "systemNote": "Platform-managed preset {{label}} (skill version {{version}}). Only administrators can change its settings; it cannot be deleted or converted here.",
       "byoc": {
@@ -16463,7 +16482,13 @@
         "bucketPolicy": "Recommended bucket policy",
         "bucketPolicyHint": "The platform does not change your bucket. Apply this policy yourself — needed for a bucket in another account, and for per-session folders it also confines each session to its own folder. That confinement denies every Launchpad agent role in the workspace account any other path of this bucket while it runs in a session, so do not apply it to a bucket that other entries or agents also mount.",
         "copy": "Copy",
-        "copied": "Copied"
+        "copied": "Copied",
+        "route": {
+          "endpoint": "Endpoint mount only",
+          "endpointHint": "The file system has no mount target: only PUBLIC agents on Runtime platform V2 can mount it, through the regional endpoint. To mount it from an agent in a VPC, add mount targets to its file system first.",
+          "both": "VPC mount or endpoint mount",
+          "bothHint": "Agents in a VPC mount it through its mount targets; PUBLIC agents on Runtime platform V2 mount it through the regional endpoint."
+        }
       },
       "access": {
         "title": "Project access",
@@ -16505,7 +16530,7 @@
       "provision": {
         "open": "Create S3 Files",
         "title": "Create S3 Files storage",
-        "intro": "The console creates a new versioned bucket, an S3 file system on it, a mount target in each Availability Zone of the network profile, a security group that admits NFS (TCP 2049) from the profile's security groups and has no outbound rule, and an access point — then registers the result here. It takes about 5–10 minutes.",
+        "intro": "The console creates a new versioned bucket, an S3 file system on it and an access point, then registers the result here. For VPC mounts it also creates a mount target in each Availability Zone of the network profile and a security group that admits NFS (TCP 2049) from the profile's security groups and has no outbound rule. It takes about 5–10 minutes.",
         "noProfiles": "Create a network profile first: the mount targets go into its subnets.",
         "pickProfile": "Pick a network profile",
         "profileHint": "Agents that mount this storage must run in this profile's VPC. Its security groups must allow TCP 2049 out — the check says so if they do not.",
@@ -16573,7 +16598,13 @@
           "s3GatewayDocs": "AWS docs: gateway endpoints for Amazon S3",
           "ack": "I have reviewed the security group, its rules and the mount targets above, and the settings I need to make myself in the AWS console.",
           "ackFirst": "Confirm the network changes above first"
-        }
+        },
+        "route": "How agents reach it",
+        "routeVpc": "VPC mount (through mount targets)",
+        "routeVpcHint": "For agents in a network profile's VPC. Mount targets and a security group are created in that VPC.",
+        "routeEndpoint": "Endpoint mount only (no VPC)",
+        "routeEndpointHint": "For PUBLIC agents on Runtime platform V2: they mount it through the regional endpoint. No mount target, security group or network profile is created or needed.",
+        "endpointNote": "Nothing is added to any VPC. An agent in a VPC cannot mount this storage until mount targets are added to its file system."
       },
       "teardown": {
         "action": "Delete the storage and its AWS resources",
@@ -17570,7 +17601,7 @@
       },
       "baseHint": {
         "python": "Runs on the managed Python runtime; requirements.txt is resolved as usual. python / python3 is the runtime's interpreter.",
-        "node": "Builds an image on the bridge's Node 22 base (CodeBuild, arm64; npm ci --omit=dev) and deploys it as a container. Ship built JavaScript; a Dockerfile in the zip is replaced."
+        "node": "Builds an image on the bridge's Node 22 base (CodeBuild, for the agent's CPU architecture; npm ci --omit=dev) and deploys it as a container. Ship built JavaScript; a Dockerfile in the zip is replaced."
       },
       "command": "Command",
       "commandHint": "The program only, e.g. python, node or npx. It runs from the zip root without a shell.",
@@ -17857,11 +17888,24 @@
   },
   "storage": {
     "mount": {
-      "note": "Managed session storage persists files under its mount path across stop/resume of the same session (14-day idle expiry); every re-publish resets it. S3 Files / EFS mounts are shared across sessions and need the agent in a VPC network profile.",
-      "noteByo": "S3 Files / EFS mounts run in the agent's VPC network profile (TCP 2049 egress to the mount targets required). The execution role is granted mount permissions automatically, and the agent is told the mounted paths. Re-publish resets managed session storage only.",
+      "note": "Managed session storage persists files under its mount path across stop/resume of the same session (14-day idle expiry); every re-publish resets it. S3 Files / EFS mounts are shared across sessions: a VPC mount in the agent's network profile, or an endpoint mount without one (Runtime platform V2).",
+      "noteByo": "S3 Files / EFS mounts are VPC mounts with a network profile (TCP 2049 to the mount targets) or endpoint mounts without one (Runtime platform V2). The execution role is granted mount permissions automatically, and the agent is told the mounted paths. Re-publish resets managed session storage only.",
       "adminOnly": "S3 Files / EFS mounts are set by an administrator. You can re-publish with them or remove them; ask an administrator to add or change one.",
       "askAdmin": "Need a shared S3 Files / EFS directory? An administrator can add the mount.",
       "needsProfile": "S3 Files / EFS mounts need the agent in a VPC — choose a network profile in the network step.",
+      "needsV2": "S3 Files / EFS mounts without a network profile are endpoint mounts, which need Runtime platform V2 — switch the agent to V2 in its Runtime settings, or choose a network profile in the network step (VPC mount).",
+      "route": {
+        "label": "Mount route",
+        "endpoint": "Endpoint mount",
+        "vpc": "VPC mount",
+        "endpointHint": "The agent reaches S3 Files / EFS through the regional endpoint: no subnets, security groups or mount targets. A file system with a resource policy must allow the execution role endpoint access.",
+        "vpcHint": "The agent reaches S3 Files / EFS through the mount targets in its network's VPC.",
+        "cardTitle": "S3 Files / EFS mounts",
+        "colPath": "Mount path",
+        "colStorage": "Storage",
+        "colMode": "Mode",
+        "inline": "inline access point"
+      },
       "mcp": {
         "network": "Network",
         "public": "Public (AgentCore managed network). Choose a VPC profile in the network step when the server's tools call private back ends (databases, internal APIs).",

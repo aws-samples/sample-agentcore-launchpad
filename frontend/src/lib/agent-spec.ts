@@ -30,7 +30,7 @@ import {
 import { DEFAULT_HARNESS_NATIVE_TOOLS, DEFAULT_TIMEOUT_SECONDS } from "./agent-defaults";
 import { defaultRuntimeConfig, runtimeConfigSupported, runtimeConfigValid } from "./runtime-config";
 import { type CatalogMountRow, catalogMountsSpec, catalogRowsFromSpec, maxMounts, rowNeedsVpc } from "./api/storage";
-import { BYO_MOUNT_METHODS } from "./storage-mounts";
+import { BYO_MOUNT_METHODS, endpointMountIssue, type MountRoute, mountRoute } from "./storage-mounts";
 import { type DelegationForm, delegationFormFromSpec, delegationSpec, delegationValid } from "./delegation";
 import { emptyStrandsForm, type StrandsForm, strandsFormFromSpec, strandsSpec, strandsValid } from "./strands-builder";
 import {
@@ -928,10 +928,25 @@ export const byocModelList = (models: string[]) => models.map((m) => m.trim()).f
 export const hasByoMounts = (form: Pick<AgentForm, "s3Mounts" | "efsMounts"> & { catalogMounts?: readonly CatalogMountRow[] }) =>
   form.s3Mounts.length > 0 || form.efsMounts.length > 0 || (form.catalogMounts?.length ?? 0) > 0;
 
-/** An S3 Files / EFS mount (NFS): the agent must run in a VPC. An S3 bucket mount does
- *  not — it works on PUBLIC and VPC alike. */
+/** An S3 Files / EFS mount (NFS): a VPC mount in a VPC, an endpoint mount on PUBLIC
+ *  (Runtime platform V2). An S3 bucket mount is neither — it works on PUBLIC and VPC alike. */
 export const hasNfsMounts = (form: Pick<AgentForm, "s3Mounts" | "efsMounts"> & { catalogMounts?: readonly CatalogMountRow[] }) =>
   form.s3Mounts.length > 0 || form.efsMounts.length > 0 || (form.catalogMounts ?? []).some(rowNeedsVpc);
+
+/** Each S3 Files / EFS mount of the form (inline or catalog, where the method takes
+ *  them) with the route it takes: `vpc` through the mount targets of the agent's network
+ *  (a profile, or a container's inline ids), `endpoint` through the regional endpoint. */
+export function nfsMountRoutes(form: AgentForm): { path: string; label: string; route: MountRoute }[] {
+  if (!byoMountsAllowed(form.method)) return [];
+  const route = mountRoute({ networkProfileId: form.networkProfileId, inlineVpc: inlineVpcSet(form) });
+  return [
+    ...form.s3Mounts.map((m) => ({ path: m.path, label: "S3 Files", route })),
+    ...form.efsMounts.map((m) => ({ path: m.path, label: "EFS", route })),
+    ...(form.catalogMounts ?? []).filter(rowNeedsVpc).map((r) => ({
+      path: r.path || `/mnt/${r.storageId}`, label: r.storageId, route,
+    })),
+  ];
+}
 
 /** The agent mounts an S3 bucket entry from the catalog. */
 export const hasBucketMounts = (form: Pick<AgentForm, "catalogMounts">) =>
@@ -994,10 +1009,15 @@ export function filesystemSpec(form: AgentForm): Pick<AgentSpecInput, "filesyste
   };
 }
 
+/** A container agent's legacy inline network (BYO mounts, no profile): any id typed. */
+export const inlineVpcSet = (form: Pick<AgentForm, "method" | "vpcSubnets" | "vpcSgs">) =>
+  form.method === "container" && (splitIds(form.vpcSubnets).length > 0 || splitIds(form.vpcSgs).length > 0);
+
 /**
  * `network` for every method (projects §12.6): the chosen profile reference (the
  * backend resolves it to subnets + security groups at deploy time); for a container
- * with BYO mounts and no profile, the legacy inline ids; otherwise omitted ⇒ PUBLIC.
+ * with BYO mounts, no profile and inline ids, the legacy inline ids; otherwise omitted
+ * ⇒ PUBLIC (its S3 Files / EFS mounts are endpoint mounts then).
  * A re-publish replaces the stored spec, so leaving a profile is just omitting it.
  */
 export function networkSpec(form: AgentForm): Pick<AgentSpecInput, "network"> {
@@ -1005,7 +1025,7 @@ export function networkSpec(form: AgentForm): Pick<AgentSpecInput, "network"> {
     const ref: NetworkProfileRefInput = { profile_id: form.networkProfileId };
     return { network: ref };
   }
-  if (form.method === "container" && hasNfsMounts(form)) {
+  if (form.method === "container" && hasNfsMounts(form) && inlineVpcSet(form)) {
     return { network: { subnets: splitIds(form.vpcSubnets), security_groups: splitIds(form.vpcSgs) } };
   }
   return {};
@@ -1321,12 +1341,14 @@ export function filesystemIssues(form: AgentForm): FilesystemIssues {
     rows,
     duplicatePaths: new Set(paths).size !== paths.length,
     tooMany: s3Mounts.length + efsMounts.length + catalogMounts.length > maxMounts(storeCount(form)),
+    // NFS mounts with no profile: endpoint mounts (platform V2), or a container's legacy
+    // inline network — which then needs both its subnets and its security groups
     vpc:
       hasNfsMounts({ s3Mounts, efsMounts, catalogMounts }) &&
       !form.networkProfileId &&
-      (form.method !== "container" ||
-        splitIds(form.vpcSubnets).length === 0 ||
-        splitIds(form.vpcSgs).length === 0),
+      (inlineVpcSet(form)
+        ? splitIds(form.vpcSubnets).length === 0 || splitIds(form.vpcSgs).length === 0
+        : endpointMountIssue(form.method, form.runtimeConfig) !== null),
   };
 }
 

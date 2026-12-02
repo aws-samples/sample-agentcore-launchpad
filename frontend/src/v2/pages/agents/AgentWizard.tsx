@@ -35,12 +35,13 @@ import {
   sourceOnMethodSwitch,
   withContextVia,
 } from "../../../lib/agent-spec";
-import { type AgentInfo, api, ApiError, type ByocPythonVersion, errorMessage, type SharedTemplateInfo } from "../../../lib/api";
+import { type AgentInfo, api, ApiError, type ByocPythonVersion, type CpuArchitecture, errorMessage, type SharedTemplateInfo } from "../../../lib/api";
 import { networkChoices, RUNTIME_NETWORK_PURPOSES } from "../../../lib/api/agent-network";
 import { networkProfilesApi } from "../../../lib/api/projects";
 import { useModelCatalog } from "../../../lib/model-catalog";
 import { adoptModelDefault, useModelDefaultsArrival } from "../../../lib/model-defaults";
 import { defaultModelFor, isCustomModelId, type ModelSource } from "../../../lib/models";
+import { cpuArchitectureOf } from "../../../lib/runtime-config";
 import { useUiVersion } from "../../../lib/ui-version";
 import { useAgentProjectPick } from "../../../lib/useAgentProjectPick";
 import { apiErrorRows, intOrNull, knobProblems, MAX_TOKENS_CEILING } from "../../../pages/create/presetSettings";
@@ -432,10 +433,12 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
     }
   };
 
-  const uploadZip = async (file: File, python?: ByocPythonVersion) => {
+  const uploadZip = async (file: File, python?: ByocPythonVersion, cpu?: CpuArchitecture) => {
     setUi((prev) => ({ ...prev, byocUploading: true }));
     try {
-      const info = await api.uploadByocArtifact(file, python ?? form.byocPython);
+      const info = await api.uploadByocArtifact(
+        file, python ?? form.byocPython, cpu ?? cpuArchitectureOf(form.runtimeConfig),
+      );
       if (!alive.current) return;
       lastZip.current = file;
       setUi((prev) => ({ ...prev, byocUpload: info }));
@@ -453,6 +456,10 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
     set({ byocPython: version });
     // the pre-resolve result is per-Python-version — re-check the staged zip
     if (lastZip.current && ui.byocUpload?.detected.has_requirements) void uploadZip(lastZip.current, version);
+  };
+  const changeCpuArchitecture = (cpu: CpuArchitecture) => {
+    // the pre-resolve result is per CPU architecture too (aarch64 vs x86_64 wheels)
+    if (lastZip.current && ui.byocUpload?.detected.has_requirements) void uploadZip(lastZip.current, undefined, cpu);
   };
 
   /* ── validation: the shared gate + per-field messages ───────────────── */
@@ -873,6 +880,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
             ui={{ ...ui, customSkills }}
             onUpload={(file) => void uploadZip(file)}
             onPython={changePython}
+            cpuLocked={Boolean(edit)}
           />
           <FilesystemCard form={form} set={set} touched={touched} network={false} />
           <ByocEnvCard form={form} set={set} />
@@ -889,6 +897,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
             ui={{ ...ui, customSkills }}
             onUpload={(file) => void uploadZip(file)}
             onPython={changePython}
+            cpuLocked={Boolean(edit)}
           />
           <FilesystemCard form={form} set={set} touched={touched} network={false} />
           <ByocModelsCard form={form} set={set} err={err} applySource={applySource} />
@@ -906,7 +915,12 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
         </>
       )}
 
-      {step === 1 && <RuntimeConfigCard form={form} set={set} touched={touched} preserve={Boolean(edit)} />}
+      {step === 1 && (
+        <RuntimeConfigCard
+          form={form} set={set} touched={touched} preserve={Boolean(edit)}
+          onCpuArchitecture={changeCpuArchitecture}
+        />
+      )}
 
       {step === 2 && (
         <WizardReview

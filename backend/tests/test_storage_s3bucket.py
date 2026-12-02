@@ -108,9 +108,14 @@ def test_a_bucket_reference_is_public_ok_and_nfs_still_needs_a_vpc():
     nfs = {"storage_id": "lake", "kind": "s3files",
            "access_point_arn": "arn:aws:s3files:us-west-2:111122223333:file-system/fs-1/"
                                "access-point/fsap-1"}
-    with pytest.raises(ValidationError, match="require VPC network"):
+    # without a network profile the NFS mount is an endpoint mount: platform V2 only
+    with pytest.raises(ValidationError, match="are endpoint mounts"):
         AgentSpec(name="fs-agent", method="zip_runtime", system_prompt="p",
                   filesystem={"mounts": [mount, nfs]})
+    v2 = AgentSpec(name="fs-agent", method="zip_runtime", system_prompt="p",
+                   runtime_config={"platform_version": "V2", "billing_model": "consumption"},
+                   filesystem={"mounts": [mount, nfs]})
+    assert v2.endpoint_mounts
 
 
 def test_every_filesystem_entry_counts_against_the_limit_of_five():

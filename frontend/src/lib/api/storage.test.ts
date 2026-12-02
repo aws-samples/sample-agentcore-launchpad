@@ -118,6 +118,15 @@ describe("the console's S3 Files creation (storage-mounts §7)", () => {
       data_class: "reference", posix_uid: 0, posix_gid: 1000, root_directory: "/data" });
   });
 
+  it("an endpoint-only create needs no network profile and sends none", () => {
+    const form = { ...emptyProvisionForm(), id: "invoices", endpoint_only: true };
+    expect(validateProvision(form)).toEqual({});
+    expect(provisionFormToBody(form)).toEqual({ id: "invoices", name: undefined, endpoint_only: true, max_mode: "ro",
+      data_class: "reference", posix_uid: 1000, posix_gid: 1000, root_directory: "/data" });
+    // switching back to VPC mounts asks for the profile again
+    expect(validateProvision({ ...form, endpoint_only: false }).network_profile_id).toBe("v3.storage.provision.errProfile");
+  });
+
   it("shows running jobs and a failed latest one, once per storage", () => {
     const shown = visibleJobs([
       job({ job_id: "a", storage_id: "x" }),

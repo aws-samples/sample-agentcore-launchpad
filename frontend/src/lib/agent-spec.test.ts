@@ -16,6 +16,8 @@ import {
   filesystemValid,
   formFromStoredSpec,
   hasByoMounts,
+  networkSpec,
+  nfsMountRoutes,
   republishSpec,
   storeCount,
   withContextVia,
@@ -331,15 +333,31 @@ describe("BYO mounts on every method (storage-mounts §3)", () => {
     expect(buildMcpServerSpec({ ...byoc, protocol: "mcp" as const, mcpTargetName: "crm" }).filesystem).toEqual(sent);
   });
 
-  it("a mount without a profile needs one; only a container may use inline subnets", () => {
-    for (const method of ["harness", "zip_runtime", "byoc"] as const) {
-      const form = { ...emptyAgentForm(method), s3Mounts: s3, vpcSubnets: "subnet-1", vpcSgs: "sg-1" };
-      expect(filesystemIssues(form).vpc).toBe(true);
-      expect(filesystemIssues({ ...form, networkProfileId: "np-1" }).vpc).toBe(false);
+  it("a mount without a profile is an endpoint mount: Runtime platform V2 only", () => {
+    const v1 = { platform_version: "V1" as const, billing_model: "consumption" as const, minimum_memory_mib: null };
+    for (const method of ["zip_runtime", "byoc", "container"] as const) {
+      // a new form defaults to V2: endpoint mounts, no network needed
+      const form = { ...emptyAgentForm(method), s3Mounts: s3 };
+      expect(filesystemIssues(form).vpc).toBe(false);
+      expect(nfsMountRoutes(form).map((r) => r.route)).toEqual(["endpoint"]);
+      expect(networkSpec(form)).toEqual({});
+      // V1 (or an unset platform) needs a profile — or a container's inline ids
+      expect(filesystemIssues({ ...form, runtimeConfig: v1 }).vpc).toBe(true);
+      expect(filesystemIssues({ ...form, runtimeConfig: null }).vpc).toBe(true);
+      expect(filesystemIssues({ ...form, runtimeConfig: v1, networkProfileId: "np-1" }).vpc).toBe(false);
+      expect(nfsMountRoutes({ ...form, networkProfileId: "np-1" }).map((r) => r.route)).toEqual(["vpc"]);
     }
-    const container = { ...emptyAgentForm("container"), s3Mounts: s3 };
-    expect(filesystemIssues(container).vpc).toBe(true);
+    // the Harness has no platform setting: its mounts go over the endpoint
+    expect(filesystemIssues({ ...emptyAgentForm("harness"), s3Mounts: s3 }).vpc).toBe(false);
+    // only a container may use inline subnets, and then needs both halves
+    const container = { ...emptyAgentForm("container"), s3Mounts: s3, runtimeConfig: v1 };
     expect(filesystemIssues({ ...container, vpcSubnets: "subnet-1", vpcSgs: "sg-1" }).vpc).toBe(false);
+    expect(filesystemIssues({ ...container, runtimeConfig: null, vpcSubnets: "subnet-1" }).vpc).toBe(true);
+    const inlineV2 = { ...container, runtimeConfig: emptyAgentForm("container").runtimeConfig, vpcSubnets: "subnet-1", vpcSgs: "sg-1" };
+    expect(networkSpec(inlineV2)).toEqual({ network: { subnets: ["subnet-1"], security_groups: ["sg-1"] } });
+    expect(nfsMountRoutes(inlineV2).map((r) => r.route)).toEqual(["vpc"]);
+    const zip = { ...emptyAgentForm("zip_runtime"), s3Mounts: s3, vpcSubnets: "subnet-1", vpcSgs: "sg-1", runtimeConfig: v1 };
+    expect(filesystemIssues(zip).vpc).toBe(true);
   });
 });
 
@@ -435,11 +453,12 @@ describe("storage catalog mounts in the wizard (storage-mounts SM-2)", () => {
     expect(formFromStoredSpec("harness", "fs-c", spec).form.catalogMounts).toEqual(picks);
   });
 
-  it("counts catalog picks as BYO mounts: a profile is needed", () => {
-    const form = { ...emptyAgentForm("zip_runtime"), catalogMounts: picks };
+  it("counts catalog picks as BYO mounts: a profile is needed off platform V2", () => {
+    const form = { ...emptyAgentForm("zip_runtime"), catalogMounts: picks, runtimeConfig: null };
     expect(hasByoMounts(form)).toBe(true);
     expect(filesystemIssues(form).vpc).toBe(true);
     expect(filesystemIssues({ ...form, networkProfileId: "np-1" }).vpc).toBe(false);
+    expect(filesystemIssues({ ...form, runtimeConfig: emptyAgentForm("zip_runtime").runtimeConfig }).vpc).toBe(false);
   });
 
   it("checks catalog paths for duplicates and caps inline + catalog at four", () => {

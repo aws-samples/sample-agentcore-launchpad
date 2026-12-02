@@ -90,6 +90,7 @@ def create_code_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """CreateAgentRuntime from a zip on S3, instrumented via ADOT.
 
@@ -101,13 +102,16 @@ def create_code_runtime(
     ``vpc`` = the spec's resolved network profile ``{subnets, security_groups}``
     (`network_profiles.resolve_vpc`); None = PUBLIC. ``filesystem_configurations``
     (`deployer/filesystem.py`) is the session storage plus any S3 Files / EFS
-    mounts; the latter need ``vpc`` (storage-mounts §3.2). ``tags`` are added to
-    the `launchpad:*` project tags the environment's span attributes imply
-    (`_runtime_tags`). ``platform_version`` and ``resource_configurations`` are
-    optional passthroughs: callers without them (workers/probes) keep AWS defaults.
+    mounts; those reach the file system through ``vpc`` (a VPC mount) or, with ``vpc``
+    None on platform V2, the regional endpoint (an endpoint mount). ``tags`` are added
+    to the `launchpad:*` project tags the environment's span attributes imply
+    (`_runtime_tags`). ``platform_version``, ``resource_configurations`` and
+    ``cpu_configurations`` (the CPU architecture, ``[{"architecture": "X86_64"}]``;
+    immutable after create) are optional passthroughs: callers without them
+    (workers/probes) keep AWS defaults (V1, consumption, ARM64).
     An update preserves an omitted platform but resets omitted resources to
     consumption; agent deployers resolve preservation before calling here."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeName": runtime_name,
         "agentRuntimeArtifact": _code_artifact(
@@ -127,11 +131,28 @@ def create_code_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     if filesystem_configurations:
         params["filesystemConfigurations"] = filesystem_configurations
     if resource_tags := _runtime_tags(environment, tags):
         params["tags"] = resource_tags
     return client.create_agent_runtime(**params)
+
+
+# Regions where Runtime V2 offers the X86_64 CPU architecture (GA 2026-11, What's New
+# "agentcore-runtime-x86-support"). Elsewhere the console does not offer it and the
+# platform refuses it before any AWS call; a refusal AWS still returns surfaces as is.
+X86_REGIONS = frozenset({
+    "us-east-1", "us-east-2", "us-west-2", "ca-central-1", "sa-east-1",
+    "eu-central-1", "eu-west-1", "eu-west-2", "eu-west-3",
+    "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2",
+})
+
+
+def x86_available(region: str) -> bool:
+    """Whether a Runtime in ``region`` may run on the X86_64 CPU architecture."""
+    return region in X86_REGIONS
 
 
 def _runtime_tags(
@@ -175,15 +196,21 @@ def _byo_entries(filesystem_configurations: list[dict[str, Any]] | None) -> bool
 
 
 def _check_mounts_network(
-    filesystem_configurations: list[dict[str, Any]] | None, vpc: dict[str, Any] | None
+    filesystem_configurations: list[dict[str, Any]] | None, vpc: dict[str, Any] | None,
+    platform_version: str | None = None,
 ) -> None:
-    """S3 Files / EFS mounts are reached from the runtime's ENIs, so they need VPC
-    mode (design storage-mounts §3.2). `AgentSpec` already refuses the combination;
-    this keeps any other caller from sending a request the service rejects late."""
-    if _byo_entries(filesystem_configurations) and not vpc:
+    """An S3 Files / EFS mount is a VPC mount (through mount targets, from the
+    runtime's ENIs; design storage-mounts §3.2) or, on PUBLIC, an endpoint mount
+    through the regional endpoint, which AgentCore accepts on platform V2 only
+    ("requires platform version V2"). `AgentSpec` already refuses the combination;
+    this keeps any other caller from sending a request the service rejects late. An
+    update that omits ``platform_version`` (a legacy agent keeping AWS's) is refused
+    too: the platform it lands on is not known here."""
+    if _byo_entries(filesystem_configurations) and not vpc and platform_version != "V2":
         raise ValueError(
-            "S3 Files / EFS mounts need the runtime in a VPC — give the agent a "
-            "network profile"
+            "S3 Files / EFS mounts need the runtime in a VPC (a VPC mount) or on "
+            "platform version V2 (an endpoint mount) — give the agent a network "
+            "profile or switch it to V2"
         )
 
 
@@ -218,6 +245,7 @@ def create_container_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """CreateAgentRuntime from an ECR image (Claude SDK container path).
 
@@ -225,7 +253,7 @@ def create_container_runtime(
     Lab exec worker caps sessions at 8h and reaps idle ones at 5min).
     ``protocol`` and ``tags`` as ``create_code_runtime`` (None / "http" = the HTTP
     default)."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeName": runtime_name,
         "agentRuntimeArtifact": {
@@ -249,6 +277,8 @@ def create_container_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     if resource_tags := _runtime_tags(environment, tags):
         params["tags"] = resource_tags
     return client.create_agent_runtime(**params)
@@ -294,6 +324,7 @@ def update_code_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """UpdateAgentRuntime with a new zip artifact — publishes a new version in
     place (same agentRuntimeId/ARN; the DEFAULT endpoint auto-rolls to it).
@@ -311,7 +342,7 @@ def update_code_runtime(
     in place. Whether the service accepts PUBLIC→VPC (or a subnet change) on
     UpdateAgentRuntime is unverified live; a refusal surfaces as the update's
     error."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeId": runtime_id,
         "agentRuntimeArtifact": _code_artifact(
@@ -331,6 +362,8 @@ def update_code_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     if filesystem_configurations:
         params["filesystemConfigurations"] = filesystem_configurations
     response = client.update_agent_runtime(**params)
@@ -353,13 +386,14 @@ def update_container_runtime(
     tags: dict[str, str] | None = None,
     platform_version: str | None = None,
     resource_configurations: list[dict[str, Any]] | None = None,
+    cpu_configurations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """UpdateAgentRuntime with a new container image — new version, same ARN.
     NB: a version bump resets managed session storage (documented UI note).
     Authorizer semantics as ``update_code_runtime``: echo to keep, omit to
     return the runtime to IAM/SigV4. ``protocol`` must be echoed too: an omitted
     protocolConfiguration resets the runtime to HTTP."""
-    _check_mounts_network(filesystem_configurations, vpc)
+    _check_mounts_network(filesystem_configurations, vpc, platform_version)
     params: dict[str, Any] = {
         "agentRuntimeId": runtime_id,
         "agentRuntimeArtifact": {"containerConfiguration": {"containerUri": container_uri}},
@@ -381,6 +415,8 @@ def update_container_runtime(
         params["platformVersion"] = platform_version
     if resource_configurations is not None:
         params["resourceConfigurations"] = resource_configurations
+    if cpu_configurations is not None:
+        params["cpuConfigurations"] = cpu_configurations
     response = client.update_agent_runtime(**params)
     _tag_updated_runtime(client, response, environment, tags)
     return response

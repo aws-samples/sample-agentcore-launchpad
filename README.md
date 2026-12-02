@@ -27,7 +27,8 @@ infrastructure (CDK). It delivers:
   **方式A — Other Agent SDK** (bring your own agent SDK — the Claude Agent SDK
   today — packaged into an ARM64 container image), or **BYOC — Bring Your Own
   Code** (upload a zip of your own agent code, or a Dockerfile build context,
-  or reference an existing private-ECR image; developers need no AWS access).
+  or reference an existing private-ECR image; developers need no AWS access —
+  ARM64 by default, or X86_64 on Runtime V2 for code built for x86).
   All of them converge into the same five-stage pipeline and land on AgentCore
   Runtime (方式A/C/BYOC) or the managed Harness service (方式B).
 - **Registry console.** A visual front end over AgentCore Registry for
@@ -92,12 +93,6 @@ For how these map onto AgentCore services, see [docs/architecture.md](docs/archi
 > doing first-time setup.
 
 ### Prerequisites
-
-> [!IMPORTANT]
-> **Raise an AgentCore service quota before you deploy.** In the AWS console, open
-> **Service Quotas → Amazon Bedrock AgentCore** and raise
-> **Maximum tool-call/tool-list/tool-search payload size** from the default **6 MB**
-> to **10 MB**. Request the increase in the region you deploy to (`us-west-2` by default).
 
 - AWS account with Bedrock AgentCore previews enabled (Runtime, Harness,
   Gateway, Policy, Evaluation) in `us-west-2`; Agent Registry is GA

@@ -12,7 +12,12 @@ from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.delegation import Delegation, check_delegation
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
 from app.schemas.requirements import assert_all_pinned, assert_plain_ranges
-from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
+from app.schemas.runtime_config import (
+    DEFAULT_CPU_ARCHITECTURE,
+    RUNTIME_CONFIG_METHODS,
+    X86_METHODS,
+    RuntimeConfig,
+)
 from app.schemas.strands_builder import (
     CODE_INTERPRETER_ID_RE,
     AgentToolRef,
@@ -504,15 +509,42 @@ BUCKET_MOUNT_UNSUPPORTED: dict[str, str] = {
         "(zip_runtime, container, byoc)"
     ),
 }
+# method → why an *endpoint mount* is refused there. An endpoint mount is an S3 Files /
+# EFS access point mounted through the service's regional endpoint from a PUBLIC agent
+# on Runtime platform V2 (AgentCore Preview, 2026-11); a *VPC mount* reaches it through
+# mount targets from an agent in a VPC (GLOSSARY.md). Empty: every method of
+# BYO_MOUNT_METHODS takes one — live probe `scripts/probe_endpoint_mounts.py`, 2026-12-01:
+# a zip runtime and a Harness (its backing runtime is V2 / PUBLIC with both entries) read
+# and write EFS and S3 Files access points whose file systems have no mount target.
+ENDPOINT_MOUNT_UNSUPPORTED: dict[str, str] = {}
+
+
+def endpoint_mount_refusal(method: str, platform_version: str | None) -> str | None:
+    """Why an agent of ``method`` on ``platform_version`` (its ``runtime_config``; None =
+    unset) cannot take an endpoint mount, or None when it can. AgentCore mounts an access
+    point over its regional endpoint only on platform V2: a V1 runtime is refused, and an
+    agent without an explicit Runtime platform (a legacy spec, which keeps whatever AWS
+    gave it) is refused too rather than guessed. The Harness has no platform setting of
+    its own; its backing runtime's platform is AWS's."""
+    if method in ENDPOINT_MOUNT_UNSUPPORTED:
+        return ENDPOINT_MOUNT_UNSUPPORTED[method]
+    if method == "harness":
+        return None
+    if platform_version == "V2":
+        return None
+    if platform_version == "V1":
+        return "they need Runtime platform version V2 and this agent runs on V1"
+    return "they need Runtime platform version V2 and this agent has no Runtime platform set"
 
 
 class FilesystemConfig(BaseModel):
     """AgentCore Runtime filesystemConfigurations (≤1 session, ≤2 inline s3, ≤2 inline
     efs, ≤4 BYO mounts in all counting catalog references).
 
-    session_storage defaults ON; an explicit JSON null disables it. BYO mounts need
-    the agent in a VPC (its network profile, `AgentSpec.network`) and a method of
-    `BYO_MOUNT_METHODS`.
+    session_storage defaults ON; an explicit JSON null disables it. BYO mounts need a
+    method of `BYO_MOUNT_METHODS`. An S3 Files / EFS mount of an agent in a VPC (its
+    network profile, `AgentSpec.network`) is a VPC mount; without a network it is an
+    endpoint mount, which needs Runtime platform V2 (`endpoint_mount_refusal`).
 
     Managed session storage and the session output folder (`outputs`, an S3 bucket
     mount) are independent: either, both or neither may be on (AgentCore lets the
@@ -537,8 +569,9 @@ class FilesystemConfig(BaseModel):
 
     @property
     def needs_vpc(self) -> bool:
-        """Whether a mount rides NFS (S3 Files / EFS, inline or catalog) and so needs the
-        agent in a VPC. An S3 bucket mount works on PUBLIC; a reference not yet stamped
+        """Whether a mount rides NFS (S3 Files / EFS, inline or catalog): a VPC mount in
+        a VPC, an endpoint mount on PUBLIC (platform V2 only). The name predates
+        endpoint mounts. An S3 bucket mount is neither; a reference not yet stamped
         (kind unknown) is checked once it is — by the storage preflight and the stored
         spec's own validation."""
         return bool(self.s3_files or self.efs
@@ -1014,6 +1047,15 @@ class AgentSpec(BaseModel):
     def _runtime_config_supported(self) -> "AgentSpec":
         if self.runtime_config is not None and self.method not in RUNTIME_CONFIG_METHODS:
             raise ValueError("runtime_config is supported only by Runtime-backed methods")
+        if (
+            self.runtime_config is not None
+            and self.runtime_config.cpu_architecture != DEFAULT_CPU_ARCHITECTURE
+            and self.method not in X86_METHODS
+        ):
+            raise ValueError(
+                f"the {self.runtime_config.cpu_architecture} CPU architecture is supported "
+                f"only by the byoc method — {self.method} builds for ARM64"
+            )
         return self
 
     @model_validator(mode="after")
@@ -1355,11 +1397,12 @@ class AgentSpec(BaseModel):
         # Despite the name this is the spec's whole mount-vs-method gate: it refuses the
         # session output folder / S3 bucket mounts on a method that cannot take them
         # (Harness), BYO mounts on a method outside BYO_MOUNT_METHODS, and NFS mounts
-        # without a network profile.
-        # BYO mounts ride the agent's own network (design storage-mounts §3.2): the
-        # mount targets are reached from the runtime's ENIs, so a PUBLIC agent cannot
-        # mount them. Refused, not dropped, so a spec never shows a mount its runtime
-        # does not have.
+        # without a network profile that cannot be endpoint mounts.
+        # An NFS mount (S3 Files / EFS) of an agent in a VPC is a VPC mount: the mount
+        # targets are reached from the runtime's ENIs (design storage-mounts §3.2). On
+        # PUBLIC it is an endpoint mount through the regional endpoint, which AgentCore
+        # offers on platform V2 only (`endpoint_mount_refusal`). Refused, not dropped,
+        # so a spec never shows a mount its runtime does not have.
         if self.filesystem.outputs is not None and self.method in BUCKET_MOUNT_UNSUPPORTED:
             raise ValueError(
                 f"the session output folder is not supported by the {self.method} "
@@ -1380,11 +1423,26 @@ class AgentSpec(BaseModel):
                     f"{self.method} method: {BUCKET_MOUNT_UNSUPPORTED[self.method]}"
                 )
         if self.filesystem.needs_vpc and self.network is None:
-            raise ValueError(
-                "BYO file systems (S3 Files / EFS) require VPC network configuration "
-                "— choose a network profile for this agent"
-            )
+            refusal = endpoint_mount_refusal(self.method, self.platform_version)
+            if refusal is not None:
+                raise ValueError(
+                    f"S3 Files / EFS mounts without a network profile are endpoint mounts, "
+                    f"and {refusal} — switch the agent to Runtime platform V2, or choose a "
+                    "network profile (VPC mount)"
+                )
         return self
+
+    @property
+    def platform_version(self) -> str | None:
+        """The Runtime platform the spec asks for (`runtime_config`), None when unset."""
+        return self.runtime_config.platform_version if self.runtime_config else None
+
+    @property
+    def endpoint_mounts(self) -> bool:
+        """The spec's NFS mounts (S3 Files / EFS) are endpoint mounts: it has some, runs
+        on PUBLIC, and its method and platform take them. False for VPC mounts."""
+        return (self.filesystem.needs_vpc and self.network is None
+                and endpoint_mount_refusal(self.method, self.platform_version) is None)
 
     @model_validator(mode="after")
     def _kb_method_supported(self) -> "AgentSpec":

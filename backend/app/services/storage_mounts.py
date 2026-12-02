@@ -27,11 +27,17 @@ spec's network profile: same VPC, a mount target in every subnet's AZ, NFS (TCP 
 out of the agent's security groups and into the mount targets'. The subnets and
 security groups are read through the workspace's EC2 API (`set_ec2_reader`); a read
 failure degrades the network checks to warnings rather than blocking every deploy of a
-workspace whose role predates the read grants.
+workspace whose role predates the read grants. A spec with no network profile mounts
+S3 Files / EFS as **endpoint mounts** (through the regional endpoint, platform V2 only):
+none of the network checks apply, the access point must be in the agent's account and
+Region, and an info line reminds that a file system resource policy must allow endpoint
+access. With a profile they are **VPC mounts** (GLOSSARY.md).
 
 **IAM** (§4.3, `storage_iam_statements`): the mount statements grouped by mode — `rw`
 gets `ClientMount` + `ClientWrite`, `ro` only `ClientMount` — keeping the probed shape of
 `agent_iam.fs_policy_document` (the `GetAccessPoint` and `ListMountTargets` statements).
+An agent with endpoint mounts also gets the endpoint actions (`CreateMountSession`, the
+`s3files-endpoint` / `elasticfilesystem-endpoint` client actions); a VPC agent never.
 """
 
 import ipaddress
@@ -55,6 +61,7 @@ from app.schemas.agent import (
     BUCKET_NAME_RE,
     BUCKET_OWNER_RE,
     BUCKET_REGION_RE,
+    endpoint_mount_refusal,
 )
 from app.services.agentcore.filesystem_kinds import (
     LIVE_KIND,
@@ -669,7 +676,9 @@ def _available(status: Any) -> bool:
 
 def storage_results(facts: dict[str, Any]) -> list[dict[str, Any]]:
     """The storage-only checks of an entry: the access point, its file system, mount
-    targets, and whether they sit in one VPC."""
+    targets, and whether they sit in one VPC. A file system without a mount target is
+    not blocked: endpoint mounts (PUBLIC agents on platform V2) reach it through the
+    regional endpoint (probed 2026-12-01); a VPC agent's preflight blocks on it."""
     out: list[dict[str, Any]] = []
     ap = facts.get("access_point")
     if ap is None:
@@ -686,10 +695,11 @@ def storage_results(facts: dict[str, Any]) -> list[dict[str, Any]]:
                        f"the file system is {fs.get('status') if fs else 'missing'}"))
     targets = [t for t in facts.get("mount_targets") or [] if _available(t.get("status"))]
     azs = sorted({t["availability_zone_id"] for t in targets if t.get("availability_zone_id")})
-    out.append(_result("mount_targets", "ok" if targets else "block",
+    out.append(_result("mount_targets", "ok" if targets else "info",
                        f"{len(targets)} available mount target(s) in {', '.join(azs)}"
                        if targets else "the file system has no available mount target — "
-                       "agents could not reach it", azs=azs))
+                       "only endpoint mounts (agents without a network profile, on Runtime "
+                       "platform V2) reach it; a VPC mount needs a mount target", azs=azs))
     vpcs = sorted({t["vpc_id"] for t in targets if t.get("vpc_id")})
     if len(vpcs) > 1:
         out.append(_result("mount_targets.vpc", "warn",
@@ -1007,13 +1017,21 @@ def _entry_results(entry: dict[str, Any], mode: str) -> list[dict[str, Any]]:
 
 
 def evaluate_mount(
-    entry: dict[str, Any], network: dict[str, Any], *, mode: str = "ro", method: str = "",
-    byoc_image: bool = False, gated: bool = False,
+    entry: dict[str, Any], network: dict[str, Any] | None, *, mode: str = "ro",
+    method: str = "", byoc_image: bool = False, gated: bool = False,
+    endpoint: bool = False, workspace: Any = None,
 ) -> list[dict[str, Any]]:
     """The §5 checks of one mount of `entry` (a `to_dict` view) from an agent placed in
     `network`: ``{vpc_id, subnet_ids, security_group_ids, subnets (EC2 rows | None),
     groups (EC2 rows by id | None), azs (AZ ids | None), dns (bool | None),
-    read_error}``. Every result carries ``storage_id``."""
+    read_error}``. Every result carries ``storage_id``.
+
+    ``endpoint`` checks an endpoint mount instead (a PUBLIC agent on platform V2;
+    `network` is then unused): it rides no mount target, VPC, Availability Zone, TCP
+    2049 or DNS of the customer's, so those checks are skipped; the access point must
+    sit in the agent's account and Region (``workspace``, when given), and the file
+    system's resource policy — which the platform cannot read for S3 Files — must allow
+    endpoint access (an info line)."""
     sid = entry["id"]
     out: list[dict[str, Any]] = []
 
@@ -1022,6 +1040,11 @@ def evaluate_mount(
 
     # 1 — the entry itself
     out.extend(_entry_results(entry, mode))
+    if endpoint:
+        out.extend(_endpoint_results(entry, workspace))
+        out.extend(_agent_side_results(entry, mode=mode, method=method,
+                                       byoc_image=byoc_image, gated=gated))
+        return out
     targets = [t for t in entry.get("mount_targets") or [] if _available(t.get("status"))]
     if not targets:
         add("storage.mount_targets", "warn" if entry.get("status") == "unchecked" else "block",
@@ -1088,6 +1111,49 @@ def evaluate_mount(
     if network.get("dns") is False:
         add("storage.dns", "block", "the VPC needs DNS resolution and DNS hostnames on to "
             "resolve the file system's name")
+    out.extend(_agent_side_results(entry, mode=mode, method=method, byoc_image=byoc_image,
+                                   gated=gated))
+    return out
+
+
+def _endpoint_results(entry: dict[str, Any], workspace: Any) -> list[dict[str, Any]]:
+    """What an endpoint mount needs of the storage that the platform can say: the access
+    point in the agent's own account and Region (AgentCore mounts no other over the
+    endpoint), and a reminder about the file system's resource policy."""
+    sid = entry["id"]
+    label = "S3 Files" if entry.get("kind") == "s3files" else "EFS"
+    out: list[dict[str, Any]] = []
+    parts = str(entry.get("access_point_arn") or "").split(":")
+    if workspace is not None and len(parts) > 4:
+        region, account = parts[3], parts[4]
+        if (region, account) != (workspace.region, workspace.account_id):
+            out.append({**_result(
+                "storage.endpoint_scope", "block",
+                f"{sid} is in {account} / {region}: an endpoint mount needs the access point "
+                f"in the agent's account and Region ({workspace.account_id} / "
+                f"{workspace.region}) — use a VPC mount, or storage of this workspace"),
+                "storage_id": sid})
+    prefix = "s3files-endpoint" if entry.get("kind") == "s3files" else \
+        "elasticfilesystem-endpoint"
+    out.append({**_result(
+        "storage.endpoint_policy", "info",
+        f"endpoint mount: the agent reaches {sid} through the regional {label} endpoint, "
+        "not a mount target — if the file system has a resource policy, it must allow "
+        f"the agent's execution role the {prefix}:Client* actions"), "storage_id": sid})
+    return out
+
+
+def _agent_side_results(entry: dict[str, Any], *, mode: str, method: str, byoc_image: bool,
+                        gated: bool) -> list[dict[str, Any]]:
+    """The §5 checks that hold for every route (VPC and endpoint mounts alike): the
+    access point's POSIX identity, a brought image's architecture and shared state
+    under a gated workspace."""
+    sid = entry["id"]
+    out: list[dict[str, Any]] = []
+
+    def add(check: str, severity: str, message: str, **details: Any) -> None:
+        out.append({**_result(check, severity, message, **details), "storage_id": sid})
+
     # 7 — POSIX identity
     uid = entry.get("posix_uid")
     if uid is not None:
@@ -1100,8 +1166,8 @@ def evaluate_mount(
                 f"{entry.get('posix_gid')} — make sure the agent's files allow it")
     # 8 — architecture of a brought image
     if byoc_image:
-        add("storage.arch", "info", "AgentCore runs linux/arm64 — a brought image must be "
-            "built for it")
+        add("storage.arch", "info", "a brought image must be built for the agent's CPU "
+            "architecture — linux/arm64 (ARM64) or linux/amd64 (X86_64)")
     # 9 — shared state written by a gated workspace's release gate (§8.2)
     if mode == "rw" and entry.get("data_class") == "shared_state" and gated:
         add("storage.shared_state", "warn", f"{sid} is shared state mounted read-write: the "
@@ -1262,10 +1328,25 @@ def preflight_spec(db: Session, ctx: Any, spec: dict[str, Any],
         results.extend(evaluate_bucket_mount(
             entry, mode=mount.get("mode") or "ro", method=str(spec.get("method") or ""),
             platform_version=platform))
+    byoc = spec.get("byoc") or {}
+    byoc_image = spec.get("method") == "byoc" and byoc.get("artifact_kind") == "container_image"
     if network is None:
-        results.extend({**_result("storage.network", "block", "S3 Files / EFS mounts need the "
-                                  "agent in a VPC — choose a network profile"),
-                        "storage_id": m["storage_id"]} for m, _e in nfs)
+        # PUBLIC: an S3 Files / EFS mount is an endpoint mount, on platform V2 only
+        refusal = endpoint_mount_refusal(str(spec.get("method") or ""), platform)
+        if refusal is not None:
+            results.extend({**_result(
+                "storage.network", "block",
+                f"S3 Files / EFS mounts without a network profile are endpoint mounts, and "
+                f"{refusal} — switch the agent to Runtime platform V2, or choose a "
+                "network profile (VPC mount)"), "storage_id": m["storage_id"]}
+                for m, _e in nfs)
+            return {"status": status_of(results), "results": results}
+        gated = _gated(db, ctx.id) if nfs else False
+        for mount, entry in nfs:
+            results.extend(evaluate_mount(
+                entry, None, mode=mount.get("mode") or "ro",
+                method=str(spec.get("method") or ""), byoc_image=byoc_image, gated=gated,
+                endpoint=True, workspace=ctx))
         return {"status": status_of(results), "results": results}
     if network.get("missing"):
         results.append(_result("storage.network", "block",
@@ -1275,15 +1356,11 @@ def preflight_spec(db: Session, ctx: Any, spec: dict[str, Any],
         mt_groups = sorted({g for _m, e in nfs for t in e["mount_targets"]
                             for g in t.get("security_groups") or []})
         _read_network(ctx, network, mt_groups)
-        byoc = spec.get("byoc") or {}
         gated = _gated(db, ctx.id)
         for mount, entry in nfs:
             results.extend(evaluate_mount(
                 entry, network, mode=mount.get("mode") or "ro",
-                method=str(spec.get("method") or ""),
-                byoc_image=spec.get("method") == "byoc"
-                and byoc.get("artifact_kind") == "container_image",
-                gated=gated))
+                method=str(spec.get("method") or ""), byoc_image=byoc_image, gated=gated))
     for _mount, entry in buckets:
         results.extend(_bucket_vpc_results(ctx, network, entry))
     return {"status": status_of(results), "results": results}
@@ -1628,8 +1705,20 @@ def storage_iam_statements(spec: Any, resources: dict[str, dict[str, Any]] | Non
 
     S3 bucket mounts (`bucket_iam_statements`) follow the NFS ones. Their prefixes name the
     agent, so ``agent_id`` is required for a per-session one (``ValueError`` otherwise).
+
+    Endpoint mounts (`AgentSpec.endpoint_mounts`: a PUBLIC agent on platform V2) also
+    need the endpoint actions (devguide runtime-filesystem-configurations, "IAM
+    permissions"; EFS user guide "Permissions for EFS Endpoints"): each client action
+    under the endpoint's own IAM name too — `s3files-endpoint:` / `elasticfilesystem-
+    endpoint:` ClientMount (+ ClientWrite for rw), in the same statement, which the
+    wildcards `s3files:Client*` / `elasticfilesystem:Client*` do NOT cover — and
+    `CreateMountSession`, on the S3 Files file systems / `*` for EFS (an EFS access point
+    ARN does not name its file system; the action only hands out connection details),
+    plus EFS `DescribeAccessPoints`. A VPC agent never gets them: they would open the
+    file systems to the regional endpoint.
     """
     resources = resources or {}
+    endpoint = bool(getattr(spec, "endpoint_mounts", False))
     groups: dict[str, dict[str, list[str]]] = {
         kind: {"rw": [], "ro": []} for kind in ("s3files", "efs")
     }
@@ -1654,7 +1743,7 @@ def storage_iam_statements(spec: Any, resources: dict[str, dict[str, Any]] | Non
             if not arns:
                 continue
             statements.append({
-                "Effect": "Allow", "Action": actions,
+                "Effect": "Allow", "Action": _with_endpoint(actions, endpoint),
                 "Resource": sorted({a.split("/access-point/")[0] for a in arns}),
                 "Condition": {"ArnEquals": {"s3files:AccessPointArn": arns}},
             })
@@ -1663,6 +1752,9 @@ def storage_iam_statements(spec: Any, resources: dict[str, dict[str, Any]] | Non
                            "Resource": s3_all})
         statements.append({"Effect": "Allow", "Action": ["s3files:ListMountTargets"],
                            "Resource": fs_arns})
+        if endpoint:
+            statements.append({"Effect": "Allow", "Action": ["s3files:CreateMountSession"],
+                               "Resource": fs_arns})
     efs = groups["efs"]
     for mode, actions in (("rw", ["elasticfilesystem:ClientMount",
                                   "elasticfilesystem:ClientWrite"]),
@@ -1670,9 +1762,14 @@ def storage_iam_statements(spec: Any, resources: dict[str, dict[str, Any]] | Non
         arns = [a for a in dict.fromkeys(efs[mode]) if mode == "rw" or a not in efs["rw"]]
         if arns:
             statements.append({
-                "Effect": "Allow", "Action": actions, "Resource": "*",
+                "Effect": "Allow", "Action": _with_endpoint(actions, endpoint),
+                "Resource": "*",
                 "Condition": {"ArnEquals": {"elasticfilesystem:AccessPointArn": arns}},
             })
+    if endpoint and (efs["rw"] or efs["ro"]):
+        statements.append({"Effect": "Allow", "Action": [
+            "elasticfilesystem:CreateMountSession", "elasticfilesystem:DescribeAccessPoints"],
+            "Resource": "*"})
     buckets = [m for kind, m in spec.filesystem.catalog_mounts() if kind == S3_BUCKET]
     grants = bucket_grants([m.model_dump() for m in buckets], agent_id or "")
     outputs = spec.filesystem.outputs
@@ -1684,6 +1781,24 @@ def storage_iam_statements(spec: Any, resources: dict[str, dict[str, Any]] | Non
     if grants:
         statements.extend(bucket_iam_statements(grants, partition))
     return statements
+
+
+# the IAM name of an endpoint mount's client actions, per file system service
+ENDPOINT_IAM_NAMES = {"s3files": "s3files-endpoint", "elasticfilesystem":
+                      "elasticfilesystem-endpoint"}
+
+
+def _with_endpoint(actions: list[str], endpoint: bool) -> list[str]:
+    """``actions`` plus, for an endpoint mount, each one under the endpoint's IAM name
+    (``s3files:ClientMount`` → ``s3files-endpoint:ClientMount``): AgentCore authorizes a
+    client action through the regional endpoint under both names."""
+    if not endpoint:
+        return list(actions)
+    twins = []
+    for action in actions:
+        service, _sep, name = action.partition(":")
+        twins.append(f"{ENDPOINT_IAM_NAMES[service]}:{name}")
+    return [*actions, *twins]
 
 
 # ── an agent's storage (§10 "storage" card) ───────────────────────────────────
@@ -1751,7 +1866,10 @@ def live_mounts(control: Any, db: Session, agent: Agent) -> dict[str, Any]:
 
 def agent_storage(db: Session, agent: Agent) -> dict[str, Any]:
     """The card body: each catalog mount with its entry's state, plus the inline
-    (legacy) mounts as they are."""
+    (legacy) mounts as they are. ``nfs_route`` says how the agent's S3 Files / EFS
+    mounts are reached: ``vpc`` (VPC mounts, the agent has a network profile) or
+    ``endpoint`` (endpoint mounts, a PUBLIC agent); one route serves every NFS mount of
+    an agent."""
     workspace_id = agent.workspace_id or ""
     spec = agent.spec or {}
     mounts = []
@@ -1780,7 +1898,7 @@ def agent_storage(db: Session, agent: Agent) -> dict[str, Any]:
     session = fs.get("session_storage", {"mount_path": "/mnt/workspace"})
     outputs = fs.get("outputs")
     return {"agent_id": agent.id, "version": agent.version, "mounts": mounts,
-            "inline": inline,
+            "inline": inline, "nfs_route": "vpc" if spec.get("network") else "endpoint",
             "session_storage": (session or {}).get("mount_path") if session else None,
             # the session output folder (null = off); its objects expire after 30 days
             "outputs": ({"mount_path": outputs.get("mount_path") or OUTPUTS_DEFAULT_PATH,

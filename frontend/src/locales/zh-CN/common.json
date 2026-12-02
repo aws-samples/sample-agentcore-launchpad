@@ -642,7 +642,7 @@
       },
       "byocKindDesc": {
         "code_zip": "Python 源码 zip 包；部署到直连代码运行时（S3 → CreateAgentRuntime）。",
-        "container_source": "含 Dockerfile 的 zip 包；在 CodeBuild 上构建 ARM64 镜像并推送到 ECR。",
+        "container_source": "含 Dockerfile 的 zip 包；在 CodeBuild 上按 Agent 的 CPU 架构（ARM64 或 X86_64）构建镜像并推送到 ECR。",
         "container_image": "本账户私有 ECR 中已有的镜像；无需构建。"
       },
       "byocUpload": "源码 zip",
@@ -654,10 +654,10 @@
       "byocReqsOk": "requirements.txt 可为运行时目标解析——共 {{count}} 个包。",
       "byocReqsFailed": "requirements.txt 无法为运行时目标解析——部署将在 package 阶段失败：",
       "byocImageUri": "ECR 镜像 URI",
-      "byocImageHint": "本账户本区域的私有 ECR 镜像（ARM64）。公共镜像仓库会被拒绝。",
+      "byocImageHint": "本账户本区域的私有 ECR 镜像，须为 Agent 的 CPU 架构构建（linux/arm64；选 X86_64 时为 linux/amd64）。公共镜像仓库会被拒绝。",
       "byocEntrypoint": "入口文件",
       "byocPython": "Python 版本",
-      "byocInstallReqs": "解析 requirements.txt（linux/aarch64）",
+      "byocInstallReqs": "解析 requirements.txt（linux/aarch64；X86_64 时为 linux/x86_64）",
       "byocRaw": "raw 调用契约",
       "byocRawHint": "表示你的代码自行处理调用负载；平台仍发送 {prompt, actor_id}。",
       "byocModels": "允许的模型",
@@ -673,7 +673,7 @@
       "byocEnvValue": "值",
       "byocEnvAdd": "添加变量",
       "byocContract": "运行时契约",
-      "byocContractBody": "ARM64（aarch64）·监听 8080 端口·POST /invocations + GET /ping\n调用负载：{\"prompt\": \"...\", \"actor_id\": \"...\"}\nzip ≤ 250 MiB（解压后 ≤ 750 MiB）·代码 zip 运行在托管 Python 运行时上\n使用 bedrock-agentcore SDK（BedrockAgentCoreApp + @app.entrypoint）即可满足以上全部要求。",
+      "byocContractBody": "默认 ARM64（aarch64），平台 V2 可选 X86_64·监听 8080 端口·POST /invocations + GET /ping\n调用负载：{\"prompt\": \"...\", \"actor_id\": \"...\"}\nzip ≤ 250 MiB（解压后 ≤ 750 MiB）·代码 zip 运行在托管 Python 运行时上\n使用 bedrock-agentcore SDK（BedrockAgentCoreApp + @app.entrypoint）即可满足以上全部要求。",
       "memoryOff": "关闭",
       "memoryShortOffHint": "该 Agent 部署时未开启短期记忆，重新部署后保持关闭。"
     },
@@ -2983,6 +2983,7 @@
     "byoc.zip_invalid": "上传的文件不是有效的 zip 压缩包。",
     "byoc.zip_too_many_entries": "该 zip 中的文件过多。",
     "byoc.zip_uncompressed_too_large": "该 zip 解压后过大。",
+    "byoc.image_architecture_mismatch": "镜像不是为该 Agent 的 CPU 架构构建的。请选择匹配的架构，或推送对应架构的镜像。",
     "canary.action_in_flight": "金丝雀的某个操作仍在运行——请等待其完成。",
     "canary.agent_not_active": "金丝雀 Agent 必须处于运行状态。",
     "canary.agent_unsupported": "该 Agent 不支持金丝雀发布。",
@@ -3313,6 +3314,8 @@
     "promotion.snapshot_not_found": "该 Agent 的这个发布快照不存在。",
     "promotion.system_managed": "系统托管的 Agent 不在工作区之间晋级。",
     "promotion.target_busy": "目标工作区中已有该 Agent 的另一次发布正在执行。",
+    "promotion.cpu_architecture_unavailable": "该发布包运行在 X86_64 上，目标工作区所在区域不提供该架构。",
+    "promotion.cpu_architecture_immutable": "目标工作区中的同名 Agent 运行在另一种 CPU 架构上，且无法更改。",
     "recommendation.accept_kind": "只有系统提示词推荐才能接受为 Harness 版本。",
     "recommendation.accept_not_harness": "接受推荐会发布新的 Harness 版本——该运行的 Agent 不是平台的 Harness Agent。",
     "recommendation.accept_prompt_empty": "审阅后的提示词为空。",
@@ -3528,6 +3531,8 @@
     "agent.prompt_drift_stale": "你审阅提示词之后，AWS 又发布了新的 Harness 版本。请重新审阅后再导回。",
     "agent.prompt_drift_unsupported": "这个 Agent 的提示词无法从 AWS 回读。",
     "agent.prompt_in_sync": "Launchpad 里的提示词已经和 AWS 一致，没有需要导回的内容。",
+    "agent.cpu_architecture_unavailable": "当前工作区所在区域不提供 X86_64 CPU 架构，请使用 ARM64。",
+    "agent.cpu_architecture_immutable": "CPU 架构在创建 Agent 的 runtime 时确定。如需其他架构，请新建 Agent。",
     "costs.bad_period": "请选择 1 到 92 天、且不从未来开始的自定义区间（日期格式 YYYY-MM-DD）。",
     "storage.agent_files_unavailable": "该工作空间还没有 Agent 文件存储桶——请管理员创建（default 工作空间：`cdk deploy`；其他工作空间：`POST /api/workspaces/{id}/agent-files/repair`），之后才能开启会话输出文件。",
     "chat.invalid_file_path": "该文件路径不在本会话的输出文件夹内。",
@@ -6705,7 +6710,19 @@
           "keep": "保留现有配置",
           "preserveHint": "选择新的平台和计费模型前，现有配置保持不变。选择按量计费会移除已有的承诺基线。",
           "v2Hint": "V2 需要准备快照，创建与更新可能耗时数分钟。Agent 应在初始化完成后报告健康状态。可用性取决于 AWS 区域。",
-          "docs": "查看 AWS 平台与计费指南"
+          "docs": "查看 AWS 平台与计费指南",
+          "cpu": "CPU 架构",
+          "cpuHint": "创建 runtime 时确定，之后不可更改。只有代码、wheel 或镜像是为 x86（linux/amd64）构建的，才需要选择 X86_64。",
+          "arm64": "ARM64（Graviton）— 默认",
+          "x86": "X86_64（仅 V2）",
+          "x86Region": "{{region}} 不提供 X86_64。",
+          "cpuLocked": "Agent 创建后无法更改 CPU 架构。",
+          "cpuReupload": "已按 {{cpu}} 重新检查已上传 zip 的依赖。",
+          "imageChecking": "正在检查镜像支持的 CPU 架构…",
+          "imageRuns": "镜像支持 {{platforms}}。",
+          "imagePicked": "已按镜像将 CPU 架构设为 {{cpu}}。",
+          "imageMismatch": "该镜像为 {{platforms}} 构建，无法在 {{cpu}} 上运行。请选择匹配的 CPU 架构，或推送对应架构的镜像。",
+          "imageUnreadable": "无法读取镜像的架构（{{error}}）。请确认镜像是为 {{platform}} 构建的。"
         },
         "stepMethod": "选择方式",
         "stepConfig": "配置",
@@ -7176,7 +7193,8 @@
         }
       },
       "evaluate": "评估",
-      "evaluateHint": "为该 Agent 新建一次评估任务"
+      "evaluateHint": "为该 Agent 新建一次评估任务",
+      "cpuArchitecture": "CPU 架构"
     },
     "data": {
       "title": "数据中心",
@@ -13201,7 +13219,8 @@
         "arn": "ARN",
         "copy": "复制{{label}}",
         "copied": "已复制{{label}}",
-        "copyFailed": "无法复制到剪贴板。"
+        "copyFailed": "无法复制到剪贴板。",
+        "cpuArchitecture": "CPU 架构"
       },
       "systemNote": "平台托管的预置 Agent {{label}}（Skill 版本 {{version}}）。只有管理员可以修改其设置，这里不能删除或转换。",
       "byoc": {
@@ -16463,7 +16482,13 @@
         "bucketPolicy": "推荐的存储桶策略",
         "bucketPolicyHint": "平台不会修改你的存储桶，请自行应用这份策略——其他账户的存储桶必须应用；按会话的文件夹还会借此把每次会话限制在自己的文件夹内。这一限制会让工作区账户内所有 Launchpad Agent 角色在会话运行期间无法访问该存储桶的其他路径，因此不要把它应用到还有其他条目或 Agent 挂载的存储桶。",
         "copy": "复制",
-        "copied": "已复制"
+        "copied": "已复制",
+        "route": {
+          "endpoint": "仅端点挂载",
+          "endpointHint": "文件系统没有挂载目标：只有 Runtime 平台 V2 上的公网（PUBLIC）Agent 能经区域端点挂载。VPC 内的 Agent 要挂载，需要先给文件系统补建挂载目标。",
+          "both": "VPC 挂载或端点挂载",
+          "bothHint": "VPC 内的 Agent 经挂载目标挂载；Runtime 平台 V2 上的公网（PUBLIC）Agent 经区域端点挂载。"
+        }
       },
       "access": {
         "title": "项目访问",
@@ -16505,7 +16530,7 @@
       "provision": {
         "open": "新建 S3 Files",
         "title": "新建 S3 Files 存储",
-        "intro": "控制台会新建一个开启版本控制的存储桶，在它上面建 S3 文件系统，在网络配置档的每个可用区建一个挂载目标，建一个只放行配置档安全组 NFS（TCP 2049）入站流量、没有出站规则的安全组，再建访问点，最后登记到这里。大约需要 5 到 10 分钟。",
+        "intro": "控制台会新建一个开启版本控制的存储桶，在它上面建 S3 文件系统和访问点，最后登记到这里。选择 VPC 挂载时，还会在网络配置档的每个可用区建一个挂载目标，并建一个只放行配置档安全组 NFS（TCP 2049）入站流量、没有出站规则的安全组。大约需要 5 到 10 分钟。",
         "noProfiles": "请先新建网络配置档：挂载目标会建在它的子网里。",
         "pickProfile": "选择网络配置档",
         "profileHint": "挂载这块存储的 Agent 必须运行在这个配置档的 VPC 里。它的安全组要允许 TCP 2049 出站，不允许时检查结果会提示。",
@@ -16573,7 +16598,13 @@
           "s3GatewayDocs": "AWS 文档：Amazon S3 网关终端节点",
           "ack": "我已核对上面的安全组、规则和挂载目标，以及需要我自己在 AWS 控制台完成的配置。",
           "ackFirst": "请先确认上面的网络变更"
-        }
+        },
+        "route": "Agent 的访问方式",
+        "routeVpc": "VPC 挂载（经挂载目标）",
+        "routeVpcHint": "供运行在网络配置档 VPC 内的 Agent 使用。会在该 VPC 里建挂载目标和安全组。",
+        "routeEndpoint": "仅端点挂载（无需 VPC）",
+        "routeEndpointHint": "供 Runtime 平台 V2 上的公网（PUBLIC）Agent 使用，经区域端点挂载。不建也不需要挂载目标、安全组和网络配置档。",
+        "endpointNote": "不会在任何 VPC 里新建资源。VPC 内的 Agent 要挂载这块存储，需要先给它的文件系统补建挂载目标。"
       },
       "teardown": {
         "action": "删除存储及其 AWS 资源",
@@ -17570,7 +17601,7 @@
       },
       "baseHint": {
         "python": "在托管 Python 运行时上运行；requirements.txt 照常解析。python / python3 即运行时自带的解释器。",
-        "node": "基于桥接的 Node 22 基础镜像构建（CodeBuild，arm64；npm ci --omit=dev），以容器方式部署。请上传已构建的 JavaScript；zip 中的 Dockerfile 会被替换。"
+        "node": "基于桥接的 Node 22 基础镜像构建（CodeBuild，按 Agent 的 CPU 架构；npm ci --omit=dev），以容器方式部署。请上传已构建的 JavaScript；zip 中的 Dockerfile 会被替换。"
       },
       "command": "命令",
       "commandHint": "只填程序名，如 python、node 或 npx。从 zip 根目录启动，不经过 shell。",
@@ -17857,11 +17888,24 @@
   },
   "storage": {
     "mount": {
-      "note": "托管会话存储让同一会话在停止和恢复之间保留挂载路径下的文件（闲置 14 天过期），每次重新发布都会重置。S3 Files / EFS 挂载跨会话共享，需要 Agent 位于 VPC 网络配置档中。",
-      "noteByo": "S3 Files / EFS 挂载运行在 Agent 的 VPC 网络配置档中（需放行到挂载目标的 TCP 2049 出站）。执行角色会自动获得挂载权限，Agent 也会被告知挂载路径。重新发布仅重置托管会话存储。",
+      "note": "托管会话存储让同一会话在停止和恢复之间保留挂载路径下的文件（闲置 14 天过期），每次重新发布都会重置。S3 Files / EFS 挂载跨会话共享：有网络配置档时为 VPC 挂载，没有时为端点挂载（需 Runtime 平台版本 V2）。",
+      "noteByo": "S3 Files / EFS 挂载在有网络配置档时是 VPC 挂载（需放行到挂载目标的 TCP 2049），没有时是端点挂载（需 Runtime 平台版本 V2）。执行角色会自动获得挂载权限，Agent 也会被告知挂载路径。重新发布仅重置托管会话存储。",
       "adminOnly": "S3 Files / EFS 挂载由管理员设置。你可以保留它们重新发布，也可以删除；新增或修改请联系管理员。",
       "askAdmin": "需要共享的 S3 Files / EFS 目录？可以请管理员添加挂载。",
       "needsProfile": "S3 Files / EFS 挂载需要 Agent 位于 VPC 中——请在网络步骤中选择一个网络配置档。",
+      "needsV2": "没有网络配置档的 S3 Files / EFS 挂载是端点挂载，需要 Runtime 平台版本 V2——请在 Runtime 设置中切换到 V2，或在网络步骤中选择网络配置档（VPC 挂载）。",
+      "route": {
+        "label": "挂载方式",
+        "endpoint": "端点挂载",
+        "vpc": "VPC 挂载",
+        "endpointHint": "Agent 经区域端点访问 S3 Files / EFS，无需子网、安全组或挂载目标。文件系统若配置了资源策略，必须允许执行角色经端点访问。",
+        "vpcHint": "Agent 经其网络所在 VPC 中的挂载目标访问 S3 Files / EFS。",
+        "cardTitle": "S3 Files / EFS 挂载",
+        "colPath": "挂载路径",
+        "colStorage": "存储",
+        "colMode": "模式",
+        "inline": "内联接入点"
+      },
       "mcp": {
         "network": "网络",
         "public": "公网（AgentCore 托管网络）。服务器的工具需要访问私有后端（数据库、内部 API）时，请在网络步骤中选择 VPC 配置档。",

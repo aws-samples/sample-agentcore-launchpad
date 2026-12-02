@@ -284,9 +284,9 @@ S3 bucket 的取舍就是上表的语义，并不是放弃托管会话存储的�
 是该 Agent 之前某次发布设置过的路径（`deployer/mounts.published_mount_paths`），因此算作平台的条目而被卸载，不会当作外部挂载保留；
 canary 候选版本使用同样的已发布路径（`optimization/canary_infra._candidate_mounts`）。关闭一个不会影响另一个的条目。
 
-| 方式 | 托管会话存储 | S3 bucket 会话输出文件夹 | 自带 S3 Files / EFS（+ VPC） | 发送位置 |
+| 方式 | 托管会话存储 | S3 bucket 会话输出文件夹 | 自带 S3 Files / EFS（VPC 挂载或端点挂载） | 发送位置 |
 |---|---|---|---|---|
-| `harness` | 支持 | 不支持（`BUCKET_MOUNT_UNSUPPORTED`） | 支持（P3 / P4 探测待做） | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
+| `harness` | 支持 | 不支持（`BUCKET_MOUNT_UNSUPPORTED`） | 支持（端点挂载 2026-12-01 实测；VPC 的 P3 / P4 探测待做） | `environment.agentCoreRuntimeEnvironment.filesystemConfigurations` |
 | `zip_runtime` / `studio` | 支持 | 支持，平台版本 V2 | 支持（P1 / P2 探测待做） | `CreateAgentRuntime` / `UpdateAgentRuntime` |
 | `container` | 支持 | 支持，平台版本 V2 | 支持（2026-07-13 实测） | `CreateAgentRuntime` / `UpdateAgentRuntime` |
 | `byoc`（代码 zip、镜像；Agent 与 MCP 服务器） | 支持 | 支持，平台版本 V2 | 支持（P5 探测待做） | `CreateAgentRuntime` / `UpdateAgentRuntime` |
@@ -299,10 +299,45 @@ P4 Harness 由 PUBLIC 重新发布到 VPC、P5 BYOC 镜像、P8 只读）。探�
 现在创建与每次更新都发送 spec 的列表（含会话存储），所以现有 BYOC Agent 下次重新发布时会挂上
 `/mnt/workspace`。
 
-**挂载依赖 Agent 的网络。** S3 Files / EFS 的挂载目标从运行时的 ENI 访问，所以带自带挂载的 spec
-必须引用网络（`spec.network`，即网络配置档，见下文「Agent 网络」）；PUBLIC 会被拒绝（422），
-`runtime.py` 在任何 Create / Update 调用之前再拒绝一次。挂载沿用各方式已有的 `spec_vpc` 网络放置，
-不再有只属于 container 的 VPC 路径。
+**VPC 挂载与端点挂载。** S3 Files / EFS 接入点有两种访问方式（见 GLOSSARY.md）：
+
+- **VPC 挂载**：Agent 有网络（`spec.network`，即网络配置档，见下文「Agent 网络」），从运行时的 ENI 经
+  TCP 2049 访问文件系统的挂载目标。挂载沿用各方式已有的 `spec_vpc` 网络放置，不再有只属于 container 的 VPC 路径。
+- **端点挂载**：Agent 没有网络（PUBLIC）且运行在 Runtime **平台版本 V2** 上。AgentCore 用执行角色经服务的区域端点
+  以 TLS 挂载接入点（AgentCore 预览功能，2026-11；devguide runtime-filesystem-configurations 的「PUBLIC mount flow」）。
+  不涉及子网、安全组、挂载目标或可用区对齐；接入点必须与 Agent 在同一账号和 Region。`filesystemConfigurations` 条目不变。
+
+`schemas/agent.endpoint_mount_refusal(method, platform)` 是唯一的判定：PUBLIC 且带 S3 Files / EFS 挂载的 spec，
+如果 `runtime_config` 是 V1，或根本没有指定平台（旧 spec 沿用 AWS 当初给的平台，因此不做猜测），就会被拒绝
+（“…are endpoint mounts, and they need Runtime platform version V2 … — switch the agent to Runtime platform V2, or choose a network profile”：内联挂载返回 422，目录挂载返回 409 `storage.preflight_failed`，都在任何作业开始之前）；Harness 没有平台设置，
+可以使用；探测否定的方式会连同原因写入 `ENDPOINT_MOUNT_UNSUPPORTED`。`runtime.py`（`_check_mounts_network`）
+除非调用发送 `platformVersion: V2`，否则再拒绝一次 PUBLIC + NFS；PUBLIC 重新发布（以及 canary 候选版本）只有在 spec
+使用 V2 时才保留外部添加的 S3 Files / EFS 挂载（`deployer/filesystem.endpoint_capable`）。Agent 的存储卡片说明挂载走哪条路径
+（`nfs_route: vpc | endpoint`），V2 向导以及 V2 / V3 的 Agent 详情为每个挂载标注「端点挂载」或「VPC 挂载」。
+
+**IAM 按路径授予。** 两种路径都获得 VPC 挂载的语句。带端点挂载的 Agent（`AgentSpec.endpoint_mounts`）还会在同一条
+`launchpad-fs-<agent>` 策略中获得：每个客户端操作在端点自身 IAM 名称下的同名操作（`s3files-endpoint:ClientMount` /
+`elasticfilesystem-endpoint:ClientMount`，读写时另加 `…:ClientWrite`，与原操作放在同一语句、同一 `AccessPointArn` 条件下），
+以及 `CreateMountSession`（S3 Files 作用于文件系统；EFS 用 `*`，因为 EFS 接入点 ARN 不含文件系统，这个操作只返回连接信息），
+另加 EFS 的 `DescribeAccessPoints`。通配符 `s3files:Client*` / `elasticfilesystem:Client*` 既不匹配 `-endpoint` 名称，
+也不匹配 `CreateMountSession`，所以隔离项目的权限边界（`project_iam`，`WorkspaceWide`）显式列出它们。VPC Agent 永远不会获得这些操作。
+文件系统的**资源策略**必须允许执行角色经端点访问（EFS 的默认策略只允许挂载目标，同账号下由身份策略授予即可）；
+平台读不到所有这类策略，所以预检以提示行说明（`storage.endpoint_policy`）。端点挂载失败的表现与 S3 桶挂载相同：`424`，
+消息为 “EFS mount failed: …” / “S3 Files mount failed: …”，`services/mount_failure.py` 将其转为 `424 agent.mount_failed`。
+
+线上实测（`backend/scripts/probe_endpoint_mounts.py`，2026-12-01，us-west-2，完整结果见 PR）：
+
+- PUBLIC V2 的 zip 运行时能挂载文件系统**没有任何挂载目标**的 EFS 与 S3 Files 接入点并读写（zip 运行时以 uid 991
+  `agentcore-runtime-user` 运行，以接入点的 POSIX 身份为准）。S3 Files 的写入约 90 秒内同步到存储桶。
+- **Harness：支持。** 用 PUBLIC 环境加上两个条目调用 CreateHarness 能达到 READY；后台运行时是 V2 / PUBLIC 并带着两个条目，
+  Harness 的 shell 能经两个挂载写入。
+- **V1 或不指定 `platformVersion`**（AWS 默认是 V1）：CreateAgentRuntime 以 `ValidationException` 拒绝，消息为
+  “Filesystem configurations with EFS or S3 Files access points in PUBLIC network mode require platformVersion V2. Use
+  platformVersion V2 or VPC network mode.”
+- **缺少端点操作**（只有 VPC 挂载的语句）时，运行时能创建并 READY，但第一次调用会卡住约 180 秒，然后返回
+  `409 RetryableConflictException`（“Session operation in progress, please retry”）；`InvokeAgentRuntime` 与
+  `InvokeAgentRuntimeCommand` 都是如此，而不是文档里的 `424 … mount failed`。因此缺少端点授权看起来像会话卡住。
+- **只读**（有端点操作但没有任何 `ClientWrite`）：挂载成功，写入失败，所以 `ro` 目录挂载不需要写权限。
 
 **S3 存储桶挂载（`s3BucketMount`）不是 NFS。** AgentCore Runtime V2 自己挂载 S3 桶前缀（Mountpoint
 for S3；botocore ≥ 1.44.6），PUBLIC 和 VPC 网络都可用。所有挂载类型由同一个叶子模块分类
@@ -340,7 +375,7 @@ S3 Files / EFS 挂载；Agent 的存储卡片把它显示为 `s3bucket` 类型�
 `launchpad-fs-<agent>` 内联策略（总是包含 `ClientWrite`；只读模式随存储目录一起提供）。
 
 **控制台代建 S3 Files 存储**（storage-mounts §7，`services/storage_provision.py`，
-`POST /api/storage-mounts/provision`）。管理员填写 id、网络配置档，以及访问点的 POSIX 身份和根目录；作业
+`POST /api/storage-mounts/provision`）。管理员填写 id、网络配置档（或下文的 `endpoint_only`），以及访问点的 POSIX 身份和根目录；作业
 `storage_provision` 依次新建开启版本控制的存储桶（`launchpad-s3files-<账号>-<哈希>`）、在它上面建 S3 文件系统、
 建只放行配置档安全组 TCP 2049 入站流量、没有出站规则的安全组 `launchpad-mt-<id>`（新安全组自带的全部放行出站规则会被删除：
 安全组有状态，NFS 响应不需要出站规则）、在配置档子网的每个可用区建一个挂载目标、建访问点，
@@ -360,6 +395,12 @@ V3 存储页（`/v3/storage`）提供「新建 S3 Files」对话框，逐阶段�
 创建挂载目标的网卡），以及只对带 `launchpad:managed` 标签的安全组做修改。workshop 栈的实例角色通过单独的
 `WorkshopInstanceStoragePolicy` 获得同一组权限。
 
+**仅端点**的新建（`endpoint_only: true`，不带 `network_profile_id`；二者恰好给一个）跳过 security-group 与 mount-targets 阶段，
+登记的条目不带网络配置档：它的文件系统只能经端点挂载访问（平台版本 V2 上的 PUBLIC Agent），探测已证实没有挂载目标也能挂载。
+在有人添加挂载目标之前，VPC Agent 无法挂载它。检查不再因文件系统没有挂载目标而阻断（`mount_targets` 是提示结果，说明只有端点挂载能访问）；
+VPC Agent 的预检仍会因此阻断。删除时也没有网络侧的资源需要删除。
+V3 存储详情根据已检查条目的挂载目标推出它支持的挂载方式（没有挂载目标：「仅端点挂载」；有：「VPC 挂载或端点挂载」），条目本身不记录它是怎么创建的。
+
 **存储目录**（storage-mounts §4、SM-2，`services/storage_mounts.py`，[api.zh-CN.md](api.zh-CN.md)
 「控制台存储目录 API」）。管理员按工作区把 S3 Files 或 EFS 接入点、或 S3 桶前缀（见下文）登记为目录条目（`storage_mounts`：id、种类、
 接入点、`max_mode` `ro` / `rw`、`data_class`、可选的默认网络配置档），并像网络配置档一样按项目放行
@@ -368,7 +409,8 @@ V3 存储页（`/v3/storage`）提供「新建 S3 Files」对话框，逐阶段�
 无需填写 ARN；服务端把条目的种类与接入点写入保存的 spec。**检查**通过工作区的只读 describe 调用读取接入点、
 文件系统与挂载目标；**预检**（向导调用 `POST /api/storage-mounts/preflight`，部署时再跑一次，
 `409 storage.preflight_failed`）把每个挂载与 spec 的网络配置档对照：同一 VPC、每个子网所在可用区都有挂载目标、
-Agent 安全组出站与挂载目标安全组入站放行 NFS（TCP 2049）。**IAM 按模式授予**：`storage_iam_statements`
+Agent 安全组出站与挂载目标安全组入站放行 NFS（TCP 2049）。没有配置档的 spec 改做端点挂载检查：不做上述网络检查，
+接入点不在 Agent 的账号或 Region 时阻断（`storage.endpoint_scope`），并给出资源策略提示（`storage.endpoint_policy`）。**IAM 按模式授予**：`storage_iam_statements`
 对每个挂载授予 `ClientMount`，只有 `rw` 挂载另加 `ClientWrite`（内联挂载仍为读写）。**晋级**时目录挂载是种类为
 `storage` 的资源映射引用：目录 id 即逻辑名，目标工作区的同名条目（或映射行指定的条目）必须在用且允许该项目使用，
 否则拒绝发布（`storage.unmapped`），解析后的 spec 以目标的接入点（或桶字段）重新盖章；目标条目与源条目种类不同时同样视为未映射。
@@ -390,7 +432,7 @@ spec 的 `filesystem.mounts[]`；`filesystem_entries(spec, agent_id)` 把它们�
 - **门槛。** 挂载它的 spec 必须使用 Runtime 方式且**平台版本为 V2**（`422 storage.requires_v2`；新 Agent 默认 V2，
   已有 Agent 必须明确选择 V2），托管 Harness 会被拒绝（`422 storage.method_unsupported`，数据来自
   `BUCKET_MOUNT_UNSUPPORTED`：探测 P3 显示后台运行时 `CREATE_FAILED`；复测通过后删除该行即可解除）。架构助手只提议
-  Harness Agent，因此不会列出这些条目。S3 桶挂载不需要 VPC，S3 Files / EFS 仍需要。每个 `filesystemConfigurations`
+  Harness Agent，因此不会列出这些条目。S3 桶挂载不需要 VPC；S3 Files / EFS 需要 VPC，或 Runtime 平台版本 V2（即上文的端点挂载）。每个 `filesystemConfigurations`
   条目（含会话存储）都计入 AgentCore 的五个上限。
 - **IAM**（`storage_iam_statements` → `launchpad-fs-<agent>`，形状来自探测 P4）：对桶授予 `s3:ListBucket`，
   `s3:prefix` ∈ [`<P>*`、去掉末尾斜杠的 `<P>`]，对象操作作用于 `<P>*`（`GetObject`；读写另加 `PutObject`、
@@ -514,7 +556,21 @@ JSON 或 SSE,并不规定键名。对话、公开 `/v1` API 与评估回放共�
 `message`、`content`、`completion`、`reply`,其下嵌套的 `{"text"}` 块同样算)
 显示;一个都没有的则原样渲染为紧凑 JSON,而不是空白一轮(2026-09-18 实测:
 CrewAI agent 返回 `{"answer", "session_id", "turns"}` 曾显示为空回复且无报错)。
-`{"error": …}` 作为失败轮次呈现。三种构件类型,同一个 `spec.byoc` 配置块
+`{"error": …}` 作为失败轮次呈现。
+
+**CPU 架构**(`runtime_config.cpu_architecture`):BYOC agent 可以选 X86_64 代替默认的
+ARM64,仅限平台版本 V2、仅限 AWS 列出的 14 个区域(`agentcore/runtime.X86_REGIONS`)。
+CPU 架构在创建 runtime 时确定,之后不可更改:重新部署、回滚、canary 如果换了架构会被拒绝
+(`409 agent.cpu_architecture_immutable`),平台不会删掉重建。V2 与 V3 的 Agent 详情都为
+Runtime agent 显示 CPU 架构(V3 新建和编辑 BYOC agent 时进入 V2 向导)。实测(2026-12-01):
+UpdateAgentRuntime 不传 `cpuConfigurations` 等于请求 ARM64,x86 runtime 会拒绝,
+所以每次更新都要带上 X86_64;镜像架构不匹配时 AWS 在创建阶段直接拒绝。`code_zip` 按
+`x86_64-manylinux_2_28` 解析依赖;`container_source` 复用同一个 CodeBuild 项目,
+按次覆盖为 x86 构建环境;`container_image` 在 generate 阶段读镜像 manifest,
+不匹配就拒绝(`409 byoc.image_architecture_mismatch`),读不到只记警告。详见英文版
+"CPU architecture" 一节。
+
+三种构件类型,同一个 `spec.byoc` 配置块
 (`backend/app/schemas/agent.py::ByocConfig`):
 
 | `artifact_kind` | 输入 | 到 Runtime 的路径 |

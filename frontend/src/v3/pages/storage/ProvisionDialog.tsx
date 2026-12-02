@@ -18,9 +18,12 @@ import { ProvisionPlan } from "./ProvisionPlan";
 
 /**
  * Create S3 Files storage (storage-mounts §7): the console makes a new bucket, the file
- * system, its mount targets in the network profile's Availability Zones, a mount-target
- * security group and the access point, then registers the result. Only the id, a
- * network profile and the access point's POSIX identity / root directory are asked for.
+ * system and the access point, then registers the result. For VPC mounts it also makes
+ * the mount targets in the network profile's Availability Zones and a mount-target
+ * security group (shown as a plan the administrator acknowledges); an endpoint-only
+ * create makes no VPC resource at all — its agents mount it through the regional
+ * endpoint (PUBLIC, platform V2). Only the id, the route (a network profile, or the
+ * endpoint) and the access point's POSIX identity / root directory are asked for.
  */
 export function ProvisionDialog({
   profiles,
@@ -43,7 +46,11 @@ export function ProvisionDialog({
   const [acknowledged, setAcknowledged] = useState(false);
   const errors = touched ? validateProvision(form) : {};
   const live = profiles.filter((p) => !p.archived_at);
-  const profileId = form.network_profile_id;
+  const endpointOnly = form.endpoint_only;
+  const profileId = endpointOnly ? "" : form.network_profile_id;
+  // an endpoint-only create adds nothing to a VPC: there is no plan to acknowledge
+  const ready = endpointOnly || acknowledged;
+  const noProfiles = !endpointOnly && live.length === 0;
   useEffect(() => {
     setPlan(null);
     setPlanError(null);
@@ -62,7 +69,7 @@ export function ProvisionDialog({
   };
   const submit = async () => {
     setTouched(true);
-    if (Object.keys(validateProvision(form)).length > 0 || !acknowledged) return;
+    if (Object.keys(validateProvision(form)).length > 0 || !ready) return;
     setBusy(true);
     setError(null);
     try {
@@ -89,9 +96,9 @@ export function ProvisionDialog({
       foot={
         <>
           <Btn kind="ghost" disabled={busy} onClick={onClose}>{t("v3.common.cancel")}</Btn>
-          <Btn kind="primary" busy={busy} disabled={busy || live.length === 0 || !acknowledged}
-            disabledReason={live.length === 0 ? t("v3.storage.provision.noProfiles")
-              : !acknowledged ? t("v3.storage.provision.plan.ackFirst") : undefined}
+          <Btn kind="primary" busy={busy} disabled={busy || noProfiles || !ready}
+            disabledReason={noProfiles ? t("v3.storage.provision.noProfiles")
+              : !ready ? t("v3.storage.provision.plan.ackFirst") : undefined}
             onClick={() => void submit()}>
             {t("v3.storage.provision.submit")}
           </Btn>
@@ -102,7 +109,7 @@ export function ProvisionDialog({
         onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <Notice s="info">{t("v3.storage.provision.intro")}</Notice>
         <small className="v3-hint">{t("v3.storage.provision.adminOnly")}</small>
-        {live.length === 0 && <Notice s="act">{t("v3.storage.provision.noProfiles")}</Notice>}
+        {noProfiles && <Notice s="act">{t("v3.storage.provision.noProfiles")}</Notice>}
         {field("id", t("v3.storage.form.id"),
           <input className="v3-input mono" placeholder="datasets" value={form.id}
             aria-invalid={errors.id ? true : undefined} onChange={(e) => set("id", e.target.value)} />,
@@ -110,13 +117,30 @@ export function ProvisionDialog({
         {field("name", t("v3.storage.form.name"),
           <input className="v3-input" value={form.name} aria-invalid={errors.name ? true : undefined}
             onChange={(e) => set("name", e.target.value)} />)}
-        {field("network_profile_id", t("v3.storage.form.profile"),
+        <fieldset className="v3-field" style={{ border: 0, padding: 0, margin: 0 }} data-testid="v3-storage-provision-route">
+          <span>{t("v3.storage.provision.route")}</span>
+          {([false, true] as const).map((endpoint) => (
+            <label key={String(endpoint)} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <input type="radio" name="provision-route" checked={endpointOnly === endpoint}
+                data-testid={endpoint ? "v3-storage-provision-route-endpoint" : "v3-storage-provision-route-vpc"}
+                onChange={() => set("endpoint_only", endpoint)} />
+              <span>
+                <b>{t(endpoint ? "v3.storage.provision.routeEndpoint" : "v3.storage.provision.routeVpc")}</b>
+                <small className="v3-hint" style={{ display: "block" }}>
+                  {t(endpoint ? "v3.storage.provision.routeEndpointHint" : "v3.storage.provision.routeVpcHint")}
+                </small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {!endpointOnly && field("network_profile_id", t("v3.storage.form.profile"),
           <Select className="v3-select" value={form.network_profile_id}
             onChange={(e) => set("network_profile_id", e.target.value)}>
             <option value="">{t("v3.storage.provision.pickProfile")}</option>
             {live.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
           </Select>,
           t("v3.storage.provision.profileHint"))}
+        {endpointOnly && <Notice s="info">{t("v3.storage.provision.endpointNote")}</Notice>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr", gap: 12 }}>
           {field("posix_uid", t("v3.storage.provision.uid"),
             <input className="v3-input mono" inputMode="numeric" value={form.posix_uid}

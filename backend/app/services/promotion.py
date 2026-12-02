@@ -283,6 +283,39 @@ def assert_project_reaches(
         access.resolve_project(db, identity, workspace_id, project.id, method)
 
 
+def assert_cpu_architecture_fits(db: Session, bundle: ReleaseBundle, target: Workspace) -> None:
+    """A bundle's CPU architecture must be one the target can run, refused before any
+    artifact moves: X86_64 only in a region where AWS offers it (422
+    ``promotion.cpu_architecture_unavailable``), and never different from the agent
+    already holding the name in the target (409 ``promotion.cpu_architecture_immutable``
+    — AWS cannot change a runtime's CPU architecture and the platform never recreates)."""
+    from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, cpu_architecture_of
+    from app.services.agentcore import runtime as rt
+
+    if bundle.method not in RUNTIME_CONFIG_METHODS:
+        return
+    cpu = cpu_architecture_of((bundle.spec or {}).get("runtime_config"))
+    if cpu == "X86_64" and not rt.x86_available(target.region):
+        raise AppError(
+            "promotion.cpu_architecture_unavailable",
+            f"{bundle.agent_name} runs on X86_64, which {target.region} does not offer",
+            {"region": target.region, "cpu_architecture": cpu},
+            status_code=422,
+        )
+    holder, _foreign = target_holder(db, target.id, bundle.agent_name, None)
+    if holder is None or not holder.resource_id:
+        return
+    current = cpu_architecture_of((holder.spec or {}).get("runtime_config"))
+    if current != cpu:
+        raise AppError(
+            "promotion.cpu_architecture_immutable",
+            f"{bundle.agent_name} runs on {current} in {target.id}; the bundle needs {cpu} "
+            "and a runtime's CPU architecture cannot change",
+            {"current": current, "requested": cpu, "target_workspace_id": target.id},
+            status_code=409,
+        )
+
+
 def evaluate_gates(db: Session, bundle: ReleaseBundle, target: Workspace) -> dict[str, Any]:
     """The checks an approver sees, each with a verdict and a reason.
 
@@ -400,6 +433,7 @@ def request_promotion(
             Promotion.status.in_(OPEN_STATUSES),
         )
     ).first()
+    assert_cpu_architecture_fits(db, bundle, target)
     if open_request is not None:
         raise AppError(
             "promotion.already_open",

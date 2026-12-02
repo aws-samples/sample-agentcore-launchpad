@@ -38,7 +38,7 @@ from typing import Any
 
 from app.core.config import REPO_ROOT, get_settings
 from app.core.errors import AppError, NotFoundError, cleanup_error, is_not_found
-from app.core.runtime_target import pip_platform_args
+from app.core.runtime_target import machine, pip_platform_args
 from app.deployer import model_profile
 from app.deployer.environment import runtime_environment
 from app.deployer.filesystem import filesystem_configurations, runtime_update_mounts
@@ -52,7 +52,8 @@ from app.deployer.return_url import RETURN_URL_WARNING, register_return_url_stag
 from app.deployer.runtime_config import runtime_config_kwargs
 from app.models.ledger import Agent
 from app.schemas.agent import AgentSpec, ByocConfig, McpStdioWrapper, parse_ecr_image_uri
-from app.services import agent_iam, byoc_uploads, cost_tags, mcp_servers, project_storage
+from app.schemas.runtime_config import cpu_architecture_of
+from app.services import agent_iam, byoc_uploads, cost_tags, ecr, mcp_servers, project_storage
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
@@ -98,6 +99,15 @@ def _config(spec: AgentSpec) -> ByocConfig:
     if spec.byoc is None:  # schema guarantees this; belt for hand-built rows
         raise RuntimeError("byoc spec has no byoc settings block")
     return spec.byoc
+
+
+def agent_cpu_architecture(agent: Agent) -> str:
+    """The CPU architecture the agent's stored spec names (ARM64 when unset)."""
+    return cpu_architecture_of((agent.spec or {}).get("runtime_config"))
+
+
+def _arch_label(cpu_architecture: str) -> str:
+    return "amd64" if cpu_architecture == "X86_64" else "arm64"
 
 
 def stdio_wrapper(spec: AgentSpec) -> McpStdioWrapper | None:
@@ -197,6 +207,8 @@ def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
 
     if cfg.artifact_kind == "container_image":
         digest, pushed_at = describe_image(ctx.workspace, cfg.image_uri or "")
+        check_image_architecture(ctx.workspace, cfg.image_uri or "",
+                                 agent_cpu_architecture(agent), ctx.log)
         provenance = {
             "sha256": digest,
             "size_bytes": 0,
@@ -261,11 +273,9 @@ def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
     )
 
 
-def describe_image(
-    workspace: WorkspaceContext, image_uri: str, ecr_client: Any = None
-) -> tuple[str, str]:
-    """(imageDigest, imagePushedAt ISO) of a private ECR image in THIS
-    account+region — refuses other accounts/regions and missing images."""
+def _image_ref_of(workspace: WorkspaceContext, image_uri: str) -> tuple[str, dict[str, str]]:
+    """``(repository, imageIds entry)`` of a private ECR image URI in THIS
+    account+region — refuses other accounts/regions."""
     parsed = parse_ecr_image_uri(image_uri)
     if parsed is None:
         raise RuntimeError(f"'{image_uri}' is not a private ECR image URI")
@@ -278,12 +288,62 @@ def describe_image(
     rest = image_uri.split(".amazonaws.com/", 1)[1]
     if "@sha256:" in rest:
         repo, _, ref = rest.partition("@")
-        image_id = {"imageDigest": ref}
-    else:
-        repo, _, ref = rest.rpartition(":")
-        image_id = {"imageTag": ref}
-    ecr = ecr_client or workspace.client("ecr")
-    detail = ecr.describe_images(repositoryName=repo, imageIds=[image_id])
+        return repo, {"imageDigest": ref}
+    repo, _, ref = rest.rpartition(":")
+    return repo, {"imageTag": ref}
+
+
+def image_architecture_report(
+    workspace: WorkspaceContext, image_uri: str, ecr_client: Any = None
+) -> dict[str, Any]:
+    """What a brought image runs on: ``{readable, platforms, cpu_architectures,
+    error}``. An unreadable image (no ECR read on that repository — a spoke workspace
+    reads only the Launchpad repositories) is ``readable: False``, never an error."""
+    repo, image_id = _image_ref_of(workspace, image_uri)
+    try:
+        platforms = ecr.image_platforms(ecr_client or workspace.client("ecr"), repo, image_id)
+    except ecr.ImagePlatformUnreadable as exc:
+        return {"readable": False, "platforms": [], "cpu_architectures": [],
+                "error": str(exc)}
+    return {"readable": True, "platforms": sorted(platforms),
+            "cpu_architectures": ecr.cpu_architectures(platforms), "error": None}
+
+
+def check_image_architecture(
+    workspace: WorkspaceContext, image_uri: str, cpu_architecture: str,
+    log: Callable[[str], None] | None = None, ecr_client: Any = None,
+) -> dict[str, Any]:
+    """Refuse a brought image that cannot run on the agent's CPU architecture (409
+    ``byoc.image_architecture_mismatch``). An image whose platform cannot be read only
+    logs a warning: the Runtime then reports a mismatch at invoke as a generic 424."""
+    report = image_architecture_report(workspace, image_uri, ecr_client)
+    if not report["readable"]:
+        if log:
+            log(f"warning: could not read the image's CPU architecture ({report['error']}) "
+                f"— make sure it is built for linux/{ecr.IMAGE_ARCH[cpu_architecture]}")
+        return report
+    if cpu_architecture not in report["cpu_architectures"]:
+        raise AppError(
+            "byoc.image_architecture_mismatch",
+            f"image {image_uri} is built for {', '.join(report['platforms'])}; the agent "
+            f"runs on {cpu_architecture} (linux/{ecr.IMAGE_ARCH[cpu_architecture]}) — "
+            "choose the matching CPU architecture or push an image for it",
+            {"platforms": report["platforms"], "cpu_architecture": cpu_architecture},
+            status_code=409,
+        )
+    if log:
+        log(f"image platforms {', '.join(report['platforms'])} · runs on {cpu_architecture}")
+    return report
+
+
+def describe_image(
+    workspace: WorkspaceContext, image_uri: str, ecr_client: Any = None
+) -> tuple[str, str]:
+    """(imageDigest, imagePushedAt ISO) of a private ECR image in THIS
+    account+region — refuses other accounts/regions and missing images."""
+    repo, image_id = _image_ref_of(workspace, image_uri)
+    client = ecr_client or workspace.client("ecr")
+    detail = client.describe_images(repositoryName=repo, imageIds=[image_id])
     images = detail.get("imageDetails", [])
     if not images:
         raise RuntimeError(f"image {image_uri} not found in ECR")
@@ -299,10 +359,12 @@ def resolve_requirements_into(
     log: Any,
     pip_runner: Any = subprocess.run,
     compile_runner: Any = None,
+    cpu_architecture: str = "ARM64",
 ) -> int:
     """Hash-locked install of the zip's requirements.txt into the bundle root
-    for the Runtime target (linux/aarch64). Returns the locked package count;
-    0 when there is nothing to resolve. Wheels are unpacked, never executed."""
+    for the Runtime target (linux/aarch64, or linux/x86_64 for an X86_64 agent).
+    Returns the locked package count; 0 when there is nothing to resolve. Wheels
+    are unpacked, never executed."""
     req_file = src_root / "requirements.txt"
     if not req_file.exists():
         return 0
@@ -311,7 +373,8 @@ def resolve_requirements_into(
         return 0
     pip_version = _pip_python_version(python_version)
     lock = _compile_lock(
-        requirements, build_dir, compile_runner or pip_runner, python_version=pip_version
+        requirements, build_dir, compile_runner or pip_runner, python_version=pip_version,
+        cpu_architecture=cpu_architecture,
     )
     locked = [
         line for line in lock.read_text(encoding="utf-8").splitlines()
@@ -324,7 +387,7 @@ def resolve_requirements_into(
             # Install the target graph without re-evaluating build-host markers.
             "--no-deps", "--require-hashes", "-r", str(lock),
             "-t", str(src_root),
-            *pip_platform_args(),
+            *pip_platform_args(cpu_architecture),
             "--only-binary=:all:",
             "--python-version", pip_version,
             "--quiet",
@@ -336,7 +399,8 @@ def resolve_requirements_into(
         raise RuntimeError(
             "pip install of the zip's locked requirements failed: "
             + summarize_resolver_failure(
-                proc.stderr or "", python_version=pip_version, hints=RESOLVE_FIX_HINTS
+                proc.stderr or "", python_version=pip_version, hints=RESOLVE_FIX_HINTS,
+                cpu_architecture=cpu_architecture,
             )
         )
     # the lock ships inside the artifact — the record of what was installed
@@ -421,9 +485,10 @@ def _build_code_zip(
 
     t0 = time.monotonic()
     installed = 0
+    cpu = agent_cpu_architecture(agent)
     if cfg.install_requirements:
         installed = resolve_requirements_into(
-            src_root, build_dir, cfg.python_version, ctx.log
+            src_root, build_dir, cfg.python_version, ctx.log, cpu_architecture=cpu
         )
         if installed == 0:
             ctx.log("no requirements.txt in the zip — bundle shipped as uploaded")
@@ -449,7 +514,7 @@ def _build_code_zip(
     ctx.log(f"package {secs:.1f}s · {size_mb:.1f}MB → s3://{bucket}/{s3_key}")
     detail = f"code_zip · {size_mb:.1f}MB · s3 ✓"
     if installed:
-        detail += f" · {installed} deps resolved (aarch64)"
+        detail += f" · {installed} deps resolved ({machine(cpu)})"
     if wrapper is not None:
         detail += " · stdio bridge"
     return StageResult(detail=detail)
@@ -479,10 +544,12 @@ def _build_stdio_image(
             ctx.log(f"upload carries its own {name} — replaced by the platform's")
         shutil.copy2(source, src_root / name)
     archive = shutil.make_archive(str(build_dir / "context_src"), "zip", src_root)
-    tag, mins = build_and_push_image(ctx, agent, archive)
+    cpu = agent_cpu_architecture(agent)
+    tag, mins = build_and_push_image(ctx, agent, archive, cpu_architecture=cpu)
     digest = ctx.scratch["image_digest"]
     return StageResult(
-        detail=f"stdio bridge · {wrapper.base} base · codebuild · arm64 · {mins:.1f}m "
+        detail=f"stdio bridge · {wrapper.base} base · codebuild · {_arch_label(cpu)} · "
+        f"{mins:.1f}m "
         f"→ :{tag} @ {digest[:19]}…"
     )
 
@@ -515,9 +582,12 @@ def _build_container_source(
         ctx.log("upload carries its own buildspec.yml — replaced by the platform's")
     shutil.copy2(platform_buildspec_path(), src_root / "buildspec.yml")
     archive = shutil.make_archive(str(build_dir / "context_src"), "zip", src_root)
-    tag, mins = build_and_push_image(ctx, agent, archive)
+    cpu = agent_cpu_architecture(agent)
+    tag, mins = build_and_push_image(ctx, agent, archive, cpu_architecture=cpu)
     digest = ctx.scratch["image_digest"]
-    return StageResult(detail=f"codebuild · arm64 · {mins:.1f}m → :{tag} @ {digest[:19]}…")
+    return StageResult(
+        detail=f"codebuild · {_arch_label(cpu)} · {mins:.1f}m → :{tag} @ {digest[:19]}…"
+    )
 
 
 def _stage_package(ctx: StageContext, agent: Agent) -> StageResult:
@@ -853,9 +923,9 @@ def delete_agent_resources(
 def _delete_image_tags(agent: Agent, repo: str, workspace: WorkspaceContext,
                        ecr_client: Any = None) -> None:
     try:
-        ecr = ecr_client or workspace.client("ecr")
+        client = ecr_client or workspace.client("ecr")
         versions = range(1, int(agent.version or "1") + 1)
-        resp = ecr.batch_delete_image(
+        resp = client.batch_delete_image(
             repositoryName=repo,
             imageIds=[{"imageTag": f"{agent.name}-v{v}"} for v in versions],
         )

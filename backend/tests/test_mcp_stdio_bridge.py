@@ -124,7 +124,7 @@ def test_node_base_builds_an_image_from_the_bridge_dockerfile(aws, monkeypatch):
     )
     built = {}
 
-    def build(ctx, agent, archive):
+    def build(ctx, agent, archive, **_kwargs):
         with zipfile.ZipFile(archive) as zf:
             built.update({name: zf.read(name) for name in zf.namelist()})
         ctx.scratch["image_digest"] = "sha256:" + "0" * 64
