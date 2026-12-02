@@ -36,7 +36,7 @@ import {
   Tag,
   type TagTone,
 } from "../../ui";
-import { approxCost, MAX_SCORE_EVALUATORS, SESSION_ID_RE, shortId } from "./common";
+import { costHint, costLabel, MAX_SCORE_EVALUATORS, SESSION_ID_RE, shortId } from "./common";
 import { CopyId } from "./SessionList";
 import { TraceStatusTag } from "./TraceList";
 
@@ -400,7 +400,14 @@ export function SessionDetail({ sessionId, range }: { sessionId: string; range: 
                     output: fmtNumber(detail.summary.tokens.output),
                   }),
                 },
-                { label: t("v2.observability.span.cost"), value: approxCost(detail.summary.est_cost_usd) },
+                {
+                  label: t("v2.observability.span.cost"),
+                  value: (
+                    <span title={costHint(t, detail.summary)}>
+                      {costLabel(t, detail.summary.est_cost_usd, detail.summary)}
+                    </span>
+                  ),
+                },
                 { label: t("v2.observability.firstSeen"), value: fmtTime(detail.summary.first) },
                 { label: t("v2.observability.lastSeen"), value: fmtTime(detail.summary.last) },
               ]}
@@ -462,7 +469,7 @@ export function SessionDetail({ sessionId, range }: { sessionId: string; range: 
                             spans: tr.span_count,
                             llm: tr.llm_count,
                             tokens: fmtNumber(tr.tokens.total),
-                            cost: approxCost(tr.est_cost_usd),
+                            cost: costLabel(t, tr.est_cost_usd, tr),
                           })}
                         </span>
                       </button>

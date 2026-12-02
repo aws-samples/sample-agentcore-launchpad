@@ -7,8 +7,12 @@ once a minute per (view, range). Tokens-by-model comes from the
 mockup); top tools and all trace/session rollups cover both the legacy shared
 aws/spans destination and unified per-runtime log groups.
 
-Cost figures are advisory estimates: token counts × config `model_prices`
-(USD per 1M tokens, substring-matched on the model id; unknown model → None).
+Cost figures are advisory estimates, labelled with their `cost_source`: AgentCore
+Observability's own per-span figure (`aws.cost.total`, agent cost visibility — model
+calls, Runtime compute, Gateway, Memory, tools) wherever AgentCore priced the span,
+else token counts × config `model_prices` (USD per 1M tokens, substring-matched on the
+model id; unknown model → None) for the LLM calls it did not price (`estimate`); a
+rollup holding both is `mixed` (`blended_cost`).
 """
 
 import json
@@ -308,6 +312,46 @@ _IS_LLM_FIELDS = f"""fields {_MODEL_FIELD} as telemetry_model,
          {_CACHE_READ_FIELD} * is_llm as llm_cache_read,
          {_CACHE_WRITE_FIELD} * is_llm as llm_cache_write"""
 
+# AgentCore Observability's own cost estimate (agent cost visibility, preview since
+# 2026-12): AgentCore writes `aws.cost.total` (USD, public list rates) on every span it
+# prices — the provider model-call span (never the Strands wrapper or invoke_agent, so
+# summing every span's figure counts each call once), `AgentCore.Runtime` (compute,
+# in its own trace but carrying session.id), and the Gateway / Memory / tool spans.
+# A span it could not price carries the STRING "unavailable".
+#
+# The number is extracted with `parse`, never read as a field: summing a JSON field
+# that holds a string in even one row blanks the whole stats result (verified live,
+# 2026-12-02), while a parsed field that does not match a number is simply absent.
+_AWS_COST_PARSE = (
+    r'parse @message /"aws\.cost\.total":(?<aws_cost_num>-?[0-9][0-9.eE+-]*)/'
+)
+# Per-span fields carry an `s_` prefix: a stats alias may not reuse an ephemeral
+# field's name (MalformedQueryException), and the rows keep the unprefixed names.
+_AWS_PRICED_FIELDS = f"""{_AWS_COST_PARSE}
+| fields ispresent(aws_cost_num)
+         * strcontains(coalesce(attributes.aws.cost.currency, "USD"), "USD") as s_aws_priced,
+         strcontains(coalesce(attributes.aws.cost.total, ""), "unavailable") as s_aws_unavailable,
+         strcontains(coalesce(attributes.aws.resource.type, ""), "::Runtime") as s_is_runtime"""
+
+# `_IS_LLM_FIELDS` plus the AWS figure, split so a rollup can blend it with the price
+# map: `aws_cost` is what AgentCore priced (every span kind), `fb_*` the LLM-call tokens
+# AgentCore did NOT price (non-Bedrock providers, Claude-SDK manual telemetry, spans
+# from before cost visibility) — only those are priced from the `model_prices` map.
+_COST_FIELDS = f"""{_IS_LLM_FIELDS}
+| {_AWS_PRICED_FIELDS}
+| fields coalesce(aws_cost_num, 0) * s_aws_priced as s_aws_cost,
+         coalesce(aws_cost_num, 0) * s_aws_priced * is_llm as s_aws_llm_cost,
+         coalesce(aws_cost_num, 0) * s_aws_priced * s_is_runtime as s_aws_runtime_cost,
+         llm_in * (1 - s_aws_priced) as s_fb_in,
+         llm_out * (1 - s_aws_priced) as s_fb_out,
+         llm_cache_read * (1 - s_aws_priced) as s_fb_cache_read,
+         llm_cache_write * (1 - s_aws_priced) as s_fb_cache_write"""
+_COST_STATS = """sum(s_aws_cost) as aws_cost, sum(s_aws_llm_cost) as aws_llm_cost,
+        sum(s_aws_runtime_cost) as aws_runtime_cost,
+        sum(s_aws_priced) as aws_priced, sum(s_aws_unavailable) as aws_unavailable,
+        sum(s_fb_in) as fb_in, sum(s_fb_out) as fb_out,
+        sum(s_fb_cache_read) as fb_cache_read, sum(s_fb_cache_write) as fb_cache_write"""
+
 
 def q_trace_aggregates(session_id: str | None = None, limit: int = TRACE_LIMIT) -> str:
     if session_id is not None:
@@ -318,12 +362,13 @@ def q_trace_aggregates(session_id: str | None = None, limit: int = TRACE_LIMIT) 
     return f"""
 {SPANS_SOURCE}
 | filter {" and ".join(filters)}
-| {_IS_LLM_FIELDS}
+| {_COST_FIELDS}
 | stats count(*) as span_count, sum(is_llm) as llm_count,
         sum(llm_in) as tokens_in,
         sum(llm_out) as tokens_out,
         sum(llm_cache_read) as cache_read,
         sum(llm_cache_write) as cache_write,
+        {_COST_STATS},
         sum(is_error) as error_count,
         min(startTimeUnixNano) as start_ns, max(endTimeUnixNano) as end_ns,
         latest(attributes.session.id) as session_id,
@@ -345,9 +390,10 @@ def q_traces_for_sessions(session_ids: list[str]) -> str:
     return f"""
 {SPANS_SOURCE}
 | filter ispresent(startTimeUnixNano) and attributes.session.id in [{quoted}]
-| {_IS_LLM_FIELDS}
+| {_COST_FIELDS}
 | stats sum(llm_in) as tokens_in, sum(llm_out) as tokens_out,
         sum(llm_cache_read) as cache_read, sum(llm_cache_write) as cache_write,
+        {_COST_STATS},
         min(startTimeUnixNano) as start_ns, max(endTimeUnixNano) as end_ns,
         latest(attributes.session.id) as session_id,
         latest(telemetry_model) as model
@@ -381,26 +427,39 @@ def session_metrics_bulk(
             sid = row.get("session_id")
             if not sid:
                 continue
-            acc = per_session.setdefault(
-                sid, {"durations": [], "tokens": 0.0, "cost": 0.0, "priced": True}
-            )
+            acc = per_session.setdefault(sid, {
+                "durations": [], "tokens": 0.0, "cost": 0.0, "priced": True,
+                "runtime": 0.0, "runtime_priced": False, "sources": set(),
+            })
             start_ns, end_ns = _num(row, "start_ns"), _num(row, "end_ns")
+            # AgentCore's compute span is a zero-length trace of its own — not a turn
             if end_ns > start_ns:
                 acc["durations"].append((end_ns - start_ns) / NANOS_PER_MS)
             tin, tout = _num(row, "tokens_in"), _num(row, "tokens_out")
             acc["tokens"] += tin + tout
-            cost = estimate_cost(row.get("model") or None, tin, tout,
-                                 _num(row, "cache_read"), _num(row, "cache_write"))
-            if cost is None:
-                acc["priced"] = False
+            # Runtime compute stays out of `cost_usd` (the agent's spend per session the
+            # criteria and history compare against); it is reported on its own.
+            cost = blended_cost(row, row.get("model") or None, exclude_runtime=True)
+            if _num(row, "aws_runtime_cost") > 0:
+                acc["runtime"] += _num(row, "aws_runtime_cost")
+                acc["runtime_priced"] = True
+            if cost["usd"] is None:
+                # a trace with no LLM tokens (AgentCore's compute span, a tool-only
+                # turn) has nothing to price; only unpriced tokens make the session so
+                if tin + tout > 0:
+                    acc["priced"] = False
             else:
-                acc["cost"] += cost
+                acc["cost"] += cost["usd"]
+                acc["sources"].add(cost["source"])
     for sid, acc in per_session.items():
         durations = acc["durations"]
         out[sid] = {
             "latency_ms": (sum(durations) / len(durations)) if durations else None,
             "tokens": acc["tokens"],
             "cost_usd": round(acc["cost"], 6) if acc["priced"] else None,
+            "cost_source": merge_cost_sources(acc["sources"]) if acc["priced"] else None,
+            # AgentCore-priced Runtime compute (None: not reported for this session)
+            "runtime_cost_usd": round(acc["runtime"], 6) if acc["runtime_priced"] else None,
         }
     return out
 
@@ -433,10 +492,12 @@ def q_session_aggregates(limit: int = SESSION_LIMIT) -> str:
     return f"""
 {SPANS_SOURCE}
 | filter ispresent(startTimeUnixNano) and ispresent(attributes.session.id)
-| {_IS_LLM_FIELDS}
+| {_COST_FIELDS}
 | stats count_distinct(traceId) as traces, sum(is_llm) as llm_calls,
         sum(llm_in) as tokens_in,
         sum(llm_out) as tokens_out,
+        sum(llm_cache_read) as cache_read, sum(llm_cache_write) as cache_write,
+        {_COST_STATS},
         sum(is_error) as errors,
         min(startTimeUnixNano) as first_ns, max(endTimeUnixNano) as last_ns,
         latest(resource.attributes.service.name) as service,
@@ -517,14 +578,36 @@ def q_tokens_by_model(limit: int = 25, scope: str = "") -> str:
         ) * (1 - {_NATIVE_AGENT_FIELD})
         + {_NATIVE_AGENT_FIELD}) as is_call,
        strcontains(coalesce(attributes.gen_ai.system, ""), "strands-agents") as is_wrapper
+| {_AWS_PRICED_FIELDS}
 | fields {_INPUT_TOKENS_FIELD} * is_call * (1 - is_wrapper) as llm_in,
          {_OUTPUT_TOKENS_FIELD} * is_call * (1 - is_wrapper) as llm_out,
          {_INPUT_TOKENS_FIELD} * is_call * is_wrapper as wrap_in,
-         {_OUTPUT_TOKENS_FIELD} * is_call * is_wrapper as wrap_out
+         {_OUTPUT_TOKENS_FIELD} * is_call * is_wrapper as wrap_out,
+         coalesce(aws_cost_num, 0) * s_aws_priced as s_aws_cost
+| fields llm_in * (1 - s_aws_priced) as s_fb_in, llm_out * (1 - s_aws_priced) as s_fb_out
 | stats sum(llm_in) as tokens_in, sum(llm_out) as tokens_out,
-        sum(wrap_in) as wrapper_in, sum(wrap_out) as wrapper_out
+        sum(wrap_in) as wrapper_in, sum(wrap_out) as wrapper_out,
+        sum(s_aws_cost) as aws_cost, sum(s_aws_priced) as aws_priced,
+        sum(s_aws_unavailable) as aws_unavailable,
+        sum(s_fb_in) as fb_in, sum(s_fb_out) as fb_out
   by telemetry_model as model
 | limit {limit}
+"""
+
+
+def q_cost_by_resource(scope: str = "") -> str:
+    """AgentCore's priced spans by resource type (Runtime compute, Gateway, Memory,
+    Browser, Code Interpreter…; model calls carry no type → `inference`)."""
+    return f"""
+{SPANS_SOURCE}{scope}
+| filter ispresent(startTimeUnixNano) and ispresent(attributes.aws.cost.total)
+| {_AWS_PRICED_FIELDS}
+| fields coalesce(attributes.aws.resource.type, "inference") as resource_type,
+         coalesce(aws_cost_num, 0) * s_aws_priced as s_aws_cost
+| stats sum(s_aws_cost) as usd, sum(s_aws_priced) as priced,
+        sum(s_aws_unavailable) as unavailable
+  by resource_type
+| limit 50
 """
 
 
@@ -534,21 +617,46 @@ def _tokens_by_model_rows(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows:
         tokens_in, tokens_out = _num(row, "tokens_in"), _num(row, "tokens_out")
+        priced_row: dict[str, Any] = dict(row)
         if not (tokens_in or tokens_out):  # wrapper-only provider (see builder)
             tokens_in, tokens_out = _num(row, "wrapper_in"), _num(row, "wrapper_out")
+            # AgentCore never prices the wrapper span: all of it is fallback
+            priced_row.update(tokens_in=tokens_in, tokens_out=tokens_out,
+                              fb_in=tokens_in, fb_out=tokens_out)
         if not (tokens_in or tokens_out):
             continue
         model = row.get("model") or "unknown"
+        cost = blended_cost(priced_row, model, prices)
         out.append(
             {
                 "model": model,
                 "input": round(tokens_in),
                 "output": round(tokens_out),
                 "total": round(tokens_in + tokens_out),
-                "est_cost_usd": estimate_cost(model, tokens_in, tokens_out, prices=prices),
+                "est_cost_usd": cost["usd"],
+                "cost_source": cost["source"],
             }
         )
     out.sort(key=lambda r: -r["total"])
+    return out
+
+
+RESOURCE_TYPE_PREFIX = "AWS::BedrockAgentCore::"
+
+
+def _cost_by_resource_rows(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """q_cost_by_resource rows → `[{resource_type, usd, priced_spans, unavailable_spans}]`
+    (`resource_type` short: `Runtime`, `Gateway`, … or `inference`), costliest first."""
+    out = []
+    for row in rows:
+        kind = str(row.get("resource_type") or "inference")
+        out.append({
+            "resource_type": kind.removeprefix(RESOURCE_TYPE_PREFIX),
+            "usd": round(_num(row, "usd"), 6),
+            "priced_spans": int(_num(row, "priced")),
+            "unavailable_spans": int(_num(row, "unavailable")),
+        })
+    out.sort(key=lambda r: -r["usd"])
     return out
 
 
@@ -652,6 +760,77 @@ def estimate_cost(
         + cache_write * rate_cache_write
     ) / 1e6
     return round(cost, 6)
+
+
+# Where a cost figure came from: AgentCore's own span estimate (`aws`), the
+# `model_prices` map over token counts (`estimate`), or both in one rollup (`mixed`).
+COST_SOURCES = ("aws", "estimate", "mixed")
+
+
+def blended_cost(
+    row: dict[str, Any],
+    model: str | None,
+    prices: dict[str, Any] | None = None,
+    *,
+    exclude_runtime: bool = False,
+) -> dict[str, Any]:
+    """`{usd, source, partial}` for one aggregate row carrying `_COST_STATS`.
+
+    AgentCore's figure wins wherever it exists; the price map prices only the LLM-call
+    tokens AgentCore left unpriced (`fb_*`). `partial` says the total is known to be
+    low: AgentCore marked spans `unavailable`, or fallback tokens hit an unpriced model.
+    A row without the AWS columns (a cache entry or caller predating them) is priced
+    from its tokens exactly as before. `exclude_runtime` drops AgentCore Runtime
+    compute, for callers that price compute on their own basis.
+    """
+    def num(key: str) -> float:
+        return _num(row, key)
+
+    if "aws_priced" not in row:
+        usd = estimate_cost(model, num("tokens_in"), num("tokens_out"),
+                            num("cache_read"), num("cache_write"), prices=prices)
+        return {"usd": usd, "source": "estimate" if usd is not None else None,
+                "partial": False}
+    fallback = (num("fb_in"), num("fb_out"), num("fb_cache_read"), num("fb_cache_write"))
+    has_fallback = any(fallback)
+    estimate = estimate_cost(model, *fallback, prices=prices) if has_fallback else None
+    partial = (has_fallback and estimate is None) or num("aws_unavailable") > 0
+    aws = num("aws_cost")
+    priced = num("aws_priced") > 0
+    if exclude_runtime and num("aws_runtime_cost") > 0:
+        aws -= num("aws_runtime_cost")
+        priced = aws > 1e-12  # only compute was priced: nothing AWS left to report
+    if not priced:
+        if not has_fallback:  # no tokens and nothing AWS priced: today's figure
+            estimate = estimate_cost(model, 0.0, 0.0, prices=prices)
+        return {"usd": estimate, "source": "estimate" if estimate is not None else None,
+                "partial": partial}
+    return {
+        "usd": round(max(aws, 0.0) + (estimate or 0.0), 6),
+        "source": "mixed" if estimate is not None else "aws",
+        "partial": partial,
+    }
+
+
+def merge_cost_sources(sources: Iterable[str | None]) -> str | None:
+    """One label for a sum of figures: `aws` / `estimate` when every part agrees."""
+    seen = {s for s in sources if s}
+    if not seen:
+        return None
+    return seen.pop() if len(seen) == 1 else "mixed"
+
+
+def span_aws_cost(attrs: dict[str, Any]) -> tuple[float | None, bool]:
+    """(AgentCore's USD figure for one raw span or None, whether it is `unavailable`)."""
+    value = attrs.get("aws.cost.total")
+    if value is None or str(attrs.get("aws.cost.currency") or "USD") != "USD":
+        return None, False
+    if isinstance(value, bool):
+        return None, False
+    try:
+        return float(value), False
+    except (TypeError, ValueError):
+        return None, str(value).strip().lower() == "unavailable"
 
 
 # ── Category mapper (mockup contract: llm/tool/memory/gateway/http/agent) ──
@@ -1089,6 +1268,17 @@ def build_span_tree(raw_spans: list[dict[str, Any]],
         finish = attrs.get("gen_ai.response.finish_reasons") or attrs.get(
             "gen_ai.response.finish_reason"
         )
+        # AgentCore's figure for this span (any kind), else the price map (LLM spans)
+        aws_usd, unavailable = span_aws_cost(attrs)
+        if aws_usd is not None:
+            span_usd, span_source = round(aws_usd, 6), "aws"
+        else:
+            span_usd = (
+                estimate_cost(model, tokens["input"], tokens["output"],
+                              tokens["cache_read"], tokens["cache_write"], prices=prices)
+                if tokens and model else None
+            )
+            span_source = "estimate" if span_usd is not None else None
         row = {
             "span_id": span.get("spanId"),
             "parent_span_id": span.get("parentSpanId"),
@@ -1104,10 +1294,12 @@ def build_span_tree(raw_spans: list[dict[str, Any]],
             "finish_reason": finish,
             "tool_name": _attr(attrs, "gen_ai.tool.name", "tool.name"),
             "tokens": tokens,
-            "est_cost_usd": (
-                estimate_cost(model, tokens["input"], tokens["output"],
-                              tokens["cache_read"], tokens["cache_write"], prices=prices)
-                if tokens and model else None
+            "est_cost_usd": span_usd,
+            "cost_source": span_source,
+            "cost_unavailable": unavailable,
+            "resource_type": (
+                str(attrs["aws.resource.type"]).removeprefix(RESOURCE_TYPE_PREFIX)
+                if attrs.get("aws.resource.type") else None
             ),
             "attributes": attrs,
         }
@@ -1203,13 +1395,15 @@ def query_token_usage_metrics(
     rows = []
     for model, usage in per_model.items():
         tokens_in, tokens_out = usage.get("input", 0.0), usage.get("output", 0.0)
+        usd = estimate_cost(model, tokens_in, tokens_out, prices=prices)
         rows.append(
             {
                 "model": model,
                 "input": round(tokens_in),
                 "output": round(tokens_out),
                 "total": round(tokens_in + tokens_out),
-                "est_cost_usd": estimate_cost(model, tokens_in, tokens_out, prices=prices),
+                "est_cost_usd": usd,
+                "cost_source": "estimate" if usd is not None else None,
             }
         )
     rows.sort(key=lambda r: -r["total"])
@@ -1244,6 +1438,7 @@ def _trace_row(
     model = agg.get("model") or None
     service = agg.get("service") or (root or {}).get("service")
     duration_ns = _num(root or {}, "durationNano") or (end_ns - start_ns)
+    cost = blended_cost(agg, model)
     return {
         **_span_project(agg),
         "trace_id": agg.get("traceId"),
@@ -1260,10 +1455,9 @@ def _trace_row(
         "model": model,
         "multi_model": _num(agg, "model_count") > 1,
         "tokens": tokens,
-        "est_cost_usd": estimate_cost(
-            model, tokens["input"], tokens["output"],
-            tokens["cache_read"], tokens["cache_write"],
-        ),
+        "est_cost_usd": cost["usd"],
+        "cost_source": cost["source"],
+        "cost_partial": cost["partial"],
     }
 
 
@@ -1273,6 +1467,7 @@ def _session_row(row: dict[str, str], map_agent: Callable[[str | None], str],
     model = row.get("model") or None
     service = row.get("service")
     session_id = row.get("session_id") or ""
+    cost = blended_cost(row, model)
     return {
         **_span_project(row),
         "session_id": session_id,
@@ -1286,7 +1481,9 @@ def _session_row(row: dict[str, str], map_agent: Callable[[str | None], str],
             "output": round(tokens_out),
             "total": round(tokens_in + tokens_out),
         },
-        "est_cost_usd": estimate_cost(model, tokens_in, tokens_out),
+        "est_cost_usd": cost["usd"],
+        "cost_source": cost["source"],
+        "cost_partial": cost["partial"],
         "first": _ns_to_iso(_num(row, "first_ns")),
         "last": _ns_to_iso(_num(row, "last_ns")),
         "platform": session_id in platform_ids,
@@ -1327,6 +1524,7 @@ def get_dashboard(range_key: str, workspace: WorkspaceContext, force: bool = Fal
         "distincts": q_dashboard_distincts(scope or ""),
         "tools": q_top_tools(scope=scope or ""),
         "tokens_by_model": q_tokens_by_model(scope=scope or ""),
+        "cost_by_resource": q_cost_by_resource(scope or ""),
     }
 
     def build() -> dict[str, Any]:
@@ -1353,6 +1551,16 @@ def get_dashboard(range_key: str, workspace: WorkspaceContext, force: bool = Fal
         tokens_in = sum(r["input"] for r in tokens_by_model)
         tokens_out = sum(r["output"] for r in tokens_by_model)
         costs = [r["est_cost_usd"] for r in tokens_by_model if r["est_cost_usd"] is not None]
+        # Model spend is per model above (AgentCore's figure, else the price map); the
+        # rest of AgentCore's priced spans — Runtime compute, Gateway, Memory, tools —
+        # adds on top. The `inference` row is the model part again, so it is not added.
+        cost_by_resource = _cost_by_resource_rows(results.get("cost_by_resource") or [])
+        components = [r for r in cost_by_resource if r["resource_type"] != "inference"]
+        cost_sources = [r.get("cost_source") for r in tokens_by_model
+                        if r["est_cost_usd"] is not None]
+        if any(r["priced_spans"] for r in components):
+            costs.append(sum(r["usd"] for r in components))
+            cost_sources.append("aws")
         series = [
             {
                 "bucket": row.get("bucket"),
@@ -1393,10 +1601,13 @@ def get_dashboard(range_key: str, workspace: WorkspaceContext, force: bool = Fal
                     "output": tokens_out,
                     "total": tokens_in + tokens_out,
                     "est_cost_usd": round(sum(costs), 4) if costs else None,
+                    "cost_source": merge_cost_sources(cost_sources),
+                    "cost_partial": any(r["unavailable_spans"] for r in cost_by_resource),
                 },
             },
             "series": series,
             "tokens_by_model": tokens_by_model,
+            "cost_by_resource": cost_by_resource,
             "top_tools": tools,
         }
 
@@ -1508,7 +1719,16 @@ def get_trace(trace_id: str, range_key: str, db: Session, workspace: WorkspaceCo
             "cache_write": round(sum(s["tokens"]["cache_write"] for s in llm_spans)),
         }
         tokens["total"] = tokens["input"] + tokens["output"]
-        costs = [s["est_cost_usd"] for s in llm_spans if s["est_cost_usd"] is not None]
+        # Every span AgentCore priced (model calls, Gateway, Memory, tools…) once, plus
+        # the price-map figure of the counted LLM spans AgentCore did not price.
+        aws_costed = [s for s in spans if s["cost_source"] == "aws"]
+        fallback = [s for s in llm_spans
+                    if s["cost_source"] == "estimate" and s["est_cost_usd"] is not None]
+        costs = [s["est_cost_usd"] for s in (*aws_costed, *fallback)]
+        cost_source = merge_cost_sources(s["cost_source"] for s in (*aws_costed, *fallback))
+        cost_partial = any(s["cost_unavailable"] for s in spans) or any(
+            s["cost_source"] is None for s in llm_spans
+        )
         service = next(
             (
                 (sp.get("resource") or {}).get("attributes", {}).get("service.name")
@@ -1549,6 +1769,8 @@ def get_trace(trace_id: str, range_key: str, db: Session, workspace: WorkspaceCo
                 "status": "error" if any(s["status"] == "ERROR" for s in spans) else "ok",
                 "tokens": tokens,
                 "est_cost_usd": round(sum(costs), 6) if costs else None,
+                "cost_source": cost_source,
+                "cost_partial": cost_partial,
             },
             "tree": tree["tree"],
             "spans": spans,
@@ -1631,6 +1853,9 @@ def get_session(session_id: str, range_key: str, db: Session,
         }
         tokens["total"] = tokens["input"] + tokens["output"]
         costs = [r["est_cost_usd"] for r in rows if r["est_cost_usd"] is not None]
+        cost_source = merge_cost_sources(
+            r["cost_source"] for r in rows if r["est_cost_usd"] is not None
+        )
         times = [r["time"] for r in rows if r["time"]]
         # Online evaluation scores ride along in the same cache entry but run
         # as their own Logs Insights call: a failure there degrades to
@@ -1651,6 +1876,8 @@ def get_session(session_id: str, range_key: str, db: Session,
                 "errors": sum(r["error_count"] for r in rows),
                 "tokens": tokens,
                 "est_cost_usd": round(sum(costs), 6) if costs else None,
+                "cost_source": cost_source,
+                "cost_partial": any(r.get("cost_partial") for r in rows),
                 "first": min(times) if times else None,
                 "last": max(times) if times else None,
             },

@@ -6,7 +6,7 @@ import { api, type ObsTraceRow, type V2Range } from "../../../lib/api";
 import { fmtDuration, fmtNumber, fmtTime } from "../../format";
 import { useLoad, usePaged } from "../../hooks";
 import { Card, type Column, FilterSelect, LinkButton, Pager, SearchInput, Table, Tag } from "../../ui";
-import { approxCost, asTraceStatus, isSystemTrace, shortId, TIMEOUT_MS, useReportCache } from "./common";
+import { asTraceStatus, costHint, costLabel, isSystemTrace, shortId, TIMEOUT_MS, useReportCache } from "./common";
 
 export function TraceStatusTag({ status, durationMs }: { status: "ok" | "error"; durationMs: number }) {
   const { t } = useTranslation();
@@ -105,10 +105,12 @@ export function TraceList({
       title: t("v2.observability.col.tokensCost"),
       className: "num nowrap",
       render: (row) =>
-        row.tokens.total > 0 ? (
+        row.tokens.total > 0 || row.cost_source === "aws" ? (
           <>
             {fmtNumber(row.tokens.total)}
-            <span className="sub">{approxCost(row.est_cost_usd)}</span>
+            <span className="sub" title={costHint(t, row)}>
+              {costLabel(t, row.est_cost_usd, row)}
+            </span>
           </>
         ) : (
           "—"

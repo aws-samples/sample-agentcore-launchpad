@@ -2957,6 +2957,17 @@ export interface ObsPricesMeta {
   added?: string[];
 }
 
+/** Where a cost figure came from: AgentCore Observability's own span estimate
+ *  (`aws.cost.total`), the platform's token × price-map estimate, or both. */
+export type ObsCostSource = "aws" | "estimate" | "mixed";
+
+/** Cost-source fields every observability cost figure carries (absent on older
+ *  backends / cache entries). `cost_partial`: some spans could not be priced. */
+export interface ObsCostLabel {
+  cost_source?: ObsCostSource | null;
+  cost_partial?: boolean;
+}
+
 export interface ObsDashboard {
   range: string;
   prices_meta?: ObsPricesMeta | null;
@@ -2965,21 +2976,29 @@ export interface ObsDashboard {
     sessions: { total: number; agents: number };
     error_rate: number;
     latency: { p50_ms: number; p95_ms: number };
-    tokens: { input: number; output: number; total: number; est_cost_usd: number | null };
+    tokens: { input: number; output: number; total: number; est_cost_usd: number | null } & ObsCostLabel;
   };
   series: { bucket: string; traces: number; errors: number; p50_ms: number; p95_ms: number }[];
-  tokens_by_model: {
+  tokens_by_model: ({
     model: string;
     input: number;
     output: number;
     total: number;
     est_cost_usd: number | null;
+  } & ObsCostLabel)[];
+  /** AgentCore-priced spend by resource type (`Runtime`, `Gateway`, `Memory`…;
+   *  `inference` = model calls, already in tokens_by_model). */
+  cost_by_resource?: {
+    resource_type: string;
+    usd: number;
+    priced_spans: number;
+    unavailable_spans: number;
   }[];
   top_tools: { tool: string; calls: number; errors: number; success_rate: number | null }[];
   cache: ObsCache;
 }
 
-export interface ObsTraceRow {
+export interface ObsTraceRow extends ObsCostLabel {
   trace_id: string;
   time: string | null;
   root_operation: string;
@@ -3023,6 +3042,11 @@ export interface ObsSpan {
   tool_name: string | null;
   tokens: { input: number; output: number; cache_read: number; cache_write: number } | null;
   est_cost_usd: number | null;
+  cost_source?: ObsCostSource | null;
+  /** AgentCore marked this span's cost `unavailable` */
+  cost_unavailable?: boolean;
+  /** AgentCore resource the span's cost is for (`Runtime`, `Gateway`…) */
+  resource_type?: string | null;
 }
 
 export interface ObsSpanNode extends ObsSpan {
@@ -3064,7 +3088,7 @@ export interface ObsTraceDetail {
     status: "ok" | "error";
     tokens: ObsTokens;
     est_cost_usd: number | null;
-  };
+  } & ObsCostLabel;
   tree: ObsSpanNode[];
   spans: (ObsSpan & {
     attributes: Record<string, unknown>;
@@ -3073,7 +3097,7 @@ export interface ObsTraceDetail {
   cache: ObsCache;
 }
 
-export interface ObsSessionRow {
+export interface ObsSessionRow extends ObsCostLabel {
   session_id: string;
   service: string | null;
   agent: string;
@@ -3151,7 +3175,7 @@ export interface ObsSessionDetail {
     est_cost_usd: number | null;
     first: string | null;
     last: string | null;
-  };
+  } & ObsCostLabel;
   traces: ObsTraceRow[];
   transcript: ObsTranscript;
   /** online evaluation results for this session (additive; absent on older backends) */

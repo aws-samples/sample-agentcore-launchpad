@@ -43,12 +43,14 @@ from app.models.ledger import Agent, ChatSession
 from app.models.projects import PROJECT_ID_PATTERN
 from app.services import inference_profiles
 from app.services.observability import (
-    _IS_LLM_FIELDS,
+    _COST_FIELDS,
+    _COST_STATS,
     SPAN_PROJECT_ATTR,
     SPANS_SOURCE,
+    blended_cost,
     cached,
-    estimate_cost,
     logs_client,
+    merge_cost_sources,
     run_insights_queries,
 )
 from app.services.workspace import WorkspaceContext
@@ -109,20 +111,49 @@ _PROJECT_RE = re.compile(PROJECT_ID_PATTERN)
 
 def q_cost_by_service() -> str:
     """Tokens per runtime service name and span project — the per-agent dimension
-    (`span_project` is "" for the spans that name no project)."""
+    (`span_project` is "" for the spans that name no project) — with AgentCore's priced
+    spans. `client` is the calling runtime AgentCore stamps on the Gateway / Memory /
+    built-in tool spans it records (those spans' own service is the gateway's), so that
+    cost is charged to the agent that made the call (`client_service`)."""
     return f"""
 {SPANS_SOURCE}
 | filter ispresent(startTimeUnixNano)
-| {_IS_LLM_FIELDS}
-| fields coalesce(resource.attributes.{SPAN_PROJECT_ATTR}, "") as span_project
+| {_COST_FIELDS}
+| fields coalesce(resource.attributes.{SPAN_PROJECT_ATTR}, "") as span_project,
+         coalesce(attributes.aws.client.cloud.resource_id, "") as client
 | stats sum(llm_in) as tokens_in, sum(llm_out) as tokens_out,
         sum(llm_cache_read) as cache_read, sum(llm_cache_write) as cache_write,
+        {_COST_STATS},
         sum(is_llm) as llm_calls, latest(telemetry_model) as model,
         count_distinct(attributes.session.id) as sessions
-  by resource.attributes.service.name as service, span_project
+  by resource.attributes.service.name as service, span_project, client
 | sort tokens_out desc
-| limit 200
+| limit 500
 """
+
+
+# `…:runtime/<name>-<10-char id>[/runtime-endpoint/<endpoint>[:<endpoint>]]` — runtime
+# and endpoint names are `[A-Za-z][A-Za-z0-9_]*`, so the first hyphen ends the name.
+_CLIENT_RUNTIME_RE = re.compile(
+    r":runtime/(?P<runtime>[A-Za-z][A-Za-z0-9_]*)-[A-Za-z0-9]+"
+    r"(?:/runtime-endpoint/(?P<endpoint>[A-Za-z][A-Za-z0-9_]*))?"
+)
+
+
+def client_service(arn: str | None) -> str | None:
+    """The span service name (`<runtime name>.<endpoint>`) of the AgentCore Runtime agent
+    an `aws.client.cloud.resource_id` ARN names, or None — the form the observability
+    resolver matches agents on."""
+    match = _CLIENT_RUNTIME_RE.search(arn or "")
+    if not match:
+        return None
+    return f"{match['runtime']}.{match['endpoint'] or 'DEFAULT'}"
+
+
+def component_usd(row: dict[str, Any]) -> tuple[float, float]:
+    """(AgentCore-priced non-model spend, of which Runtime compute) for one row."""
+    total = max(0.0, _num(row, "aws_cost") - _num(row, "aws_llm_cost"))
+    return total, min(total, _num(row, "aws_runtime_cost"))
 
 
 def q_cost_by_model() -> str:
@@ -132,11 +163,12 @@ def q_cost_by_model() -> str:
     return f"""
 {SPANS_SOURCE}
 | filter ispresent(startTimeUnixNano)
-| {_IS_LLM_FIELDS}
+| {_COST_FIELDS}
 | filter is_llm > 0
 | fields coalesce(resource.attributes.{SPAN_PROJECT_ATTR}, "") as span_project
 | stats sum(llm_in) as tokens_in, sum(llm_out) as tokens_out,
         sum(llm_cache_read) as cache_read, sum(llm_cache_write) as cache_write,
+        {_COST_STATS},
         sum(is_llm) as llm_calls
   by resource.attributes.service.name as service, span_project, telemetry_model as model
 | sort tokens_out desc
@@ -145,13 +177,15 @@ def q_cost_by_model() -> str:
 
 
 def q_cost_by_session() -> str:
-    """Tokens per session — joined to `ChatSession.actor_id` for the per-person view."""
+    """Tokens and AgentCore's priced spans per session — joined to
+    `ChatSession.actor_id` for the per-person view."""
     return f"""
 {SPANS_SOURCE}
 | filter ispresent(startTimeUnixNano) and ispresent(attributes.session.id)
-| {_IS_LLM_FIELDS}
+| {_COST_FIELDS}
 | stats sum(llm_in) as tokens_in, sum(llm_out) as tokens_out,
         sum(llm_cache_read) as cache_read, sum(llm_cache_write) as cache_write,
+        {_COST_STATS},
         latest(telemetry_model) as model,
         latest(resource.attributes.{SPAN_PROJECT_ATTR}) as span_project
   by attributes.session.id as session_id
@@ -182,14 +216,18 @@ def _row_project(row: dict[str, Any], agent: Agent | None) -> tuple[str | None, 
 
 def _priced(row: dict[str, Any], prices: dict[str, Any]) -> tuple[float, float | None]:
     """(tokens, dollars-or-None) for one aggregate row."""
-    tokens_in = _num(row, "tokens_in")
-    tokens_out = _num(row, "tokens_out")
-    cache_read = _num(row, "cache_read")
-    cache_write = _num(row, "cache_write")
-    usd = estimate_cost(
-        row.get("model"), tokens_in, tokens_out, cache_read, cache_write, prices=prices
-    )
-    return tokens_in + tokens_out + cache_read + cache_write, usd
+    tokens, cost = _priced_with_source(row, prices)
+    return tokens, cost["usd"]
+
+
+def _priced_with_source(
+    row: dict[str, Any], prices: dict[str, Any]
+) -> tuple[float, dict[str, Any]]:
+    """(tokens, `blended_cost`) for one aggregate row: AgentCore's figure where it
+    priced the spans, the price map for the LLM tokens it did not."""
+    tokens = sum(_num(row, k) for k in ("tokens_in", "tokens_out", "cache_read",
+                                         "cache_write"))
+    return tokens, blended_cost(row, row.get("model"), prices)
 
 
 def cost_report(
@@ -249,34 +287,43 @@ def cost_report(
         # keep the exact-name match for log sources registered under their own name.
         resolve = build_agent_resolver(db, workspace.id, all_projects=True)
         # one row per (service, project): a runtime's stamped and unstamped spans (a
-        # publish before and after its project was isolated) group apart in the query
+        # publish before and after its project was isolated) group apart in the query.
+        # A Gateway / Memory / built-in tool span AgentCore recorded for a calling
+        # runtime is charged to that runtime (`client_service`), not to the gateway.
         merged: dict[tuple[str, str | None], dict[str, Any]] = {}
         for row in results.get("by_service") or []:
-            service = row.get("service") or "—"
-            tokens, usd = _priced(row, prices)
+            own_service = row.get("service") or "—"
+            caller = client_service(row.get("client"))
+            service = caller or own_service
+            tokens, cost = _priced_with_source(row, prices)
+            usd = cost["usd"]
+            component, runtime = component_usd(row)
             agent = agents_by_name.get(service) or resolve(service)
             project_id, source = _row_project(row, agent)
             entry = merged.get((service, project_id))
             if entry is None:
-                merged[(service, project_id)] = {
+                entry = merged[(service, project_id)] = {
                     "service": service,
                     "agent_id": agent.id if agent else None,
                     "display_name": (agent.spec or {}).get("display_name") if agent else None,
                     "known": agent is not None,
                     "project_id": project_id,
                     "project_source": source,
-                    "tokens": int(tokens),
-                    "llm_calls": int(_num(row, "llm_calls")),
-                    "sessions": int(_num(row, "sessions")),
-                    "est_cost_usd": usd,
-                    "_unpriced": str(row["model"]) if usd is None and row.get("model") else None,
+                    "tokens": 0, "llm_calls": 0, "sessions": 0,
+                    "est_cost_usd": None,
+                    "aws_component_usd": 0.0, "aws_runtime_usd": 0.0,
+                    "_sources": set(), "_partial": False, "_unpriced": None,
                 }
-                continue
             entry["tokens"] += int(tokens)
             entry["llm_calls"] += int(_num(row, "llm_calls"))
-            entry["sessions"] += int(_num(row, "sessions"))
+            if not caller:  # the caller's own spans already count its sessions
+                entry["sessions"] += int(_num(row, "sessions"))
+            entry["aws_component_usd"] = round(entry["aws_component_usd"] + component, 6)
+            entry["aws_runtime_usd"] = round(entry["aws_runtime_usd"] + runtime, 6)
+            entry["_partial"] = entry["_partial"] or cost["partial"]
             if usd is not None:
                 entry["est_cost_usd"] = round((entry["est_cost_usd"] or 0.0) + usd, 6)
+                entry["_sources"].add(cost["source"])
             elif row.get("model") and not entry["_unpriced"]:
                 entry["_unpriced"] = str(row["model"])
         # per (service, project, model), each priced at its own model's rate
@@ -284,7 +331,8 @@ def cost_report(
         priced_by_key: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
         for row in results.get("by_model") or []:
             service = row.get("service") or "—"
-            tokens, usd = _priced(row, prices)
+            tokens, cost = _priced_with_source(row, prices)
+            usd = cost["usd"]
             if not tokens:
                 continue
             agent = agents_by_name.get(service) or resolve(service)
@@ -296,19 +344,31 @@ def cost_report(
                 "tokens_out": int(_num(row, "tokens_out")),
                 "cache_tokens": int(_num(row, "cache_read") + _num(row, "cache_write")),
                 "tokens": int(tokens), "llm_calls": int(_num(row, "llm_calls")), "usd": usd,
+                "cost_source": cost["source"],
                 "_unpriced": model if usd is None and model != "unknown" else None,
             }
             model_rows.append(item)
             priced_by_key.setdefault((service, project_id), []).append(item)
-        # an agent's dollars are the sum of its per-model rows when the query has them
+        # an agent's dollars are the sum of its per-model rows when the query has them,
+        # plus what AgentCore priced beyond model calls (compute, Gateway, Memory, tools)
         for key, entry in merged.items():
             rows = priced_by_key.get(key)
             if not rows:
                 continue
             priced = [r["usd"] for r in rows if r["usd"] is not None]
+            sources = {r["cost_source"] for r in rows if r["usd"] is not None}
+            if entry["aws_component_usd"] > 0:
+                priced.append(entry["aws_component_usd"])
+                sources.add("aws")
             entry["est_cost_usd"] = round(sum(priced), 6) if priced else None
+            entry["_sources"] = sources
             entry["_unpriced"] = next((r["_unpriced"] for r in rows if r["_unpriced"]), None)
-        by_agent = list(merged.values())
+        by_agent = []
+        for entry in merged.values():
+            sources, partial = entry.pop("_sources"), entry.pop("_partial")
+            entry["cost_source"] = merge_cost_sources(sources)
+            entry["cost_partial"] = partial or bool(entry["_unpriced"])
+            by_agent.append(entry)
 
         # session → (actor, project), for the rows the console opened
         session_rows = results.get("by_session") or []
@@ -325,7 +385,8 @@ def cost_report(
                     chats[chat.session_id] = (chat.actor_id, chat.project_id)
         sessions: list[dict[str, Any]] = []
         for row in session_rows:
-            tokens, usd = _priced(row, prices)
+            tokens, cost = _priced_with_source(row, prices)
+            usd = cost["usd"]
             # An unmatched session is real traffic with no console identity (/v1, an
             # evaluation replay). It gets its own bucket rather than vanishing.
             actor, pid = chats.get(str(row.get("session_id")), ("—", None))
@@ -333,6 +394,7 @@ def cost_report(
                 pid, _ = _row_project(row, None)
             sessions.append({
                 "actor": actor, "project_id": pid, "tokens": int(tokens), "usd": usd,
+                "cost_source": cost["source"],
                 "_unpriced": str(row["model"]) if usd is None and row.get("model") else None,
             })
         return {
@@ -368,22 +430,31 @@ def _report(raw: dict[str, Any], project: str | None) -> dict[str, Any]:
         bucket = per_model.setdefault(row["model"], {
             "model": row["model"], "agents": set(), "llm_calls": 0, "tokens_in": 0,
             "tokens_out": 0, "cache_tokens": 0, "tokens": 0, "est_cost_usd": None,
+            "sources": set(),
         })
         bucket["agents"].add(row["service"])
         for k in ("llm_calls", "tokens_in", "tokens_out", "cache_tokens", "tokens"):
             bucket[k] += row[k]
         if row["usd"] is not None:
             bucket["est_cost_usd"] = round((bucket["est_cost_usd"] or 0.0) + row["usd"], 6)
-    by_model = [{**b, "agents": len(b["agents"])} for b in per_model.values()]
+            bucket["sources"].add(row.get("cost_source") or "estimate")
+    by_model = [
+        {**{k: v for k, v in b.items() if k != "sources"}, "agents": len(b["agents"]),
+         "cost_source": merge_cost_sources(b["sources"])}
+        for b in per_model.values()
+    ]
     per_actor: dict[str, dict[str, Any]] = {}
     for row in sessions:
         bucket = per_actor.setdefault(
-            row["actor"], {"actor": row["actor"], "sessions": 0, "tokens": 0, "est_cost_usd": 0.0}
+            row["actor"], {"actor": row["actor"], "sessions": 0, "tokens": 0, "est_cost_usd": 0.0,
+                           "cost_source": None}
         )
         bucket["sessions"] += 1
         bucket["tokens"] += row["tokens"]
         if row["usd"] is not None:
             bucket["est_cost_usd"] = round(bucket["est_cost_usd"] + row["usd"], 6)
+            bucket["cost_source"] = merge_cost_sources(
+                (bucket["cost_source"], row.get("cost_source") or "estimate"))
     by_agent = [{k: v for k, v in row.items() if k != "_unpriced"} for row in agents]
     per_project: dict[str | None, dict[str, Any]] = {}
     for row in by_agent:
@@ -400,6 +471,12 @@ def _report(raw: dict[str, Any], project: str | None) -> dict[str, Any]:
         "generated_at": raw["generated_at"],
         **({"project": project} if project is not None else {}),
         "total_est_cost_usd": round(sum(row["est_cost_usd"] or 0.0 for row in by_agent), 6),
+        # `aws` = AgentCore Observability's span estimate, `estimate` = the price map,
+        # `mixed` = both (observability.blended_cost); None = nothing priced
+        "cost_source": merge_cost_sources(
+            row.get("cost_source", "estimate") for row in by_agent
+            if row["est_cost_usd"] is not None
+        ),
         "total_tokens": sum(row["tokens"] for row in by_agent),
         "by_agent": sorted(by_agent, key=lambda row: row["est_cost_usd"] or 0.0, reverse=True),
         "by_actor": sorted(
@@ -468,19 +545,30 @@ def _month_to_date_raw(
 
         prices = get_settings().model_prices or {}
         # per (service, project, model): every call priced at its own model's rate,
-        # the same basis as `cost_report`'s totals
+        # the same basis as `cost_report`'s totals — plus, per service, what AgentCore
+        # priced beyond model calls (Runtime compute, Gateway, Memory, tools)
         results = run_insights_queries(
-            {"by_model": q_cost_by_model()}, hours=hours, logs=logs_client(workspace)
+            {"by_model": q_cost_by_model(), "by_service": q_cost_by_service()},
+            hours=hours, logs=logs_client(workspace),
         )
         resolve = build_agent_resolver(db, workspace.id, all_projects=True)
         total = 0.0
         by_project: dict[str, float] = {}
+
+        def add(row: dict[str, Any], service: str | None, usd: float) -> None:
+            nonlocal total
+            total += usd
+            project_id, _ = _row_project(row, resolve(service))
+            if project_id:
+                by_project[project_id] = by_project.get(project_id, 0.0) + usd
+
         for row in results.get("by_model") or []:
             _, usd = _priced(row, prices)
-            total += usd or 0.0
-            project_id, _ = _row_project(row, resolve(row.get("service")))
-            if project_id:
-                by_project[project_id] = by_project.get(project_id, 0.0) + (usd or 0.0)
+            add(row, row.get("service"), usd or 0.0)
+        for row in results.get("by_service") or []:
+            component, _ = component_usd(row)
+            if component > 0:
+                add(row, client_service(row.get("client")) or row.get("service"), component)
         return {
             "usd": round(total, 6),
             "hours": hours,

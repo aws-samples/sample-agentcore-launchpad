@@ -4592,7 +4592,7 @@
       "noTokens": "NO TOKEN METRICS IN RANGE",
       "noTools": "NO TOOL CALLS IN RANGE",
       "now": "NOW",
-      "priceNote": "price map: config/launchpad.yaml · model_prices",
+      "priceNote": "Cost: AgentCore Observability's span estimate where it priced the call, else the price map (config/launchpad.yaml · model_prices)",
       "callCount": "{{count}} calls"
     },
     "legend": {
@@ -9878,7 +9878,22 @@
         "toolFailingHint": "{{rate}}% success.",
         "openFailed": "Failed traces",
         "openTraces": "Traces"
-      }
+      },
+      "costSource": {
+        "aws": "AWS",
+        "estimate": "est.",
+        "mixed": "AWS + est.",
+        "partial": "partial",
+        "hint": {
+          "aws": "Estimated by AgentCore Observability on the spans themselves, at public AWS list prices (model calls, Runtime compute, Gateway, Memory, tools).",
+          "estimate": "Estimated by Launchpad: token counts × the model price map.",
+          "mixed": "AgentCore Observability's span cost, plus a price-map estimate for the LLM calls AgentCore did not price.",
+          "partial": "Some spans could not be priced, so the figure is low."
+        }
+      },
+      "awsComponents": "AgentCore also priced: {{items}}",
+      "spanCost": "Cost",
+      "resourceType": "Resource type"
     },
     "registry": {
       "desc": "Publish A2A agents, MCP tools and agent skills; approved records become discoverable to consumers and attachable to agents",
@@ -17491,7 +17506,7 @@
         "agent": "Agent under test",
         "runtime": "Runtime compute",
         "judge": "LLM judges",
-        "managed": "Managed evaluators"
+        "managed": "AgentCore Evaluations (orchestration + built-in tokens)"
       },
       "basis": {
         "history_7d": "from its last 7 days",

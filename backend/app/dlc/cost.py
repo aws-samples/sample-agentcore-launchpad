@@ -8,10 +8,14 @@ each labelled with its basis:
     agent     invoked sessions × agent cost per session          (0 when nothing is invoked)
     runtime   invoked sessions × seconds per session × Runtime vCPU / memory price
     judge     Σ your-account LLM judges: judgements × tokens per judgement × judge price
-    managed   Σ Builtin / ThirdParty evaluators: judgements × tokens × Evaluations price
+    managed   what AgentCore Evaluations bills: one orchestration task per evaluator per
+              session (every evaluator — built-in, custom LLM, code-based) + the
+              Builtin / ThirdParty evaluators' judgements × tokens × reasoning-model price
 
 * **agent cost per session** — this agent's mean spend per session over the last 7
-  days (span token usage × the price map); else what its previous evaluation runs
+  days (AgentCore Observability's span cost where it priced the spans, else span
+  token usage × the price map; Runtime compute excluded — it is the `runtime` part);
+  else what its previous evaluation runs
   measured (`cost_actual`); else the model's price × the dataset's average turn count
   × a default token budget, labelled `rough`.
 * **seconds per session** — the median of what this agent's previous runs measured,
@@ -57,18 +61,24 @@ MAX_REPEATS = 10
 HISTORY_RUNS = 20
 
 # Configurable unit prices (launchpad.yaml `eval_cost_prices` overrides any key).
-# AgentCore Runtime bills per second of vCPU and memory; AgentCore Evaluations bills
-# its built-in evaluators per judge token. List prices, us-east-1 — an estimate is
-# labelled with this source and date so a stale number is visible as such.
+# AgentCore Runtime (microVMs v2, Arm, consumption) bills per second of vCPU and memory.
+# AgentCore Evaluations bills one orchestration task per evaluator per evaluation job
+# (a job = the evaluators run over one session) for every evaluator kind, plus the
+# reasoning-model tokens of the built-in evaluators; a custom evaluator's own model /
+# Lambda bills in your account (the `judge` part). List prices from
+# https://aws.amazon.com/bedrock/agentcore/pricing/ (read 2026-12-02, after the
+# 2026-12-01 Evaluations price change) — an estimate is labelled with this source and
+# date so a stale number is visible as such.
 DEFAULT_EVAL_PRICES: dict[str, Any] = {
-    "runtime_vcpu_hour_usd": 0.0895,
-    "runtime_gb_hour_usd": 0.00945,
+    "runtime_vcpu_hour_usd": 0.1276,
+    "runtime_gb_hour_usd": 0.0169,
     "runtime_vcpu": 1.0,
     "runtime_memory_gb": 2.0,
-    "managed_input_per_1k_usd": 0.0024,
-    "managed_output_per_1k_usd": 0.012,
-    "source": "AgentCore list prices (us-east-1)",
-    "updated_at": "2026-10-15",
+    "managed_input_per_1k_usd": 0.0002,
+    "managed_output_per_1k_usd": 0.001,
+    "orchestration_per_1k_tasks_usd": 0.5,
+    "source": "AgentCore list prices (aws.amazon.com/bedrock/agentcore/pricing)",
+    "updated_at": "2026-12-02",
 }
 
 # how far a part may land from its mid value, by basis: (low factor, high factor)
@@ -103,6 +113,12 @@ def managed_usd(input_tokens: float, output_tokens: float,
     p = prices or eval_prices()
     return (input_tokens * float(p["managed_input_per_1k_usd"])
             + output_tokens * float(p["managed_output_per_1k_usd"])) / 1000
+
+
+def orchestration_usd(tasks: float, prices: dict[str, Any] | None = None) -> float:
+    """AgentCore Evaluations' orchestration fee: one task per evaluator per session."""
+    p = prices or eval_prices()
+    return max(0.0, tasks) * float(p.get("orchestration_per_1k_tasks_usd") or 0.0) / 1000
 
 
 def judge_usd(input_tokens: float, output_tokens: float,
@@ -160,7 +176,10 @@ def _per_session_from_history(
     # the workspace-wide session count (every other agent's traffic) would understate
     # the per-session cost by however many other agents the workspace runs.
     rows = [r for r in report.get("by_agent") or [] if r.get("agent_id") == agent.id]
-    usd = sum(float(r.get("est_cost_usd") or 0.0) for r in rows)
+    # Runtime compute AgentCore priced is left out: the estimate prices it as its own
+    # `runtime` part (seconds × the Runtime rates), so counting it here would bill it twice.
+    usd = sum(max(0.0, float(r.get("est_cost_usd") or 0.0)
+                  - float(r.get("aws_runtime_usd") or 0.0)) for r in rows)
     sessions = sum(int(r.get("sessions") or 0) for r in rows)
     if not usd or not sessions:
         return None, "no_history"
@@ -397,12 +416,22 @@ def estimate(
         details.append({**judge, "usd": round(usd, 4), "model": judge_model,
                         "tokens_per_item": tokens, "judgements": judgements,
                         "samples": len(samples), "note": note})
+    # ── AgentCore Evaluations orchestration: every evaluator, once per session ──
+    orchestration_tasks = n_sessions * len(evaluators)
+    orchestration = orchestration_usd(orchestration_tasks, prices)
+    if orchestration_tasks:
+        managed_total += orchestration
+        managed_lo += orchestration  # an exact count: no band
+        managed_hi += orchestration
+        priced_managed += 1
     judge_part = {"key": "judge", "usd": round(judge_total, 4) if priced_judges else None,
                   "low": round(judge_lo, 4), "high": round(judge_hi, 4),
                   "basis": "judges", "model": judge_model}
     managed_part = {"key": "managed", "usd": round(managed_total, 4) if priced_managed else None,
                     "low": round(managed_lo, 4), "high": round(managed_hi, 4),
-                    "basis": "agentcore_evaluations"}
+                    "basis": "agentcore_evaluations",
+                    "orchestration_tasks": orchestration_tasks,
+                    "orchestration_usd": round(orchestration, 4)}
 
     parts = [agent_part, runtime_part, judge_part, managed_part]
     priced_any = agent_usd is not None or priced_judges or priced_managed or rt_usd > 0
@@ -428,6 +457,8 @@ def estimate(
         "runtime_basis": runtime_basis,
         "judge_usd": round(judge_total, 4) if priced_judges else None,
         "managed_usd": round(managed_total, 4) if priced_managed else None,
+        "orchestration_tasks": orchestration_tasks,
+        "orchestration_usd": round(orchestration, 4),
         "judges": details,
         "components": parts,
         "total_usd": round(total, 4) if priced_any else None,

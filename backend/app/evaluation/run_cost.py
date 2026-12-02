@@ -13,7 +13,9 @@ Two moments write it:
       agent_usd / agent_tokens       usage events → the sessions' spans → estimate
       runtime_usd / runtime_seconds  invoke wall time × the Runtime price, else estimate
       judge_usd / managed_evaluations_usd
-                                     judgements × tokens per judgement × price
+                                     judgements × tokens per judgement × price; managed
+                                     also carries AgentCore Evaluations' orchestration
+                                     fee (sessions × evaluators, `orchestration_tasks`)
       judge_tokens                   per evaluator, measured tokens per judgement only —
                                      the next estimate samples them
       total_usd, unpriced_models, source, computed_at, final: true
@@ -295,10 +297,16 @@ def compute(
     judge_tokens: dict[str, float] = {}
     judgements: dict[str, int] = {}
     details: list[dict[str, Any]] = []
+    orchestration_tasks = 0
     # judges ran only once a batch existed (a run that failed before it judged nothing)
     if run.mode == "evaluators" and run.evaluators and (
         run.batch_eval_id or run.status == "completed"
     ):
+        # AgentCore Evaluations: one orchestration task per evaluator per session
+        # judged, whatever the evaluator's kind (failed evaluations are not charged,
+        # so this is an upper bound for a run with session failures)
+        orchestration_tasks = sessions * len(run.evaluators or [])
+        managed_total += cost_svc.orchestration_usd(orchestration_tasks)
         per_record = _record_usage(records or [])
         counts = _score_counts(run)
         judges = cost_svc._judge_evaluators(list(run.evaluators or []), _criteria_rows(db, run))
@@ -355,6 +363,7 @@ def compute(
         "judgements": judgements,
         "judges": details,
         "managed_evaluations_usd": round(managed_total, 6),
+        "orchestration_tasks": orchestration_tasks,
         "total_usd": round(total, 6),
         "unpriced_models": unpriced,
         "sessions": sessions,

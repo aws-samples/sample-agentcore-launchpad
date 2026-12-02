@@ -122,8 +122,13 @@ def test_a_custom_judge_is_priced_in_this_account(db, monkeypatch):
                         criteria_rows=rows)
     assert out["judges"][0]["billed_by"] == "your_account", out
     assert out["judge_usd"] is not None and out["judge_usd"] > 0, out
-    # the replay also runs on AgentCore Runtime (eval-cost D-2): judge + runtime
-    assert out["total_usd"] == pytest.approx(out["judge_usd"] + out["runtime_usd"], abs=1e-4)
+    # a custom evaluator still costs AgentCore one orchestration task per session
+    # (5 items × 2 repeats × 1 evaluator), its model tokens bill in this account
+    assert out["orchestration_tasks"] == 10
+    assert out["managed_usd"] == pytest.approx(10 * 0.5 / 1000, abs=1e-6)
+    # the replay also runs on AgentCore Runtime (eval-cost D-2): judge + runtime + fee
+    assert out["total_usd"] == pytest.approx(
+        out["judge_usd"] + out["runtime_usd"] + out["managed_usd"], abs=1e-4)
 
 
 def test_an_unpriced_judge_model_says_so(db, monkeypatch):

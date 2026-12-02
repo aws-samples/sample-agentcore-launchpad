@@ -14,7 +14,7 @@ import {
 import { fmtDuration, fmtNumber, fmtTime } from "../../format";
 import { useLoad } from "../../hooks";
 import { Alert, Button, Card, Descriptions, FlowHeader, LinkButton, Spin, Tag } from "../../ui";
-import { approxCost, shortId, TRACE_ID_RE } from "./common";
+import { costHint, costLabel, shortId, TRACE_ID_RE } from "./common";
 import { CopyId } from "./SessionList";
 import { TraceStatusTag } from "./TraceList";
 
@@ -126,7 +126,29 @@ function SpanPanel({ span, detail }: { span: ObsSpanNode; detail: ObsTraceDetail
               { label: t("v2.observability.chart.input"), value: fmtNumber(span.tokens.input) },
               { label: t("v2.observability.chart.output"), value: fmtNumber(span.tokens.output) },
               { label: t("v2.observability.span.cacheRw"), value: `${fmtNumber(span.tokens.cache_read)} / ${fmtNumber(span.tokens.cache_write)}` },
-              { label: t("v2.observability.span.cost"), value: approxCost(span.est_cost_usd) },
+              { label: t("v2.observability.span.cost"), value: costLabel(t, span.est_cost_usd, span) },
+            ]}
+          />
+        </>
+      )}
+      {span.tokens == null && (span.est_cost_usd != null || span.cost_unavailable) && (
+        // AgentCore priced a span that carries no tokens: Runtime compute, Gateway, Memory…
+        <>
+          <div className="v2-sub-title">{t("v2.observability.spanCost")}</div>
+          <Descriptions
+            one
+            items={[
+              ...(span.resource_type
+                ? [{ label: t("v2.observability.resourceType"), value: span.resource_type }]
+                : []),
+              {
+                label: t("v2.observability.span.cost"),
+                value: (
+                  <span title={costHint(t, span)}>
+                    {costLabel(t, span.est_cost_usd, { ...span, cost_partial: span.cost_unavailable })}
+                  </span>
+                ),
+              },
             ]}
           />
         </>
@@ -256,7 +278,10 @@ export function TraceDetail({ traceId, range }: { traceId: string; range: V2Rang
                     output: fmtNumber(meta.tokens.output),
                   }),
                 },
-                { label: t("v2.observability.span.cost"), value: approxCost(meta.est_cost_usd) },
+                {
+                  label: t("v2.observability.span.cost"),
+                  value: <span title={costHint(t, meta)}>{costLabel(t, meta.est_cost_usd, meta)}</span>,
+                },
               ]}
             />
           </Card>
