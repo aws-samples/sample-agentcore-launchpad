@@ -941,22 +941,19 @@ def test_a_real_validation_error_is_not_retried(monkeypatch):
 from app.deployer import zip_runtime as zr  # noqa: E402
 from app.deployer.zip_runtime import LockResolveError, build_agent_zip  # noqa: E402
 
-# Measured with uv 0.13.1 against the deploy target (trimmed): a twin converted
-# before `strands-agents==1.47.0` capped mcp, and one before `boto3>=1.43.66`.
+# Shaped like uv 0.13.1's output against the deploy target (trimmed): a twin
+# converted before the platform capped mcp<2, and one before its boto3 floor.
 UV_MCP_CONFLICT = (
     "error: No solution found when resolving dependencies\n"
-    "  cause: Because strands-agents==1.47.0 depends on mcp>=1.23.0,<2.0.0 and you "
-    "require strands-agents[otel]==1.47.0, we can conclude that you require "
-    "mcp>=1.23.0,<2.0.0.\n"
-    "         And because you require mcp==2.1.1, we can conclude that your "
-    "requirements are unsatisfiable.\n"
+    "  cause: Because you require mcp>=1.23.0,<2 and mcp==2.1.1, we can conclude "
+    "that your requirements are unsatisfiable.\n"
 )
 UV_BOTOCORE_CONFLICT = (
     "error: No solution found when resolving dependencies\n"
     "  cause: Because boto3==1.43.113 depends on botocore>=1.43.113 and "
     "boto3>=1.43.114 depends on botocore>=1.43.114, we can conclude that "
-    "boto3>=1.43.66 depends on botocore>=1.43.66.\n"
-    "         And because you require boto3>=1.43.66 and botocore[crt]==1.43.65, we "
+    "boto3>=1.44.17 depends on botocore>=1.44.17.\n"
+    "         And because you require boto3>=1.44.17 and botocore[crt]==1.43.65, we "
     "can conclude that your requirements are unsatisfiable.\n"
 )
 
@@ -1066,7 +1063,7 @@ def test_a_non_twin_is_not_reresolved_and_its_pin_is_named(tmp_path):
     assert message.startswith("could not resolve the requirements into a hashed lockfile")
     assert (
         "This agent's pin(s) mcp==2.1.1 conflict with the platform's "
-        "strands-agents[otel]==1.47.0." in message
+        "mcp>=1.23.0,<2." in message
     )
     assert "Fix: update or remove mcp==2.1.1 in the agent's requirements." in message
     # the wheel-availability fixes do not apply to a version conflict
@@ -1084,7 +1081,7 @@ def test_the_botocore_conflict_names_the_boto3_floor(tmp_path):
         )
     assert (
         "This agent's pin(s) botocore[crt]==1.43.65 conflict with the platform's "
-        "boto3>=1.43.66,<2." in str(excinfo.value)
+        "boto3>=1.44.17,<2." in str(excinfo.value)
     )
 
 
@@ -1115,11 +1112,8 @@ def test_a_twin_whose_ranges_no_longer_fit_says_so(tmp_path):
         raise ValueError(
             "could not resolve requirements to pinned versions — the input includes "
             "the platform's own requirement lists, so the conflict may be between "
-            "those and the requested entries: Because strands-agents==1.47.0 depends "
-            "on mcp>=1.23.0,<2.0.0 and you require strands-agents[otel]==1.47.0, we "
-            "can conclude that you require mcp>=1.23.0,<2.0.0.\nAnd because you "
-            "require mcp>=2.0, we can conclude that your requirements are "
-            "unsatisfiable."
+            "those and the requested entries: Because you require mcp>=1.23.0,<2 and "
+            "mcp>=2.0, we can conclude that your requirements are unsatisfiable."
         )
 
     with pytest.raises(LockResolveError) as excinfo:
@@ -1129,7 +1123,7 @@ def test_a_twin_whose_ranges_no_longer_fit_says_so(tmp_path):
         )
     message = str(excinfo.value)
     assert "the source ranges no longer fit the platform's current requirements" in message
-    assert "(mcp >= 2.0 against the platform's strands-agents[otel]==1.47.0)" in message
+    assert "(mcp >= 2.0 against the platform's mcp>=1.23.0,<2)" in message
     assert "This agent's pin(s) mcp==2.1.1 conflict with the platform's" in message
     assert "Fix:" not in message
     assert "convert" not in message.replace("converted from a Harness", "")

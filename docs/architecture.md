@@ -240,7 +240,12 @@ the gateway / identity / context-layer tool templates import — unpinned, such 
 deploys green and fails at its first tool call. `tests/test_template_sdk_pins.py` keeps
 the cap in place while any template still imports that transport. AgentCore SDK 1.30
 is also what an IAM-for-Agents runtime needs (credentials decorated with the workload
-identity). Already-deployed agents keep the lock they were built with until they are
+identity). `strands-agents-tools` stays at 0.8.3 everywhere it is installed — the
+curated builder tools, the Studio canvas extra (pinned since 0.9.0, released
+2026-11-04, removed `current_time`, which every Studio agent imports, so an open
+requirement broke fresh Studio builds at import), and the backend's dev group, which
+runs the curated tools in-process; 0.9.x also removed `think` and `journal`.
+Already-deployed agents keep the lock they were built with until they are
 re-published.
 
 The resolution target is **`manylinux_2_28` / aarch64** by default. The
