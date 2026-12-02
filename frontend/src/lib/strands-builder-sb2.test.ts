@@ -103,6 +103,16 @@ describe("model provider", () => {
   });
 });
 
+describe("agents as tools on A2A", () => {
+  it("refuses them on protocol a2a and keeps them on http, like `_check_sb2`", () => {
+    const row = agentToolRow(agent({}));
+    expect(keys({ agentTools: [row] }, { ...CTX, protocol: "a2a" })).toEqual(["agentToolA2a"]);
+    expect(keys({ agentTools: [row] })).toEqual([]);
+    expect(keys({}, { ...CTX, protocol: "a2a" })).toEqual([]);
+    expect(strandsValid(strands({ agentTools: [row] }), { ...CTX, protocol: "a2a" })).toBe(false);
+  });
+});
+
 describe("tool-call guards and retry", () => {
   it("maps the guards", () => {
     const spec = strandsSpec(strands({ approvalTools: "send_email, crm___*  send_email", maxToolCalls: "8",
@@ -135,7 +145,7 @@ describe("tool-call guards and retry", () => {
 describe("locales", () => {
   it("has every SB-2 error key in both languages", () => {
     const all: Sb2IssueKey[] = ["agentToolName", "agentToolDuplicate", "agentToolDescription", "agentToolCount",
-      "providerConnection", "providerBaseUrl", "providerConverse", "approvalTools", "maxToolCalls", "maskArgs",
+      "agentToolA2a", "providerConnection", "providerBaseUrl", "providerConverse", "approvalTools", "maxToolCalls", "maskArgs",
       "retryAttempts", "retryInitial", "retryMax"];
     for (const k of all) {
       expect(en.strandsBuilder.err).toHaveProperty(k);

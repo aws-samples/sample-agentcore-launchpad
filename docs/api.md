@@ -2762,7 +2762,7 @@ and again at deploy, and a client-sent value never survives.
 
 | Refusal | When |
 |---|---|
-| `422 validation.invalid_request` | Not `method` `zip_runtime` / `container`, not `protocol: http`, combined with `code` / `code_bundle`, duplicate ids, more than 20 ids, a REST tool named `discover_agents` / `call_agent`, or a container MCP server named `launchpad_delegation`. An agent tool or custom tool with a reserved name is refused the same way |
+| `422 validation.invalid_request` | Not `method` `zip_runtime` / `container`, not `protocol: http`, combined with `code` / `code_bundle`, duplicate ids, more than 20 ids, a REST tool named `discover_agents` / `call_agent`, or a container MCP server named `launchpad_delegation`. An agent tool or custom tool with a reserved name is refused the same way, and so are agent tools (`agent_tools`) on a `protocol: a2a` agent: A2A messages carry no hop count, so a chain could loop ([ADR-0001](adr/0001-delegation-and-agent-tools-share-one-call-core.md)) |
 | `422 delegation.shared_role` | The platform runs without per-agent execution roles |
 | `404 delegation.not_found` | A newly added id the caller cannot see (missing, deleted, another workspace's or project's) |
 | `422 delegation.self` | The agent lists itself |

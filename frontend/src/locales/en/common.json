@@ -18349,6 +18349,7 @@
       "agentToolDuplicate": "Tool name {{detail}} is already used — rename it.",
       "agentToolDescription": "Describe when to call each agent (at most 1000 characters).",
       "agentToolCount": "At most {{detail}} agents can be offered as tools.",
+      "agentToolA2a": "An A2A agent cannot call other agents as tools — A2A messages carry no hop count, so a chain could loop. Serve it over HTTP, or remove its agent tools.",
       "providerConnection": "Pick the API key Connection that holds the provider's key.",
       "providerBaseUrl": "Enter the gateway's http(s) address — no credentials, query or fragment. {{detail}}",
       "providerConverse": "Extended thinking and prompt caching are Bedrock options — turn them off for this provider.",

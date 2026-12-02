@@ -18349,6 +18349,7 @@
       "agentToolDuplicate": "工具名 {{detail}} 已被使用——请改名。",
       "agentToolDescription": "请为每个智能体说明何时调用（最多 1000 个字符）。",
       "agentToolCount": "最多可把 {{detail}} 个智能体当作工具。",
+      "agentToolA2a": "A2A 智能体不能把其他智能体当作工具调用——A2A 消息不带跳数，调用链可能无限循环。请改用 HTTP 协议，或移除这些智能体工具。",
       "providerConnection": "请选择存放提供方密钥的 API 密钥连接。",
       "providerBaseUrl": "请填写网关的 http(s) 地址——不含凭据、查询参数或片段。{{detail}}",
       "providerConverse": "扩展思考和提示词缓存是 Bedrock 选项——使用此提供方时请关闭。",

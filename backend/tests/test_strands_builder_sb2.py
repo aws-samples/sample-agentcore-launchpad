@@ -111,6 +111,13 @@ def test_agent_tools_unique_and_not_shadowing():
         _spec(agent_tools=[{**TOOL, "runtime_arn": "arn:aws:iam::1:role/x"}])
 
 
+def test_agent_tools_refused_on_a2a_protocol():
+    with pytest.raises(ValidationError, match="A2A messages carry no hop count"):
+        _spec(protocol="a2a", agent_tools=[TOOL])
+    assert _spec(protocol="http", agent_tools=[TOOL]).agent_tools[0].tool_name == "ask_helper"
+    _spec(protocol="a2a", tool_hooks={"max_tool_calls_per_turn": 2}, retry={})
+
+
 def test_model_provider_rules():
     _spec(model_id="claude-sonnet-4-5", model_provider={"kind": "anthropic", "connection": "k"})
     with pytest.raises(ValidationError, match="base_url"):
@@ -819,9 +826,9 @@ def test_masking():
     assert masked["list"] == [{"api_key": "***"}] and masked["long"].endswith("…")
 
 
-def test_a2a_template_takes_agent_tools_hooks_and_retry(tmp_path, monkeypatch):
-    spec = _spec(protocol="a2a", agent_tools=[_resolved()],
-                 tool_hooks={"approval_tools": ["ask_helper"]}, retry={"max_attempts": 2})
+def test_a2a_template_takes_hooks_and_retry(tmp_path, monkeypatch):
+    spec = _spec(protocol="a2a", tool_hooks={"approval_tools": ["calculator"]},
+                 retry={"max_attempts": 2})
     source = render_a2a_main_py(spec)
     compile(source, "a2a_main.py", "exec")
     captured: dict = {}
@@ -845,8 +852,7 @@ def test_a2a_template_takes_agent_tools_hooks_and_retry(tmp_path, monkeypatch):
     module_spec.loader.exec_module(module)
     monkeypatch.setattr(module, "Agent", lambda **kw: captured.update(kw) or kw)
     module.agent_factory("ctx-1")
-    assert [t.tool_name for t in captured["tools"]] == [
-        "calculator", "current_utc_time", "ask_helper"]
+    assert [t.tool_name for t in captured["tools"]] == ["calculator", "current_utc_time"]
     assert len(captured["hooks"]) == 1 and captured["retry_strategy"]._max_attempts == 2
 
 

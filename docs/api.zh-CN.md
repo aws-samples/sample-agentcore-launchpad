@@ -1983,7 +1983,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 
 | 拒绝 | 情形 |
 |---|---|
-| `422 validation.invalid_request` | `method` 不是 `zip_runtime` / `container`，`protocol` 不是 `http`，与 `code` / `code_bundle` 同用，id 重复，超过 20 个 id，REST 工具名为 `discover_agents` / `call_agent`，或 container 的 MCP 服务器名为 `launchpad_delegation`。Agent 工具或自定义工具占用保留名时同样被拒绝 |
+| `422 validation.invalid_request` | `method` 不是 `zip_runtime` / `container`，`protocol` 不是 `http`，与 `code` / `code_bundle` 同用，id 重复，超过 20 个 id，REST 工具名为 `discover_agents` / `call_agent`，或 container 的 MCP 服务器名为 `launchpad_delegation`。Agent 工具或自定义工具占用保留名时同样被拒绝；`protocol: a2a` 的 Agent 配置 Agent 工具（`agent_tools`）也被拒绝：A2A 消息不带跳数，调用链可能循环（[ADR-0001](adr/0001-delegation-and-agent-tools-share-one-call-core.md)） |
 | `422 delegation.shared_role` | 平台没有开启按 Agent 的执行角色 |
 | `404 delegation.not_found` | 新加的 id 调用方看不到（不存在、已删除、属于其他工作空间或项目） |
 | `422 delegation.self` | Agent 把自己列入白名单 |

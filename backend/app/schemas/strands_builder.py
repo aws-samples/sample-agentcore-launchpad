@@ -538,6 +538,12 @@ def _check_sb3(spec: Any) -> None:
 def _check_sb2(spec: Any) -> None:
     """Where the SB-2 fields may sit (the zip_runtime / code checks above cover them)."""
     refs = list(spec.agent_tools)
+    if refs and spec.protocol == "a2a":
+        raise ValueError(
+            "an A2A-protocol agent cannot call other agents as tools — A2A messages carry "
+            "no hop count, so a chain could loop (ADR-0001); serve it over http, or remove "
+            "its agent tools"
+        )
     if len(refs) > MAX_AGENT_TOOLS:
         raise ValueError(f"at most {MAX_AGENT_TOOLS} agents can be offered as tools")
     names = [r.tool_name for r in refs]

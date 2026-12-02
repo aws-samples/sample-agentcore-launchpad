@@ -647,6 +647,7 @@ export type Sb2IssueKey =
   | "agentToolDuplicate"
   | "agentToolDescription"
   | "agentToolCount"
+  | "agentToolA2a"
   | "providerConnection"
   | "providerBaseUrl"
   | "providerConverse"
@@ -688,6 +689,8 @@ export function sb2Issues(form: StrandsForm | undefined, ctx: IssueContext): Par
   if (dup !== undefined && bad === undefined) issues.agentToolDuplicate = dup;
   if (f.agentTools.some((t) => !t.description.trim() || t.description.trim().length > 1000)) issues.agentToolDescription = "";
   if (f.agentTools.length > MAX_AGENT_TOOLS) issues.agentToolCount = String(MAX_AGENT_TOOLS);
+  // A2A messages carry no hop count, so an A2A agent cannot call other agents (ADR-0001)
+  if (f.agentTools.length && ctx.protocol === "a2a") issues.agentToolA2a = "";
   if (f.provider !== "bedrock" && providerApplies(ctx)) {
     if (!CONNECTION_RE.test(f.providerConnection.trim())) issues.providerConnection = "";
     const url = f.providerBaseUrl.trim();
