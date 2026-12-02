@@ -22,7 +22,7 @@ const TABS: Tab[] = ["gateways", "tools", "targets"];
  * with the built-in Code Interpreter / Browser demos, and the tool targets
  * (`?tab=targets`: Lambda targets and externally hosted MCP servers, with their
  * schema reviews). Sub-pages are `?view=`
- * states: `gateway&gateway=&section=`, `policy&gateway=[&policy=|&target=]`,
+ * states: `gateway&gateway=&section=`, `policy&gateway=[&policy=|&target=|&model=guardrail]`,
  * `rate-limit&gateway=[&limit=]`.
  */
 export function V2Governance() {
@@ -45,6 +45,7 @@ export function V2Governance() {
         gatewayId={gatewayId}
         policyId={policyId}
         target={policyId ? null : params.get("target")}
+        initialModel={policyId ? null : params.get("model")}
       />
     );
   }

@@ -98,6 +98,17 @@ def _rpc(
         headers["Authorization"] = f"Bearer {token}"
     payload = {"jsonrpc": "2.0", "id": next(_rpc_id), "method": method, "params": params or {}}
     response = httpx.post(gateway_url, json=payload, headers=headers, timeout=timeout)
+    if response.status_code == 403:
+        # A guardrail that blocks a tool *result* (interruptOutput / suppressOutput)
+        # answers 403 with a JSON-RPC error body — a policy decision, not an auth
+        # failure — so its message must survive (captured live 2026-12-02).
+        rpc_error = _jsonrpc_error(response)
+        if rpc_error is not None:
+            raise AppError(
+                "gateway.rpc_error",
+                str(rpc_error.get("message")),
+                {**rpc_error, "http_status": 403},
+            )
     if response.status_code in (401, 403):
         raise AppError(
             "gateway.unauthorized",
@@ -110,6 +121,18 @@ def _rpc(
     if "error" in body:
         raise AppError("gateway.rpc_error", str(body["error"].get("message")), body["error"])
     return body.get("result", {})
+
+
+def _jsonrpc_error(response: httpx.Response) -> dict | None:
+    """The ``error`` object of a JSON-RPC body, or None for any other body."""
+    try:
+        body = _parse_jsonrpc_body(response)
+    except (AppError, ValueError):
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return error
+    return None
 
 
 def _parse_jsonrpc_body(response: httpx.Response) -> dict:

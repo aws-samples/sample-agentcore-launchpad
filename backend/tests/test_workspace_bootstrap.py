@@ -838,6 +838,7 @@ class TestRolePolicyFidelity:
         "IdentitySecrets",
         "ManagedKbRetrieval",
         "ManagedKbAgenticRetrieval",
+        "PolicyGuardrailChecks",
     )
 
     def _documents(self) -> dict[str, dict]:

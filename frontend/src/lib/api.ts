@@ -206,6 +206,8 @@ export interface ChatStreamPayload {
   tool_use_id?: string;
   reason?: string;
   policy_id?: string | null;
+  /** `policy_denied`: `input` = the call was refused, `output` = a guardrail blocked its result */
+  phase?: "input" | "output";
   gateway_id?: string | null;
   /** `approval_required` (SB-2): the paused call's input, masked by the runtime;
    *  also carries `tool` and `tool_use_id` — see lib/tool-approval.ts */
@@ -2082,7 +2084,7 @@ export interface AssistantEvalPlanState {
 export type GovernanceGatewayMode = "LOG_ONLY" | "ENFORCE";
 export type GovernancePolicyMode = "LOG_ONLY" | "ACTIVE";
 export type GovernanceEvidenceRange = "1h" | "6h" | "24h" | "7d";
-export type GovernanceAuthorizationModel = "allowlist" | "preserve_traffic" | "custom";
+export type GovernanceAuthorizationModel = "allowlist" | "preserve_traffic" | "custom" | "guardrail";
 export type GovernanceOperationStatus =
   | "pending"
   | "running"
@@ -2275,6 +2277,12 @@ export interface GovernancePolicy {
   candidate_for?: string;
   candidate_id?: string;
   audit_id?: string;
+  /** `guardrail`: a guardrail check in the condition / a guardrail-only effect */
+  kind?: "guardrail" | "cedar";
+  /** the statement's effect keyword (`permit`, `forbid`, `redactOutput`, …) */
+  effect?: string | null;
+  /** the `AgentCore::Action::"…"` names the statement scopes */
+  actions?: string[];
 }
 
 export interface GovernancePolicyListResponse {
@@ -2382,6 +2390,176 @@ export interface GovernancePolicyTestResult {
   enforced: boolean;
   policy_engine_id: string | null;
   note: string | null;
+  /** what a guardrail policy did to this call, when one acted */
+  guardrail?: GovernancePolicyTestGuardrail | null;
+}
+
+/** `output_blocked`: a guardrail blocked the result but its effect could not be read. */
+export type GuardrailOutcome =
+  | "interrupted"
+  | "suppressed"
+  | "redacted_output"
+  | "redacted_input"
+  | "output_blocked";
+
+export interface GovernancePolicyTestGuardrail {
+  outcome: GuardrailOutcome;
+  policy_ids: string[];
+  /** `{EMAIL}`-style masks found in the result (redactions only) */
+  labels: string[];
+}
+
+/* ---- Policy guardrails (providers on the engine + guardrail policy authoring) ---- */
+
+export type GuardrailEffect = "suppressOutput" | "interruptOutput" | "redactOutput" | "redactInput";
+export type GuardrailProviderId = "CheckPoint" | "Netskope" | "PromptSecurity" | "Rubrik" | "Zscaler";
+
+export interface GuardrailProvider {
+  id: string;
+  label: string;
+  /** `BedrockGuardrails` — built in, managed by the service, cannot be removed */
+  builtin: boolean;
+  url: string | null;
+  default_url: string | null;
+  credential: {
+    type: "iam" | "api_key" | "unknown";
+    arn: string | null;
+    name: string | null;
+    /** an AgentCore Identity key provider Launchpad created (`lp-guardrail-…`) */
+    launchpad_managed: boolean;
+  };
+  window_size: number | null;
+  checks: string[];
+  /** the engine is UPDATE_FAILED and its status reason names this provider */
+  failed: boolean;
+  status_reason: string | null;
+}
+
+export interface GuardrailAvailableProvider {
+  id: GuardrailProviderId;
+  label: string;
+  default_url: string | null;
+  url_required: boolean;
+  url_hint: string;
+  redact_checks: string[];
+  registered: boolean;
+}
+
+export interface GuardrailCheck {
+  name: string;
+  provider: string;
+  categories: string[];
+  categorized: boolean;
+  methods: string[];
+  /** how a template compares it: aggregations, a confidenceScore, a level, a profile */
+  result: "methods" | "score" | "level" | "profile" | "unknown";
+  /** reports finding locations — the only checks redactOutput / redactInput accept */
+  redact: boolean;
+  levels: string[];
+}
+
+export interface GuardrailAction {
+  name: string;
+  target_name: string | null;
+  protocol: string;
+  /** an inference operation the target may or may not serve (no tool schema) */
+  inferred: boolean;
+  effects: GuardrailEffect[];
+  paths: Record<GuardrailEffect, string[]>;
+}
+
+export interface GuardrailIssue {
+  code: string;
+  message: string;
+  params: Record<string, unknown>;
+}
+
+export interface GuardrailValidation {
+  guardrail: boolean;
+  effect: string | null;
+  actions: string[];
+  checks: { name: string; provider: string; categories: string[] | null; profile: string | null; paths: string[] }[];
+  errors: GuardrailIssue[];
+  warnings: GuardrailIssue[];
+  valid: boolean;
+  validation_mode: "IGNORE_ALL_FINDINGS" | "FAIL_ON_ANY_FINDINGS";
+}
+
+export interface GuardrailIamPreflight {
+  status: "pass" | "fail" | "unknown";
+  reason: string | null;
+  missing_actions: string[];
+  remediation: Record<string, unknown>;
+  operator_error?: string;
+}
+
+export interface GuardrailEngineView {
+  id: string;
+  arn: string;
+  name: string;
+  status: string;
+  status_reasons: string[];
+  updated_at: string | null;
+}
+
+export interface GuardrailCatalog {
+  gateway: { id: string; arn: string; name: string; status: string };
+  engine: GuardrailEngineView | null;
+  providers: GuardrailProvider[];
+  available_providers: GuardrailAvailableProvider[];
+  checks: GuardrailCheck[];
+  effects: { effect: GuardrailEffect; phase: "input" | "output"; redact_only_checks: boolean; streaming: boolean }[];
+  actions: GuardrailAction[];
+  policies: {
+    id: string;
+    name: string;
+    enforcement_mode: GovernancePolicyMode;
+    status: string;
+    kind: "guardrail" | "cedar";
+    effect: string | null;
+    actions: string[];
+  }[];
+  iam: GuardrailIamPreflight | null;
+}
+
+export interface GuardrailDraftRequest {
+  effect: GuardrailEffect;
+  action: string;
+  check: string;
+  categories: string[];
+  paths: string[];
+  threshold?: string;
+  level?: string | null;
+  profile?: string | null;
+}
+
+export interface GuardrailProviderRequest {
+  /** write-only: stored in AgentCore Identity, never returned */
+  api_key?: string | null;
+  credential_provider_arn?: string | null;
+  url?: string | null;
+  reset_url?: boolean;
+  acknowledged_gateway_ids?: string[];
+  expected_engine_updated_at?: string | null;
+}
+
+export interface GuardrailProviderResult {
+  engine: GuardrailEngineView | null;
+  provider: GuardrailProvider | null;
+  providers: GuardrailProvider[];
+  registered?: boolean;
+  /** a rejected registration was rolled back to the previous working state */
+  restored?: boolean;
+  /** the vendor's / engine's reasons, e.g. `Zscaler: Invalid credentials … (HTTP 401)` */
+  failure_reasons?: string[];
+  removed?: boolean;
+}
+
+export interface GovernanceGuardrailCounts {
+  totals: Record<"suppressed" | "interrupted" | "redacted_output" | "redacted_input", number>;
+  /** `engine`: AWS publishes the output counters per Policy Engine — shared gateways included */
+  scope: Record<"suppressed" | "interrupted" | "redacted_output" | "redacted_input", "gateway" | "engine" | null>;
+  by_policy: ({ policy_id: string } & Record<"suppressed" | "interrupted" | "redacted_output" | "redacted_input", number>)[];
 }
 
 export interface GovernanceOperation {
@@ -2437,6 +2615,17 @@ export interface GovernancePolicyDecision {
   span_id: string | null;
   session_id: string | null;
   evaluation: GovernanceDecisionEvaluation;
+  /** `[policy, effect]` pairs of the policies that acted (RedactOutput, InterruptOutput, …) */
+  effects?: { policy_id: string; effect: string }[];
+  /** what a guardrail did to this call; interrupted / suppressed rows are DENY */
+  guardrail?: Exclude<GuardrailOutcome, "output_blocked"> | null;
+  guardrail_scores?: {
+    policy_id: string;
+    category: string;
+    filter: string;
+    score: number | null;
+    log_only: boolean;
+  }[];
   source: "aws";
 }
 
@@ -2493,6 +2682,8 @@ export interface GovernanceDecisionResponse {
   by_policy: GovernanceEvidencePolicyRow[];
   by_tool: GovernanceEvidenceToolRow[];
   mismatch: { determining: number; no_determining: number; errors: number };
+  /** Guardrail effect counters (SuppressOutputs / InterruptOutputs / RedactOutputs / RedactInputs). */
+  guardrails?: GovernanceGuardrailCounts;
   /** Some metric streams or span rows were dropped by a per-request cap. */
   truncated: boolean;
   /** Set when the span channel could not be read; the aggregates are still valid. */
@@ -7242,6 +7433,32 @@ export const api = {
       `${governanceGatewayPath(gatewayId)}/policies/${encodeURIComponent(policyId)}/promote`,
       { method: "POST", body: JSON.stringify(input) },
     ).then((result) => result.operation),
+  getGovernanceGuardrails: (gatewayId: string) =>
+    request<GuardrailCatalog>(`${governanceGatewayPath(gatewayId)}/guardrails`),
+  validateGovernanceGuardrail: (gatewayId: string, statement: string, policyId?: string | null) =>
+    request<GuardrailValidation>(`${governanceGatewayPath(gatewayId)}/guardrails/validate`, {
+      method: "POST",
+      body: JSON.stringify({ statement, policy_id: policyId ?? null }),
+    }),
+  draftGovernanceGuardrail: (gatewayId: string, input: GuardrailDraftRequest) =>
+    request<{ statement: string; validation: GuardrailValidation }>(
+      `${governanceGatewayPath(gatewayId)}/guardrails/draft`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  putGovernanceGuardrailProvider: (gatewayId: string, providerId: string, input: GuardrailProviderRequest) =>
+    request<GuardrailProviderResult>(
+      `${governanceGatewayPath(gatewayId)}/guardrail-providers/${encodeURIComponent(providerId)}`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
+  deleteGovernanceGuardrailProvider: (
+    gatewayId: string,
+    providerId: string,
+    input: Pick<GuardrailProviderRequest, "acknowledged_gateway_ids" | "expected_engine_updated_at">,
+  ) =>
+    request<GuardrailProviderResult>(
+      `${governanceGatewayPath(gatewayId)}/guardrail-providers/${encodeURIComponent(providerId)}`,
+      { method: "DELETE", body: JSON.stringify(input) },
+    ),
   rollbackGovernancePolicy: (
     gatewayId: string,
     policyId: string,

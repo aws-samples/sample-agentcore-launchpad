@@ -26,6 +26,18 @@ captured span.** Two of them are conditional, and neither may be treated as requ
   ALLOW, absent on that DENY.
 
 So a `None` for either is a correct value, not a parse failure.
+
+Guardrail policies add three captured facts (live, 2026-12-02):
+
+* `aws.agentcore.policy.effects` lists `[policy id, effect]` tuples for the policies
+  that acted — `RedactOutput`, `RedactInput`, `InterruptOutput`, `SuppressOutput`.
+* An output guardrail decides on the *response*: the root `InvokeTool` span still says
+  `ALLOW` (the request was authorized) while its child Policy span says `DENY` and the
+  call answers 403. The row therefore takes the Policy span's verdict when a blocking
+  output effect is present — reading the root span alone shows a blocked call as
+  allowed.
+* `aws.agentcore.policy.guardrails.<category>.scores` (and the `log_only_matched_…`
+  variant) carry `[policy id, filter, score]` tuples.
 """
 
 import json
@@ -34,6 +46,7 @@ from typing import Any
 
 from app.core.errors import AppError
 from app.services.observability import SPANS_LOG_GROUP, run_insights_queries
+from app.services.policy_guardrails import outcome_from_effects
 
 RANGE_HOURS = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
 
@@ -110,6 +123,86 @@ def _parse(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
     return spans
 
 
+_SCORE_PREFIX = "aws.agentcore.policy.guardrails."
+_LOG_ONLY_SCORE_PREFIX = "aws.agentcore.policy.log_only_matched_policies.guardrails."
+_SCORE_SUFFIX = ".scores"
+
+
+def _tuples(value: Any) -> list[list[str]]:
+    if not isinstance(value, list):
+        return []
+    return [[str(item) for item in entry] for entry in value if isinstance(entry, list)]
+
+
+def _effects(pattrs: dict[str, Any]) -> list[dict[str, str]]:
+    return [
+        {"policy_id": entry[0], "effect": entry[1]}
+        for entry in _tuples(pattrs.get("aws.agentcore.policy.effects"))
+        if len(entry) >= 2
+    ]
+
+
+def _scores(pattrs: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for key, value in pattrs.items():
+        if not key.endswith(_SCORE_SUFFIX):
+            continue
+        if key.startswith(_LOG_ONLY_SCORE_PREFIX):
+            category, log_only = key[len(_LOG_ONLY_SCORE_PREFIX) : -len(_SCORE_SUFFIX)], True
+        elif key.startswith(_SCORE_PREFIX):
+            category, log_only = key[len(_SCORE_PREFIX) : -len(_SCORE_SUFFIX)], False
+        else:
+            continue
+        for entry in _tuples(value):
+            if len(entry) < 3:
+                continue
+            try:
+                score: float | None = float(entry[2])
+            except ValueError:
+                score = None
+            rows.append(
+                {
+                    "policy_id": entry[0],
+                    "category": category,
+                    "filter": entry[1],
+                    "score": score,
+                    "log_only": log_only,
+                }
+            )
+    return rows
+
+
+def _merge_policy_spans(spans: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """One call can carry several Policy spans (request, then response phase).
+
+    Folded into one attribute view: a DENY wins, list attributes are unioned in
+    order, and every other attribute keeps its first value.
+    """
+    if not spans:
+        return None
+    if len(spans) == 1:
+        return spans[0]
+    merged: dict[str, Any] = {}
+    for span in spans:
+        for key, value in _attrs(span).items():
+            if isinstance(value, list):
+                existing = merged.setdefault(key, [])
+                for item in value:
+                    if item not in existing:
+                        existing.append(item)
+            elif key == "aws.agentcore.policy.authorization_decision":
+                if value == "DENY" or key not in merged:
+                    merged[key] = value
+            else:
+                merged.setdefault(key, value)
+    decision = "aws.agentcore.policy.authorization_decision"
+    denied = next((s for s in spans if _attrs(s).get(decision) == "DENY"), spans[0])
+    reason = _attrs(denied).get("aws.agentcore.policy.authorization_reason")
+    if reason:
+        merged["aws.agentcore.policy.authorization_reason"] = reason
+    return {**spans[0], "attributes": merged}
+
+
 def _row(
     span: dict[str, Any],
     policy: dict[str, Any] | None,
@@ -120,6 +213,13 @@ def _row(
 ) -> dict[str, Any]:
     attrs = _attrs(span)
     pattrs = _attrs(policy) if policy else {}
+    effects = _effects(pattrs)
+    guardrail = outcome_from_effects([(e["policy_id"], e["effect"]) for e in effects])
+    if guardrail in ("interrupted", "suppressed") and (
+        pattrs.get("aws.agentcore.policy.authorization_decision") == "DENY"
+    ):
+        # the request was allowed, the response was blocked: the call did not succeed
+        outcome = "DENY"
     determining = _as_list(pattrs.get("aws.agentcore.policy.determining_policies"))
     engine_arn = pattrs.get("aws.agentcore.gateway.policy.arn") or attrs.get(
         "aws.agentcore.gateway.policy.arn"
@@ -164,22 +264,28 @@ def _row(
         "span_id": span.get("spanId"),
         "session_id": None,
         "evaluation": evaluation,
+        # guardrail policies that acted on this call, and what they did:
+        # interrupted | suppressed | redacted_input | redacted_output | None
+        "effects": effects,
+        "guardrail": guardrail,
+        "guardrail_scores": _scores(pattrs),
         "source": "aws",
     }
 
 
 def _assemble(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
     invokes = [s for s in spans if s.get("name") == INVOKE_SPAN]
-    # The captured trace shows the Policy span as a *child* of the Gateway span.
-    by_parent: dict[str, dict[str, Any]] = {}
+    # The captured trace shows the Policy span as a *child* of the Gateway span —
+    # possibly more than one (a request and a response evaluation), merged here.
+    by_parent: dict[str, list[dict[str, Any]]] = {}
     for span in spans:
         if span.get("name") in POLICY_SPANS and span.get("parentSpanId"):
-            by_parent[span["parentSpanId"]] = span
+            by_parent.setdefault(span["parentSpanId"], []).append(span)
 
     rows: list[dict[str, Any]] = []
     for span in invokes:
         attrs = _attrs(span)
-        policy = by_parent.get(span.get("spanId") or "")
+        policy = _merge_policy_spans(by_parent.get(span.get("spanId") or "", []))
         # Some InvokeTool spans were observed without the decision attribute while
         # their child Policy span carried it, so fall back rather than emitting a row
         # with a blank outcome. A row with no decision on either span is not a

@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.services import policy_denials
 from app.services.agentcore import harness as hc
 from app.services.chat import _policy_denied
 from app.services.policy_denials import parse_tool_denial
@@ -22,6 +23,7 @@ def test_default_deny_has_reason_and_no_policy():
     assert parse_tool_denial(DEFAULT_DENY) == {
         "reason": "No policy applies to the request (denied by default).",
         "policy_id": None,
+        "phase": "input",
     }
 
 
@@ -29,6 +31,7 @@ def test_determining_policy_is_extracted():
     assert parse_tool_denial(POLICY_DENY) == {
         "reason": "Policy evaluation denied due to launchpad_payout_admin_only-qtv_30w04g",
         "policy_id": "launchpad_payout_admin_only-qtv_30w04g",
+        "phase": "input",
     }
 
 
@@ -56,6 +59,7 @@ def test_user_gateway_tool_is_named_and_linked():
         "tool_use_id": "t-1",
         "reason": "No policy applies to the request (denied by default).",
         "policy_id": None,
+        "phase": "input",
         "gateway_id": "launchpad-gw-abc",
     }
 
@@ -73,3 +77,34 @@ def test_other_alias_keeps_its_name_unlinked():
 ])
 def test_non_denials_yield_nothing(result):
     assert _policy_denied(result, {"t-1": "x"}, ws_ctx()) is None
+
+
+# A guardrail that blocks a tool *result* (interruptOutput / suppressOutput), captured
+# live 2026-12-02: HTTP 403, JSON-RPC -32002, and this message.
+OUTPUT_BLOCKED = "Output blocked by policy: Policy evaluation denied due to g_interrupt-_u4z0d_68n"
+
+
+def test_an_output_block_is_a_denial_in_the_output_phase():
+    harness_text = f"Tool execution failed: {OUTPUT_BLOCKED}"
+    assert policy_denials.parse_tool_denial(harness_text) == {
+        "reason": "Policy evaluation denied due to g_interrupt-_u4z0d_68n",
+        "policy_id": "g_interrupt-_u4z0d_68n",
+        "phase": "output",
+    }
+    as_json = '{"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"' + OUTPUT_BLOCKED + '"}}'
+    assert policy_denials.parse_output_block(as_json)["policy_id"] == "g_interrupt-_u4z0d_68n"
+
+
+def test_a_request_denial_keeps_the_input_phase():
+    denial = policy_denials.parse_tool_denial(
+        "Tool Execution Denied: Tool call not allowed due to policy enforcement "
+        "[Policy evaluation denied due to forbid_payouts-abc]"
+    )
+    assert denial["phase"] == "input" and denial["policy_id"] == "forbid_payouts-abc"
+
+
+def test_redaction_labels_are_read_from_a_masked_result():
+    masked = '"hello there, contact {EMAIL} today"'  # live redactOutput result text
+    assert policy_denials.redaction_labels(masked) == ["EMAIL"]
+    assert policy_denials.redaction_labels(masked, {"PHONE"}) == []
+    assert policy_denials.redaction_labels("a {lower} {X}") == []

@@ -710,6 +710,58 @@ def test_policy_test_records_decision(client, monkeypatch):
     db.close()
 
 
+def test_a_guardrail_that_blocks_the_result_is_recorded_as_its_effect(client, monkeypatch):
+    """interruptOutput / suppressOutput: the gateway answers 403 + JSON-RPC -32002
+    `Output blocked by policy: …` (captured live 2026-12-02). That is a DENY on the
+    response, and the determining policy's effect names which guardrail it was."""
+    from app.core.errors import AppError
+
+    message = "Output blocked by policy: Policy evaluation denied due to g_int-abc"
+
+    def blocked(_ws, tool, args, username="demo"):
+        raise AppError(
+            "gateway.rpc_error", message, {"code": -32002, "message": message, "http_status": 403}
+        )
+
+    seen = {}
+
+    def outcome(control, engine_id, tool, *, blocked_policy_id=None, result_text=None):
+        seen.update(engine=engine_id, tool=tool, policy=blocked_policy_id)
+        return {"outcome": "interrupted", "policy_ids": [blocked_policy_id], "labels": []}
+
+    monkeypatch.setattr(gov.mcp_client, "tools_call", blocked)
+    monkeypatch.setattr(gov.policy_guardrails, "policy_test_outcome", outcome)
+    body = _post_policy_test(client).json()
+    assert body["outcome"] == "DENY" and body["policy_id"] == "g_int-abc"
+    assert body["guardrail"]["outcome"] == "interrupted" and body["recorded"] is True
+    assert seen == {
+        "engine": "launchpad_pe-test", "tool": "hr-database___create_payout", "policy": "g_int-abc",
+    }
+    row = client.get("/api/governance/decisions").json()["decisions"][0]
+    assert row["outcome"] == "DENY" and row["guardrail"] == "interrupted"
+
+
+def test_a_redacted_result_is_an_allow_with_the_redaction_named(client, monkeypatch):
+    monkeypatch.setattr(
+        gov.mcp_client,
+        "tools_call",
+        lambda _ws, tool, args, username="demo": {"content": [{"text": "mail {EMAIL} now"}]},
+    )
+    monkeypatch.setattr(
+        gov.policy_guardrails,
+        "policy_test_outcome",
+        lambda control, engine_id, tool, *, blocked_policy_id=None, result_text=None: {
+            "outcome": "redacted_output", "policy_ids": ["g_red-1"], "labels": ["EMAIL"],
+        }
+        if result_text and "{EMAIL}" in result_text
+        else None,
+    )
+    body = _post_policy_test(client).json()
+    assert body["outcome"] == "ALLOW" and body["guardrail"]["labels"] == ["EMAIL"]
+    row = client.get("/api/governance/decisions").json()["decisions"][0]
+    assert row["outcome"] == "ALLOW" and row["guardrail"] == "redacted_output"
+
+
 def test_retired_demo_identity_is_rejected(client, monkeypatch):
     """The `river` demo user no longer exists after the rename migration (issue #17),
     so request validation must refuse it before any Gateway call is attempted."""

@@ -66,6 +66,21 @@ DIMS_TOOL = frozenset({"TargetResource", "ToolName", "OperationName", "Mode"})
 # The mismatch family was observed without Mode or ToolName dimensions.
 DIMS_MISMATCH = frozenset({"TargetResource", "OperationName"})
 
+# Guardrail effect counters. Measured live 2026-12-02 on an isolated gateway: the
+# output-phase counters (SuppressOutputs / InterruptOutputs / RedactOutputs) are
+# published with `TargetResource` = the *Policy Engine id*, while RedactInputs uses
+# the gateway id — so each counter is looked up under the gateway first and the
+# engine second, and the answer says which (`scope`). An engine-scoped count covers
+# every gateway that shares the engine.
+GUARDRAIL_METRICS = {
+    "suppressed": "SuppressOutputs",
+    "interrupted": "InterruptOutputs",
+    "redacted_output": "RedactOutputs",
+    "redacted_input": "RedactInputs",
+}
+DIMS_GUARDRAIL = frozenset({"TargetResource", "OperationName"})
+DIMS_GUARDRAIL_POLICY = frozenset({"Policy", "TargetResource", "OperationName"})
+
 MAX_QUERIES = 100
 
 
@@ -166,11 +181,66 @@ class _Acc:
         return rows
 
 
+def _empty_guardrails() -> dict[str, Any]:
+    return {
+        "totals": dict.fromkeys(GUARDRAIL_METRICS, 0),
+        "scope": dict.fromkeys(GUARDRAIL_METRICS),
+        "by_policy": [],
+    }
+
+
+def _guardrail_counts(
+    cw: Any,
+    gateway_id: str,
+    engine_id: str | None,
+    policy_id: str | None,
+    period: int,
+    start: datetime,
+    end: datetime,
+) -> tuple[dict[str, Any], bool]:
+    out = _empty_guardrails()
+    by_policy: dict[str, dict[str, float]] = {}
+    truncated = False
+    for label, metric_name in GUARDRAIL_METRICS.items():
+        metrics = _list_metrics(cw, metric_name)
+        for resource, scope in ((gateway_id, "gateway"), (engine_id, "engine")):
+            if not resource:
+                continue
+            policy_streams = _select(metrics, DIMS_GUARDRAIL_POLICY, resource)
+            if policy_id is not None:
+                streams = [m for m in policy_streams if _dim_map(m).get("Policy") == policy_id]
+            else:
+                streams = _select(metrics, DIMS_GUARDRAIL, resource)
+            if not streams and not policy_streams:
+                continue
+            sums, cut = _sums(cw, streams, period, start, end)
+            truncated = truncated or cut
+            out["totals"][label] = round(sum(sums))
+            out["scope"][label] = scope
+            for metric, total in _each(cw, policy_streams, period, start, end):
+                bucket = by_policy.setdefault(
+                    _dim_map(metric)["Policy"], dict.fromkeys(GUARDRAIL_METRICS, 0.0)
+                )
+                bucket[label] += total
+            break
+    out["by_policy"] = sorted(
+        (
+            {"policy_id": policy, **{k: round(v) for k, v in counts.items()}}
+            for policy, counts in by_policy.items()
+        ),
+        key=lambda row: (-sum(row[k] for k in GUARDRAIL_METRICS), row["policy_id"]),
+    )
+    return out, truncated
+
+
 def _query(
     cw: Any,
     gateway_id: str,
     range_key: str,
     policy_id: str | None,
+    engine_id: str | None = None,
+    *,
+    guardrails: bool = True,
 ) -> dict[str, Any]:
     period = max(WINDOW_SECONDS[range_key], 60)
     end = datetime.now(tz=UTC)
@@ -241,6 +311,13 @@ def _query(
         truncated = truncated or cut
         mismatch[label] = round(sum(sums))
 
+    guardrail_counts = _empty_guardrails()
+    if guardrails:
+        guardrail_counts, cut = _guardrail_counts(
+            cw, gateway_id, engine_id, policy_id, period, start, end
+        )
+        truncated = truncated or cut
+
     operation_rows = [
         {**row, "allow": round(row["allow"]), "deny": round(row["deny"])}
         for row in operations.values()
@@ -260,6 +337,8 @@ def _query(
         "by_policy": by_policy.out("policy_id"),
         "by_tool": by_tool.out("tool"),
         "mismatch": mismatch,
+        # what guardrail policies did (suppressed / interrupted / redacted_*)
+        "guardrails": guardrail_counts,
         "truncated": truncated,
         "policy_filter_partial": policy_filter_partial,
         # Per-decision rows need spans (principal / reason / trace are not
@@ -296,6 +375,7 @@ def _unavailable(range_key: str, reason: str) -> dict[str, Any]:
         "by_policy": [],
         "by_tool": [],
         "mismatch": dict.fromkeys(MISMATCH_METRICS, 0),
+        "guardrails": _empty_guardrails(),
         "truncated": False,
         "policy_filter_partial": False,
         "decisions": [],
@@ -391,9 +471,12 @@ def gateway_decisions(
     if range_key not in WINDOW_SECONDS:
         range_key = "24h"
 
+    engine_arn = str((gateway.get("policyEngineConfiguration") or {}).get("arn") or "")
+    engine_id = engine_arn.rsplit("/", 1)[-1] if "/" in engine_arn else None
+
     def build() -> dict[str, Any]:
         try:
-            result = _query(cw, gateway_id, range_key, policy_id)
+            result = _query(cw, gateway_id, range_key, policy_id, engine_id)
         except (ClientError, BotoCoreError) as exc:
             code = _aws_error_code(exc)
             log.warning("policy decision metrics unavailable for %s: %s", gateway_id, code)
@@ -426,7 +509,7 @@ def evidence_count(
     LOG_ONLY evidence specifically.
     """
     try:
-        result = _query(cw, gateway_id, range_key, None)
+        result = _query(cw, gateway_id, range_key, None, guardrails=False)
     except (ClientError, BotoCoreError) as exc:
         log.warning("evidence count unavailable for %s: %s", gateway_id, _aws_error_code(exc))
         return 0

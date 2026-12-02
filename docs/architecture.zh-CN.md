@@ -2001,6 +2001,66 @@ AgentCore Runtime 目标）和 `inference{connector, provider}`（推理目标�
 `actions_uncovered_targets: [names]`，面板以一行提示渲染（「N 个目标不提供工具 schema：……」），
 避免把空的「动作」单元格误读为发现失败。
 
+### 策略护栏
+
+Launchpad 有两层内容防护，彼此互补。平台 PII 护栏（`app/services/guardrail.py`，每个工作区
+一个 `launchpad-pii` Bedrock guardrail）在调用链中对提示词和最终回答执行 `ApplyGuardrail`
+——Launchpad 的智能体直接调用模型，只有这一层能看到它们。**策略护栏**在 AgentCore Gateway
+上执行，作用于经过网关的流量：MCP 工具调用与结果，以及推理目标。它们在网关详情的「护栏」
+分区管理，由 `app/services/policy_guardrails.py` 负责；封装函数（`register_guardrail_provider`、
+`remove_guardrail_provider`、`wait_policy_engine_settled`、API key 凭证提供方调用、
+`policy_definition` / `validation_mode`）位于 `app/services/agentcore/policy.py`。
+
+护栏策略在条件中调用护栏**检测**（例如
+`BedrockGuardrails::SensitiveInformation(["EMAIL"], ["$.result.content[*].text"])`），并使用
+四种效果之一：`suppressOutput`（缓存整个响应、检测一次，命中则返回错误，所有目标类型可用）、
+`interruptOutput`（按 1,024 字符窗口检测流式响应，命中时以错误事件结束）、`redactOutput`
+（将命中项替换为 `{EMAIL}` 后继续返回）、`redactInput`（目标收到请求前做掩码）。后三者只适用于
+推理和 MCP 目标。
+
+2026-12-02 在一个隔离网关（echo Lambda MCP 目标）上实测的事实：护栏语句属于 Dogwood，
+`PolicyDefinition` 的 `cedar` 成员会拒绝（`unexpected token guardrails`），因此改用 `policy`
+成员并以 `validationMode=IGNORE_ALL_FINDINGS` 提交；`redactOutput` / `redactInput` 返回带
+`{EMAIL}` 的结果（HTTP 200），`interruptOutput` / `suppressOutput` 返回 **HTTP 403** 和
+JSON-RPC `-32002` `Output blocked by policy: …`；`LOG_ONLY` 不改变响应。检测目录来自
+`GetPolicyEngine` 的 `policyInformationProviderConfiguration.providerCapabilities`，不做硬编码。
+
+第三方提供方（`CheckPoint`、`Netskope`、`PromptSecurity`、`Rubrik`、`Zscaler`；
+`BedrockGuardrails` 为内置，不可配置）：厂商 API key 存入 Launchpad 自有的 AgentCore Identity
+API key 凭证提供方（`lp-guardrail-<provider>-<engine>-<suffix>`），再用 `UpdatePolicyEngine`
+注册。AWS 会向厂商发送测试请求校验 key；被拒绝时引擎变为 **`UPDATE_FAILED`**，该提供方仍留在
+配置中，会阻塞网关上的所有策略变更——因此 `put_provider` 会回滚（移除新提供方，或恢复之前的
+key 与地址），删除刚创建的 key 凭证提供方，并返回 `registered: false` 和厂商给出的原因。轮换 key
+时创建新的凭证提供方，厂商接受后才删除旧的 Launchpad 自有凭证提供方。仍有策略调用其检测时
+拒绝移除（`409 governance.guardrail_provider_in_use`）。key 只写不读，不会回显、记入审计或写入日志。
+
+IAM：检测使用网关角色的凭证，失败即拒绝。`launchpad-gateway-role`（CDK）和分支工作区的网关
+角色（`workspace_iam.gateway_role_policy`）新增 `PolicyGuardrailChecks`
+（`bedrock:InvokeGuardrailChecks`，资源 `*`；此前缺失，任何检测都会被拒绝）。厂商 key 通过已有的
+`IdentityVault` 与 `IdentitySecrets` 授权读取；`guardrail_iam_preflight` 在实际角色上模拟这些权限，
+缺失时分区会给出修复策略。
+
+编写：`GET …/guardrails` 返回提供方、检测目录、四种效果、可指定的动作（含支持的效果与推荐
+数据路径）、护栏策略和 IAM 预检；`POST …/guardrails/draft` 按检测的结果类型渲染模板并校验；
+`POST …/guardrails/validate` 校验任意语句——两者只读（`perm:project.use`）。提供方的
+`PUT` / `DELETE …/guardrail-providers/{provider_id}` 仅限管理员。`validate_statement` 在
+CreatePolicy 之前执行有文档或实测依据的拒绝规则，并对仍能创建但会改变行为的陷阱给出警告；
+`queue_policy_create` / `queue_policy_update` 同步执行同样的检查，返回
+`422 governance.guardrail_invalid` 及问题列表。AWS 仍拒绝时，操作记录在
+`after.failure.status_reasons` 中保留服务端原文。
+
+结果识别：spans 中 `aws.agentcore.policy.effects` 给出 `[policy id, effect]`，
+`aws.agentcore.policy.guardrails.<category>.scores` 给出命中分数；中断/拦截时根 `InvokeTool`
+span 仍为 `ALLOW`（请求已授权），子 Policy span 为 `DENY`，因此行以 `DENY` 计并带 `guardrail`。
+指标中 `SuppressOutputs` / `InterruptOutputs` / `RedactOutputs` 以**策略引擎 id** 作为
+`TargetResource` 发布，`RedactInputs` 以网关 id 发布，`guardrails.scope` 注明口径；它们不计入
+`evidence_count`。Policy Test 与 Chat：`mcp_client` 将带 JSON-RPC 错误体的 403 保留为
+`gateway.rpc_error`，`parse_tool_denial` 以 `phase: "output"` 识别 `Output blocked by policy`。
+
+未实测：第三方检测（没有厂商许可——由真实采集的能力夹具和隔离测试覆盖；假 key 验证了
+`UPDATE_FAILED` 及其恢复）、推理目标上的流式窗口，以及 `.level == …` /
+`Custom(…).allowed()` 模板形式。
+
 ## 控制台路由
 
 控制台只有一张 `react-router-dom` 路由表(`frontend/src/App.tsx`),全部嵌在同一个

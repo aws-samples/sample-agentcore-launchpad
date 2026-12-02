@@ -3,7 +3,15 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 IDENTIFIER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
 POLICY_NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_]{0,47}$"
@@ -44,7 +52,11 @@ class PolicyCreateRequest(MutationEnvelope):
     name: str = Field(pattern=POLICY_NAME_PATTERN)
     statement: str = Field(min_length=1, max_length=50_000)
     description: str | None = Field(default=None, max_length=500)
-    authorization_model: Literal["allowlist", "preserve_traffic", "custom"] = "allowlist"
+    # `guardrail`: a guardrail policy authored from the Governance templates; the
+    # statement is validated against the engine's guardrail checks before CreatePolicy
+    authorization_model: Literal["allowlist", "preserve_traffic", "custom", "guardrail"] = (
+        "allowlist"
+    )
     high_risk_acknowledged: bool = False
     manual_actions: list[str] = Field(default_factory=list, max_length=100)
 
@@ -166,3 +178,90 @@ class RateLimitUpdateRequest(BaseModel):
         default=None,
         validation_alias=AliasChoices("dimension_keys", "dimensionKeys"),
     )
+
+
+# ---- Policy guardrails (third-party providers + guardrail policy authoring) ----
+
+GUARDRAIL_PROVIDER_ID_PATTERN = r"^(CheckPoint|Netskope|PromptSecurity|Rubrik|Zscaler)$"
+GUARDRAIL_EFFECT = Literal["suppressOutput", "interruptOutput", "redactOutput", "redactInput"]
+API_KEY_PROVIDER_ARN_PATTERN = (
+    r"^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:token-vault/[A-Za-z0-9_-]+"
+    r"/apikeycredentialprovider/[A-Za-z0-9_-]{1,128}$"
+)
+
+
+class GuardrailProviderRequest(MutationEnvelope):
+    """Register or change one third-party guardrail provider on the attached engine.
+
+    ``api_key`` is write-only: it is stored in AgentCore Identity and never echoed,
+    journaled or logged. ``credential_provider_arn`` reuses an existing AgentCore
+    Identity API key credential provider instead.
+    """
+
+    api_key: SecretStr | None = None
+    credential_provider_arn: str | None = Field(
+        default=None, max_length=2048, pattern=API_KEY_PROVIDER_ARN_PATTERN
+    )
+    url: str | None = Field(default=None, min_length=9, max_length=2048)
+    reset_url: bool = False
+    expected_engine_updated_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_credentials(self) -> "GuardrailProviderRequest":
+        key = self.api_key.get_secret_value() if self.api_key is not None else None
+        if key is not None and not (1 <= len(key.strip()) <= 4096):
+            raise ValueError("api_key must be 1-4096 characters")
+        if key is not None and self.credential_provider_arn:
+            raise ValueError("give either api_key or credential_provider_arn, not both")
+        if self.url and self.reset_url:
+            raise ValueError("give either url or reset_url, not both")
+        return self
+
+
+class GuardrailProviderDeleteRequest(MutationEnvelope):
+    expected_engine_updated_at: datetime | None = None
+
+
+class GuardrailValidateRequest(BaseModel):
+    statement: str = Field(min_length=1, max_length=50_000)
+    # the policy being edited, excluded from the combination checks
+    policy_id: str | None = Field(default=None, pattern=IDENTIFIER_PATTERN)
+
+
+class GuardrailDraftRequest(BaseModel):
+    effect: GUARDRAIL_EFFECT
+    action: str = Field(min_length=1, max_length=256)
+    check: str = Field(
+        min_length=3, max_length=256, pattern=r"^[A-Z][A-Za-z0-9_]*(::[A-Z][A-Za-z0-9_]*)+$"
+    )
+    categories: list[str] = Field(default_factory=list, max_length=50)
+    paths: list[str] = Field(min_length=1, max_length=10)
+    threshold: str = Field(default="0.5", pattern=r"^(0(\.[0-9]{1,4})?|1(\.0{1,4})?)$")
+    level: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    profile: str | None = Field(default=None, min_length=1, max_length=256)
+
+    @field_validator("categories")
+    @classmethod
+    def validate_categories(cls, value: list[str]) -> list[str]:
+        for category in value:
+            if not category or len(category) > 64 or not category.replace("_", "").isalnum():
+                raise ValueError("categories are upper-case identifiers")
+        return list(dict.fromkeys(value))
+
+    @field_validator("paths")
+    @classmethod
+    def validate_paths(cls, value: list[str]) -> list[str]:
+        cleaned = [path.strip() for path in value]
+        for path in cleaned:
+            if not path or len(path) > 512 or '"' in path or "\n" in path:
+                raise ValueError("each data path is a single-line JSONPath or context path")
+            if not (path.startswith("$") or path.startswith("context.")):
+                raise ValueError("a data path starts with `$` or `context.`")
+        return cleaned
+
+    @field_validator("profile")
+    @classmethod
+    def validate_profile(cls, value: str | None) -> str | None:
+        if value is not None and ('"' in value or "\\" in value or "\n" in value):
+            raise ValueError("profile must not contain quotes, backslashes or newlines")
+        return value

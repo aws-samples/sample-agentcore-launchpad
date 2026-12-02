@@ -469,3 +469,69 @@ def test_mutation_routes_pass_a_real_evidence_count(client, monkeypatch, path, q
 
     assert res.status_code == 202, res.text
     assert seen["evidence_count"] == 701
+
+
+def test_guardrail_counters_read_gateway_then_engine_scoped_streams(monkeypatch):
+    """Measured live 2026-12-02: SuppressOutputs / InterruptOutputs / RedactOutputs are
+    published with TargetResource = the Policy Engine id, RedactInputs with the
+    gateway id — each comes with a Policy projection and a PolicyEngine one that
+    must not be added on top."""
+    engine = "lpgrspike_engine-vdc9ubzwzo"
+    monkeypatch.setattr(
+        "app.services.governance._require_gateway",
+        lambda control, gateway_id: {
+            "gatewayId": gateway_id,
+            "protocolType": "MCP",
+            "policyEngineConfiguration": {
+                "arn": f"arn:aws:bedrock-agentcore:us-west-2:1:policy-engine/{engine}",
+                "mode": "ENFORCE",
+            },
+        },
+    )
+    op = "AuthorizeAction"
+    streams = [
+        (_metric("InterruptOutputs", TargetResource=engine, OperationName=op), 2.0),
+        (_metric("InterruptOutputs", TargetResource=engine, OperationName=op, Policy="p-int"), 2.0),
+        (
+            _metric("InterruptOutputs", TargetResource=engine, OperationName=op,
+                    PolicyEngine=engine),
+            2.0,
+        ),
+        (_metric("RedactOutputs", TargetResource=engine, OperationName=op), 5.0),
+        (_metric("RedactOutputs", TargetResource=engine, OperationName=op, Policy="p-red"), 5.0),
+        (_metric("RedactInputs", TargetResource=GW, OperationName=op), 3.0),
+        (_metric("RedactInputs", TargetResource=GW, OperationName=op, Mode="ENFORCE"), 3.0),
+        (_metric("RedactInputs", TargetResource=GW, OperationName=op, Policy="p-in"), 3.0),
+        # another gateway's redactions stay out
+        (_metric("RedactInputs", TargetResource="other-gw", OperationName=op), 40.0),
+    ]
+    result = ge.gateway_decisions(_control(), FakeCW(streams), GW, "24h", "default")
+    guardrails = result["guardrails"]
+    assert guardrails["totals"] == {
+        "suppressed": 0, "interrupted": 2, "redacted_output": 5, "redacted_input": 3,
+    }
+    assert guardrails["scope"] == {
+        "suppressed": None, "interrupted": "engine", "redacted_output": "engine",
+        "redacted_input": "gateway",
+    }
+    by_policy = {row["policy_id"]: row for row in guardrails["by_policy"]}
+    assert by_policy["p-red"]["redacted_output"] == 5
+    assert by_policy["p-int"]["interrupted"] == 2
+    # the per-policy filter narrows each counter to that policy
+    narrowed = ge.gateway_decisions(
+        _control(), FakeCW(streams), GW, "24h", "default", policy_id="p-red"
+    )["guardrails"]["totals"]
+    assert narrowed == {
+        "suppressed": 0, "interrupted": 0, "redacted_output": 5, "redacted_input": 0,
+    }
+
+
+def test_unavailable_channel_still_has_an_empty_guardrail_block():
+    class Denied(FakeCW):
+        def get_metric_data(self, MetricDataQueries, StartTime, EndTime):  # noqa: N803
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "no"}}, "GetMetricData"
+            )
+
+    result = ge.gateway_decisions(_control(), Denied(_realistic_streams()), GW, "24h", "default")
+    assert result["guardrails"]["totals"] == dict.fromkeys(ge.GUARDRAIL_METRICS, 0)

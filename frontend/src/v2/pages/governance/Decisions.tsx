@@ -12,6 +12,7 @@ import {
   type GovernancePolicyListResponse,
 } from "../../../lib/api";
 import { governanceError } from "../../../lib/governance";
+import { GUARDRAIL_OUTCOME_TONE } from "../../../lib/guardrails";
 import { fmtTime, RANGES, rangeLabel } from "../../format";
 import { useLoad, usePaged } from "../../hooks";
 import { Alert, Button, Card, type Column, FilterSelect, Kpi, LinkButton, Pager, Table, Tag } from "../../ui";
@@ -68,6 +69,27 @@ function EvidenceAggregates({ data }: { data: GovernanceDecisionResponse }) {
   );
 }
 
+const GUARDRAIL_KEYS = ["interrupted", "suppressed", "redacted_output", "redacted_input"] as const;
+
+/** What guardrail policies did in the window (SuppressOutputs / InterruptOutputs /
+ *  RedactOutputs / RedactInputs). Hidden while no guardrail acted. */
+function GuardrailCounts({ data }: { data: GovernanceDecisionResponse }) {
+  const { t } = useTranslation();
+  const counts = data.guardrails;
+  if (!counts || GUARDRAIL_KEYS.every((key) => counts.totals[key] === 0)) return null;
+  const engineScoped = GUARDRAIL_KEYS.some((key) => counts.scope[key] === "engine");
+  return (
+    <Card title={t("v2.governance.guardrails.countsTitle")} sub={t("v2.governance.guardrails.countsSub")} testId="v2-governance-guardrail-counts">
+      <div className="v2-kpis">
+        {GUARDRAIL_KEYS.map((key) => (
+          <Kpi key={key} label={t(`v2.governance.guardrails.outcome.${key}`)} value={counts.totals[key]} />
+        ))}
+      </div>
+      {engineScoped && <div className="v2-governance-foot">{t("v2.governance.guardrails.engineScoped")}</div>}
+    </Card>
+  );
+}
+
 type Row = GovernancePolicyDecision & { _i: number };
 
 /** Policy decisions of one Gateway over a window (aggregates + per-decision span rows). */
@@ -112,8 +134,22 @@ export function DecisionsSection({
       title: t("v2.governance.dec.colOutcome"),
       render: (d) => (
         <>
-          <StatusTag status={d.outcome} />
+          <span className="v2-row" style={{ gap: 6 }}>
+            <StatusTag status={d.outcome} />
+            {d.guardrail && (
+              <Tag tone={GUARDRAIL_OUTCOME_TONE[d.guardrail]} testId={`v2-governance-dec-guardrail-${d._i}`}>
+                {t(`v2.governance.guardrails.outcome.${d.guardrail}`)}
+              </Tag>
+            )}
+          </span>
           {d.reason && <span className="sub clip">{d.reason}</span>}
+          {(d.guardrail_scores ?? []).length > 0 && (
+            <span className="sub mono">
+              {(d.guardrail_scores ?? [])
+                .map((s) => `${s.log_only ? "LOG_ONLY " : ""}${s.filter} ${s.score ?? "?"}`)
+                .join(" · ")}
+            </span>
+          )}
         </>
       ),
     },
@@ -220,6 +256,7 @@ export function DecisionsSection({
           <Kpi label={t("v2.governance.dec.kpiDeny")} value={data.totals.deny} tone={data.totals.deny > 0 ? "bad" : undefined} />
         </div>
       )}
+      {data && data.available && <GuardrailCounts data={data} />}
       {data && data.available && data.evidence_count > 0 && <EvidenceAggregates data={data} />}
       <Card title={t("v2.governance.dec.title")} sub={t("governance.decisions.awsSource")} testId="v2-governance-decisions">
         {error ? (

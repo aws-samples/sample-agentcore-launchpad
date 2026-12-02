@@ -18,11 +18,13 @@ export function PolicyDenyCard({ deny }: { deny: PolicyDeny }) {
     <div className="v2-chat-auth v2-chat-policy" data-testid="policy-deny-card">
       <div className="v2-chat-auth-head">
         <ShieldX size={15} aria-hidden="true" />
-        <strong>{t("v2.chat.policy.title")}</strong>
+        <strong>{t(deny.phase === "output" ? "v2.chat.policy.outputTitle" : "v2.chat.policy.title")}</strong>
         <span className="mono">{deny.tool || "—"}</span>
-        <Tag tone="red">{t("v2.chat.policy.denied")}</Tag>
+        <Tag tone="red">{t(deny.phase === "output" ? "v2.chat.policy.blocked" : "v2.chat.policy.denied")}</Tag>
       </div>
-      <div className="v2-chat-auth-body">{t("v2.chat.policy.body", { tool: deny.tool || "—" })}</div>
+      <div className="v2-chat-auth-body">
+        {t(deny.phase === "output" ? "v2.chat.policy.outputBody" : "v2.chat.policy.body", { tool: deny.tool || "—" })}
+      </div>
       <dl className="v2-chat-policy-facts">
         <dt>{t("v2.chat.policy.reason")}</dt>
         <dd data-testid="policy-deny-reason">{deny.reason || "—"}</dd>

@@ -304,6 +304,12 @@ def test_parser_reads_no_attribute_outside_the_captured_set(insights):
         "aws.agentcore.policy.target_resource.id",
         "aws.agentcore.gateway.policy.arn",
         "aws.agentcore.gateway.policy.mode",
+        # guardrail policies, captured 2026-12-02 on an isolated spike gateway (the
+        # spans in the guardrail tests below): the effects tuples, and the key
+        # prefixes of `…guardrails.sensitiveInformation.scores` and its LOG_ONLY twin
+        "aws.agentcore.policy.effects",
+        "aws.agentcore.policy.guardrails.",
+        "aws.agentcore.policy.log_only_matched_policies.guardrails.",
     }
     tree = ast.parse(open(gs.__file__).read())
     referenced = {
@@ -364,3 +370,139 @@ def test_malformed_span_message_is_skipped(monkeypatch):
 
     monkeypatch.setattr(gs, "run_insights_queries", Broken())
     assert gs.gateway_decision_rows(object(), GW_ARN, "24h")["decisions"] == []
+
+
+# ---- guardrail policies (captured live 2026-12-02 on an isolated spike gateway) ----
+
+SPIKE_GW = "lpgrspike-gw-27qozjrvnp"
+SPIKE_GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:434444145045:gateway/{SPIKE_GW}"
+SPIKE_ENGINE_ARN = (
+    "arn:aws:bedrock-agentcore:us-west-2:434444145045:policy-engine/lpgrspike_engine-vdc9ubzwzo"
+)
+
+
+def _spike_pair(root_id: str, decision: str, status: int, policy_attrs: dict) -> list[dict]:
+    root = {
+        "name": "AgentCore.Gateway.InvokeTool",
+        "traceId": f"trace-{root_id}",
+        "spanId": root_id,
+        "parentSpanId": None,
+        "startTimeUnixNano": 1796217400000000000,
+        "attributes": {
+            "http.response.status_code": status,
+            "tool.name": "echo___echo",
+            "aws.agentcore.gateway.policy.mode": "ENFORCE",
+            # the REQUEST was authorized — the root span says ALLOW even when an
+            # output guardrail then blocked the response with a 403
+            "aws.agentcore.policy.authorization_decision": "ALLOW",
+            "aws.resource.arn": SPIKE_GW_ARN,
+        },
+    }
+    policy = {
+        "name": "AgentCore.Policy.AuthorizeAction",
+        "traceId": f"trace-{root_id}",
+        "spanId": f"{root_id}-p",
+        "parentSpanId": root_id,
+        "startTimeUnixNano": 1796217400000000000,
+        "attributes": {
+            "aws.agentcore.policy.temporal.evaluation_invoked": False,
+            "aws.agentcore.policy.mismatched_policies": [],
+            "http.response.status_code": 200,
+            "aws.agentcore.gateway.policy.mode": "ENFORCE",
+            "aws.agentcore.policy.authorization_decision": decision,
+            "aws.agentcore.gateway.policy.arn": SPIKE_ENGINE_ARN,
+            "aws.agentcore.policy.target_resource.id": SPIKE_GW,
+            **policy_attrs,
+        },
+    }
+    return [root, policy]
+
+
+def test_an_interrupted_response_is_a_deny_even_though_the_request_was_allowed():
+    spans = _spike_pair(
+        "486ec57ec33f49bf",
+        "DENY",
+        403,
+        {
+            "aws.agentcore.policy.authorization_reason": (
+                "Policy evaluation denied due to g_interrupt-_u4z0d_68n"
+            ),
+            "aws.agentcore.policy.effects": [["g_interrupt-_u4z0d_68n", "InterruptOutput"]],
+            "aws.agentcore.policy.types": [["allow_echo-iz6evionbr", "Cedar"]],
+            "aws.agentcore.policy.guardrails.sensitiveInformation.scores": [
+                ["g_interrupt-_u4z0d_68n", "EMAIL", "1.0000"]
+            ],
+            "aws.agentcore.policy.determining_policies": [
+                "allow_echo-iz6evionbr", "g_interrupt-_u4z0d_68n",
+            ],
+        },
+    )
+    [row] = gs._assemble(spans)
+    assert row["outcome"] == "DENY"
+    assert row["guardrail"] == "interrupted"
+    assert row["effects"] == [{"policy_id": "g_interrupt-_u4z0d_68n", "effect": "InterruptOutput"}]
+    assert row["guardrail_scores"] == [
+        {"policy_id": "g_interrupt-_u4z0d_68n", "category": "sensitiveInformation",
+         "filter": "EMAIL", "score": 1.0, "log_only": False}
+    ]
+    assert row["reason"] == "Policy evaluation denied due to g_interrupt-_u4z0d_68n"
+
+
+def test_a_redacted_call_stays_allowed_and_names_the_effect():
+    spans = _spike_pair(
+        "30acddf0635a595d",
+        "ALLOW",
+        200,
+        {
+            "aws.agentcore.policy.effects": [["g_redact_out-t6svam0611", "RedactOutput"]],
+            "aws.agentcore.policy.guardrails.sensitiveInformation.scores": [
+                ["g_redact_out-t6svam0611", "EMAIL", "1.0000"]
+            ],
+            "aws.agentcore.policy.determining_policies": [
+                "allow_echo-iz6evionbr", "g_redact_out-t6svam0611",
+            ],
+        },
+    )
+    [row] = gs._assemble(spans)
+    assert (row["outcome"], row["guardrail"]) == ("ALLOW", "redacted_output")
+
+
+def test_a_log_only_guardrail_reports_its_scores_without_an_effect():
+    spans = _spike_pair(
+        "1ac4f464f3449932",
+        "ALLOW",
+        200,
+        {
+            "aws.agentcore.policy.effects": [],
+            "aws.agentcore.policy.log_only_matched_policies": ["g_redact_log-eubwgr1ie9"],
+            (
+                "aws.agentcore.policy.log_only_matched_policies"
+                ".guardrails.sensitiveInformation.scores"
+            ): [["g_redact_log-eubwgr1ie9", "EMAIL", "1.0000"]],
+        },
+    )
+    [row] = gs._assemble(spans)
+    assert row["guardrail"] is None and row["outcome"] == "ALLOW"
+    assert row["log_only_matched_policies"] == ["g_redact_log-eubwgr1ie9"]
+    assert row["guardrail_scores"][0]["log_only"] is True
+
+
+def test_two_policy_spans_on_one_call_are_merged_deny_first():
+    root, request_phase = _spike_pair(
+        "abc", "ALLOW", 403, {"aws.agentcore.policy.determining_policies": ["allow"]}
+    )
+    response_phase = {
+        **request_phase,
+        "spanId": "abc-q",
+        "attributes": {
+            **request_phase["attributes"],
+            "aws.agentcore.policy.authorization_decision": "DENY",
+            "aws.agentcore.policy.authorization_reason": "Policy evaluation denied due to g_s",
+            "aws.agentcore.policy.effects": [["g_s", "SuppressOutput"]],
+            "aws.agentcore.policy.determining_policies": ["allow", "g_s"],
+        },
+    }
+    [row] = gs._assemble([root, request_phase, response_phase])
+    assert (row["outcome"], row["guardrail"]) == ("DENY", "suppressed")
+    assert row["determining_policies"] == ["allow", "g_s"]
+    assert row["reason"] == "Policy evaluation denied due to g_s"

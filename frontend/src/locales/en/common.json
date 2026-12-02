@@ -1470,7 +1470,8 @@
       "modelHelp": {
         "allowlist": "Builds a Cedar permit for only the selected actions. This is an action allowlist, not a user allowlist.",
         "preserve_traffic": "Builds a broad baseline permit for every action on this Gateway to avoid default-deny disruption. Explicit forbid policies can still block traffic.",
-        "custom": "Does not apply a template. Write the complete Cedar policy directly; the Cedar editor is the source of truth."
+        "custom": "Does not apply a template. Write the complete Cedar policy directly; the Cedar editor is the source of truth.",
+        "guardrail": "A guardrail policy calls guardrail checks and one of suppressOutput / interruptOutput / redactOutput / redactInput. It is validated against this engine's checks before it is created."
       },
       "exactActions": "EXACT GATEWAY ACTIONS",
       "manualAction": "MANUAL EXACT ACTION IDENTIFIER",
@@ -3539,7 +3540,17 @@
     "chat.invalid_file_path": "That file path is not inside this session's output folder.",
     "chat.files_unavailable": "This agent has no session output folder.",
     "pipeline.run_not_generatable": "Only a completed evaluator run (not an insights run) with an AgentCore batch evaluation can feed a dataset generation.",
-    "pipeline.run_agent_mismatch": "The evaluation run belongs to another agent. Pick a run of the pipeline's agent."
+    "pipeline.run_agent_mismatch": "The evaluation run belongs to another agent. Pick a run of the pipeline's agent.",
+    "governance.guardrail_invalid": "This guardrail policy would be rejected by AgentCore Policy.",
+    "governance.guardrail_required": "A guardrail policy needs a guardrail effect or a `when guardrails` condition.",
+    "governance.guardrail_profile_required": "This is a vendor profile check — name the profile.",
+    "governance.guardrail_categories_required": "Pick at least one category for this check.",
+    "governance.guardrail_provider_url_invalid": "That URL is not an endpoint of this guardrail provider.",
+    "governance.guardrail_provider_url_required": "This guardrail provider has no default URL — enter your tenant's URL.",
+    "governance.guardrail_provider_key_required": "Registering a guardrail provider needs its API key.",
+    "governance.guardrail_provider_builtin": "Amazon Bedrock Guardrails is built in and managed by AWS.",
+    "governance.guardrail_provider_unknown": "Unknown guardrail provider.",
+    "governance.guardrail_provider_in_use": "A policy still calls this provider's checks — delete or update it first."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",
@@ -9591,7 +9602,10 @@
         "policy": "Policy",
         "identity": "Identity",
         "openPolicies": "View gateway policies",
-        "openGovernance": "Open Gateway governance"
+        "openGovernance": "Open Gateway governance",
+        "outputTitle": "Guardrail blocked the tool result",
+        "blocked": "Blocked",
+        "outputBody": "{{tool}} ran, but a guardrail policy at the Gateway blocked what it returned, so the agent did not receive it."
       },
       "asUser": "Invoke as me",
       "asUserHint": "On: the Runtime receives your own sign-in JWT. Off: the workspace M2M token. Until you change it, your sign-in JWT is used when you are signed in through the workspace user pool, else the M2M token. Memory stays scoped to you either way.",
@@ -10170,7 +10184,8 @@
         "targets": "Targets & tools",
         "rateLimits": "Rate limits",
         "decisions": "Decisions",
-        "audit": "Audit"
+        "audit": "Audit",
+        "guardrails": "Guardrails"
       },
       "manage": "Manage",
       "unmanage": "Unmanage",
@@ -10205,12 +10220,14 @@
       "model": {
         "allowlist": "Allowlist",
         "preserve_traffic": "Preserve traffic",
-        "custom": "Custom Cedar"
+        "custom": "Custom Cedar",
+        "guardrail": "Guardrail"
       },
       "modelDesc": {
         "allowlist": "Permit only the selected exact actions",
         "preserve_traffic": "Broad baseline permit for every action (high risk)",
-        "custom": "No template: write the full Cedar policy"
+        "custom": "No template: write the full Cedar policy",
+        "guardrail": "Screen or mask tool traffic with guardrail checks (Bedrock Guardrails or a vendor)."
       },
       "createAttachEngine": "Create + attach in {{mode}}",
       "sharedEngine": "Shared Policy Engine",
@@ -10386,6 +10403,161 @@
         "colTools": "Tools",
         "colReview": "Review",
         "colHealth": "Health"
+      },
+      "guardrails": {
+        "title": "Guardrails",
+        "noEngine": "Attach a Policy Engine to this Gateway first — guardrail providers and guardrail policies live on the engine.",
+        "providers": "Guardrail providers",
+        "providersSub": "Checks a guardrail policy can call. Amazon Bedrock Guardrails is built in; third-party vendors keep their API key in AgentCore Identity.",
+        "register": "Register provider",
+        "registerTitle": "Register a guardrail provider",
+        "editTitle": "Change {{provider}}",
+        "colProvider": "Provider",
+        "colEndpoint": "Endpoint",
+        "colCredential": "Credential",
+        "colChecks": "Checks",
+        "colEffect": "Effect",
+        "checkCount": "{{count}} checks",
+        "builtin": "Built in",
+        "registered": "Registered",
+        "failed": "Registration failed",
+        "managedByService": "Managed by AWS",
+        "adminOnly": "Only an administrator can change guardrail providers",
+        "remove": "Remove",
+        "removeTitle": "Remove guardrail provider",
+        "removeBody": "Remove {{provider}} from this Policy Engine? Every gateway attached to the engine loses its checks. AWS refuses while a policy still calls them.",
+        "removed": "{{provider}} removed",
+        "saved": "{{provider}} registered — the vendor accepted the key",
+        "noProviders": "No guardrail providers on this engine.",
+        "failClosed": "Checks fail closed: when a provider cannot be reached or rejects the key, the request that reaches its check is denied.",
+        "engineSettling": "The Policy Engine is settling.",
+        "credential": {
+          "iam": "AWS credentials (gateway role)",
+          "api_key": "API key (AgentCore Identity)",
+          "unknown": "Unknown"
+        },
+        "credentialSource": "API key",
+        "sourceNew": "Enter a key (stored in AgentCore Identity)",
+        "sourceExisting": "Use an existing API key credential provider",
+        "apiKey": "Vendor API key",
+        "apiKeyHint": "Stored in AgentCore Identity under a Launchpad-owned credential provider; it is never shown again or written to the audit log.",
+        "apiKeyRotateHint": "Leave empty to keep the current key; a new key replaces it only after the vendor accepts it.",
+        "credentialArn": "Credential provider ARN",
+        "credentialArnHint": "arn:aws:bedrock-agentcore:<region>:<account>:token-vault/default/apikeycredentialprovider/<name>",
+        "url": "Detection endpoint",
+        "urlDefault": "Empty = the provider default ({{url}}). https only, no port, an allowed host.",
+        "urlRequired": "Required — this provider has no default URL ({{hint}}).",
+        "resetUrl": "Return to the provider's default URL",
+        "needKey": "an API key",
+        "needUrl": "the provider URL",
+        "nothingToChange": "nothing to change",
+        "verifying": "Verifying with the vendor…",
+        "verifyNote": "AWS verifies the key with a test request to the vendor. A rejected key is rolled back so the engine keeps working.",
+        "vendorRedact": "Checks of this provider that can mask content: {{checks}}.",
+        "vendorNoRedact": "This provider has no check that reports locations, so it cannot be used to mask content — only to interrupt or suppress.",
+        "rejected": "The vendor rejected the registration:",
+        "restored": "The engine was put back to its previous working state.",
+        "notRestored": "The engine could not be restored automatically — fix the key or URL, or remove the provider.",
+        "iam": {
+          "fail": "The gateway role cannot run guardrail checks.",
+          "unknown": "Could not verify the gateway role's guardrail permissions.",
+          "body": "Missing: {{actions}}. Every request that reaches a guardrail check is denied until the role has this grant (bootstrap adds it):"
+        },
+        "policies": "Guardrail policies",
+        "policiesSub": "Policies whose condition calls guardrail checks. A guardrail policy authorizes nothing: a permit for the same action is still needed.",
+        "newPolicy": "New guardrail policy",
+        "noPolicies": "No guardrail policies yet.",
+        "effects": "Effects",
+        "effectsSub": "What a matching guardrail policy does. They act on Gateway traffic only — inference and MCP targets; HTTP targets take suppressOutput only.",
+        "effectDesc": {
+          "suppressOutput": "Holds the whole response, checks it once and returns an error instead when it matches. Works on every target kind, but a streamed answer arrives all at once.",
+          "interruptOutput": "Screens a streamed response in ~1,024-character windows and ends it with an error event when it matches; what was already sent stays sent.",
+          "redactOutput": "Masks each finding in the response (for example {EMAIL}) and lets it continue. Needs a check that reports where it found content.",
+          "redactInput": "Masks findings in the request before the target receives it. Each data path must resolve to one string."
+        },
+        "effectShort": {
+          "suppressOutput": "Withhold a matching response",
+          "interruptOutput": "End a streamed response",
+          "redactOutput": "Mask findings in the response",
+          "redactInput": "Mask findings in the request"
+        },
+        "redactChecks": "Checks that can mask on this engine: {{checks}}.",
+        "statementLabel": "Policy statement (Cedar + guardrails)",
+        "validate": "Check guardrail",
+        "valid": "Guardrail checks pass",
+        "invalid": "{{count}} problem(s)",
+        "notGuardrail": "Not a guardrail statement",
+        "countsTitle": "Guardrail outcomes",
+        "countsSub": "CloudWatch counters of what guardrail policies did in the window.",
+        "engineScoped": "AWS publishes the response-side counters per Policy Engine, so a shared engine counts every gateway attached to it.",
+        "outcome": {
+          "interrupted": "Interrupted",
+          "suppressed": "Suppressed",
+          "redacted_output": "Response masked",
+          "redacted_input": "Request masked",
+          "output_blocked": "Response blocked"
+        },
+        "testOutcome": {
+          "interrupted": "The tool ran, then interruptOutput policy {{policies}} ended its result.",
+          "suppressed": "The tool ran, then suppressOutput policy {{policies}} withheld its result.",
+          "output_blocked": "The tool ran, then guardrail policy {{policies}} blocked its result.",
+          "redacted_output": "redactOutput policy {{policies}} masked {{labels}} in the result.",
+          "redacted_input": "redactInput policy {{policies}} masked {{labels}} before the tool received it."
+        },
+        "issue": {
+          "actions_required": "A {{effect}} policy must name its actions (action == AgentCore::Action::\"<target>___<action>\").",
+          "gateway_required": "A {{effect}} policy must name its gateway (resource == AgentCore::Gateway::\"<arn>\").",
+          "gateway_mismatch": "The policy names gateway {{arn}}, not this gateway.",
+          "checks_required": "A {{effect}} policy's condition consists of guardrail checks; none was found.",
+          "condition_not_guardrail": "A {{effect}} policy's condition may only contain guardrail checks (no unless or temporal conditions).",
+          "provider_not_registered": "{{provider}} is not registered on this Policy Engine — register it under Guardrail providers first.",
+          "provider_failed": "{{provider}}'s registration failed ({{reason}}); its checks deny every request they reach.",
+          "unknown_check": "{{check}} is not a check that {{provider}} offers.",
+          "unknown_category": "{{category}} is not a category of {{check}}. Valid: {{allowed}}.",
+          "paths_required": "{{check}} needs at least one data path to read.",
+          "redact_unsupported_check": "{{effect}} cannot use {{check}}: only checks that report where they find content can mask it.",
+          "redact_needs_category": "A {{effect}} check must name at least one category.",
+          "redact_input_multi_value": "{{path}} can resolve to several values; the gateway then denies the request instead of masking it.",
+          "action_unknown": "No target on this gateway serves {{action}}.",
+          "http_target": "{{target}} is an HTTP target: {{effect}} applies only to inference and MCP targets — use suppressOutput.",
+          "output_path_unusual": "{{path}} does not read an MCP tool result ($.result.content[*].text or context.output.<field>); a check that finds no text denies the response.",
+          "redact_with_suppress": "Policy {{policy}} applies suppressOutput to {{actions}}: the gateway then holds the response and this policy denies it instead of masking."
+        },
+        "composer": {
+          "actionHint": "The operation the policy applies to; one policy per action.",
+          "inferredAction": "An inference operation this target may serve — check which API your clients call.",
+          "noActions": "No action accepts this effect",
+          "manualAction": "Or type an action",
+          "manualActionHint": "Overrides the list, e.g. an inference operation or a tool not in the schema.",
+          "check": "Guardrail check",
+          "masks": "can mask",
+          "result": {
+            "methods": "Compared with an aggregation (count / maxConfidenceScore / categories).",
+            "score": "Returns a confidenceScore from 0 to 1.",
+            "level": "Returns a severity level string.",
+            "profile": "A vendor profile check: allowed() reports whether the vendor's own policy allows the content.",
+            "unknown": "Unrecognised result type — edit the condition by hand."
+          },
+          "threshold": "Threshold",
+          "thresholdHint": "Matches above this score (0–1). Calibrate it with the policy in LOG_ONLY first.",
+          "level": "Severity level",
+          "profile": "Vendor profile",
+          "profileHint": "The profile / project / policy name the vendor applies.",
+          "categories": "Categories",
+          "paths": "Data paths (one per line)",
+          "pathsHint": {
+            "suppressOutput": "Where the response text is, e.g. $.result.content[*].text for an MCP tool.",
+            "interruptOutput": "Where the streamed text is; the gateway re-checks every ~1,024 characters.",
+            "redactOutput": "Only text at these paths is masked; list every copy (content and structuredContent).",
+            "redactInput": "Each path must resolve to one string in the request, e.g. $.<argument> or $.messages[-1].content."
+          },
+          "build": "Build draft",
+          "needAction": "an action",
+          "needCheck": "a check",
+          "needCategory": "a category",
+          "needProfile": "a profile",
+          "needPath": "a data path"
+        }
       }
     },
     "assistant": {
