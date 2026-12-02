@@ -206,8 +206,9 @@ export interface ChatStreamPayload {
   tool_use_id?: string;
   reason?: string;
   policy_id?: string | null;
-  /** `policy_denied`: `input` = the call was refused, `output` = a guardrail blocked its result */
-  phase?: "input" | "output";
+  /** `policy_denied`: `input` = the call was refused, `output` = a guardrail blocked its
+   *  result. Not `phase`: stream frames already use that key for the turn's status. */
+  stage?: "input" | "output";
   gateway_id?: string | null;
   /** `approval_required` (SB-2): the paused call's input, masked by the runtime;
    *  also carries `tool` and `tool_use_id` — see lib/tool-approval.ts */

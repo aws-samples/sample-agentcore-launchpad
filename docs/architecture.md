@@ -3738,7 +3738,7 @@ as an unknown error:
 - *Policy Test and Chat*: `mcp_client` keeps a 403 that carries a JSON-RPC error
   body as `gateway.rpc_error` (a plain 403 stays `gateway.unauthorized`);
   `policy_denials.parse_tool_denial` recognises `Output blocked by policy` with
-  `phase: "output"`, so the Chat deny card says the tool ran and its result was
+  `stage: "output"`, so the Chat deny card says the tool ran and its result was
   blocked. Policy Test resolves interrupt vs suppress from the determining policy's
   effect, recognises redaction from `{LABEL}` masks that an ACTIVE redaction policy
   on that action can write, and journals the ledger reason as `guardrail:<outcome> …`

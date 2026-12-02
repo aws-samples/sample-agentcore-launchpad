@@ -2055,7 +2055,7 @@ span 仍为 `ALLOW`（请求已授权），子 Policy span 为 `DENY`，因此�
 指标中 `SuppressOutputs` / `InterruptOutputs` / `RedactOutputs` 以**策略引擎 id** 作为
 `TargetResource` 发布，`RedactInputs` 以网关 id 发布，`guardrails.scope` 注明口径；它们不计入
 `evidence_count`。Policy Test 与 Chat：`mcp_client` 将带 JSON-RPC 错误体的 403 保留为
-`gateway.rpc_error`，`parse_tool_denial` 以 `phase: "output"` 识别 `Output blocked by policy`。
+`gateway.rpc_error`，`parse_tool_denial` 以 `stage: "output"` 识别 `Output blocked by policy`。
 
 未实测：第三方检测（没有厂商许可——由真实采集的能力夹具和隔离测试覆盖；假 key 验证了
 `UPDATE_FAILED` 及其恢复）、推理目标上的流式窗口，以及 `.level == …` /

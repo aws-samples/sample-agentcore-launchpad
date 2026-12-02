@@ -13,7 +13,7 @@ export interface PolicyDeny {
   gatewayId: string | null;
   /** `output`: the call ran and a guardrail (interruptOutput / suppressOutput)
    *  blocked its result — not a refused call */
-  phase: "input" | "output";
+  stage: "input" | "output";
 }
 
 // mirrors backend app/services/policy_denials._OUTPUT_BLOCK_RE
@@ -33,7 +33,7 @@ export function livePolicyDeny(payload: Partial<ChatStreamPayload>): PolicyDeny 
     reason,
     policyId: payload.policy_id ?? policyIdFrom(reason),
     gatewayId: payload.gateway_id || null,
-    phase: payload.phase ?? "input",
+    stage: payload.stage ?? "input",
   };
 }
 
@@ -43,7 +43,7 @@ export function restoredPolicyDeny(row: Pick<ChatHistoryMessage, "text" | "name"
     reason: row.text,
     policyId: policyIdFrom(row.text),
     gatewayId: null,
-    phase: OUTPUT_BLOCKED_RE.test(row.text) ? "output" : "input",
+    stage: OUTPUT_BLOCKED_RE.test(row.text) ? "output" : "input",
   };
 }
 

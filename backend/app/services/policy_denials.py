@@ -16,7 +16,7 @@ A guardrail policy that blocks a tool *result* (``interruptOutput`` /
     "Output blocked by policy: Policy evaluation denied due to <policy-id>"
 
 (HTTP 403, captured live 2026-12-02). That is still a policy decision, on the
-response instead of the request, so it is recognised with ``phase: "output"``. The
+response instead of the request, so it is recognised with ``stage: "output"``. The
 text cannot tell an interrupt from a suppress; ``guardrail_outcome`` resolves that
 from the determining policy's effect when the caller knows it. ``redactOutput`` /
 ``redactInput`` never fail a call — the content arrives masked (``{EMAIL}``) — so
@@ -70,9 +70,9 @@ def parse_output_block(text: Any) -> dict[str, Any] | None:
 
 
 def parse_tool_denial(text: Any) -> dict[str, Any] | None:
-    """``{reason, policy_id, phase}`` when ``text`` is a Gateway policy denial, else None.
+    """``{reason, policy_id, stage}`` when ``text`` is a Gateway policy denial, else None.
 
-    ``phase`` is ``"input"`` for a refused call and ``"output"`` for a guardrail
+    ``stage`` is ``"input"`` for a refused call and ``"output"`` for a guardrail
     that blocked the call's result.
     """
     if not isinstance(text, str):
@@ -80,10 +80,10 @@ def parse_tool_denial(text: Any) -> dict[str, Any] | None:
     match = _DENIAL_RE.search(text)
     if match is not None:
         reason = (match.group("reason") or "").strip()
-        return {"reason": reason, "policy_id": determining_policy_id(reason), "phase": "input"}
+        return {"reason": reason, "policy_id": determining_policy_id(reason), "stage": "input"}
     blocked = parse_output_block(text)
     if blocked is not None:
-        return {**blocked, "phase": "output"}
+        return {**blocked, "stage": "output"}
     return None
 
 
