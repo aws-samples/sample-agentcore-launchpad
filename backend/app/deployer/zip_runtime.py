@@ -478,7 +478,8 @@ STUDIO_EXTRA_REQUIREMENTS = [
 # The floor is NOT the base pin's >=1.0: the `openai.gpt-5.*` → /openai/v1
 # base-path split that the default Mantle model needs landed in 1.46, and
 # `bedrock_mantle_config` is a keyword argument, so an older resolution would
-# fail at first invoke instead of at package time. 1.47 is the verified SDK.
+# fail at first invoke instead of at package time. The base pin (1.68.0) is the
+# verified SDK; this floor only has to stay below it.
 #
 # `openai` is named again on purpose. The extra only asks for >=1.68, but
 # strands' openai_responses module imports `openai` 2.x APIs at module scope, so

@@ -37,8 +37,9 @@ StrandsTool = Literal[
 ]
 STRANDS_TOOLS: tuple[str, ...] = get_args(StrandsTool)
 
-# ``strands-agents-tools`` pin, verified with the template's strands-agents==1.47.0
-# (the backend's own lock resolves the same pair through bedrock-agentcore[simulation]).
+# ``strands-agents-tools`` pin: every rendered template imports with it next to the
+# template's strands-agents==1.68.0 (probed 2026-12-02). It caps pillow<13, which only
+# the agent image installs — the backend's lock no longer carries strands-agents-tools.
 STRANDS_TOOLS_REQUIREMENT = "strands-agents-tools==0.8.3"
 
 # a hostname, or "*." + hostname for its subdomains; no scheme, port or path

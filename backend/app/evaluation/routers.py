@@ -140,7 +140,7 @@ def _validate_items(items: list[dict[str, Any]]) -> None:
             if "actor_profile" in item:
                 check_profile(idx, item)
             # AWS accepts an actor_profile without input, but the SDK actor the
-            # platform runs (bedrock-agentcore 1.18 SimulatedScenario) sends
+            # platform runs (bedrock-agentcore's SimulatedScenario) sends
             # `input` as the opening message, so a dynamic scenario needs one here
             if not _turn_input_text(item):
                 raise AppError(

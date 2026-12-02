@@ -231,6 +231,18 @@ ships inside the zip as `requirements.lock`, so the artifact carries its own
 bill of materials. There is deliberately no fallback: a resolve failure fails
 the stage.
 
+**The agent-image SDK pins move as one set.** `templates/strands_agent/requirements.txt`
+and `templates/strands_a2a_agent/requirements.txt` pin `strands-agents==1.68.0` with
+`bedrock-agentcore==1.30.*` (the Claude SDK container pins the same AgentCore SDK), and
+cap `mcp<2` explicitly: from 1.68 Strands itself allows `mcp<2.4`, the Runtime-target
+resolve then locks `mcp==2.3.0`, and mcp 2.x removed the `streamablehttp_client` that
+the gateway / identity / context-layer tool templates import — unpinned, such an agent
+deploys green and fails at its first tool call. `tests/test_template_sdk_pins.py` keeps
+the cap in place while any template still imports that transport. AgentCore SDK 1.30
+is also what an IAM-for-Agents runtime needs (credentials decorated with the workload
+identity). Already-deployed agents keep the lock they were built with until they are
+re-published.
+
 The resolution target is **`manylinux_2_28` / aarch64** by default. The
 AgentCore Runtime direct-code environment was measured (2026-09-18, from inside
 a deployed PYTHON_3_13 agent) as Amazon Linux 2023 on aarch64 with glibc 2.34,
