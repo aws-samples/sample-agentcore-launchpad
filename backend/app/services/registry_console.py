@@ -160,6 +160,7 @@ def refresh_agent_cards(
     *,
     dry_run: bool = False,
     log: Callable[[str], None] = logger.info,
+    only_status: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Rewrite the Agent card of every active agent of ``workspace`` into its own
     Registry, keeping each record's approval (the ADR-0002 card backfill: existing
@@ -171,10 +172,13 @@ def refresh_agent_cards(
     DEPRECATED one alone; rewrite the card from the real ledger row (project,
     inbound mode, spec); settle again; and only a record that was APPROVED before is
     published again (an update sends it back to DRAFT, while the data plane keeps
-    serving the old revision). A DRAFT or PENDING_APPROVAL record is never approved.
-    ``dry_run`` reads but writes nothing. One agent's failure is reported and the
-    rest go on. Returns one ``{agent_id, name, before, after, action, detail}`` per
-    agent considered (``action``: refreshed | re-approved | would-refresh | skipped |
+    serving the old revision); one that was PENDING_APPROVAL is submitted again, so it
+    stays in the approval queue. A DRAFT or PENDING_APPROVAL record is never approved.
+    ``only_status`` limits the refresh to records in those statuses (e.g. APPROVED —
+    the only ones discovery sees). ``dry_run`` reads but writes nothing. One agent's
+    failure is reported and the rest go on. Returns one
+    ``{agent_id, name, before, after, action, detail}`` per agent considered
+    (``action``: refreshed | re-approved | re-submitted | would-refresh | skipped |
     failed)."""
     from app.core.project_scope import project_context
 
@@ -193,7 +197,8 @@ def refresh_agent_cards(
                    "after": None, "action": "skipped", "detail": ""}
             results.append(row)
             try:
-                _refresh_one(db, workspace, client, registry_id, agent, row, dry_run)
+                _refresh_one(db, workspace, client, registry_id, agent, row, dry_run,
+                             only_status)
             except Exception as exc:  # noqa: BLE001 - reported per agent, the loop goes on
                 db.rollback()
                 row.update(action="failed", detail=f"{type(exc).__name__}: {exc}")
@@ -205,6 +210,7 @@ def refresh_agent_cards(
 def _refresh_one(
     db: Any, workspace: WorkspaceContext, client: Any, registry_id: str,
     agent: Agent, row: dict[str, Any], dry_run: bool,
+    only_status: frozenset[str] | None = None,
 ) -> None:
     skills = [s["id"] for s in reg.derive_card_skills(agent.spec or {})]
     if not agent.registry_record_id:
@@ -219,6 +225,9 @@ def _refresh_one(
     row["before"] = before
     if before in _REFRESH_LEAVES:
         row["detail"] = f"{before} record left alone"
+        return
+    if only_status is not None and before not in only_status:
+        row["detail"] = f"{before} record outside --only-status"
         return
     if dry_run:
         row.update(action="would-refresh", after=before, detail=f"skills={json.dumps(skills)}")
@@ -235,6 +244,11 @@ def _refresh_one(
     if before == "APPROVED" and after in reg.REPUBLISHABLE:
         reg.republish_record(client, registry_id, record_id)
         row.update(action="re-approved",
+                   after=reg.get_record(client, registry_id, record_id).get("status"))
+    elif before == "PENDING_APPROVAL" and after == "DRAFT":
+        # back into the approval queue it was in — never approved by the refresh
+        reg.submit_record(client, registry_id, record_id)
+        row.update(action="re-submitted",
                    after=reg.get_record(client, registry_id, record_id).get("status"))
 
 

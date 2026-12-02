@@ -26,6 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--workspace", metavar="ID", help="refresh only this workspace")
     parser.add_argument("--dry-run", action="store_true", help="read only, write nothing")
+    parser.add_argument(
+        "--only-status", metavar="STATUS", action="append",
+        help="refresh only records in this status (repeatable, e.g. --only-status APPROVED)")
     args = parser.parse_args(argv)
 
     # app imports after argparse, so --help works without config or AWS
@@ -52,7 +55,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"{' · dry run' if args.dry_run else ''}")
             try:
                 results = registry_console.refresh_agent_cards(
-                    db, workspace, dry_run=args.dry_run, log=print)
+                    db, workspace, dry_run=args.dry_run, log=print,
+                    only_status=frozenset(args.only_status) if args.only_status else None)
             except Exception as exc:  # noqa: BLE001 - one workspace must not stop the rest
                 print(f"   workspace failed: {type(exc).__name__}: {exc}")
                 failed = True

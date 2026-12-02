@@ -125,12 +125,14 @@ def _agent(name: str, *, workspace_id: str = DEFAULT_WORKSPACE_ID, record_id: st
         db.close()
 
 
-def _refresh(workspace_id: str = DEFAULT_WORKSPACE_ID, *, dry_run: bool = False) -> list[dict]:
+def _refresh(workspace_id: str = DEFAULT_WORKSPACE_ID, *, dry_run: bool = False,
+             only_status: frozenset[str] | None = None) -> list[dict]:
     lines: list[str] = []
     db = SessionLocal()
     try:
         ws = workspace_context(db.get(Workspace, workspace_id))
-        return console.refresh_agent_cards(db, ws, dry_run=dry_run, log=lines.append)
+        return console.refresh_agent_cards(db, ws, dry_run=dry_run, log=lines.append,
+                                           only_status=only_status)
     finally:
         db.close()
 
@@ -147,17 +149,45 @@ def test_an_approved_record_that_settles_at_draft_is_re_approved(fake):
     assert fake.card("reg-a", "hr")["metadata"]["launchpad.agent_id"] == agent_id
 
 
-@pytest.mark.parametrize("status", ["DRAFT", "PENDING_APPROVAL"])
-def test_a_draft_or_pending_record_is_refreshed_but_never_approved(fake, status):
+def test_a_draft_record_is_refreshed_but_never_submitted_or_approved(fake):
     agent_id = _agent("hr", record_id="rec-hr")
-    fake.add("reg-a", "hr", status, "rec-hr")
+    fake.add("reg-a", "hr", "DRAFT", "rec-hr")
 
     _refresh()
 
     assert ("upsert", "reg-a", "hr") in fake.calls
     assert not [c for c in fake.calls if c[0] in ("submit", "approve")]
-    assert fake.status("reg-a", "hr") != "APPROVED"
+    assert fake.status("reg-a", "hr") == "DRAFT"
     assert fake.card("reg-a", "hr")["metadata"]["launchpad.agent_id"] == agent_id
+
+
+def test_a_pending_record_is_refreshed_and_resubmitted_never_approved(fake):
+    """The update sends a submitted record back to DRAFT; status-preserving means it
+    goes back into the approval queue, not that the refresh approves it."""
+    agent_id = _agent("hr", record_id="rec-hr")
+    fake.add("reg-a", "hr", "PENDING_APPROVAL", "rec-hr")
+
+    results = _refresh()
+
+    assert ("submit", "reg-a", "rec-hr") in fake.calls
+    assert not [c for c in fake.calls if c[0] == "approve"]
+    assert fake.status("reg-a", "hr") == "PENDING_APPROVAL"
+    assert results[0]["action"] == "re-submitted"
+    assert fake.card("reg-a", "hr")["metadata"]["launchpad.agent_id"] == agent_id
+
+
+def test_only_status_limits_the_refresh(fake):
+    _agent("hr", record_id="rec-hr")
+    _agent("faq", record_id="rec-faq")
+    fake.add("reg-a", "hr", "APPROVED", "rec-hr")
+    fake.add("reg-a", "faq", "PENDING_APPROVAL", "rec-faq")
+
+    results = {r["name"]: r for r in _refresh(only_status=frozenset({"APPROVED"}))}
+
+    assert results["hr"]["action"] == "re-approved"
+    assert results["faq"]["action"] == "skipped"
+    assert ("upsert", "reg-a", "faq") not in fake.calls
+    assert fake.status("reg-a", "faq") == "PENDING_APPROVAL"
 
 
 @pytest.mark.parametrize("status", ["REJECTED", "DEPRECATED"])
@@ -305,7 +335,7 @@ def test_the_script_visits_every_workspace_with_a_registry(fake, monkeypatch):
     _no_registry_workspace()
     seen: list[tuple[str, bool]] = []
     monkeypatch.setattr(console, "refresh_agent_cards",
-                        lambda db, ws, *, dry_run, log: seen.append((ws.id, dry_run)) or [])
+                        lambda db, ws, *, dry_run, log, **_kw: seen.append((ws.id, dry_run)) or [])
 
     assert _script().main(["--dry-run"]) == 0
 
@@ -315,7 +345,7 @@ def test_the_script_visits_every_workspace_with_a_registry(fake, monkeypatch):
 def test_the_script_narrows_to_one_workspace(fake, monkeypatch):
     seen: list[str] = []
     monkeypatch.setattr(console, "refresh_agent_cards",
-                        lambda db, ws, *, dry_run, log: seen.append(ws.id) or [])
+                        lambda db, ws, *, dry_run, log, **_kw: seen.append(ws.id) or [])
 
     assert _script().main(["--workspace", OTHER_WS]) == 0
     assert seen == [OTHER_WS]
@@ -324,6 +354,6 @@ def test_the_script_narrows_to_one_workspace(fake, monkeypatch):
 
 def test_the_script_fails_when_an_agent_failed(fake, monkeypatch):
     monkeypatch.setattr(console, "refresh_agent_cards",
-                        lambda db, ws, *, dry_run, log: [{"name": "x", "action": "failed"}])
+                        lambda db, ws, *, dry_run, log, **_kw: [{"name": "x", "action": "failed"}])
 
     assert _script().main([]) == 1
