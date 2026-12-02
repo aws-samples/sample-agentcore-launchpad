@@ -937,7 +937,10 @@ $3.30 / $16.50 ($0.33 / $4.125). GPT-6 Sol is in neither source; it is priced
 from its [model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html)
 (short context ≤ 272K): global profile $2.00 / $10.00 (cache read $0.20, cache
 write $2.50), US profile and Mantle in-Region $2.20 / $11.00 ($0.22 / $2.75), so
-the default judge is no longer reported as unpriced.
+the default judge is no longer reported as unpriced. Amazon Ergo-1.0 (re:Invent 2026,
+inference profiles only) is priced from its [model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)
+(read 2026-12-02): global profile $1.00 / $3.00 (cache read $0.03, cache write $1.25),
+US profile $1.10 / $3.30 ($0.033 / $1.375).
 
 ### Setting them by hand
 

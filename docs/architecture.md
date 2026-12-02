@@ -3237,6 +3237,17 @@ public  /v1  ──┘        │
                         └─ Observability (spans → CloudWatch Transaction Search)
 ```
 
+**Quarantined runtimes.** AWS Agent Registry can quarantine an auto-discovered
+AgentCore Runtime (`QuarantineRegisteredWorkload`, re:Invent 2026) from any account of
+the organization: the runtime refuses new invocations and its running sessions stop.
+The refused invoke carries no stable error code for it, so only a *failed* turn reads
+`GetAgentRuntime.quarantineStatus` back (`services/invoke.quarantine_refusal`; the
+happy path costs nothing). `QUARANTINING` / `QUARANTINED` / `UNQUARANTINING` answer
+`409 agent.quarantined` on both entrances — on a stream only when nothing was delivered
+yet. A Harness has no quarantine. Launchpad's own Registry records are created by hand
+(`createdByAutoDetection=false`), so it cannot quarantine its agents itself yet; this
+covers a quarantine applied from AWS (a security team, an organization-level registry).
+
 ### Disconnect-safe console chat turns
 
 A console chat turn (`POST /api/chat/{id}`) runs on a background worker thread, not in
@@ -3427,6 +3438,17 @@ agentcore-launchpad:managed-by = agentcore-launchpad
 Registry import and Policy mutations require the tag plus a fresh
 `updatedAt`. Unmanaging removes only those tags; it never detaches or deletes
 Gateway, Engine, Policy, or Registry resources.
+
+`UpdateGateway` replaces the whole configuration — every optional field left out is
+reset. Every Launchpad update (policy-engine attach/mode, authorizer edits, context-layer
+gateway) is therefore rebuilt from a fresh `GetGateway` and echoes
+`services/agentcore/policy._GATEWAY_UPDATE_FIELDS`, which includes `domainOverride` and
+the IAM-for-Agents `workloadIdentityTemplateArn` (preview): a gateway given either in
+the AWS console keeps it. Re-sending the template needs
+`iam:PassWorkloadIdentityTemplate`; a caller without it gets a loud AccessDenied
+instead of a silently stripped identity. `UpdateAgentRuntime` is different: an omitted
+`workloadIdentityTemplateArn` keeps the runtime's template, so runtime updates never
+send it.
 
 The Registry and Harness boundaries are intentionally separate. A Gateway MCP
 record contains the whole Gateway tool catalog. Selecting that record attaches

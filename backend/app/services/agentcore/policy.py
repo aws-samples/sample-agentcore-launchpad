@@ -38,6 +38,13 @@ _GATEWAY_UPDATE_FIELDS = (
     "interceptorConfigurations",
     "exceptionLevel",
     "wafConfiguration",
+    # UpdateGateway resets every omitted optional field, so a gateway given a custom
+    # domain or an IAM-for-Agents workload identity template (re:Invent 2026,
+    # preview) would silently lose it on Launchpad's next update. Echoing the
+    # template needs iam:PassWorkloadIdentityTemplate — a loud AccessDenied beats a
+    # silently stripped identity.
+    "domainOverride",
+    "workloadIdentityTemplateArn",
 )
 
 

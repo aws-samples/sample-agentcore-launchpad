@@ -14,6 +14,7 @@ from typing import Any
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import REPO_ROOT
+from app.services.agentcore import policy as gateway_api
 
 POLICY_ENGINE_NAME = "launchpad_pe"
 POLICIES_DIR = REPO_ROOT / "samples" / "policies"
@@ -409,15 +410,11 @@ def attach_engine_to_gateway(
     current = gateway.get("policyEngineConfiguration") or {}
     if current.get("arn") == engine_arn and current.get("mode") == mode:
         return False
-    control.update_gateway(
-        gatewayIdentifier=gateway_id,
-        name=gateway["name"],
-        roleArn=gateway["roleArn"],
-        protocolType=gateway.get("protocolType", "MCP"),
-        authorizerType=gateway["authorizerType"],
-        authorizerConfiguration=gateway["authorizerConfiguration"],
-        policyEngineConfiguration={"arn": engine_arn, "mode": mode},
-    )
+    # Replace semantics: echo every mutable field, or the attach would reset the
+    # gateway's interceptors, KMS key, WAF, custom domain, identity template, ...
+    control.update_gateway(**gateway_api.gateway_update_params(
+        gateway, {"arn": engine_arn, "mode": mode}
+    ))
     deadline = time.time() + 180
     while time.time() < deadline:
         if control.get_gateway(gatewayIdentifier=gateway_id)["status"] == "READY":

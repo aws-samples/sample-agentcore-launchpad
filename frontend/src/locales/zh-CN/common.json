@@ -2850,6 +2850,7 @@
     "agent.upstream_error": "智能体的模型或运行时在回答前出错，通常是暂时的。请重新发送；反复出现时打开该智能体的追踪查看。",
     "agent.model_access_denied": "该智能体无权调用它的模型：执行角色没有授权这个模型，或本账号没有开通该模型的访问权限。重新发送不会成功。请重新部署该智能体以重新生成角色，或在 Amazon Bedrock 中开通该模型的访问权限，或换一个模型。",
     "agent.mount_failed": "该智能体的运行时无法挂载它的存储，本轮没有运行。重新发送不会成功：请先修复存储桶或文件系统、它的访问策略、智能体的执行角色，或挂载所在的区域。",
+    "agent.quarantined": "该智能体的运行时已在 AWS Agent Registry 中被隔离：新的对话会被拒绝，正在运行的会话也已停止。重新发送不会成功。请在排查完成后，联系执行隔离的安全或平台团队解除隔离。",
     "invoke.session_id_incompatible": "该智能体的存储按会话挂载，因此会话 ID 必须为 33 到 256 个字符，以字母或数字开头，且只包含字母、数字、“_”和“-”。请换一个会话 ID，或不指定。",
     "agent_tools.jwt_inbound": "该 Agent 不能作为工具提供：它的 Runtime 只接受 JWT Bearer 令牌，而调用方 Agent 使用 IAM 签名。",
     "agent_tools.not_deployed": "该 Agent 不能作为工具提供：它尚未部署。",

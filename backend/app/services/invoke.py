@@ -270,6 +270,53 @@ def upstream_invoke_error(exc: BaseException, *, public: bool = False) -> AppErr
     )
 
 
+QUARANTINED = "agent.quarantined"
+# AgentRuntimeQuarantineStatus: present only while a quarantine is applied, in force or
+# being lifted. UNQUARANTINING still refuses invokes until it settles (AWS: "can take
+# 5 minutes or more to take effect for all callers").
+_QUARANTINE_REFUSING = frozenset({"QUARANTINING", "QUARANTINED", "UNQUARANTINING"})
+
+
+def runtime_quarantine_status(agent: Agent, workspace: WorkspaceContext) -> str | None:
+    """The runtime's ``quarantineStatus`` as AWS reports it now, else ``None``.
+
+    Separate from ``quarantine_refusal`` so tests stub this one seam (an autouse
+    fixture in ``tests/conftest.py`` does, keeping failure-path tests off real AWS)."""
+    detail = rt.get_runtime(control_client(workspace), agent.resource_id or "")
+    status = detail.get("quarantineStatus")
+    return status if isinstance(status, str) else None
+
+
+def quarantine_refusal(agent: Agent, workspace: WorkspaceContext) -> AppError | None:
+    """The named 409 for a turn refused because the agent's runtime is quarantined.
+
+    AWS Agent Registry can quarantine an auto-discovered AgentCore Runtime (re:Invent
+    2026, ``QuarantineRegisteredWorkload``) from any account of the organization: the
+    runtime then refuses new invocations and its running sessions are stopped. The
+    invoke failure itself carries no stable code for it, so only on a failed turn is
+    ``GetAgentRuntime.quarantineStatus`` read back — the happy path costs nothing.
+    A Harness has no quarantine; ``None`` for it, for an undeployed agent, and when
+    the readback itself fails (the original error then stands)."""
+    if agent.method not in RUNTIME_SESSION_METHODS or is_discovered_harness(agent):
+        return None
+    if not agent.resource_id:
+        return None
+    try:
+        status = runtime_quarantine_status(agent, workspace)
+    except Exception:  # noqa: BLE001 — a failed probe must not mask the turn's error
+        logger.debug("quarantine readback failed for agent %s", agent.id, exc_info=True)
+        return None
+    if status not in _QUARANTINE_REFUSING:
+        return None
+    return AppError(
+        QUARANTINED,
+        f"the agent's runtime is quarantined in AWS Agent Registry ({status}); it "
+        "refuses new invocations until the quarantine is lifted",
+        {"quarantine_status": status},
+        status_code=409,
+    )
+
+
 def _refuse_unapprovable(agent: Agent, result: dict[str, Any], console_user: bool) -> None:
     """A non-console caller whose turn hit an approval-list tool gets the named
     error instead of an answer the runtime had to refuse a tool for."""
@@ -933,25 +980,33 @@ def invoke_agent_text(
                 "answered_by": "rule",
                 "rule": {"id": hit.rule_id, "name": hit.name},
             }
-    result = _dispatch_invoke(
-        agent,
-        prompt,
-        session_id=session_id,
-        actor_id=actor_id,
-        runtime_user_id=runtime_user_id,
-        gateway_access_token=gateway_access_token,
-        workspace=workspace,
-        attachments=attachments,
-        # the screened prompt already carries the attachment preamble
-        prompt_prepared=screen is not None,
-        bearer_token=bearer_token,
-        console_user=console_user,
-        context=context,
-        tool_approvals=tool_approvals,
-        user_role=user_role,
-        user_email=user_email,
-        delegated_user=delegated_user,
-    )
+    try:
+        result = _dispatch_invoke(
+            agent,
+            prompt,
+            session_id=session_id,
+            actor_id=actor_id,
+            runtime_user_id=runtime_user_id,
+            gateway_access_token=gateway_access_token,
+            workspace=workspace,
+            attachments=attachments,
+            # the screened prompt already carries the attachment preamble
+            prompt_prepared=screen is not None,
+            bearer_token=bearer_token,
+            console_user=console_user,
+            context=context,
+            tool_approvals=tool_approvals,
+            user_role=user_role,
+            user_email=user_email,
+            delegated_user=delegated_user,
+        )
+    except AppError:
+        raise
+    except Exception as exc:
+        refusal = quarantine_refusal(agent, _agent_workspace(agent, workspace))
+        if refusal is not None:
+            raise refusal from exc
+        raise
     if screen:
         result.pop("structured", None)
         # Delegation: the trace quotes Specialist replies, which are not screened
@@ -1175,6 +1230,48 @@ def stop_agent_session(
 
 
 def invoke_agent_events(
+    agent: Agent,
+    prompt: str,
+    session_id: str | None = None,
+    actor_id: str = "default",
+    runtime_user_id: str | None = None,
+    gateway_access_token: str | None = None,
+    workspace: WorkspaceContext | None = None,
+    attachments: PreparedAttachments | None = None,
+    bearer_token: str | None = None,
+    console_user: bool = True,
+    context: dict[str, str] | None = None,
+    tool_approvals: dict[str, Any] | None = None,
+    user_role: str | None = None,
+    user_email: str | None = None,
+    delegated_user: str | None = None,
+) -> Iterator[dict[str, Any]]:
+    """``_invoke_agent_events``, with a quarantined runtime's refusal named.
+
+    Only a failure before the first event is probed: a quarantine refuses the turn
+    up front, and a stream that already delivered text keeps its own error."""
+    delivered = False
+    try:
+        for event in _invoke_agent_events(
+            agent, prompt, session_id=session_id, actor_id=actor_id,
+            runtime_user_id=runtime_user_id, gateway_access_token=gateway_access_token,
+            workspace=workspace, attachments=attachments, bearer_token=bearer_token,
+            console_user=console_user, context=context, tool_approvals=tool_approvals,
+            user_role=user_role, user_email=user_email, delegated_user=delegated_user,
+        ):
+            delivered = True
+            yield event
+    except AppError:
+        raise
+    except Exception as exc:
+        if not delivered:
+            refusal = quarantine_refusal(agent, _agent_workspace(agent, workspace))
+            if refusal is not None:
+                raise refusal from exc
+        raise
+
+
+def _invoke_agent_events(
     agent: Agent,
     prompt: str,
     session_id: str | None = None,

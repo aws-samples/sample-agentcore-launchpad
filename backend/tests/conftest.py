@@ -252,3 +252,13 @@ def reset_aws_client_cache():
 
     yield
     aws_clients.reset_cache()
+
+
+@pytest.fixture(autouse=True)
+def no_quarantine_readback(monkeypatch):
+    # A failed turn reads the runtime's quarantineStatus back from AWS
+    # (services/invoke.quarantine_refusal); failure-path tests must never reach
+    # real AWS for it. tests/test_invoke_quarantine.py overrides the seam.
+    from app.services import invoke
+
+    monkeypatch.setattr(invoke, "runtime_quarantine_status", lambda agent, workspace: None)
