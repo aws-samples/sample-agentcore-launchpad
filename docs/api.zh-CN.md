@@ -1990,7 +1990,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `422 delegation.not_agent` / `not_deployed` / `protocol` / `jwt_inbound` | 新加的 id 不能做专家 Agent：不是 Runtime 或 Harness Agent、尚未部署、是 MCP 服务器，或入站认证只接受 JWT（`detail.reason`） |
 | `422 delegation.allow_emptied` | 白名单里的 Agent 都已不存在或不符合条件，列表会变空，而空列表表示“任意 Agent” |
 
-已存储的 id 在重新发布时宽松校验，部署的生成阶段也以同样方式重新解析：不存在或不是 Agent 的 id 被丢弃，并在作业日志里记一行。列表被清空或使用共享角色时，该阶段失败。
+已存储的 id 在重新发布时宽松校验：保存时，不存在或已不是 Agent 的已存储 id 会被静默移出存储的白名单。部署的生成阶段以同样方式重新解析，且只有这一步记日志：每个被丢弃或保留的 id 在作业日志里记一行。列表被清空或使用共享角色时，该阶段失败。
 
 `/v1` API 没有变化：同步 JSON 与 SSE 流（以及控制台对话流）都不带委派 trace，只有 `POST /api/registry/a2a-demo` 返回它。
 

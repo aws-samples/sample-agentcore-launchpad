@@ -2769,9 +2769,11 @@ and again at deploy, and a client-sent value never survives.
 | `422 delegation.not_agent` / `not_deployed` / `protocol` / `jwt_inbound` | A newly added id that cannot be a Specialist: not a Runtime or Harness agent, not deployed, an MCP server, or JWT-only inbound auth (`detail.reason`) |
 | `422 delegation.allow_emptied` | Every allow-listed agent is gone or ineligible, so the list would become empty, which would mean "any agent" |
 
-Ids already stored are checked leniently on a redeploy, and the deploy's generate stage
-re-resolves the list the same way: a missing or non-agent id is dropped with a job log
-line. An emptied list or the shared role fails the stage instead.
+Ids already stored are checked leniently on a redeploy: on save, a stored id that is
+missing or no longer an agent is dropped from the stored allow-list silently. The deploy's
+generate stage re-resolves the list the same way and is the only step that logs, one job
+log line per dropped or kept id. An emptied list or the shared role fails the stage
+instead.
 
 The `/v1` API is unchanged: neither the sync JSON nor the SSE stream (nor the console
 chat stream) carries the delegation trace. Only `POST /api/registry/a2a-demo` returns it.

@@ -35,3 +35,9 @@ admin-triggered, status-preserving backfill across all workspaces, never on star
 - Specialist calls go runtime to runtime, outside the platform's invoke entrance, so
   they count against no person's monthly budget; their cost is attributed to each
   Specialist agent's own cost tags, the same as for Agent tools.
+- The authenticated user travels as `launchpad_user` in the payload and becomes a
+  Specialist's `runtimeUserId`. Only the platform sets it, for console users. But code
+  running inside a delegating runtime (e.g. an approved SB-3 custom tool executed in the
+  runtime) holds the role's `InvokeAgentRuntimeForUser` grant and could forge it; with
+  an empty allow-list that grant covers every runtime of the account. Approving a custom
+  tool on a delegating agent is therefore trusting it with any user's runtime identity.
