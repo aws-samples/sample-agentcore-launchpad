@@ -141,6 +141,11 @@ export function DecisionsSection({
                 {t(`v2.governance.guardrails.outcome.${d.guardrail}`)}
               </Tag>
             )}
+            {!d.guardrail && d.outcome === "ALLOW" && d.http_status === 403 && (
+              <Tag tone="orange" title={t("v2.governance.guardrails.http403Hint")}>
+                HTTP 403
+              </Tag>
+            )}
           </span>
           {d.reason && <span className="sub clip">{d.reason}</span>}
           {(d.guardrail_scores ?? []).length > 0 && (

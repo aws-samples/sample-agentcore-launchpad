@@ -10557,7 +10557,8 @@
           "needCategory": "a category",
           "needProfile": "a profile",
           "needPath": "a data path"
-        }
+        },
+        "http403Hint": "The request was allowed but the Gateway answered 403 — typically a guardrail blocked the result; the policy span with the effect may still be on its way. Refresh in a few minutes."
       }
     },
     "assistant": {

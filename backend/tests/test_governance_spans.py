@@ -506,3 +506,11 @@ def test_two_policy_spans_on_one_call_are_merged_deny_first():
     assert (row["outcome"], row["guardrail"]) == ("DENY", "suppressed")
     assert row["determining_policies"] == ["allow", "g_s"]
     assert row["reason"] == "Policy evaluation denied due to g_s"
+
+
+def test_a_blocked_call_whose_policy_span_has_not_landed_keeps_its_403():
+    """Live: the root InvokeTool span (ALLOW, 403) can be ingested minutes before its
+    child Policy span; the row must not then read as a clean ALLOW."""
+    root, _policy = _spike_pair("17b78fada7e9bc21", "DENY", 403, {})
+    [row] = gs._assemble([root])
+    assert (row["outcome"], row["guardrail"], row["http_status"]) == ("ALLOW", None, 403)

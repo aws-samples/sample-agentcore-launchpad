@@ -227,6 +227,7 @@ def _guardrail_counts(
         (
             {"policy_id": policy, **{k: round(v) for k, v in counts.items()}}
             for policy, counts in by_policy.items()
+            if any(round(v) for v in counts.values())  # a quiet window lists nothing
         ),
         key=lambda row: (-sum(row[k] for k in GUARDRAIL_METRICS), row["policy_id"]),
     )

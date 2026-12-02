@@ -268,6 +268,11 @@ def _row(
         # interrupted | suppressed | redacted_input | redacted_output | None
         "effects": effects,
         "guardrail": guardrail,
+        # the Gateway's own HTTP status for the call: an output guardrail block is an
+        # ALLOWed request answered 403, visible here even before the child Policy
+        # span (which carries the effect) has been ingested — measured live, the
+        # spans of one trace can land minutes apart
+        "http_status": attrs.get("http.response.status_code"),
         "guardrail_scores": _scores(pattrs),
         "source": "aws",
     }

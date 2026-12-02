@@ -2619,6 +2619,9 @@ export interface GovernancePolicyDecision {
   effects?: { policy_id: string; effect: string }[];
   /** what a guardrail did to this call; interrupted / suppressed rows are DENY */
   guardrail?: Exclude<GuardrailOutcome, "output_blocked"> | null;
+  /** the Gateway's HTTP status for the call (an ALLOW answered 403 = a blocked result
+   *  whose Policy span has not been ingested yet) */
+  http_status?: number | null;
   guardrail_scores?: {
     policy_id: string;
     category: string;
