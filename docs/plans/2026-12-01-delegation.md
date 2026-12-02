@@ -2401,3 +2401,31 @@ Settled 2026-12-01 on dev (434444145045 / us-west-2), `scripts/e2e_delegation_pr
   (`resources["registry_arn"]`).
 - Dev has no agent with `endpoint_mode=live`: the `live` happy path is verified in Task 17.
 
+## Task 17 results (dev, 2026-12-02)
+
+Throwaway backend on :8011 from this branch, over a copy of the dev ledger.
+`refresh_a2a_cards.py --only-status APPROVED` refreshed and re-approved 4 cards.
+
+Passed:
+- Discovery by card.
+- Routing to Harness Specialists (`aurora-support`, `hr-assistant`) and to the A2A JSON-RPC
+  Specialist `aurora-faq-a2a`.
+- The container router (`deleg-e2e-router-sdk`).
+- Per-Specialist memory actors (`<specialist>__a2a-demo`).
+- REJECT hides a card at once; the router degrades honestly; re-APPROVE restores it.
+- The hop limit refuses the third hop.
+- `call_agent` refuses names that were not discovered.
+- The execution role shows exactly `DelegationDiscover` / `DelegationInvokeRuntimes` /
+  `DelegationInvokeHarnesses`.
+
+Found and fixed during the run:
+- A delegating turn takes 40–85 s, so the A2A demo route now streams SSE with heartbeats
+  instead of hitting the 50 s sync deadline (commit 2c2fdac2).
+- The backfill now re-submits PENDING_APPROVAL records and takes `--only-status`
+  (commit ff0e6f9f).
+
+Not verified live:
+- The `live`-endpoint happy path (dev has no gated agent).
+- The isolated-project boundary tags (Task 17 item 9).
+- Budgets on the demo stream.
+
