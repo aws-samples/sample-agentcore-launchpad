@@ -3523,6 +3523,7 @@
     "auth.registration_queue_full": "Registration is temporarily closed while administrators review pending accounts.",
     "registry.record_not_found": "Registry record not found.",
     "registry.not_republishable": "Only a Draft or Pending-approval record can be published again.",
+    "registry.card_refresh_moved": "This agent's card would be written onto another record of the same name, so the action was not performed. Redeploy the agent to re-register its card.",
     "gateway_tool.not_adoptable": "Only a hand-made Lambda target with an inline tool schema in this workspace's account and region can be brought under management.",
     "storage.sync_role_missing": "This workspace has no S3 Files sync role yet. Re-run make bootstrap (default workspace) or the workspace's bootstrap, then try again.",
     "storage.not_platform": "This storage was registered, not created by the console. The console never deletes registered storage: archive it instead.",

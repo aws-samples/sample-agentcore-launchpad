@@ -3523,6 +3523,7 @@
     "auth.registration_queue_full": "待审批的账号过多，注册暂时关闭。",
     "registry.record_not_found": "未找到该注册记录。",
     "registry.not_republishable": "只有“草稿”或“待审批”的记录可以重新发布。",
+    "registry.card_refresh_moved": "该 Agent 的名片会被写到另一条同名记录上，因此未执行此操作。请重新部署该 Agent，以重新注册它的名片。",
     "gateway_tool.not_adoptable": "只有本工作区账号与区域内、使用内联工具 schema 的手工 Lambda 目标可以纳管。",
     "storage.sync_role_missing": "该工作区还没有 S3 Files 同步角色。请重新运行 make bootstrap（默认工作区）或该工作区的引导，然后再试。",
     "storage.not_platform": "这块存储是登记进来的，不是控制台新建的。控制台不会删除登记的存储，请改用归档。",

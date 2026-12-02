@@ -91,17 +91,13 @@ def _artifacts_bucket(workspace: WorkspaceContext) -> str:
     return str(bucket)
 
 
-def register_agent_record(
-    agent: Agent, workspace: WorkspaceContext, auto_submit: bool = True
-) -> dict[str, Any]:
-    """Create/refresh the A2A record for a deployed agent; auto-submit new records.
+def agent_card(agent: Agent, workspace: WorkspaceContext) -> dict[str, Any]:
+    """The A2A card ``agent``'s record should carry, built from the ledger row.
 
     The card carries the Delegation metadata (ADR-0002): ``launchpad.agent_id`` (the
     ledger id; required — discovery fails closed without it) plus the ``inbound`` mode
     and ``runtime_user`` hints, which only filter or shape a delegated call.
     """
-    client = registry_control_client(workspace)
-    registry_id = _registry_id(workspace)
     spec = agent.spec or {}
     # A2A-protocol runtimes serve real JSON-RPC at the data-plane URL — their
     # card is directly consumable. HTTP runtime agents get the same URL as an
@@ -111,8 +107,8 @@ def register_agent_record(
     arn = agent.arn or ""
     # §10.9: an isolated project's record names its project (card metadata + tags);
     # every other agent's record is exactly as before
-    project_id, tags = _record_project(agent, workspace)
-    card = reg.build_a2a_card(
+    project_id, _tags = _record_project(agent, workspace)
+    return reg.build_a2a_card(
         name=agent.name,
         description=(spec.get("system_prompt") or "")[:180] or f"Launchpad agent {agent.name}",
         arn=arn,
@@ -132,6 +128,17 @@ def register_agent_record(
         inbound=invoke_access.mode_of(agent),
         runtime_user=gateway_support.runtime_user_id(spec) is not None,
     )
+
+
+def register_agent_record(
+    agent: Agent, workspace: WorkspaceContext, auto_submit: bool = True
+) -> dict[str, Any]:
+    """Create/refresh the A2A record for a deployed agent (its card: ``agent_card``);
+    auto-submit new records."""
+    client = registry_control_client(workspace)
+    registry_id = _registry_id(workspace)
+    card = agent_card(agent, workspace)
+    _project_id, tags = _record_project(agent, workspace)
     record, created = reg.upsert_record(
         client,
         registry_id,
@@ -479,9 +486,19 @@ def console_action(
     )
     client = registry_control_client(workspace)
     registry_id = _registry_id(workspace)
+    # an agent's stale card (e.g. one written before ADR-0002, without
+    # launchpad.agent_id) is rewritten from the ledger first, so the approval publishes
+    # a card discovery can use; the update leaves the record DRAFT
+    refreshed = (
+        _refresh_stale_card(workspace, client, registry_id, record_id)
+        if action in _CARD_REFRESH_ACTIONS else None
+    )
     if action == "submit":
         return reg.submit_record(client, registry_id, record_id)
     if action in ("approve", "publish"):
+        if refreshed is not None and refreshed.get("status") in reg.REPUBLISHABLE:
+            # a DRAFT cannot be approved directly: submit, then approve
+            return _republish(client, registry_id, record_id)
         return reg.approve_record(client, registry_id, record_id)
     if action == "reject":
         return reg.reject_record(client, registry_id, record_id)
@@ -490,16 +507,81 @@ def console_action(
     if action == "republish":
         # an edit sent a published record back to DRAFT (AWS lifecycle): submit and
         # approve again in one step
-        try:
-            return reg.republish_record(client, registry_id, record_id)
-        except ValueError as exc:
-            raise AppError(
-                "registry.not_republishable",
-                "only a DRAFT or PENDING_APPROVAL record can be published again",
-                {"record_id": record_id},
-                status_code=409,
-            ) from exc
+        return _republish(client, registry_id, record_id)
     raise ValueError(f"unknown action '{action}'")
+
+
+_CARD_REFRESH_ACTIONS = frozenset({"submit", "approve", "publish", "republish"})
+
+
+def _republish(client: Any, registry_id: str, record_id: str) -> dict[str, Any]:
+    try:
+        return reg.republish_record(client, registry_id, record_id)
+    except ValueError as exc:
+        raise AppError(
+            "registry.not_republishable",
+            "only a DRAFT or PENDING_APPROVAL record can be published again",
+            {"record_id": record_id},
+            status_code=409,
+        ) from exc
+
+
+def _card_refresh_moved(record_id: str, landed: str | None) -> AppError:
+    return AppError(
+        "registry.card_refresh_moved",
+        "this agent's card would be written onto another record of the same name; "
+        "redeploy the agent to re-register it",
+        {"record_id": record_id, "landed_record_id": landed},
+        status_code=409,
+    )
+
+
+def _refresh_stale_card(
+    workspace: WorkspaceContext, client: Any, registry_id: str, record_id: str
+) -> dict[str, Any] | None:
+    """Rewrite the card of the active ledger agent that owns ``record_id`` when it
+    differs from the card the agent should have (``agent_card``); returns the record
+    settled after the rewrite, or None when nothing was written.
+
+    No owning agent (an MCP / Skill record, a deleted or deploying agent, another
+    workspace's record), a record that is not that agent's A2A record, a REJECTED or
+    DEPRECATED one, or an unchanged card: nothing is written. The update is an upsert
+    by name, so it is refused (409) rather than written onto another record."""
+    from app.core.db import SessionLocal
+    from app.core.project_scope import project_context
+
+    db = SessionLocal()
+    try:
+        with project_context(None):  # the owning agent may live in any project
+            agent = (
+                db.query(Agent)
+                .filter(
+                    Agent.registry_record_id == record_id,
+                    Agent.workspace_id == workspace.id,
+                    Agent.status == "active",
+                )
+                .first()
+            )
+            if agent is None:
+                return None
+            record = reg.wait_record_settled(client, registry_id, record_id)
+            if record.get("name") != agent.name or record.get("descriptorType") != "A2A":
+                return None
+            if record.get("status") in _REFRESH_LEAVES:
+                return None
+            # JSON round trip: the stored card is parsed JSON
+            want = json.loads(json.dumps(agent_card(agent, workspace)))
+            if reg.stored_a2a_card(record) == want:
+                return None
+            holder = reg.find_record(client, registry_id, agent.name, "A2A")
+            if (holder or {}).get("recordId") != record_id:
+                raise _card_refresh_moved(record_id, (holder or {}).get("recordId"))
+            landed = register_agent_record(agent, workspace, auto_submit=False)["record_id"]
+            if landed != record_id:
+                raise _card_refresh_moved(record_id, landed)
+            return reg.wait_record_settled(client, registry_id, record_id)
+    finally:
+        db.close()
 
 
 def console_delete(workspace: WorkspaceContext, record_id: str) -> dict[str, Any]:

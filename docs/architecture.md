@@ -1414,7 +1414,9 @@ agent's card advertises a "delegate" routing skill instead of calculator / clock
 written before that gain the metadata through `backend/scripts/refresh_a2a_cards.py`
 (admin-run, every workspace with a registry, `--workspace`, `--dry-run`). It uses the
 real ledger rows, skips never-registered and REJECTED / DEPRECATED records, and
-republishes only records that were APPROVED before. It never runs on startup.
+republishes only records that were APPROVED before. It never runs on startup. A console
+submit / approve / publish / republish of an active agent's record first regenerates a stale
+card from the ledger (`registry_console.console_action`), then submits, or submits and approves.
 
 **Release promotion.** A runtime canary candidate keeps production's execution role,
 which grants exactly the current allow-list and Agent tools. A release bundle that
