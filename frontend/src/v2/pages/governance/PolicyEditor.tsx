@@ -458,43 +458,45 @@ export function PolicyEditor({
                 </Field>
               )}
 
-              <Field label={t("v2.governance.pe.manualAction")} full hint={t("governance.policyEditor.manualActionHelp")}>
-                <div className="v2-row" style={{ flexWrap: "nowrap" }}>
-                  <input
-                    className="v2-input mono"
-                    value={manualInput}
-                    placeholder={t("governance.policyEditor.manualActionPlaceholder")}
-                    onChange={(e) => setManualInput(e.target.value)}
-                  />
-                  <Button
-                    disabled={!manualInput || manualActions.includes(manualInput)}
-                    onClick={() => {
-                      setManualActions((current) => [...current, manualInput]);
-                      setManualInput("");
-                    }}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    {t("v2.governance.pe.add")}
-                  </Button>
-                </div>
-                {manualActions.length > 0 && (
-                  <div className="v2-tags" style={{ marginTop: 8 }}>
-                    {manualActions.map((action) => (
-                      <Tag key={action} tone="orange">
-                        <span className="mono">{action}</span> · {t("v2.governance.unverified")}
-                        <button
-                          type="button"
-                          className="v2-governance-tag-x"
-                          aria-label={t("v2.governance.pe.remove")}
-                          onClick={() => setManualActions((current) => current.filter((item) => item !== action))}
-                        >
-                          <X size={12} aria-hidden="true" />
-                        </button>
-                      </Tag>
-                    ))}
+              {!(model === "guardrail" && !existingPolicy) && (
+                <Field label={t("v2.governance.pe.manualAction")} full hint={t("governance.policyEditor.manualActionHelp")}>
+                  <div className="v2-row" style={{ flexWrap: "nowrap" }}>
+                    <input
+                      className="v2-input mono"
+                      value={manualInput}
+                      placeholder={t("governance.policyEditor.manualActionPlaceholder")}
+                      onChange={(e) => setManualInput(e.target.value)}
+                    />
+                    <Button
+                      disabled={!manualInput || manualActions.includes(manualInput)}
+                      onClick={() => {
+                        setManualActions((current) => [...current, manualInput]);
+                        setManualInput("");
+                      }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      {t("v2.governance.pe.add")}
+                    </Button>
                   </div>
-                )}
-              </Field>
+                  {manualActions.length > 0 && (
+                    <div className="v2-tags" style={{ marginTop: 8 }}>
+                      {manualActions.map((action) => (
+                        <Tag key={action} tone="orange">
+                          <span className="mono">{action}</span> · {t("v2.governance.unverified")}
+                          <button
+                            type="button"
+                            className="v2-governance-tag-x"
+                            aria-label={t("v2.governance.pe.remove")}
+                            onClick={() => setManualActions((current) => current.filter((item) => item !== action))}
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </Tag>
+                      ))}
+                    </div>
+                  )}
+                </Field>
+              )}
             </div>
 
             {model === "guardrail" && !existingPolicy && (

@@ -473,8 +473,11 @@ def guardrail_actions(
 # ---------------------------------------------------------------------------
 
 
-def _issue(code: str, message: str, **params: Any) -> dict[str, Any]:
-    return {"code": code, "message": message, "params": params}
+def _issue(rule: str, message: str, **params: Any) -> dict[str, Any]:
+    """One validation finding. ``rule`` is a rule id (`guardrail.*`), not an error
+    envelope code: the console words it from `v2.governance.guardrails.issue.*`; the
+    one envelope that carries these is `governance.guardrail_invalid`."""
+    return dict(code=rule, message=message, params=params)
 
 
 def _failed_providers(engine: dict[str, Any] | None) -> dict[str, str]:
