@@ -348,6 +348,8 @@ lacks expected_response`）；所选自定义评估器读取失败时返回 `422
 
 **MCP 服务器的注册记录。** 对 `descriptorType` 为 `MCP` 的记录执行 `POST /api/registry/records/{record_id}/action` 的 `approve`、`publish` 或 `republish`，还需要 `perm:mcp.approve`（`403 auth.permission_required`）。若该记录对应本 Workspace 的一个托管 MCP 服务器（同一 `target_name`），则该服务器的工具审批必须先为 `approved`，否则返回 `409 mcp.review_pending`（`detail.agent_id`）。其他记录类型与操作的生命周期不变。
 
+**名片过时的 Agent 记录。** 对本 Workspace 内活跃台账 Agent 的 A2A 记录执行 `submit`、`approve`、`publish` 或 `republish` 时，会先把记录中存储的名片与该 Agent 应有的名片比较（委派功能之前写入的名片缺少 `launchpad.agent_id`）。两者不同时先重写名片，记录随之变为 `DRAFT`；随后 `submit` 提交它，`approve` / `publish` / `republish` 提交并批准它。名片未变、记录为 REJECTED / DEPRECATED，以及其他所有记录，仍按原有方式流转。若重写会落到另一条同名记录上，返回 `409 registry.card_refresh_moved`（`detail.record_id`、`detail.landed_record_id`）：不写入任何内容，也不执行该操作。
+
 ## 控制台网关工具目标 API / Console Gateway tool targets API
 
 托管 MCP 服务器之外的网关工具目标（projects §15.12、§15.13、§15.15，`routers/gateway_lambda.py`、`services/gateway_tools.py`）。这些路由属于 Workspace + 项目范围；其他项目的行与不存在的行一样返回 404。它们的工具清单与托管 MCP 服务器经过同样的工具审批（审批单形状见上文）：审批需要 `perm:mcp.approve`，且创建者本人永远不能审批（`409 mcp_review.self_decide`）。

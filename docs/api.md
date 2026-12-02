@@ -692,6 +692,16 @@ MCP server of the workspace (its `target_name`), that server's tool review must 
 `approved` first: otherwise `409 mcp.review_pending` (`detail.agent_id`). Other
 record types and actions keep their lifecycle unchanged.
 
+**Agent records with a stale card.** `submit`, `approve`, `publish` and `republish` on the
+A2A record of an active ledger agent of the workspace first compare its stored card with
+the card the agent should have (a card written before Delegation lacks
+`launchpad.agent_id`). When they differ the card is rewritten, which leaves the record
+`DRAFT`; `submit` then submits it, and `approve` / `publish` / `republish` submit and
+approve it. An unchanged card, a REJECTED / DEPRECATED record and every other record
+keep the plain transition. `409 registry.card_refresh_moved` (`detail.record_id`,
+`detail.landed_record_id`) when the rewrite would land on another record of the same name:
+nothing is written and the action is not performed.
+
 ## Console Gateway tool targets API
 
 Gateway tool targets besides hosted MCP servers (projects §15.12, §15.13, §15.15,
