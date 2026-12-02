@@ -9968,7 +9968,7 @@
       },
       "searchUsed": "ranked by {{mode}}",
       "searchFellBack": "{{mode}} is not available in this Region",
-      "searchNoHitsTrySemantic": "Hybrid and keyword ranking need a lexical match — try Semantic for a query in another language.",
+      "searchNoHitsTrySemantic": "No discoverable record matches “{{q}}” — registry search only covers published records. Hybrid and keyword ranking need a lexical match: try Semantic for a query in another language.",
       "searchTruncated": "more results exist — refine the query",
       "empty": "No records — import a gateway or register one",
       "deleteTitle": "Delete record",

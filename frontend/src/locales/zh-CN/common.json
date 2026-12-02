@@ -9968,7 +9968,7 @@
       },
       "searchUsed": "按{{mode}}排序",
       "searchFellBack": "当前区域不支持{{mode}}检索",
-      "searchNoHitsTrySemantic": "混合与关键词排序需要字面匹配；查询语言与记录不同时，请改用语义排序。",
+      "searchNoHitsTrySemantic": "没有与“{{q}}”匹配的记录——注册中心检索只覆盖已发布（可被发现）的记录。混合与关键词排序需要字面匹配；查询语言与记录不同时，请改用语义排序。",
       "searchTruncated": "还有更多结果，请细化查询",
       "empty": "暂无记录——请导入 Gateway 或注册记录",
       "deleteTitle": "删除记录",

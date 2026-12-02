@@ -164,7 +164,7 @@ export function RecordList() {
   // records finds nothing there, while SEMANTIC still ranks the nearest records
   const emptyText = searchHits
     ? searchMeta && searchMeta.search_type !== "SEMANTIC"
-      ? `${t("v2.registry.searchNoHits", { q: q.trim() })} ${t("v2.registry.searchNoHitsTrySemantic")}`
+      ? t("v2.registry.searchNoHitsTrySemantic", { q: q.trim() })
       : t("v2.registry.searchNoHits", { q: q.trim() })
     : records.length > 0
       ? t("v2.registry.filterNoHits")
