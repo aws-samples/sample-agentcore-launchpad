@@ -8,7 +8,7 @@ discovery, card-driven routing, standard A2A invocation, and governance.
 
 | Agent | Role | Transport on card |
 |---|---|---|
-| `front-desk` | Routing agent: no domain knowledge; its Delegation tools (`discover_agents` / `call_agent`) find Specialists via Registry semantic search | (HTTP runtime agent) |
+| `front-desk` | Routing agent: no domain knowledge; its Delegation tools (`discover_agents` / `call_agent`) find Specialists via Registry hybrid (keyword + semantic) search | (HTTP runtime agent) |
 | `aurora-faq-a2a` | Product FAQ Specialist, a REAL A2A-protocol server (serverProtocol=A2A) | `a2a-jsonrpc` |
 | `hr-assistant` | HR policy Specialist (managed harness) | `agentcore-http` |
 | `aurora-support` | Product support Specialist with a knowledge base (managed harness) | `agentcore-http` |

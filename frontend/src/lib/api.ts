@@ -376,6 +376,18 @@ export interface RegistryRecordSystem {
   admin_actions: string[];
 }
 
+/** SearchDiscoverableRegistryRecords ranking. */
+export type RegistrySearchType = "HYBRID" | "SEMANTIC" | "KEYWORD";
+
+export interface RegistrySearchResult {
+  records: RegistryRecordOut[];
+  /** the ranking the service used — KEYWORD where a requested HYBRID / SEMANTIC is unsupported */
+  search_type: RegistrySearchType;
+  requested_search_type: RegistrySearchType;
+  /** more results existed past the console's cap */
+  truncated: boolean;
+}
+
 /** A Registry record as `GET /api/registry/records[/{id}]` projects it. */
 export interface RegistryRecordOut {
   system: RegistryRecordSystem | null;
@@ -6078,11 +6090,15 @@ export const api = {
     ),
   // ---- V2 registry ----
   registryRecords: () => request<{ records: RegistryRecordOut[] }>("/api/registry/records"),
-  /** Semantic search (SearchDiscoverableRegistryRecords) across every type. */
-  registrySearch: (q: string) =>
-    request<{ records: RegistryRecordOut[] }>(
-      `/api/registry/records/search?q=${encodeURIComponent(q)}`,
-    ),
+  /** SearchDiscoverableRegistryRecords: `searchType` picks the ranking (server default
+   *  HYBRID; a Region without semantic search answers KEYWORD), `type` narrows to one
+   *  record type server-side; pages are followed up to a cap (`truncated`). */
+  registrySearch: (q: string, opts: { searchType?: RegistrySearchType; type?: string } = {}) => {
+    const qs = new URLSearchParams({ q });
+    if (opts.searchType) qs.set("search_type", opts.searchType);
+    if (opts.type) qs.set("type", opts.type);
+    return request<RegistrySearchResult>(`/api/registry/records/search?${qs.toString()}`);
+  },
   registryRecord: (recordId: string) =>
     request<RegistryRecordOut>(`/api/registry/records/${encodeURIComponent(recordId)}`),
   /** Lifecycle action: `submit` | `approve` | `reject` | `disable`. */

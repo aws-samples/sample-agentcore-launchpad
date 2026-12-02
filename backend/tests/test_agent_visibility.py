@@ -749,7 +749,9 @@ def test_registry_a2a_records_of_hidden_agents(monkeypatch, world):
                {"recordId": "rec-bob", "name": "bob-agent", "descriptorType": "A2A"},
                {"recordId": "rec-mcp", "name": "tool", "descriptorType": "MCP"}]
     monkeypatch.setattr(registry_console, "console_list", lambda *a: list(records))
-    monkeypatch.setattr(registry_console, "console_search", lambda *a: list(records))
+    monkeypatch.setattr(registry_console, "console_search", lambda *a: {
+        "records": list(records), "search_type": "HYBRID",
+        "requested_search_type": "HYBRID", "truncated": False})
     monkeypatch.setattr(registry_console, "console_list_discoverable",
                         lambda *a: list(records))
     monkeypatch.setattr(registry_console, "console_get",

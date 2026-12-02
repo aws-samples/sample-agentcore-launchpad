@@ -128,7 +128,8 @@ def test_discover_then_call_traces_both_stages(tmp_path, monkeypatch):
     hits = json.loads(m.launchpad_discover(state, "refunds"))
     assert [h["name"] for h in hits] == ["faq"] and "arn" not in hits[0]
     assert registry.calls == [
-        {"registryIds": ["reg123456789"], "searchQuery": "refunds", "maxResults": 20}]
+        {"registryIds": ["reg123456789"], "searchQuery": "refunds", "searchType": "HYBRID",
+         "maxResults": 20, "filters": {"recordType": {"$eq": "AGENT"}}}]
     turn = {"session_id": "s1", "actor_id": "self1__river", "depth": 0}
     reply = m.launchpad_delegate(state, turn, "faq", "refund policy?", "faq card matches")
     assert reply == "Paris is sunny."
@@ -190,8 +191,126 @@ def test_discover_query_fits_the_api(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
     m.launchpad_discover(m.launchpad_new_delegation_state(), "x" * 1000)
     m.launchpad_discover(m.launchpad_new_delegation_state(), "")
-    assert len(registry.calls[0]["searchQuery"]) == 256  # SearchQuery max length
-    assert registry.calls[1]["searchQuery"] == "specialist"
+    # no hits → each discovery also runs the SEMANTIC pass with the same query
+    assert [c["searchType"] for c in registry.calls] == ["HYBRID", "SEMANTIC"] * 2
+    assert {len(c["searchQuery"]) for c in registry.calls[:2]} == {256}  # SearchQuery max
+    assert {c["searchQuery"] for c in registry.calls[2:]} == {"specialist"}
+
+
+class PagedRegistry:
+    """Answers from a script of pages / exceptions, recording every request."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def search_discoverable_registry_records(self, **params):
+        self.calls.append(params)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class ParamValidationError(Exception):
+    """Named like botocore's: a container whose botocore predates searchType."""
+
+
+class UnsupportedInRegion(Exception):
+    def __init__(self):
+        super().__init__("ValidationException: HYBRID is not supported in this Region")
+        self.response = {"Error": {"Code": "ValidationException"}, "reason": "UnsupportedInRegion"}
+
+
+def test_discover_follows_next_token_to_a_cap(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_pages")
+    # a short page — even an empty one — may still carry a nextToken
+    registry = PagedRegistry(
+        {"registryRecords": [], "nextToken": "t1"},
+        {"registryRecords": [_record("faq")], "nextToken": "t2"},
+        {"registryRecords": [_record("hr", agent_id="hr1")]},
+    )
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    hits = json.loads(m.launchpad_discover(m.launchpad_new_delegation_state(), "refunds"))
+    assert [h["name"] for h in hits] == ["faq", "hr"]
+    assert [c.get("nextToken") for c in registry.calls] == [None, "t1", "t2"]
+    # the token is bound to the first page's request: everything else is resent unchanged
+    first = registry.calls[0]
+    assert all({k: v for k, v in c.items() if k != "nextToken"} == first
+               for c in registry.calls)
+    endless = PagedRegistry(*[{"registryRecords": [], "nextToken": "t"}] * 10)
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: endless)
+    assert m.launchpad_discover(m.launchpad_new_delegation_state(), "q") == "[]"
+    # the page cap holds per pass: HYBRID, then the SEMANTIC pass
+    assert len(endless.calls) == 2 * m.DELEGATION_SEARCH_PAGES
+
+
+def test_discover_keeps_hits_when_a_later_page_fails(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_page_fail")
+    registry = PagedRegistry({"registryRecords": [_record("faq")], "nextToken": "t1"},
+                             RuntimeError("throttled"))
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    hits = json.loads(m.launchpad_discover(m.launchpad_new_delegation_state(), "q"))
+    assert [h["name"] for h in hits] == ["faq"]
+
+
+def test_discover_runs_a_semantic_pass_when_hybrid_offers_nothing(tmp_path, monkeypatch):
+    """Live: HYBRID returns only lexical matches, so a Chinese query against English
+    cards finds no one; the SEMANTIC pass still finds the nearest cards."""
+    m = _module(tmp_path, monkeypatch, stem="deleg_semantic")
+    # HYBRID's only Agent record is this agent itself: nothing offered → SEMANTIC
+    registry = PagedRegistry({"registryRecords": [_record("me", agent_id="self1")]},
+                             {"registryRecords": [_record("hr", agent_id="hr1")]})
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    state = m.launchpad_new_delegation_state()
+    hits = json.loads(m.launchpad_discover(state, "帮我查一下请假制度"))
+    assert [h["name"] for h in hits] == ["hr"] and list(state["hits"]) == ["hr"]
+    assert [c["searchType"] for c in registry.calls] == ["HYBRID", "SEMANTIC"]
+    assert registry.calls[1]["searchQuery"] == "帮我查一下请假制度"
+    # HYBRID hits → no second pass
+    registry = PagedRegistry({"registryRecords": [_record("faq")]})
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    m.launchpad_discover(m.launchpad_new_delegation_state(), "refunds")
+    assert len(registry.calls) == 1
+    # a failing SEMANTIC pass is an empty result, not an error
+    registry = PagedRegistry({"registryRecords": []}, RuntimeError("throttled"))
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    assert m.launchpad_discover(m.launchpad_new_delegation_state(), "q") == "[]"
+
+
+def test_discover_falls_back_to_keyword_where_semantic_search_is_missing(
+        tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_region")
+    registry = PagedRegistry(UnsupportedInRegion(), {"registryRecords": [_record("faq")]})
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    hits = json.loads(m.launchpad_discover(m.launchpad_new_delegation_state(), "q"))
+    assert [h["name"] for h in hits] == ["faq"]
+    assert [c["searchType"] for c in registry.calls] == ["HYBRID", "KEYWORD"]
+    # no SEMANTIC pass where the Region has no semantic search
+    registry = PagedRegistry(UnsupportedInRegion(), {"registryRecords": []})
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    assert m.launchpad_discover(m.launchpad_new_delegation_state(), "q") == "[]"
+    assert len(registry.calls) == 2
+
+
+def test_discover_works_on_a_botocore_without_search_type(tmp_path, monkeypatch):
+    """An agent built against an older botocore (boto3>=1.43.66 floor) has no
+    searchType / nextToken: it searches once with the Region's default ranking."""
+    m = _module(tmp_path, monkeypatch, stem="deleg_old_botocore")
+    registry = PagedRegistry(ParamValidationError("Unknown parameter in input: searchType"),
+                             {"registryRecords": [_record("faq")], "nextToken": "t1"})
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    hits = json.loads(m.launchpad_discover(m.launchpad_new_delegation_state(), "q"))
+    assert [h["name"] for h in hits] == ["faq"]
+    assert "searchType" in registry.calls[0] and len(registry.calls) == 2
+    assert "searchType" not in registry.calls[1] and "nextToken" not in registry.calls[1]
+
+
+def test_discover_does_not_retry_other_failures(tmp_path, monkeypatch):
+    m = _module(tmp_path, monkeypatch, stem="deleg_no_retry")
+    registry = PagedRegistry(RuntimeError("AccessDenied"))
+    monkeypatch.setattr(m, "_launchpad_registry_client", lambda: registry)
+    assert m.launchpad_discover(m.launchpad_new_delegation_state(), "q").startswith("error:")
+    assert len(registry.calls) == 1
 
 
 def test_trace_rides_the_complete_event(tmp_path, monkeypatch):

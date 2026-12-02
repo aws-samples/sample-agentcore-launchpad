@@ -459,9 +459,20 @@ def console_live_agent_card(
     }
 
 
-def console_search(workspace: WorkspaceContext, query: str) -> list[dict[str, Any]]:
+def console_search(
+    workspace: WorkspaceContext,
+    query: str,
+    search_type: str = reg.DEFAULT_SEARCH_TYPE,
+    descriptor_type: str | None = None,
+) -> dict[str, Any]:
+    """``SearchDiscoverableRegistryRecords`` with the console's ranking choice,
+    paginated up to ``reg.SEARCH_RESULTS_CAP`` (see ``reg.search_records``)."""
     return reg.search_records(
-        registry_data_client(workspace), [_registry_id(workspace)], query
+        registry_data_client(workspace),
+        [_registry_id(workspace)],
+        query,
+        search_type=search_type,
+        descriptor_type=descriptor_type,
     )
 
 

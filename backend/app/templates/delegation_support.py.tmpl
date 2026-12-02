@@ -22,9 +22,21 @@ DELEGATION_SKILL_NAME_MAX_CHARS = 64
 DELEGATION_SKILL_DESCRIPTION_MAX_CHARS = 200
 DELEGATION_MAX_TAGS = 10
 DELEGATION_TAG_MAX_CHARS = 64
-# SearchDiscoverableRegistryRecords: searchQuery is at most 256 characters
+# SearchDiscoverableRegistryRecords: searchQuery is at most 256 characters; a HYBRID /
+# SEMANTIC page holds at most 20 records (KEYWORD 50), and a page can be short — even
+# empty — yet carry a nextToken, so discovery follows it up to a small cap.
 DELEGATION_QUERY_MAX_CHARS = 256
 DELEGATION_SEARCH_RESULTS = 20
+DELEGATION_SEARCH_RECORDS_CAP = 40
+DELEGATION_SEARCH_PAGES = 4
+# HYBRID (keyword + semantic) first; a Region without semantic search refuses it
+# (ValidationException UnsupportedInRegion) → KEYWORD. Live, HYBRID returns only records
+# that also match lexically, so a query in another language than the cards finds no one:
+# when HYBRID offers nothing, one SEMANTIC pass (nearest cards) runs before giving up.
+DELEGATION_SEARCH_TYPE = "HYBRID"
+DELEGATION_SEARCH_SECOND_PASS = "SEMANTIC"
+# only Agent cards are ever offered, so MCP / Skill records never use up the page
+DELEGATION_SEARCH_FILTERS = {"recordType": {"$eq": "AGENT"}}
 _DELEGATION_ARN_RE = re.compile(
     r"^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\d{12}:(runtime|harness)/[A-Za-z0-9_-]{1,100}$"
 )
@@ -41,6 +53,71 @@ def _launchpad_registry_client() -> Any:
         "agent-registry",
         region_name=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION"),
     )
+
+
+def _launchpad_search_fallback(params: dict[str, Any], exc: Exception) -> dict[str, Any] | None:
+    """The request to retry a refused first search page with, or None to give up."""
+    if type(exc).__name__ == "ParamValidationError" and "searchType" in params:
+        # this container's botocore predates searchType / nextToken (< 1.44.10): one
+        # page ranked by the Region's default (HYBRID where semantic search exists)
+        return {k: v for k, v in params.items() if k != "searchType"}
+    response = getattr(exc, "response", None) or {}
+    unsupported = response.get("reason") == "UnsupportedInRegion" or (
+        "UnsupportedInRegion" in str(exc)
+    )
+    if unsupported and params.get("searchType") not in (None, "KEYWORD"):
+        return {**params, "searchType": "KEYWORD"}
+    return None
+
+
+def _launchpad_first_search_page(client: Any, params: dict[str, Any]) -> tuple[Any, dict]:
+    """The first page and the request that got it, after at most two fallbacks
+    (HYBRID → KEYWORD, then → no searchType)."""
+    for _ in range(2):
+        try:
+            return client.search_discoverable_registry_records(**params), params
+        except Exception as exc:
+            retry = _launchpad_search_fallback(params, exc)
+            if retry is None:
+                raise
+            params = retry
+    return client.search_discoverable_registry_records(**params), params
+
+
+def launchpad_search_registry(query: str, search_type: str) -> tuple[list[Any], Any]:
+    """Approved Agent records matching ``query``, best first, and the ranking actually
+    sent (KEYWORD where the Region lacks semantic search, None on a botocore without
+    searchType); ``nextToken`` is followed for at most DELEGATION_SEARCH_PAGES pages /
+    DELEGATION_SEARCH_RECORDS_CAP records. A failing first page raises; a failing later
+    page keeps the records already found."""
+    client = _launchpad_registry_client()
+    params: dict[str, Any] = {
+        "registryIds": [REGISTRY_ID],
+        "searchQuery": query or "specialist",
+        "searchType": search_type,
+        "maxResults": DELEGATION_SEARCH_RESULTS,
+        "filters": DELEGATION_SEARCH_FILTERS,
+    }
+    page, params = _launchpad_first_search_page(client, params)
+    records: list[Any] = []
+    for page_no in range(1, DELEGATION_SEARCH_PAGES + 1):
+        if page_no > 1:
+            try:
+                page = client.search_discoverable_registry_records(**params)
+            except Exception as exc:
+                print(f"[launchpad-delegation] search page {page_no} failed: "
+                      f"{type(exc).__name__}", flush=True)
+                break
+        found = page.get("registryRecords") if isinstance(page, dict) else None
+        records.extend(found if isinstance(found, list) else [])
+        token = page.get("nextToken") if isinstance(page, dict) else None
+        # a botocore without searchType cannot send nextToken either
+        if not token or "searchType" not in params:
+            break
+        if len(records) >= DELEGATION_SEARCH_RECORDS_CAP:
+            break
+        params = {**params, "nextToken": token}
+    return records[:DELEGATION_SEARCH_RECORDS_CAP], params.get("searchType")
 
 
 def launchpad_arn_from_url(url: str) -> str:
@@ -157,6 +234,20 @@ def _launchpad_trace(state: dict[str, Any], entry: dict[str, Any]) -> None:
         trace.append({"stage": "truncated"})
 
 
+def _launchpad_offer(state: dict[str, Any], records: Any) -> list[dict[str, Any]]:
+    """The offered cards among ``records`` (at most DELEGATION_MAX_HITS), remembered in
+    ``state``; the first card per name wins, in this result and across the turn."""
+    hits: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for card in map(launchpad_parse_card, records if isinstance(records, list) else []):
+        if launchpad_card_offered(card) and card["name"] not in seen:
+            seen.add(card["name"])
+            hits.append(state["hits"].setdefault(card["name"], card))
+        if len(hits) >= DELEGATION_MAX_HITS:
+            break
+    return hits
+
+
 def launchpad_discover(state: dict[str, Any], query: str) -> str:
     """The discover_agents tool: offered cards as JSON (no ARN, no id), remembered
     in ``state`` so call_agent can reach them by name."""
@@ -170,26 +261,22 @@ def launchpad_discover(state: dict[str, Any], query: str) -> str:
             "delegate to — answer without them"
         )
     try:
-        records = _launchpad_registry_client().search_discoverable_registry_records(
-            registryIds=[REGISTRY_ID],
-            searchQuery=query or "specialist",
-            maxResults=DELEGATION_SEARCH_RESULTS,
-        ).get("registryRecords", [])
+        records, ranking = launchpad_search_registry(query, DELEGATION_SEARCH_TYPE)
     except Exception as exc:
         print(f"[launchpad-delegation] discover failed: {type(exc).__name__}: {exc}", flush=True)
         _launchpad_trace(
             state, {"stage": "discover", "query": query, "hits": [], "error": type(exc).__name__}
         )
         return f"error: the agent registry could not be searched ({type(exc).__name__})"
-    hits: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for card in map(launchpad_parse_card, records if isinstance(records, list) else []):
-        # first card per name wins, in this result and across the turn
-        if launchpad_card_offered(card) and card["name"] not in seen:
-            seen.add(card["name"])
-            hits.append(state["hits"].setdefault(card["name"], card))
-        if len(hits) >= DELEGATION_MAX_HITS:
-            break
+    hits = _launchpad_offer(state, records)
+    if not hits and ranking == DELEGATION_SEARCH_TYPE:
+        try:
+            records, _ = launchpad_search_registry(query, DELEGATION_SEARCH_SECOND_PASS)
+        except Exception as exc:  # the first pass answered: an empty list, not an error
+            print(f"[launchpad-delegation] {DELEGATION_SEARCH_SECOND_PASS} pass failed: "
+                  f"{type(exc).__name__}", flush=True)
+            records = []
+        hits = _launchpad_offer(state, records)
     public = [_launchpad_public_card(c) for c in hits]
     _launchpad_trace(state, {"stage": "discover", "query": query, "hits": public})
     return json.dumps(public, ensure_ascii=False)

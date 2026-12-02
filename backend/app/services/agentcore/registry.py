@@ -817,10 +817,108 @@ def republish_record(
     return get_record(client, registry_id, record_id)
 
 
+# SearchDiscoverableRegistryRecords (botocore agent-registry 2025-12-01, 1.44.10+):
+# ``searchType`` KEYWORD | SEMANTIC | HYBRID; omitted → HYBRID where the Region supports
+# semantic search, KEYWORD elsewhere, and an explicit HYBRID / SEMANTIC in a Region
+# without it is a ``ValidationException`` (reason ``UnsupportedInRegion``). Per page:
+# KEYWORD 1-50, HYBRID / SEMANTIC 1-20; across all pages KEYWORD returns at most 1000
+# records and HYBRID / SEMANTIC at most 20. A page may hold fewer records than asked
+# for — even none — and still carry a ``nextToken``. ``searchQuery`` is 0-256 chars.
+SEARCH_TYPES = ("HYBRID", "SEMANTIC", "KEYWORD")
+DEFAULT_SEARCH_TYPE = "HYBRID"
+SEARCH_QUERY_MAX_CHARS = 256
+_SEARCH_PAGE_MAX = {"KEYWORD": 50, "HYBRID": 20, "SEMANTIC": 20}
+# the console shows a page of results, not the whole registry: KEYWORD may page to 1000
+SEARCH_RESULTS_CAP = 100
+_SEARCH_PAGES_CAP = 10
+
+
+def _unsupported_in_region(exc: Exception) -> bool:
+    response = getattr(exc, "response", None) or {}
+    error = response.get("Error") or {}
+    return error.get("Code") == "ValidationException" and (
+        response.get("reason") == "UnsupportedInRegion"
+        or error.get("reason") == "UnsupportedInRegion"
+        or "UnsupportedInRegion" in str(exc)
+    )
+
+
 def search_records(
-    data_client: Any, registry_ids: list[str], query: str, max_results: int = 20
-) -> list[dict[str, Any]]:
-    records = data_client.search_discoverable_registry_records(
-        registryIds=registry_ids, searchQuery=query, maxResults=max_results
-    ).get("registryRecords", [])
-    return [normalize_record(record) for record in records]
+    data_client: Any,
+    registry_ids: list[str],
+    query: str,
+    *,
+    search_type: str = DEFAULT_SEARCH_TYPE,
+    descriptor_type: str | None = None,
+    max_results: int = SEARCH_RESULTS_CAP,
+) -> dict[str, Any]:
+    """Search the discoverable records, following ``nextToken`` up to ``max_results``.
+
+    Returns ``{"records", "search_type", "requested_search_type", "truncated"}``:
+    ``search_type`` is the ranking the service reports it used — KEYWORD when the
+    Region has no semantic search and the requested HYBRID / SEMANTIC fell back —
+    and ``truncated`` is True when more results existed past ``max_results``.
+    ``descriptor_type`` (platform or GA name) narrows the search to one record type
+    server-side, so a type's hits are not crowded out by the 20-result semantic cap.
+    """
+    requested = search_type.strip().upper()
+    if requested not in SEARCH_TYPES:
+        raise ValueError(f"unknown registry search type: {search_type!r}")
+    filters = (
+        {"recordType": {"$eq": ga_record_type(descriptor_type)}} if descriptor_type else None
+    )
+    try:
+        return _search_pages(
+            data_client, registry_ids, query, requested, filters, max_results, requested
+        )
+    except Exception as exc:
+        if requested == "KEYWORD" or not _unsupported_in_region(exc):
+            raise
+        logger.info("registry search: %s unsupported in this Region — using KEYWORD", requested)
+        return _search_pages(
+            data_client, registry_ids, query, "KEYWORD", filters, max_results, requested
+        )
+
+
+def _search_pages(
+    data_client: Any,
+    registry_ids: list[str],
+    query: str,
+    search_type: str,
+    filters: dict[str, Any] | None,
+    max_results: int,
+    requested: str,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "registryIds": registry_ids,
+        "searchQuery": query[:SEARCH_QUERY_MAX_CHARS],
+        "searchType": search_type,
+        "maxResults": max(1, min(max_results, _SEARCH_PAGE_MAX[search_type])),
+    }
+    if filters:
+        kwargs["filters"] = filters
+    records: list[dict[str, Any]] = []
+    used = search_type
+    truncated = False
+    for _ in range(_SEARCH_PAGES_CAP):
+        page = data_client.search_discoverable_registry_records(**kwargs)
+        used = page.get("searchType") or used
+        records.extend(page.get("registryRecords") or [])
+        token = page.get("nextToken")
+        if not token:
+            break
+        if len(records) >= max_results:
+            truncated = True
+            break
+        # the token is bound to the first page's query, registry, filters and type
+        kwargs["nextToken"] = token
+    else:
+        truncated = True
+    if len(records) > max_results:
+        records, truncated = records[:max_results], True
+    return {
+        "records": [normalize_record(record) for record in records],
+        "search_type": used,
+        "requested_search_type": requested,
+        "truncated": truncated,
+    }

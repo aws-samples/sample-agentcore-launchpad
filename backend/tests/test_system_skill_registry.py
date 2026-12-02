@@ -213,7 +213,10 @@ class FakeRegistry:
         self.records[recordId]["status"] = status
         return {"status": status}
 
-    def search_discoverable_registry_records(self, registryIds, searchQuery, maxResults):  # noqa: N803
+    def search_discoverable_registry_records(  # noqa: N803
+        self, registryIds, searchQuery, maxResults, searchType=None, filters=None,
+        nextToken=None,
+    ):
         return {"registryRecords": [dict(r) for r in self.records.values()]}
 
     def delete_registry_record(self, registryId, recordId):  # noqa: N803
