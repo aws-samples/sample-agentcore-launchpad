@@ -88,7 +88,8 @@ def resolve_allow(
     Strict (a newly added id on save): 404 for an id the current project cannot see,
     422 for an ineligible one. Lenient (every id on deploy — ``drop_ineligible`` — and
     a redeploy's already-stored ids — ``lenient_ids``): a missing or non-agent id is
-    dropped with a log line; a row that still has an ARN but is transiently ineligible
+    dropped (logged when ``log`` is given — the deploy stage passes one, a redeploy
+    save does not); a row that still has an ARN but is transiently ineligible
     is kept with its ledger facts, so a deploy in flight never edits the member's list.
     Self-reference always raises, and so does a non-empty list that dropping empties:
     an empty allow-list means every discoverable card, so emptying must fail closed."""
