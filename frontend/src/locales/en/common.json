@@ -3341,6 +3341,7 @@
     "recommendation.tools_required": "Enter at least one tool name and description.",
     "registry.a2a_demo_agent": "Agent not found or not active.",
     "registry.a2a_demo_unsupported": "The A2A demo drives agents that delegate to other agents. Turn on delegation for this agent, or pick one that has it.",
+    "registry.a2a_demo_stream_ended": "The demo's connection ended before the agent answered. Try again.",
     "registry.bad_type": "Unknown registry record type.",
     "registry.field_conflict": "Edit SKILL.md inline or replace the whole bundle — not both.",
     "registry.field_type_mismatch": "A URL can only be set on an MCP record.",

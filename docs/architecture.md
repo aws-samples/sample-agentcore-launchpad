@@ -1281,9 +1281,17 @@ never emit it, and `/v1` JSON picks its fields, so both are unchanged.
 
 **A2A demo.** Registry → A2A DEMO (`POST /api/registry/a2a-demo`) asks an agent that has
 `delegation` set; any other agent gets `400 registry.a2a_demo_unsupported`. It calls
-`invoke_agent_text` like `POST /api/agents/{id}/invoke` (sync deadline, upstream error
-mapping, the `live` gate, budgets), with the actor `scoped_actor(agent, "a2a-demo")`,
-and renders the trace as DISCOVER / SELECT / INVOKE / RESPOND. The walkthrough is
+`invoke_agent_text` like `POST /api/agents/{id}/invoke` (upstream error mapping, the
+`live` gate, budgets), with the actor `scoped_actor(agent, "a2a-demo")`, but answers
+an SSE stream instead of JSON: a delegating turn (model, discover, model, a Specialist,
+model) routinely takes 45-60 s, past the 50 s sync deadline. The turn runs on its own
+thread while the stream sends a named `heartbeat` (`{elapsed_ms}`) every
+`KEEPALIVE_SECONDS` (15 s), then exactly one `result` (`{answer, trace, session_id,
+latency_ms}`) or one `error` (the error envelope). A 600 s cap ends the stream with
+`invoke.timeout`; the turn itself is never cancelled, nor when the client goes away. The
+404 / 400 refusals and a used-up budget (409) stay plain JSON, raised before the stream
+opens. `api.registryA2ADemo` reads the stream with the chat client's `sseEvents`. The
+page renders the trace as DISCOVER / SELECT / INVOKE / RESPOND. The walkthrough is
 [a2a-demo.md](a2a-demo.md); its `front-desk` is a Routing agent deployed by
 `backend/scripts/deploy_frontdesk_agent.py`.
 

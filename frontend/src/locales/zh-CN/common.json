@@ -3341,6 +3341,7 @@
     "recommendation.tools_required": "请至少填写一个工具名称和描述。",
     "registry.a2a_demo_agent": "Agent 不存在或未处于运行状态。",
     "registry.a2a_demo_unsupported": "A2A 演示只支持会委派给其他 Agent 的 Agent。请为该 Agent 开启委派，或选择已开启委派的 Agent。",
+    "registry.a2a_demo_stream_ended": "Agent 回答之前演示连接已中断，请重试。",
     "registry.bad_type": "未知的注册表记录类型。",
     "registry.field_conflict": "请内联编辑 SKILL.md 或替换整个包——不能同时进行。",
     "registry.field_type_mismatch": "只有 MCP 记录可以设置 URL。",

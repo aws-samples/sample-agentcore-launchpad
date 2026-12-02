@@ -647,6 +647,7 @@ def test_the_a2a_demo_hands_a_jwt_agent_to_the_invoke_chain(client, monkeypatch)
         agent_id = agent.id
     res = client.post("/api/registry/a2a-demo", json={"agent_id": agent_id, "question": "q"})
     assert res.status_code == 200, res.text
+    assert "event: result" in res.text, res.text  # the SSE stream's one final frame
     assert seen == {"mode": "jwt"}
     data.invoke_agent_runtime.assert_not_called()
 

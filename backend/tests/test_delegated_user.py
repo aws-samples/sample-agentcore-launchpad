@@ -177,4 +177,5 @@ def test_the_a2a_demo_sends_the_signed_in_user(client, monkeypatch):
                         "delegation": {"allow": []}})
     res = client.post("/api/registry/a2a-demo", json={"agent_id": router_id, "question": "q"})
     assert res.status_code == 200, res.text
+    assert "event: result" in res.text, res.text  # the SSE stream's one final frame
     assert seen["delegated_user"] == "dave"

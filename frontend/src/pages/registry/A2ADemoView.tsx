@@ -4,36 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { Btn, Chip, Panel, ViewHead } from "../../components";
-import type { AgentInfo } from "../../lib/api";
-import { api } from "../../lib/api";
+import type { AgentInfo, RegistryA2ADemoResult } from "../../lib/api";
+import { api, errorMessage } from "../../lib/api";
 import { isDelegating, ROUTING_AGENT_WIZARD } from "../../lib/delegation";
-
-// One DISCOVER or INVOKE record appended by a delegating agent's tools (or the
-// `truncated` marker once the trace hits its cap) — the backend passes the agent's
-// `delegation_trace` through verbatim.
-interface TraceEntry {
-  stage: "discover" | "invoke" | "truncated";
-  query?: string;
-  hits?: {
-    name?: string;
-    description?: string;
-    transport?: string;
-    skills?: { name?: string; description?: string; tags?: string[] }[];
-  }[];
-  target?: string;
-  transport?: string;
-  reason?: string;
-  request_excerpt?: string;
-  response_excerpt?: string;
-  /** invoke: the Specialist call failed or was refused; discover: why the search failed */
-  error?: boolean | string;
-}
-
-interface DemoResult {
-  answer: string;
-  trace: TraceEntry[];
-  latency_ms: number;
-}
 
 function StageCard({ index, title, active, done, children }: {
   index: number; title: string; active: boolean; done: boolean; children: ReactNode;
@@ -66,7 +39,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<DemoResult | null>(null);
+  const [result, setResult] = useState<RegistryA2ADemoResult | null>(null);
 
   useEffect(() => {
     void api.listAgents().then((res) => {
@@ -82,19 +55,10 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
     setError(null);
     setResult(null);
     try {
-      const res = await fetch("/api/registry/a2a-demo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_id: agentId, question }),
-      });
-      const body = (await res.json()) as DemoResult & { message?: string };
-      if (!res.ok) {
-        setError(body.message ?? `HTTP ${res.status}`);
-        return;
-      }
-      setResult(body);
+      // an SSE stream (heartbeats, then one result or error), read by the shared client
+      setResult(await api.registryA2ADemo(agentId, question));
     } catch (err) {
-      setError(String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
