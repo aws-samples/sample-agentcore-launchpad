@@ -18,6 +18,7 @@ import type {
   RunRecommendationKind,
   RunRecommendationSource,
 } from "./evaluation";
+import { sseEvents } from "./chat";
 import { DETAIL_CODES } from "./errors";
 import type { ExperimentInfo } from "./experiments";
 import type { McpServerOps } from "./api/mcpReviews";
@@ -1071,6 +1072,19 @@ export interface ByocImagePlatforms {
   error: string | null;
 }
 
+/** One Delegation allow-list entry. The client sends `agent_id` only; `kind` / `arn`
+ *  are server-owned (filled on save, `services/delegation.resolve_allow`). */
+export interface DelegationAllowRef {
+  agent_id: string;
+  kind?: "runtime" | "harness" | null;
+  arn?: string | null;
+}
+
+/** `AgentSpec.delegation`; an empty `allow` lets the agent call any APPROVED Specialist. */
+export interface DelegationSpec {
+  allow: DelegationAllowRef[];
+}
+
 /** SB-1: the Strands builder's optional fields (tools, model parameters, conversation,
  *  output schema, prompt template) — `lib/strands-builder.ts` owns their shape and
  *  sends only the ones set (zip_runtime only). */
@@ -1147,6 +1161,10 @@ export interface AgentSpecInput extends StrandsSpecFields {
   /** The COA namespace the agent reads governed context from (harness + HTTP
    * zip_runtime); `null` detaches it. Omitted ⇒ a re-publish carries the stored ref. */
   context_layer?: ContextLayerRef | null;
+  /** Delegation (GLOSSARY.md): `discover_agents` + `call_agent` on a zip_runtime /
+   *  container agent with protocol "http". `{allow: []}` = on, any APPROVED Specialist;
+   *  omitted / null ⇒ off. */
+  delegation?: DelegationSpec | null;
   /** Runtime protocol; "mcp" hosts a byoc artifact as an MCP server. Omitted ⇒ "http". */
   protocol?: "http" | "a2a" | "mcp";
   /** required iff protocol="mcp": the Gateway target the server's tools appear under */
@@ -1332,6 +1350,28 @@ export function messageWithRaw(code: string, raw: string): string {
   return title;
 }
 
+/**
+ * The `ApiError` for a console error envelope (`{code, message, detail, request_id,
+ * next, needs}`) — an HTTP error body, or the data of a stream's `error` frame.
+ * `fallbackCode` / `fallbackMessage` stand in for a missing `code` / `message`.
+ */
+function envelopeError(
+  body: unknown, fallbackCode: string, fallbackMessage: string, requestId: string | null = null,
+): ApiError {
+  const env = (body && typeof body === "object" ? body : {}) as {
+    code?: string; message?: string; detail?: unknown; request_id?: string; next?: unknown; needs?: unknown;
+  };
+  const code = env.code ?? fallbackCode;
+  const raw = env.message ?? fallbackMessage;
+  return new ApiError(code, messageWithRaw(code, raw), env.detail, {
+    rawMessage: raw,
+    title: localizedMessage(code, raw),
+    requestId: env.request_id ?? requestId ?? null,
+    next: parseNextSteps(env.next),
+    needs: typeof env.needs === "string" && env.needs ? env.needs : null,
+  });
+}
+
 async function parseResponse<T>(path: string, res: Response): Promise<T> {
   // Cloned before the body is consumed, so a parse failure can still show what
   // the wire actually carried — the error is undiagnosable without it.
@@ -1342,18 +1382,7 @@ async function parseResponse<T>(path: string, res: Response): Promise<T> {
     if (res.status === 401 && !path.startsWith("/api/auth/")) {
       window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT));
     }
-    const env = (body ?? {}) as {
-      code?: string; message?: string; detail?: unknown; request_id?: string; next?: unknown; needs?: unknown;
-    };
-    const code = env.code ?? `http.${res.status}`;
-    const raw = env.message ?? res.statusText;
-    throw new ApiError(code, messageWithRaw(code, raw), env.detail, {
-      rawMessage: raw,
-      title: localizedMessage(code, raw),
-      requestId: env.request_id ?? res.headers.get("X-Request-Id") ?? null,
-      next: parseNextSteps(env.next),
-      needs: typeof env.needs === "string" && env.needs ? env.needs : null,
-    });
+    throw envelopeError(body, `http.${res.status}`, res.statusText, res.headers.get("X-Request-Id"));
   }
   if (body === undefined) {
     // A 200 whose body isn't JSON (backend mid-restart behind the dev proxy,
@@ -5153,9 +5182,10 @@ export interface RegistryUpdateBody {
   index?: number;
 }
 
-/** One DISCOVER or INVOKE step the front-desk agent's tools appended (`a2a_trace`). */
+/** One entry of a Delegation turn's trace (backend `delegation_support` template): a
+ *  discover or invoke, or the single `truncated` marker once the trace hit its cap. */
 export interface RegistryA2ATraceEntry {
-  stage: "discover" | "invoke";
+  stage: "discover" | "invoke" | "truncated";
   query?: string;
   hits?: {
     name?: string;
@@ -5168,12 +5198,34 @@ export interface RegistryA2ATraceEntry {
   reason?: string;
   request_excerpt?: string;
   response_excerpt?: string;
+  /** invoke: `true` when the Specialist call failed or was refused; discover: the
+   *  reason the Registry could not be searched */
+  error?: boolean | string;
 }
 
 export interface RegistryA2ADemoResult {
   answer: string;
   trace: RegistryA2ATraceEntry[];
+  session_id?: string;
   latency_ms: number;
+}
+
+/**
+ * The A2A demo's answer from its SSE response: heartbeats are skipped, the `result`
+ * frame resolves, an `error` frame rejects with the `ApiError` its envelope names
+ * (so `errorMessage` localizes `apiErrors.<code>`). A refusal before the stream
+ * opened (404 / 400 / 409) is a plain JSON error, thrown as by `request`; a stream
+ * that ends without either frame rejects with `registry.a2a_demo_stream_ended`.
+ */
+export async function readA2ADemoStream(path: string, res: Response): Promise<RegistryA2ADemoResult> {
+  if (!res.ok) return parseResponse<RegistryA2ADemoResult>(path, res);
+  for await (const { event, data } of sseEvents<unknown>(res)) {
+    if (event === "result") return data as RegistryA2ADemoResult;
+    if (event === "error") throw envelopeError(data, "http.500", "the A2A demo failed");
+  }
+  throw envelopeError(
+    null, "registry.a2a_demo_stream_ended", "the A2A demo stream ended before the agent answered",
+  );
 }
 
 
@@ -5491,6 +5543,8 @@ export interface AgentTemplateInfo {
   guardrail: boolean;
   sample_questions: string[];
   tags: string[];
+  /** the Routing agent preset: the wizard switches Delegation on (`delegation: {allow: []}`) */
+  delegation: boolean;
 }
 
 /** T20 — an immutable record of exactly what was tested. */
@@ -6080,11 +6134,17 @@ export const api = {
     request<RegistryGitInstallResult>("/api/registry/skills/capabilities/git-install", {
       method: "POST",
     }),
-  registryA2ADemo: (agentId: string, question: string) =>
-    request<RegistryA2ADemoResult>("/api/registry/a2a-demo", {
+  /** `POST /api/registry/a2a-demo`: an SSE stream (heartbeats while the turn runs,
+   *  then one `result` or `error`) read to its outcome by `readA2ADemoStream`. */
+  registryA2ADemo: async (agentId: string, question: string) => {
+    const path = "/api/registry/a2a-demo";
+    const res = await fetch(path, {
       method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ agent_id: agentId, question }),
-    }),
+    });
+    return readA2ADemoStream(path, res);
+  },
   authStatus: () => request<AuthStatus>("/api/auth/status"),
   /** `POST /api/eval/runs/{id}/stop` (202). With a batch on AWS: StopBatchEvaluation,
    *  the row follows STOPPING → STOPPED and comes back `stop_requested`; a queued run

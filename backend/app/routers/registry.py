@@ -1,37 +1,59 @@
 """Registry console API — records per type, register, lifecycle actions,
 attachables catalog, search, defaults sync, multi-source skill ingestion."""
 
+import contextvars
+import logging
 import secrets
+import threading
 import time
+from collections.abc import Iterator
 from dataclasses import asdict
 from typing import Any, Literal
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app.assistant.principal import principal_of
-from app.core.errors import AppError, NotFoundError, aws_error_message, mapped_aws_error
+from app.core.db import get_db
+from app.core.errors import (
+    AppError,
+    NotFoundError,
+    aws_error_code,
+    aws_error_message,
+    envelope,
+    mapped_aws_error,
+    mask_account_ids,
+)
 from app.core.project_scope import current_project, project_context
 from app.routers.auth import require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
+from app.services import chat as chat_service
+from app.services import project_quotas, registry_sync
 from app.services import registry_console as console
-from app.services import registry_sync
 from app.services import skill_ingest as si
+from app.services.agent_access import agent_in
+from app.services.invoke import invoke_agent_text, upstream_invoke_error
+from app.services.memory import scoped_actor
 from app.services.skill_ingest import (
     SKILL_BUNDLE_MAX_BYTES,
     SkillBundle,
     bundle_errors,
     bundle_from_zip,
 )
+from app.services.sync_deadline import TIMEOUT_CODE, ensure_session_id
 from app.services.visibility import Viewer, require_viewer
+from app.templates import context_layer_support
 
 router = APIRouter(prefix="/api/registry", tags=["registry"])
+logger = logging.getLogger(__name__)
 
 
 class A2ADemoRequest(BaseModel):
-    """Front-desk demo ask: invoke a routing agent and pass its trace through."""
+    """A2A demo ask: invoke a delegating agent and pass its delegation trace through."""
 
     agent_id: str
     question: str = Field(min_length=1, max_length=4000)
@@ -112,68 +134,144 @@ def _visible_records(
     return [r for r in records if str(r.get("recordId") or "") not in hidden]
 
 
+# How long the A2A demo stream waits for its turn before it gives up with
+# ``invoke.timeout``. Heartbeats keep the connection alive meanwhile, so this is a
+# backstop for a turn that never ends, not the 50 s sync deadline (a delegating
+# turn — model, discover, model, a Specialist, model — routinely takes 45-60 s).
+A2A_DEMO_MAX_WAIT_S = 600.0
+
+
 @router.post("/a2a-demo")
 def a2a_demo(
     req: A2ADemoRequest,
+    request: Request,
+    db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
-) -> dict[str, Any]:
-    """Invoke a front-desk-style agent and return {answer, trace}.
+) -> StreamingResponse:
+    """Ask a delegating agent; answer an SSE stream of named ``heartbeat`` frames
+    (``{elapsed_ms}``, every ``chat.KEEPALIVE_SECONDS``) while the turn runs, then
+    exactly one ``result`` (``{answer, trace, session_id, latency_ms}``) or one
+    ``error`` (the AppError envelope: ``{code, message, detail}``).
 
-    Deliberately bypasses invoke_agent_text: the demo needs the agent's extra
-    `a2a_trace` payload field (DISCOVER/INVOKE stage records), which the
-    text-only dispatch drops.
+    ``trace`` is the turn's ``delegation_trace`` (DISCOVER / INVOKE stage records)
+    from the ordinary invoke chain, so the gate's ``live`` endpoint, the runtime
+    user, the inbound mode (IAM or JWT), the budget and the guardrail apply as for
+    any console caller. A turn that carries no trace (a canary arm, a screened
+    answer) answers with ``[]``.
+
+    The call mirrors ``POST /api/agents/{id}/invoke`` (same upstream-error mapping,
+    the signed-in member for a context layer) except for its sync deadline: a
+    delegating turn outlasts it, so the stream heartbeats instead (CloudFront cuts
+    only a silent response). Past ``A2A_DEMO_MAX_WAIT_S`` the stream ends with
+    ``invoke.timeout``; the turn is never cancelled and finishes on its own thread,
+    as it does when the client goes away. The refusals below are plain JSON errors:
+    they are raised before the stream opens.
     """
-    import json as _json
-
-    from app.core.db import SessionLocal
-    from app.services.agent_access import agent_in
-    from app.services.agentcore.client import data_client
-    from app.services.agentcore.harness import new_session_id
-
-    db = SessionLocal()
-    try:
-        # An agent from another workspace (or hidden by workspace isolation) is as
-        # good as absent: this route is the second invoke entrance, so it owes the
-        # same boundary as /agents/{id}/invoke.
-        agent = agent_in(db, ws.id, req.agent_id, viewer=viewer)
-        if agent is None or agent.status != "active":
-            raise AppError("registry.a2a_demo_agent", "agent not found or not active",
-                           status_code=404)
-        if agent.method not in ("zip_runtime", "studio"):
-            raise AppError("registry.a2a_demo_unsupported",
-                           "the demo drives runtime agents with a {prompt} contract",
-                           status_code=400)
-        if agent.inbound_auth_mode == "jwt":
-            # The demo signs InvokeAgentRuntime with SigV4 (it needs the raw
-            # body's a2a_trace, which the bearer path's normalized events drop),
-            # and a JWT authorizer refuses SigV4 with a bare 403.
-            raise AppError("registry.a2a_demo_jwt_unsupported",
-                           "this agent accepts JWT bearer tokens only, and the A2A "
-                           "demo calls it with SigV4 — use an IAM-inbound front-desk "
-                           "agent, or chat with this one in the Chat console",
-                           status_code=409)
-        arn = agent.arn
-    finally:
-        db.close()
-
+    # An agent from another workspace (or hidden by workspace isolation) is as good
+    # as absent: this route is an invoke entrance, so it owes the same boundary as
+    # /agents/{id}/invoke.
+    agent = agent_in(db, ws.id, req.agent_id, viewer=viewer)
+    if agent is None or agent.status != "active" or not agent.arn:
+        raise AppError("registry.a2a_demo_agent", "agent not found or not active",
+                       status_code=404)
+    if (agent.spec or {}).get("delegation") is None:
+        raise AppError("registry.a2a_demo_unsupported",
+                       "the demo drives agents that delegate to other agents",
+                       status_code=400)
+    # the project's monthly budget: a plain 409 before the stream opens, like /v1's
+    # stream (the turn checks it again; a later refusal is an `error` event)
+    project_quotas.assert_agent_budget(agent)
+    # the signed-in member: the Specialists' runtime user (the actor is a fixed one)
+    extra: dict[str, Any] = {"delegated_user": require_identity(request).username}
+    if context_layer_support.attached(agent.spec):
+        # a COA context layer acts as the signed-in member, never as a fixed actor
+        identity = require_identity(request)
+        extra["runtime_user_id"] = identity.username
+        if context_layer_support.uses_gateway(agent.spec):
+            extra["user_role"] = identity.role
+            extra["user_email"] = identity.email
     started = time.monotonic()
-    session_id = new_session_id()
-    response = data_client(ws.context).invoke_agent_runtime(
-        agentRuntimeArn=arn,
-        runtimeSessionId=session_id,
-        payload=_json.dumps({"prompt": req.question, "actor_id": "a2a-demo"}).encode(),
+    session_id = ensure_session_id(None)
+    actor_id = scoped_actor(agent.id, "a2a-demo")
+    workspace = ws.context
+    outcome: dict[str, dict[str, Any]] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            result = invoke_agent_text(
+                agent, req.question, session_id=session_id, actor_id=actor_id,
+                workspace=workspace, **extra,
+            )
+            outcome["final"] = {"event": "result", "data": {
+                "answer": str(result.get("text") or ""),
+                "trace": result.get("delegation_trace") or [],
+                "session_id": result.get("session_id") or session_id,
+                "latency_ms": int((time.monotonic() - started) * 1000),
+            }}
+        except Exception as exc:  # noqa: BLE001 - every failure becomes an `error` event
+            outcome["final"] = {"event": "error", "data": _a2a_demo_error(exc, session_id)}
+        finally:
+            done.set()
+
+    # Started here, not when the body is first read: the turn runs in the request's
+    # context (workspace, project, identity) and outlives a client that goes away.
+    ctx = contextvars.copy_context()
+    threading.Thread(target=ctx.run, args=(run,), name="a2a-demo", daemon=True).start()
+
+    def frames() -> Iterator[str]:
+        # read per call, so a test can shorten it
+        interval = chat_service.KEEPALIVE_SECONDS
+        while not done.wait(interval):
+            elapsed = time.monotonic() - started
+            if elapsed >= A2A_DEMO_MAX_WAIT_S:
+                logger.info("a2a demo session %s still running after %ss; stream ended",
+                            session_id, A2A_DEMO_MAX_WAIT_S)
+                timeout = {"event": "error", "data": _a2a_demo_timeout(session_id)}
+                yield chat_service.sse_encode(timeout)
+                return
+            beat = {"event": "heartbeat", "data": {"elapsed_ms": int(elapsed * 1000)}}
+            yield chat_service.sse_encode(beat, named_heartbeat=True)
+        # a BaseException that ended the worker left no outcome: still one final frame
+        yield chat_service.sse_encode(outcome.get("final") or {
+            "event": "error", "data": envelope("http.500", "the turn ended without an answer"),
+        })
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-    body = _json.loads(response["response"].read())
-    if isinstance(body, dict) and body.get("error"):
-        raise AppError("registry.a2a_demo_failed", str(body["error"])[:300],
-                       status_code=502)
-    return {
-        "answer": str(body.get("result", "")) if isinstance(body, dict) else str(body),
-        "trace": (body.get("a2a_trace") or []) if isinstance(body, dict) else [],
-        "session_id": session_id,
-        "latency_ms": int((time.monotonic() - started) * 1000),
-    }
+
+
+def _a2a_demo_error(exc: BaseException, session_id: str) -> dict[str, Any]:
+    """The ``error`` event's data: the envelope the JSON route would have answered —
+    the upstream-error mapping first (``agent.upstream_error`` …), then an AppError
+    as raised, then a mapped AWS error (account ids masked), else ``http.500``."""
+    upstream = upstream_invoke_error(exc)
+    if upstream is not None:
+        exc = upstream
+    if isinstance(exc, AppError):
+        return envelope(exc.code, exc.message, exc.detail)
+    mapped = mapped_aws_error(exc)
+    if mapped is not None and isinstance(exc, ClientError):
+        logger.info("a2a demo session %s: aws %s", session_id, aws_error_code(exc))
+        return envelope(mapped[1], mask_account_ids(aws_error_message(exc)),
+                        {"aws_error_code": aws_error_code(exc),
+                         "operation": exc.operation_name or ""})
+    logger.error("a2a demo session %s failed", session_id, exc_info=exc)
+    return envelope("http.500", f"{type(exc).__name__}: {exc}")
+
+
+def _a2a_demo_timeout(session_id: str) -> dict[str, Any]:
+    return envelope(
+        TIMEOUT_CODE,
+        f"The agent is still answering after {A2A_DEMO_MAX_WAIT_S:g} s. The turn keeps "
+        f"running in session {session_id}.",
+        {"session_id": session_id, "deadline_s": A2A_DEMO_MAX_WAIT_S},
+    )
+
 
 # Per workspace: the catalog is that environment's registry + gateways.
 _attachables_cache: dict[str, dict[str, Any]] = {}

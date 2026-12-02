@@ -3,57 +3,61 @@
 Usage: uv run python scripts/deploy_frontdesk_agent.py [--api http://localhost:8000]
        [--name front-desk] [--model global.anthropic.claude-sonnet-4-6]
 
-1. Ensures the execution role can search the registry and invoke harnesses
-   (inline policy `launchpad-a2a-frontdesk`; InvokeAgentRuntime pre-exists).
-2. Creates or redeploys in place a zip_runtime code_bundle spec
-   (samples/frontdesk_agent/main.py) and polls until the agent is active.
+A console with sign-in on (prod) needs an account: set LAUNCHPAD_USERNAME and
+LAUNCHPAD_PASSWORD in the environment (never on the command line).
+
+Creates, or redeploys in place, an agent equivalent to the console's Routing-agent
+template: a zip_runtime (Strands) agent with Delegation switched on and an empty
+allow-list, so it discovers APPROVED Specialists in the Registry and hands each
+question to one. The platform derives the agent's IAM and injects the registry id;
+the script then polls until the agent is active.
 """
 
 import argparse
-import json
+import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
-import boto3
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
-
-SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "frontdesk_agent" / "main.py"
-
-FRONTDESK_PROMPT = (
-    "Enterprise front desk: discovers APPROVED specialist agents in the "
-    "AgentCore Registry by their A2A cards and routes every question to the "
-    "best-matching specialist over its declared transport (standard A2A "
-    "JSON-RPC or platform invoke). No domain knowledge of its own."
-)
+from app.services import agent_templates  # noqa: E402
 
 
-def ensure_iam(settings) -> None:
-    role = settings.resources["execution_role_arn"].rsplit("/", 1)[-1]
-    registry_arn = settings.resources["registry_arn"]
-    harness_arn = (
-        f"arn:aws:bedrock-agentcore:{settings.region}:{settings.account_id}:harness/*"
-    )
-    boto3.client("iam").put_role_policy(
-        RoleName=role,
-        PolicyName="launchpad-a2a-frontdesk",
-        PolicyDocument=json.dumps({
-            "Version": "2012-10-17",
-            "Statement": [
-                {"Effect": "Allow",
-                 "Action": ["agent-registry:SearchDiscoverableRegistryRecords"],
-                 "Resource": [registry_arn]},
-                {"Effect": "Allow",
-                 "Action": ["bedrock-agentcore:InvokeHarness"],
-                 "Resource": [harness_arn]},
-            ],
-        }),
-    )
-    print(f"iam ✓ inline policy launchpad-a2a-frontdesk on {role}")
+def build_spec(name: str, model: str) -> dict[str, Any]:
+    """The Routing-agent template's spec, so the demo never drifts from the console."""
+    template = agent_templates.get("routing-agent")
+    if template is None:
+        raise SystemExit("the routing-agent template is missing")
+    return {
+        "name": name,
+        "method": template.method,
+        "model_id": model,
+        "system_prompt": template.system_prompt,
+        "delegation": {"allow": []},
+        "memory": {"short_term": True, "long_term": False},
+    }
+
+
+def api_client(api: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """A client for the console API, signed in when LAUNCHPAD_USERNAME / _PASSWORD
+    are set. The session cookie is Secure, so a cookie jar would not send it to an
+    http://localhost API — the header is set explicitly."""
+    client = httpx.Client(base_url=api, timeout=60, transport=transport)
+    username = os.environ.get("LAUNCHPAD_USERNAME")
+    password = os.environ.get("LAUNCHPAD_PASSWORD")
+    if username and password:
+        res = client.post("/api/auth/login", json={"username": username, "password": password})
+        res.raise_for_status()
+        session = res.cookies.get("launchpad_session")
+        if not session:
+            raise SystemExit("sign-in returned no launchpad_session cookie")
+        client.cookies.clear()
+        client.headers["cookie"] = f"launchpad_session={session}"
+    return client
 
 
 def main() -> None:
@@ -63,24 +67,9 @@ def main() -> None:
     parser.add_argument("--model", default="global.anthropic.claude-sonnet-4-6")
     args = parser.parse_args()
 
-    settings = get_settings()
-    ensure_iam(settings)
-
-    code = SAMPLE.read_text(encoding="utf-8").replace(
-        "__FRONTDESK_MODEL_ID__", args.model)
-    spec = {
-        "name": args.name,
-        "method": "zip_runtime",
-        "model_id": args.model,
-        "system_prompt": FRONTDESK_PROMPT,
-        "code_bundle": {"main.py": code},
-        "memory": {"short_term": True, "long_term": False},
-        "env": {
-            "LAUNCHPAD_REGISTRY_ID": settings.resources["registry_id"],
-            "FRONTDESK_NAME": args.name,
-        },
-    }
-    agents_res = httpx.get(f"{args.api}/api/agents", timeout=30)
+    spec = build_spec(args.name, args.model)
+    client = api_client(args.api)
+    agents_res = client.get("/api/agents")
     agents_res.raise_for_status()
     existing = next(
         (
@@ -91,19 +80,20 @@ def main() -> None:
         None,
     )
     if existing:
-        endpoint = f"{args.api}/api/agents/{existing['id']}/redeploy"
+        endpoint = f"/api/agents/{existing['id']}/redeploy"
         action = "redeploying"
     else:
-        endpoint = f"{args.api}/api/agents"
+        endpoint = "/api/agents"
         action = "deploying"
-    res = httpx.post(endpoint, json=spec, timeout=60)
-    res.raise_for_status()
+    res = client.post(endpoint, json=spec)
+    if res.is_error:
+        raise SystemExit(f"{action} refused: {res.status_code} {res.text[:500]}")
     agent_id = res.json()["agent"]["id"]
     print(f"{action} agent {agent_id} …")
     for _ in range(90):
         # Real-AWS deployment polling is intentionally paced and attempt-bounded.
         time.sleep(10)  # nosemgrep: arbitrary-sleep
-        agent = httpx.get(f"{args.api}/api/agents/{agent_id}", timeout=30).json()
+        agent = client.get(f"/api/agents/{agent_id}").json()
         status = agent.get("status")
         print("status:", status)
         if status in ("active", "failed"):

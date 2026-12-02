@@ -175,6 +175,7 @@ def test_container_requirements_pin_drifting_deps():
     assert "claude-agent-sdk==0.2.*" in requirements
     assert "bedrock-agentcore==1.18.*" in requirements
     assert "openinference-instrumentation-claude-agent-sdk>=0.1.3,<0.2" in requirements
+    assert "boto3>=1.43.66,<2" in requirements  # agent-registry (Delegation)
 
 
 def test_assemble_build_context(tmp_path: Path):

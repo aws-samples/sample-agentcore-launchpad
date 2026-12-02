@@ -687,6 +687,7 @@ button.v2-attention-main:focus-visible { outline: 2px solid var(--v2-primary); o
 .v2-suggest button:hover { background: var(--v2-primary-soft); color: var(--v2-primary); }
 .v2-tag-x { border: 0; background: none; padding: 0 0 0 4px; cursor: pointer; color: var(--v2-ink-3); display: inline-flex; align-items: center; }
 .v2-tag-x:hover { color: var(--v2-danger); }
+.v2-tag-x:focus-visible { outline: 2px solid var(--v2-primary); outline-offset: 1px; border-radius: 2px; }
 /* long monospace names (log groups) wrap inside their tag instead of overflowing the cell */
 .v2-tags .v2-tag { max-width: 100%; }
 .v2-tag:has(> .mono) { height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; }

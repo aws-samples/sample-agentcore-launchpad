@@ -1,0 +1,79 @@
+# ── Delegation glue for the Claude Agent SDK (after the support block) ──────────────
+# The claude CLI runs as a subprocess, so the two tools are an in-process SDK MCP
+# server, built per turn and closing over that turn's state (the KB server pattern).
+# The turn rides a ContextVar set by _launchpad_delegation_events, which the heartbeat
+# producer task pumps: build_options() and the `complete` event run in that same task,
+# so neither the call chain nor its signatures change.
+from contextvars import ContextVar
+
+DELEGATION_MCP_SERVER = "__LAUNCHPAD_DELEGATION_MCP_SERVER__"
+_LAUNCHPAD_DELEGATION_TURN: ContextVar[dict[str, Any] | None] = ContextVar(
+    "launchpad_delegation_turn", default=None
+)
+
+
+def _new_turn(payload: dict[str, Any], session_id: str) -> dict[str, Any]:
+    """The call core's turn: this session, the actor as received, the hop count
+    the caller sent (0 when a person asked) and the platform-authenticated user."""
+    try:
+        depth = max(0, int(payload.get("agent_tool_depth") or 0))
+    except (TypeError, ValueError):
+        depth = 0
+    return {"session_id": session_id, "actor_id": str(payload.get("actor_id", "")).strip(),
+            "depth": depth, "user": launchpad_turn_user(payload)}
+
+
+def _delegation_tools(state: dict[str, Any], turn: dict[str, Any]) -> list:
+    @tool("discover_agents", DISCOVER_AGENTS_DOC, {"query": str})
+    async def discover_agents(args: dict[str, Any]) -> dict[str, Any]:
+        text = await asyncio.to_thread(launchpad_discover, state, str(args.get("query", "")))
+        return {"content": [{"type": "text", "text": text}]}
+
+    @tool("call_agent", CALL_AGENT_DOC, {"agent_name": str, "message": str, "reason": str})
+    async def call_agent(args: dict[str, Any]) -> dict[str, Any]:
+        text = await asyncio.to_thread(
+            launchpad_delegate, state, turn, str(args.get("agent_name", "")),
+            str(args.get("message", "")), str(args.get("reason", "")),
+        )
+        return {"content": [{"type": "text", "text": text}]}
+
+    return [discover_agents, call_agent]
+
+
+def _delegation_mcp_servers(turn: dict[str, Any]) -> dict[str, Any]:
+    """A fresh delegation state for the turn, and the server carrying its tools.
+    Allow-listing is server-level (mcp__launchpad_delegation)."""
+    state = launchpad_new_delegation_state()
+    turn["delegation"] = state
+    return {DELEGATION_MCP_SERVER: create_sdk_mcp_server(
+        name=DELEGATION_MCP_SERVER, tools=_delegation_tools(state, turn))}
+
+
+def _turn_mcp_servers(turn: dict[str, Any] | None) -> dict[str, Any]:
+    """Per-turn in-process MCP servers: none outside a turn."""
+    return _delegation_mcp_servers(turn) if turn is not None else {}
+
+
+def _turn_complete_extras(turn: dict[str, Any] | None) -> dict[str, Any]:
+    trace = ((turn or {}).get("delegation") or {}).get("trace")
+    return {"delegation_trace": list(trace)} if trace else {}
+
+
+async def _launchpad_delegation_events(
+    events: AsyncIterator[dict[str, Any]], payload: dict[str, Any], session_id: str
+) -> AsyncIterator[dict[str, Any]]:
+    """The invocation's events inside one turn; its `complete` event carries the
+    trace. Runs in the heartbeat producer task, whose context dies with it, so the
+    ContextVar is never reset (a reset from another context would raise). Closing
+    this closes ``events``, as the heartbeat closed it before."""
+    turn = _new_turn(payload, session_id)
+    _LAUNCHPAD_DELEGATION_TURN.set(turn)
+    try:
+        async for event in events:
+            if event.get("event") == "complete":
+                event = {**event, **_turn_complete_extras(turn)}
+            yield event
+    finally:
+        close = getattr(events, "aclose", None)
+        if close is not None:
+            await close()

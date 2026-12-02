@@ -149,6 +149,52 @@ def delete_object_quiet(key: str, workspace: WorkspaceContext, *,
     client.delete_object(Bucket=target, Key=key)
 
 
+def _granted_agents(spec: dict[str, Any]) -> tuple[Any, list[tuple[Any, ...]]]:
+    """What a spec's execution role grants for reaching other agents: the Delegation
+    allow-list (None = no Delegation; [] = every discoverable card) and the Agent
+    tools' targets. Tool names / descriptions are not granted, so they may change."""
+    delegation = spec.get("delegation")
+    allow = None if delegation is None else sorted(
+        (a.get("agent_id"), a.get("kind"), a.get("arn"))
+        for a in (delegation.get("allow") or [])
+    )
+    tools = sorted(
+        (t.get("agent_id"), t.get("runtime_arn"), bool(t.get("runtime_user")))
+        for t in (spec.get("agent_tools") or [])
+    )
+    return allow, tools
+
+
+def changed_agent_grants(agent: Any, spec: AgentSpec | dict[str, Any]) -> str | None:
+    """What ``spec`` changes in the agent grants of ``agent``'s execution role — "the
+    delegation allow-list" or "the Agent tools' targets" — or None when nothing.
+
+    A candidate keeps production's execution role, which grants exactly production's
+    Delegation allow-list and Agent tools. The console's candidate edit (prompt / tool
+    descriptions / studio code) cannot change them; a release bundle's spec can, so a
+    promotion checks this to deploy directly instead (``promotion_exec``)."""
+    data = spec.model_dump(mode="json") if isinstance(spec, AgentSpec) else spec
+    live_allow, live_tools = _granted_agents(getattr(agent, "spec", None) or {})
+    allow, tools = _granted_agents(data or {})
+    if allow != live_allow:
+        return "the delegation allow-list"
+    if tools != live_tools:
+        return "the Agent tools' targets"
+    return None
+
+
+def refuse_changed_agent_grants(agent: Any, edited_spec: AgentSpec) -> None:
+    """The mint's backstop for ``changed_agent_grants``: refuse before anything is
+    built, rather than measure a candidate whose calls the role denies (and that a
+    promotion would publish without the grants)."""
+    changed = changed_agent_grants(agent, edited_spec)
+    if changed:
+        raise RuntimeError(
+            f"a canary cannot change {changed} — the candidate runs under production's "
+            "execution role; deploy the change directly"
+        )
+
+
 def mint_candidate_version(
     *,
     agent: Any,
@@ -204,6 +250,7 @@ def mint_candidate_version(
             "artifacts_bucket missing from this workspace's resource map — run its bootstrap"
         )
     if role == "candidate":
+        refuse_changed_agent_grants(agent, edited_spec)
         edited_spec = AgentSpec.model_validate(
             carry_runtime_config(edited_spec.model_dump(), getattr(agent, "spec", None) or {})
         )
@@ -251,7 +298,10 @@ def mint_candidate_version(
     (uploader or _uploader_for(workspace))(str(zip_path), bucket, s3_key)
     log(f"candidate artifact → s3://{bucket}/{s3_key} · {source}")
 
+    # agent_id: a delegating / Agent-tool candidate strips its own `<id>__` actor
+    # prefix and excludes itself from discovery, exactly as the deployed agent does
     environment = runtime_environment(edited_spec, workspace.resources,
+                                      agent_id=agent.id,
                                       workspace_id=agent.workspace_id or "")
 
     resp = rt.update_code_runtime(

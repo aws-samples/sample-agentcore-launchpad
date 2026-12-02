@@ -134,6 +134,11 @@ checkout that has them, the local-only Trellis specs under `.trellis/spec/launch
   startup or on a read. Preset skills upload to the versioned
   `system-skills/<name>/<version>/` S3 prefix, disjoint from member-writable prefixes.
 
+- **Agents calling agents share one call core.** Agent tools and Delegation
+  (`discover_agents` / `call_agent`) both run `templates/agent_call_support.py.tmpl`: it
+  probes the `live` endpoint before DEFAULT and scopes the Specialist's memory actor as
+  `<specialist>__<human>` (ADR-0001/0002). A new agent-to-agent call path must reuse it.
+
 ## Frontend conventions
 
 React + Vite + `react-router-dom`, TypeScript strict. There are **two consoles** over
@@ -185,9 +190,9 @@ lessons learned. Load this guide only when working on videos.
   `vendor/skillopt/LAUNCHPAD_DEVIATIONS.md`; add any new patch there, and prefer editing
   the platform-side integration over the vendored code. `vendor-src/*` holds
   gitignored upstream clones (each with its own `CLAUDE.md`) kept for reference only.
-  `backend/samples/frontdesk_agent` is a demo agent deployed by
-  `backend/scripts/deploy_frontdesk_agent.py`. Don't apply this file's rules to any of
-  them blindly.
+  `backend/scripts/deploy_frontdesk_agent.py` deploys the A2A demo's front-desk Routing
+  agent from the `routing-agent` template. Don't apply this file's rules to the vendored
+  code or the upstream clones blindly.
 
 ## Agent skills
 

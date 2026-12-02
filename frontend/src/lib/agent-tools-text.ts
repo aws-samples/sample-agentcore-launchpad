@@ -4,7 +4,7 @@
  */
 import type { TFunction } from "i18next";
 
-import type { GatewayNotice, ToolsDiff } from "./agent-tools";
+import type { GatewayNotice, ToolItem, ToolsDiff } from "./agent-tools";
 import type { AgentTelemetry } from "./api/agent-tools";
 
 /** The telemetry line, and the extra hint when the cause is known. */
@@ -32,8 +32,13 @@ export function telemetryText(
   return { line, hint, ok, tone: ok ? "ok" : tel.status === "none" ? "wait" : "off" };
 }
 
+/** A tool item as the user reads it: the model's label, except a Delegation item with
+ *  no allow-list (label `*`), which reads "Any published agent". */
+export const toolItemLabel = (item: Pick<ToolItem, "group" | "label">, t: TFunction) =>
+  item.group === "delegation" && item.label === "*" ? t("delegation.reviewAll") : item.label;
+
 export function diffText(diff: ToolsDiff, versions: { candidateVersion: string; liveVersion: string }, t: TFunction) {
-  const list = (items: { label: string }[]) => items.map((item) => item.label).join(", ");
+  const list = (items: ToolItem[]) => items.map((item) => toolItemLabel(item, t)).join(", ");
   return {
     title: t("agentTools.diff.title", { candidate: versions.candidateVersion, live: versions.liveVersion }),
     added: diff.added.length ? t("agentTools.diff.added", { items: list(diff.added) }) : null,

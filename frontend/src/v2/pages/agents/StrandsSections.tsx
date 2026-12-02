@@ -355,15 +355,22 @@ function AgentToolsPanel({ form, set, touched }: Pick<SectionProps, "form" | "se
   const open = verdicts.filter((v) => v.block === null);
   const blocked = verdicts.filter((v) => v.block !== null && v.block !== "self");
   const full = s.agentTools.length >= MAX_AGENT_TOOLS;
+  // an A2A agent cannot call other agents (no hop count over A2A) — mirrors `_check_sb2`
+  const a2a = form.protocol === "a2a";
   const setRow = (i: number, change: Partial<StrandsForm["agentTools"][number]>) =>
     patch((prev) => ({ agentTools: (prev.agentTools ?? []).map((r, j) => (j === i ? { ...r, ...change } : r)) }));
   const add = (id: string) => {
     const agent = agents.find((a) => a.id === id);
     if (agent) patch((prev) => ({ agentTools: [...(prev.agentTools ?? []), agentToolRow(agent)] }));
   };
-  const rowIssue = issue("agentToolName") ?? issue("agentToolDuplicate") ?? issue("agentToolDescription") ?? issue("agentToolCount");
+  const rowIssue =
+    issue("agentToolA2a") ?? issue("agentToolName") ?? issue("agentToolDuplicate") ?? issue("agentToolDescription") ?? issue("agentToolCount");
   return (
-    <Field label={t("strandsBuilder.agents.label")} hint={t("strandsBuilder.agents.hint")} error={rowIssue}>
+    <Field
+      label={t("strandsBuilder.agents.label")}
+      hint={a2a ? t("strandsBuilder.err.agentToolA2a") : t("strandsBuilder.agents.hint")}
+      error={rowIssue}
+    >
       <div className="sb2-agents" data-testid="sb-agent-tools">
         {s.agentTools.length > 0 && (
           <ol className="sb2-relays">
@@ -415,7 +422,7 @@ function AgentToolsPanel({ form, set, touched }: Pick<SectionProps, "form" | "se
             }
             options={open.map(({ agent }) => ({ value: agent.id, label: agent.display_name || agent.name }))}
             onChange={(id) => id && add(id)}
-            disabled={full || load.loading || !open.length}
+            disabled={a2a || full || load.loading || !open.length}
             ariaLabel={t("strandsBuilder.agents.add")}
             testId="sb-agent-tool-add"
           />

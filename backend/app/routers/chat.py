@@ -424,6 +424,9 @@ def chat(
             stream_kwargs["gateway_access_token"] = gateway_access_token
         if bearer_token:
             stream_kwargs["bearer_token"] = bearer_token
+        # the signed-in member, for an agent that calls other agents: its Specialists'
+        # runtime user (never the session's memory owner nor a client-chosen actor)
+        stream_kwargs["delegated_user"] = identity.username
         events = _retry_hints(_console_events(chat_stream(
             agent,
             req.prompt,

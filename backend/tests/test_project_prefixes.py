@@ -97,7 +97,7 @@ def _record(pid: str, kind: str, resource_id: str, status: str = "ready",
 def _agent(name: str = "iso", pid: str | None = "alpha", method: str = "zip_runtime",
            **spec: Any) -> SimpleNamespace:
     return SimpleNamespace(id=f"{name}-id", name=name, project_id=pid, method=method,
-                           version="2", workspace_id=WS, arn="",
+                           version="2", workspace_id=WS, arn="", inbound_auth_mode=None,
                            spec={"name": name, "method": method, **spec})
 
 

@@ -1,34 +1,12 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import { Btn, Chip, Panel, ViewHead } from "../../components";
-import type { AgentInfo } from "../../lib/api";
-import { api } from "../../lib/api";
-
-// One DISCOVER or INVOKE record appended by the front-desk agent's tools —
-// the backend passes the agent's `a2a_trace` payload field through verbatim.
-interface TraceEntry {
-  stage: "discover" | "invoke";
-  query?: string;
-  hits?: {
-    name?: string;
-    description?: string;
-    transport?: string;
-    skills?: { name?: string; description?: string; tags?: string[] }[];
-  }[];
-  target?: string;
-  transport?: string;
-  reason?: string;
-  request_excerpt?: string;
-  response_excerpt?: string;
-}
-
-interface DemoResult {
-  answer: string;
-  trace: TraceEntry[];
-  latency_ms: number;
-}
+import type { AgentInfo, RegistryA2ADemoResult } from "../../lib/api";
+import { api, errorMessage } from "../../lib/api";
+import { isDelegating, ROUTING_AGENT_WIZARD } from "../../lib/delegation";
 
 function StageCard({ index, title, active, done, children }: {
   index: number; title: string; active: boolean; done: boolean; children: ReactNode;
@@ -56,22 +34,20 @@ function StageCard({ index, title, active, done, children }: {
 export function A2ADemoView({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation();
   const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [agentId, setAgentId] = useState("");
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<DemoResult | null>(null);
+  const [result, setResult] = useState<RegistryA2ADemoResult | null>(null);
 
   useEffect(() => {
     void api.listAgents().then((res) => {
-      const eligible = res.agents.filter(
-        (a) => a.status === "active" && (a.method === "zip_runtime" || a.method === "studio"),
-      );
+      // the backend's rule: deployed, with Delegation on
+      const eligible = res.agents.filter(isDelegating);
       setAgents(eligible);
-      // the deployed routing agent is the natural default
-      const fd = eligible.find((a) => a.name.includes("front-desk")) ?? eligible[0];
-      setAgentId((prev) => prev || (fd?.id ?? ""));
-    }).catch(() => {});
+      setAgentId((prev) => prev || (eligible[0]?.id ?? ""));
+    }).catch(() => {}).finally(() => setLoaded(true));
   }, []);
 
   const ask = async () => {
@@ -79,26 +55,19 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
     setError(null);
     setResult(null);
     try {
-      const res = await fetch("/api/registry/a2a-demo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_id: agentId, question }),
-      });
-      const body = (await res.json()) as DemoResult & { message?: string };
-      if (!res.ok) {
-        setError(body.message ?? `HTTP ${res.status}`);
-        return;
-      }
-      setResult(body);
+      // an SSE stream (heartbeats, then one result or error), read by the shared client
+      setResult(await api.registryA2ADemo(agentId, question));
     } catch (err) {
-      setError(String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const discovers = result?.trace.filter((e) => e.stage === "discover") ?? [];
-  const invokes = result?.trace.filter((e) => e.stage === "invoke") ?? [];
+  const trace = result?.trace ?? [];
+  const discovers = trace.filter((e) => e.stage === "discover");
+  const invokes = trace.filter((e) => e.stage === "invoke");
+  const truncated = trace.some((e) => e.stage === "truncated");
   const excerpt: CSSProperties = {
     maxHeight: 120, overflow: "auto", whiteSpace: "pre-wrap", fontSize: 10.5, margin: 0,
   };
@@ -129,6 +98,12 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 </option>
               ))}
             </select>
+            {loaded && agents.length === 0 && (
+              <div className="dim" style={{ fontSize: 10.5, marginTop: 4 }} data-testid="a2a-demo-no-agents">
+                {t("v2.registry.demo.noAgents")} ·{" "}
+                <Link to={ROUTING_AGENT_WIZARD}>{t("v2.registry.demo.noAgentsCta")}</Link>
+              </div>
+            )}
           </div>
           <div className="field">
             <label htmlFor="a2a-demo-q">{t("registry.a2aDemo.question")}</label>
@@ -173,6 +148,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 <div className="mono dim" style={{ fontSize: 10 }}>
                   ⌕ “{d.query}” · {t("registry.a2aDemo.hits", { n: (d.hits ?? []).length })}
                 </div>
+                {typeof d.error === "string" && <Chip tone="crit">{d.error}</Chip>}
                 {(d.hits ?? []).map((h) => (
                   <div key={h.name} style={{ margin: "6px 0" }}>
                     <span className="selchip on" style={{ marginRight: 5 }}>{h.name}</span>
@@ -200,7 +176,9 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
             {invokes.length === 0 && <span className="dim">—</span>}
             {invokes.map((v, i) => (
               <div key={i} style={{ marginBottom: 6 }} data-testid="demo-select">
-                <span className="selchip on" style={{ marginRight: 6 }}>{v.target}</span>
+                <span className="selchip on" style={{ marginRight: 6, ...(v.error === true ? { borderColor: "var(--crit)", color: "var(--crit)" } : {}) }}>
+                  {v.target}
+                </span>
                 <span className="dim" style={{ fontSize: 10.5 }}>{v.reason}</span>
               </div>
             ))}
@@ -216,6 +194,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 <Chip tone={v.transport === "a2a-jsonrpc" ? "good" : "muted"}>
                   {v.transport}
                 </Chip>
+                {v.error === true && <Chip tone="crit">{t("v2.registry.demo.invokeFailed")}</Chip>}
                 <div className="mono dim" style={{ fontSize: 10, margin: "4px 0 2px" }}>
                   {t("registry.a2aDemo.request")}
                 </div>
@@ -226,6 +205,7 @@ export function A2ADemoView({ onBack }: { onBack: () => void }) {
                 <pre className="code" style={excerpt}>{v.response_excerpt}</pre>
               </div>
             ))}
+            {truncated && <div className="dim" style={{ fontSize: 10.5 }}>{t("v2.registry.demo.truncated")}</div>}
           </StageCard>
 
           <StageCard

@@ -9,6 +9,7 @@ import type { AgentInfo } from "../../../lib/api";
 import {
   type AgentTelemetry,
   agentTelemetry,
+  loadDelegationNames,
   loadToolsFacts,
   loadVersionPair,
   type ToolsFacts,
@@ -30,6 +31,9 @@ export function ToolsCard({ agent, release }: { agent: AgentInfo; release: Relea
   const facts = useLoad(() => loadToolsFacts(agent), `v3-agent-tools:${agent.id}:${agent.version}:${agent.updated_at}`);
   // the drift is best-effort: no snapshot of the live version means no notice
   const versions = useLoad(() => loadVersionPair(agent, release).catch(() => null), `v3-agent-tools-ver:${agent.id}:${agent.version}:${versionKey}`);
+  // the allow-list's names: one agent-list read, only when there is a list
+  const allow = toolsModel(agent, agent.spec).delegation?.allow ?? [];
+  const names = useLoad(() => loadDelegationNames(allow), `v3-agent-tools-deleg:${agent.id}:${allow.join(",")}`);
   // the refresh button probes again; a page open reads the backend's cached answer
   const bust = useRef(false);
   const telemetry = useLoad(() => {
@@ -46,6 +50,7 @@ export function ToolsCard({ agent, release }: { agent: AgentInfo; release: Relea
     <ToolsCardView
       agent={agent}
       facts={facts.data}
+      agentNames={names.data ?? undefined}
       versions={versions.data}
       telemetry={telemetry.error ? "error" : telemetry.data}
       refreshing={facts.loading || telemetry.loading}
@@ -73,10 +78,13 @@ export function ToolsCardView({
   telemetry,
   refreshing = false,
   onRefresh,
+  agentNames,
 }: {
   agent: AgentInfo;
   facts: ToolsFacts | null;
   versions?: VersionPair | null;
+  /** Delegation allow-list names by agent id; an id without one shows as the id */
+  agentNames?: Record<string, string>;
   telemetry: AgentTelemetry | "error" | null;
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -93,6 +101,8 @@ export function ToolsCardView({
       {added.has(item.key) && <span style={{ marginLeft: 6 }}>· {t("agentTools.diff.new")}</span>}
     </Chip>
   );
+  // the candidate adds or changes the allow-list
+  const delegationNew = model.items.some((item) => item.group === "delegation" && added.has(item.key));
   const tel = telemetry && telemetry !== "error" ? telemetryText(telemetry, t) : null;
   const empty = model.items.length === 0 && !model.codeDefined && !model.allowed;
 
@@ -254,6 +264,22 @@ export function ToolsCardView({
                 <div style={wrap}>
                   {model.template.map((name) => chip({ key: `template:${name}`, label: name }))}
                   <span className="v3-hint">{t("agentTools.templateHint")}</span>
+                </div>
+              </Row>
+            )}
+            {model.delegation && (
+              <Row label={t("agentTools.group.delegation")}>
+                <div style={wrap} data-testid="tools-delegation">
+                  {model.delegation.allow.length ? (
+                    model.delegation.allow.map((id) => (
+                      <Chip key={id} s={delegationNew ? "info" : undefined} title={id}>
+                        {agentNames?.[id] ?? <span className="mono">{id}</span>}
+                      </Chip>
+                    ))
+                  ) : (
+                    <Chip s={delegationNew ? "info" : undefined}>{t("delegation.reviewAll")}</Chip>
+                  )}
+                  {delegationNew && <span className="v3-hint">· {t("agentTools.diff.new")}</span>}
                 </div>
               </Row>
             )}

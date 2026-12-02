@@ -808,6 +808,10 @@ def _runtime_payload_events(payload: Any) -> Iterator[dict[str, Any]]:
             # strands-builder SB-1: an output_schema agent's parsed answer
             if isinstance(payload.get("structured"), (dict, list)):
                 data["structured"] = payload["structured"]
+            # Delegation: a router turn's discover/invoke steps (the Strands and
+            # container templates' `delegation_trace`); empty when nothing was delegated
+            if isinstance(payload.get("delegation_trace"), list) and payload["delegation_trace"]:
+                data["delegation_trace"] = payload["delegation_trace"]
             yield {"event": "complete", "data": data}
         elif kind == "error":
             raise RuntimeError(str(payload.get("message", "runtime stream failed")))
@@ -1044,6 +1048,12 @@ def _normalized_runtime_events(
                 if "structured" in event["data"]:
                     # the text answer above stays the reply; this rides alongside
                     yield {"event": "structured", "data": {"value": event["data"]["structured"]}}
+                if "delegation_trace" in event["data"]:
+                    # for the synchronous result only: services/chat.chat_stream drops it
+                    yield {
+                        "event": "delegation_trace",
+                        "data": {"trace": event["data"]["delegation_trace"]},
+                    }
             else:
                 if event["event"] in ("tool", "auth_required", *APPROVAL_EVENTS):
                     saw_other = True
@@ -1090,13 +1100,14 @@ def _runtime_invoke_params(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "agentRuntimeArn": runtime_arn,
         "runtimeSessionId": session_id,
         "payload": _invoke_payload(
             prompt, actor_id, gateway_access_token, attachments, force_reauth_providers,
-            context, tool_approvals,
+            context, tool_approvals, delegated_user,
         ),
     }
     if qualifier:
@@ -1119,9 +1130,15 @@ def _invoke_payload(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> bytes:
     """The request body both transports (SigV4 and bearer) send."""
     payload: dict[str, Any] = {"prompt": prompt, "actor_id": actor_id}
+    if delegated_user:
+        # Agent tools / Delegation: the console user the platform authenticated
+        # (services.invoke.delegated_user_for), which the runtime's call core names
+        # as a Specialist's runtimeUserId. Never from /v1 or a machine caller.
+        payload["launchpad_user"] = delegated_user
     if tool_approvals is not None:
         # console chat only (strands-builder SB-2 tool hooks): the caller can
         # approve, and which tools the user approved for this turn. /v1 and
@@ -1161,6 +1178,7 @@ def stream_runtime_events(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Invoke a runtime and yield normalized tool/text events as bytes arrive."""
     session_id = session_id or new_session_id()
@@ -1177,6 +1195,7 @@ def stream_runtime_events(
             force_reauth_providers,
             context,
             tool_approvals,
+            delegated_user,
         )
     )
     body = response["response"]
@@ -1237,6 +1256,7 @@ def invoke_runtime_text(
     force_reauth_providers: list[str] | None = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> dict[str, Any]:
     """Synchronous InvokeAgentRuntime, joining native streaming responses.
 
@@ -1246,7 +1266,9 @@ def invoke_runtime_text(
     ``usage`` event) lands on ``result["usage"]``, and an ``output_schema``
     agent's parsed answer (the ``structured`` event) on ``result["structured"]``.
     SB-2 approval notices land on ``result["approval_required"]`` /
-    ``result["approval_refused"]``.
+    ``result["approval_refused"]``. A delegating turn's steps (the stream's
+    ``delegation_trace`` event, a list of ``{stage: discover|invoke|truncated, ...}``)
+    land on ``result["delegation_trace"]``; no key when nothing was delegated.
     """
     session_id = session_id or new_session_id()
     extra: dict[str, Any] = {"attachments": attachments} if attachments else {}
@@ -1256,10 +1278,13 @@ def invoke_runtime_text(
         extra["context"] = context
     if tool_approvals is not None:
         extra["tool_approvals"] = tool_approvals
+    if delegated_user:
+        extra["delegated_user"] = delegated_user
     parts: list[str] = []
     auth_required: list[dict[str, Any]] = []
     usage: dict[str, int] | None = None
     structured: Any = None
+    trace: list[Any] = []
     approvals: dict[str, list[dict[str, Any]]] = {}
     for event in stream_runtime_events(
         client,
@@ -1280,6 +1305,8 @@ def invoke_runtime_text(
             usage = event["data"]
         elif event["event"] == "structured":
             structured = event["data"]["value"]
+        elif event["event"] == "delegation_trace":
+            trace = event["data"]["trace"]
         elif event["event"] in APPROVAL_EVENTS:
             approvals.setdefault(event["event"], []).append(event["data"])
     result: dict[str, Any] = {"text": "".join(parts), "session_id": session_id}
@@ -1289,6 +1316,8 @@ def invoke_runtime_text(
         result["usage"] = usage
     if structured is not None:
         result["structured"] = structured
+    if trace:
+        result["delegation_trace"] = trace
     result.update(approvals)
     return result
 
@@ -1338,6 +1367,7 @@ def stream_runtime_events_bearer(
     http_response: Any = None,
     context: dict[str, str] | None = None,
     tool_approvals: dict[str, Any] | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Bearer-token InvokeAgentRuntime over the data-plane HTTPS endpoint.
 
@@ -1357,7 +1387,7 @@ def stream_runtime_events_bearer(
     }
     body = _invoke_payload(
         prompt, actor_id, gateway_access_token, attachments, force_reauth_providers,
-        context, tool_approvals,
+        context, tool_approvals, delegated_user,
     )
     opener = http_response or _default_bearer_response
     with opener(url, headers, body) as response:
@@ -1404,12 +1434,14 @@ def invoke_runtime_text_bearer(
 ) -> dict[str, Any]:
     """Synchronous bearer invoke (SigV4 twin: ``invoke_runtime_text``); ``extra``
     carries the same optional payload fields (attachments, force-reauth,
-    gateway token, context, tool approvals)."""
+    gateway token, context, tool approvals, the delegated user). The result has the same keys,
+    ``delegation_trace`` included."""
     session_id = session_id or new_session_id()
     parts: list[str] = []
     auth_required: list[dict[str, Any]] = []
     usage: dict[str, int] | None = None
     structured: Any = None
+    trace: list[Any] = []
     approvals: dict[str, list[dict[str, Any]]] = {}
     for event in stream_runtime_events_bearer(
         region,
@@ -1430,6 +1462,8 @@ def invoke_runtime_text_bearer(
             usage = event["data"]
         elif event["event"] == "structured":
             structured = event["data"]["value"]
+        elif event["event"] == "delegation_trace":
+            trace = event["data"]["trace"]
         elif event["event"] in APPROVAL_EVENTS:
             approvals.setdefault(event["event"], []).append(event["data"])
     result: dict[str, Any] = {"text": "".join(parts), "session_id": session_id}
@@ -1439,6 +1473,8 @@ def invoke_runtime_text_bearer(
         result["usage"] = usage
     if structured is not None:
         result["structured"] = structured
+    if trace:
+        result["delegation_trace"] = trace
     result.update(approvals)
     return result
 

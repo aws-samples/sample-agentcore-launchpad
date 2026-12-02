@@ -50,6 +50,7 @@ def test_every_template_builds_a_valid_spec(template):
         toolkits=list(template.toolkits),
         guardrail={"enabled": template.guardrail, "mode": "anonymize"},
         memory={"short_term": True, "long_term": template.memory_long_term},
+        delegation={} if template.delegation else None,
     )
     assert spec.method == template.method
     assert spec.guardrail.enabled is template.guardrail
@@ -83,3 +84,20 @@ def test_blank_keeps_the_platform_memory_default():
     platform default); its Full form link opens the wizard from this template, so the
     template must carry the same default or the switch silently drops it."""
     assert agent_templates.get("blank").memory_long_term is True
+
+
+def test_routing_agent_template_builds_a_delegating_strands_spec():
+    """The Routing agent preset (GLOSSARY.md, Q15): a Strands agent with Delegation on
+    and no domain knowledge or toolkits of its own."""
+    t = agent_templates.get("routing-agent")
+    assert t is not None
+    assert t.method == "zip_runtime" and t.delegation is True and not t.toolkits
+    assert t.knowledge == "none"
+    assert "[via" in t.system_prompt and "discover_agents" in t.system_prompt
+    assert "call_agent" in t.system_prompt
+    spec = AgentSpec(name="router", method=t.method, system_prompt=t.system_prompt, delegation={})
+    assert spec.delegation is not None and spec.delegation.allow == []
+    rows = agent_templates.catalogue()
+    assert any(row["key"] == "routing-agent" and row["delegation"] is True for row in rows)
+    # every other template leaves Delegation off
+    assert all(row["delegation"] is False for row in rows if row["key"] != "routing-agent")

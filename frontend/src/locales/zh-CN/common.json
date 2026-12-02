@@ -1138,7 +1138,7 @@
       "meta": "注册中心发现 → 名片驱动路由 → A2A 调用",
       "entry": "A2A 演示",
       "back": "注册中心",
-      "askTitle": "询问前台",
+      "askTitle": "询问路由 Agent",
       "agent": "路由 AGENT",
       "question": "问题",
       "placeholder": "Aurora Deck 的退款政策是什么？",
@@ -1152,7 +1152,7 @@
         "respond": "回答 — 最终答案"
       },
       "hits": "{{n}} 张名片",
-      "noHits": "没有匹配的已发布专家——前台会诚实降级回答",
+      "noHits": "没有匹配的已发布专家——路由 Agent 会诚实降级回答",
       "request": "请求",
       "response": "响应",
       "govNote": "治理闭环：在注册中心 REJECT 某个专家的记录，下一个问题的发现阶段就不再出现它；重新 APPROVE 即恢复。（REJECTED 可恢复——不要用 DISABLE，DEPRECATED 是终态。）"
@@ -2581,7 +2581,6 @@
     "agent.memory_not_active": "所选记忆资源尚未处于 ACTIVE 状态——请等待创建完成后重试。",
     "identity.external_connection": "该凭证是在 Launchpad 之外创建的，请在 AgentCore Identity 中删除。",
     "identity.as_user_requires_console": "该工具以登录用户身份执行，需由已登录控制台的用户授权，请使用 Chat 控制台。",
-    "registry.a2a_demo_jwt_unsupported": "该 Agent 仅接受 JWT Bearer 令牌，而 A2A 演示使用 SigV4 调用。请改用 IAM 入站的 Agent，或在 Chat 控制台中与其对话。",
     "share.not_found": "此链接无效，可能已过期或被撤销。",
     "share.session_not_found": "该对话已不可用，请开始新的对话。",
     "share.rate_limited": "短时间内消息过多，请稍候再试。",
@@ -2858,6 +2857,14 @@
     "agent_tools.not_runtime": "只有 AgentCore Runtime Agent 能作为工具调用——托管 Harness 暂不支持。",
     "agent_tools.protocol": "MCP 服务器是工具服务器，不是 Agent——请将它作为工具挂载。",
     "agent_tools.self": "Agent 不能把自己作为工具。",
+    "delegation.allow_emptied": "委派白名单里的 Agent 都已不存在或不再符合条件。请编辑白名单——空白名单表示任意 Agent。",
+    "delegation.jwt_inbound": "无法委派给该 Agent：它只接受 JWT 令牌，而委派方使用 IAM 签名。",
+    "delegation.not_agent": "只能委派给 AgentCore Runtime 和 Harness Agent。",
+    "delegation.not_deployed": "无法委派给该 Agent：它尚未部署。",
+    "delegation.not_found": "委派白名单中的某个 Agent 不存在。",
+    "delegation.protocol": "MCP 服务器是工具服务器，不是 Agent，无法委派。",
+    "delegation.self": "Agent 不能委派给自己。",
+    "delegation.shared_role": "委派需要每个 Agent 独立的执行角色；当前平台所有 Agent 共用一个执行角色。",
     "agents.skill_attach_failed": "该技能未能挂载到 Agent。",
     "alert.bad_comparison": "比较方式必须是“高于”或“低于”。",
     "alert.bad_threshold": "阈值超出范围——不能为负数，在线质量分数须在 0 到 1 之间。",
@@ -3336,8 +3343,8 @@
     "recommendation.tools_not_traced": "这些工具都没有出现在该运行的 Trace 中——只能分析 Agent 实际调用过的工具。",
     "recommendation.tools_required": "请至少填写一个工具名称和描述。",
     "registry.a2a_demo_agent": "Agent 不存在或未处于运行状态。",
-    "registry.a2a_demo_failed": "A2A 演示调用失败。",
-    "registry.a2a_demo_unsupported": "A2A 演示只支持使用提示词契约的 Runtime Agent。",
+    "registry.a2a_demo_unsupported": "A2A 演示只支持会委派给其他 Agent 的 Agent。请为该 Agent 开启委派，或选择已开启委派的 Agent。",
+    "registry.a2a_demo_stream_ended": "Agent 回答之前演示连接已中断，请重试。",
     "registry.bad_type": "未知的注册表记录类型。",
     "registry.field_conflict": "请内联编辑 SKILL.md 或替换整个包——不能同时进行。",
     "registry.field_type_mismatch": "只有 MCP 记录可以设置 URL。",
@@ -10065,17 +10072,20 @@
       "currentSub": "只读 · 编辑前后对照",
       "demo": {
         "title": "A2A 路由演示",
-        "ask": "询问前台",
+        "ask": "询问路由 Agent",
         "agent": "路由 Agent",
-        "agentHint": "运行中的 zip-runtime 或 Studio Agent；默认选中前台 Agent",
-        "noAgents": "没有可用的 Agent",
+        "agentHint": "已部署且开启委派的 Agent；默认选中第一个",
+        "noAgents": "还没有开启委派的 Agent",
+        "noAgentsCta": "创建路由 Agent",
         "question": "问题",
         "send": "提问",
         "asking": "路由中…",
         "flow": "发现 → 决策 → 调用 → 回答",
         "flowSub": "路由 Agent 自身的轨迹",
         "request": "请求",
-        "response": "响应"
+        "response": "响应",
+        "invokeFailed": "调用失败",
+        "truncated": "轨迹已截断，后续步骤未显示。"
       },
       "attention": {
         "title": "等待审批",
@@ -12793,6 +12803,10 @@
     "hrToolsDemo": {
       "label": "HR 工具演示",
       "desc": "Strands Agent 挂载 5 个基于模拟数据的 HR 工具，无需上传文档。"
+    },
+    "routingAgent": {
+      "label": "路由 Agent",
+      "desc": "不带业务知识，每个问题都到注册中心找最合适的专家 Agent 来回答。"
     },
     "blank": {
       "label": "从空白开始",
@@ -17614,7 +17628,8 @@
       "native": "原生执行",
       "template": "模板工具",
       "allowed": "允许的工具",
-      "code": "代码中的工具"
+      "code": "代码中的工具",
+      "delegation": "委派"
     },
     "gatewayVia": "经网关 {{gateway}}",
     "gatewayAll": "该记录的全部工具",
@@ -18239,6 +18254,26 @@
     "network.open": "去网络配置档",
     "storage.open": "去存储目录"
   },
+  "delegation": {
+    "label": "委派给其他 Agent",
+    "hint": "运行时在注册中心发现已发布的 Agent，把问题转给最合适的一个（支持 A2A 协议）。",
+    "allowLabel": "只委派给这些 Agent（可选）",
+    "allowAllHint": "留空：本项目所有已发布的 Agent 都可被选中。",
+    "add": "添加 Agent",
+    "remove": "移除 {{name}}",
+    "none": "没有可委派的其他已部署 Agent",
+    "blocked": "本项目有 {{count}} 个 Agent 不能被委派",
+    "tooMany": "列表最多 {{max}} 个 Agent。",
+    "reviewLabel": "委派",
+    "reviewAll": "任意已发布的 Agent",
+    "block": {
+      "self": "就是正在编辑的这个 Agent。",
+      "not_agent": "只能委派给 AgentCore Runtime 或 Harness 上的 Agent。",
+      "not_deployed": "尚未部署。",
+      "protocol": "这是 MCP 服务器，是工具服务而不是 Agent。",
+      "jwt_inbound": "只接受 JWT 令牌；本 Agent 用 IAM 签名调用。"
+    }
+  },
   "strandsBuilder": {
     "group": {
       "basics": "基础",
@@ -18359,6 +18394,7 @@
       "agentToolDuplicate": "工具名 {{detail}} 已被使用——请改名。",
       "agentToolDescription": "请为每个智能体说明何时调用（最多 1000 个字符）。",
       "agentToolCount": "最多可把 {{detail}} 个智能体当作工具。",
+      "agentToolA2a": "A2A 智能体不能把其他智能体当作工具调用——A2A 消息不带跳数，调用链可能无限循环。请改用 HTTP 协议，或移除这些智能体工具。",
       "providerConnection": "请选择存放提供方密钥的 API 密钥连接。",
       "providerBaseUrl": "请填写网关的 http(s) 地址——不含凭据、查询参数或片段。{{detail}}",
       "providerConverse": "扩展思考和提示词缓存是 Bedrock 选项——使用此提供方时请关闭。",

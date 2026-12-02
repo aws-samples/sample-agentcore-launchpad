@@ -122,3 +122,15 @@ export async function loadToolsFacts(agent: AgentInfo): Promise<ToolsFacts> {
   }
   return { records, gateways: gatewayMap, mcpAuth };
 }
+
+/** Display names of the agents on a Delegation allow-list, by id — one agent-list read,
+ *  made only when there is a list. Best-effort: a failed read leaves the ids showing. */
+export async function loadDelegationNames(allow: string[]): Promise<Record<string, string>> {
+  if (!allow.length) return {};
+  try {
+    const { agents } = await api.listAgents();
+    return Object.fromEntries(agents.filter((a) => allow.includes(a.id)).map((a) => [a.id, a.display_name || a.name]));
+  } catch {
+    return {};
+  }
+}

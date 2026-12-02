@@ -20,7 +20,7 @@ from app.core.config import REPO_ROOT
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.project_scope import current_project
 from app.models.ledger import Agent
-from app.services import mcp_client, project_gateway, user_gateways
+from app.services import invoke_access, mcp_client, project_gateway, user_gateways
 from app.services.agentcore import harness as harness_api
 from app.services.agentcore import policy as policy_api
 from app.services.agentcore import registry as reg
@@ -42,6 +42,7 @@ from app.services.skill_ingest import (
     validate_bundle,
 )
 from app.services.workspace import WorkspaceContext
+from app.templates import gateway_support
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,12 @@ def _artifacts_bucket(workspace: WorkspaceContext) -> str:
 def register_agent_record(
     agent: Agent, workspace: WorkspaceContext, auto_submit: bool = True
 ) -> dict[str, Any]:
-    """Create/refresh the A2A record for a deployed agent; auto-submit new records."""
+    """Create/refresh the A2A record for a deployed agent; auto-submit new records.
+
+    The card carries the Delegation metadata (ADR-0002): ``launchpad.agent_id`` (the
+    ledger id; required — discovery fails closed without it) plus the ``inbound`` mode
+    and ``runtime_user`` hints, which only filter or shape a delegated call.
+    """
     client = registry_control_client(workspace)
     registry_id = _registry_id(workspace)
     spec = agent.spec or {}
@@ -122,6 +128,9 @@ def register_agent_record(
         skills=reg.derive_card_skills(spec) or None,
         transport="a2a-jsonrpc" if is_a2a else "agentcore-http",
         project_id=project_id,
+        agent_id=agent.id,
+        inbound=invoke_access.mode_of(agent),
+        runtime_user=gateway_support.runtime_user_id(spec) is not None,
     )
     record, created = reg.upsert_record(
         client,
@@ -137,6 +146,110 @@ def register_agent_record(
         reg.wait_record_settled(client, registry_id, record_id)
         reg.submit_record(client, registry_id, record_id)
     return {"record_id": record_id, "created": created}
+
+
+# A refresh never touches these: REJECTED is a governance decision an update would
+# erase (the record would read DRAFT again), DEPRECATED is terminal (AWS refuses the
+# update). Neither is discoverable, so a fresh card would serve no one.
+_REFRESH_LEAVES = frozenset({"REJECTED", "DEPRECATED"})
+
+
+def refresh_agent_cards(
+    db: Any,
+    workspace: WorkspaceContext,
+    *,
+    dry_run: bool = False,
+    log: Callable[[str], None] = logger.info,
+    only_status: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Rewrite the Agent card of every active agent of ``workspace`` into its own
+    Registry, keeping each record's approval (the ADR-0002 card backfill: existing
+    cards gain ``launchpad.agent_id``). Admin-run only — never on startup.
+
+    Per agent, in this order: refresh only a record the deploy ``register`` stage
+    created (``registry_record_id`` set) and that still holds the name (a refresh
+    never creates a record); settle it before reading its status; leave a REJECTED or
+    DEPRECATED one alone; rewrite the card from the real ledger row (project,
+    inbound mode, spec); settle again; and only a record that was APPROVED before is
+    published again (an update sends it back to DRAFT, while the data plane keeps
+    serving the old revision); one that was PENDING_APPROVAL is submitted again, so it
+    stays in the approval queue. A DRAFT or PENDING_APPROVAL record is never approved.
+    ``only_status`` limits the refresh to records in those statuses (e.g. APPROVED —
+    the only ones discovery sees). ``dry_run`` reads but writes nothing. One agent's
+    failure is reported and the rest go on. Returns one
+    ``{agent_id, name, before, after, action, detail}`` per agent considered
+    (``action``: refreshed | re-approved | re-submitted | would-refresh | skipped |
+    failed)."""
+    from app.core.project_scope import project_context
+
+    client = registry_control_client(workspace)
+    registry_id = _registry_id(workspace)
+    results: list[dict[str, Any]] = []
+    with project_context(None):  # every project's agents, isolated ones included
+        agents = (
+            db.query(Agent)
+            .filter(Agent.workspace_id == workspace.id, Agent.status == "active")
+            .order_by(Agent.name)
+            .all()
+        )
+        for agent in agents:
+            row = {"agent_id": agent.id, "name": agent.name, "before": None,
+                   "after": None, "action": "skipped", "detail": ""}
+            results.append(row)
+            try:
+                _refresh_one(db, workspace, client, registry_id, agent, row, dry_run,
+                             only_status)
+            except Exception as exc:  # noqa: BLE001 - reported per agent, the loop goes on
+                db.rollback()
+                row.update(action="failed", detail=f"{type(exc).__name__}: {exc}")
+            log(f"{agent.name:28s} {row['before'] or '—':18s} → {row['after'] or '—':18s} "
+                f"{row['action']}{' · ' + row['detail'] if row['detail'] else ''}")
+    return results
+
+
+def _refresh_one(
+    db: Any, workspace: WorkspaceContext, client: Any, registry_id: str,
+    agent: Agent, row: dict[str, Any], dry_run: bool,
+    only_status: frozenset[str] | None = None,
+) -> None:
+    skills = [s["id"] for s in reg.derive_card_skills(agent.spec or {})]
+    if not agent.registry_record_id:
+        row["detail"] = "never registered (a redeploy registers it)"
+        return
+    existing = reg.find_record(client, registry_id, agent.name, "A2A")
+    if existing is None:
+        row["detail"] = "no record of this name in the Registry"
+        return
+    # a record still UPDATING from an earlier write would hide that it was APPROVED
+    before = reg.wait_record_settled(client, registry_id, existing["recordId"]).get("status")
+    row["before"] = before
+    if before in _REFRESH_LEAVES:
+        row["detail"] = f"{before} record left alone"
+        return
+    if only_status is not None and before not in only_status:
+        row["detail"] = f"{before} record outside --only-status"
+        return
+    if dry_run:
+        row.update(action="would-refresh", after=before, detail=f"skills={json.dumps(skills)}")
+        return
+    # the existing record is live, so this updates it; auto-submit only applies to new
+    result = register_agent_record(agent, workspace, auto_submit=False)
+    record_id = result["record_id"]
+    if agent.registry_record_id != record_id:
+        # the deploy register stage records the id the upsert landed on; do the same
+        agent.registry_record_id = record_id
+        db.commit()
+    after = reg.wait_record_settled(client, registry_id, record_id).get("status")
+    row.update(action="refreshed", after=after, detail=f"skills={json.dumps(skills)}")
+    if before == "APPROVED" and after in reg.REPUBLISHABLE:
+        reg.republish_record(client, registry_id, record_id)
+        row.update(action="re-approved",
+                   after=reg.get_record(client, registry_id, record_id).get("status"))
+    elif before == "PENDING_APPROVAL" and after == "DRAFT":
+        # back into the approval queue it was in — never approved by the refresh
+        reg.submit_record(client, registry_id, record_id)
+        row.update(action="re-submitted",
+                   after=reg.get_record(client, registry_id, record_id).get("status"))
 
 
 def _record_project(

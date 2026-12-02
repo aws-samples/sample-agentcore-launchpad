@@ -9,6 +9,7 @@ from pydantic_core import PydanticCustomError
 
 from app.core.config import Settings, get_settings
 from app.schemas.attachments import AttachmentRequest, SessionIdField
+from app.schemas.delegation import Delegation, check_delegation
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
 from app.schemas.requirements import assert_all_pinned, assert_plain_ranges
 from app.schemas.runtime_config import (
@@ -1014,6 +1015,9 @@ class AgentSpec(BaseModel):
     agent_tools: list[AgentToolRef] = Field(
         default_factory=list, max_length=10, exclude_if=lambda v: not v
     )
+    # Delegation (GLOSSARY.md): discover_agents + call_agent; zip_runtime / container,
+    # protocol http. The allow-list's kind/arn are server-owned (services.delegation)
+    delegation: Delegation | None = Field(default=None, exclude_if=lambda v: v is None)
     # Anthropic API / LiteLLM gateway instead of Bedrock; the key is an Identity
     # Connection, read by the runtime from the token vault
     model_provider: ModelProvider | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -1057,6 +1061,11 @@ class AgentSpec(BaseModel):
     @model_validator(mode="after")
     def _strands_builder_fields(self) -> "AgentSpec":
         check_builder_fields(self)
+        return self
+
+    @model_validator(mode="after")
+    def _delegation_placement(self) -> "AgentSpec":
+        check_delegation(self)
         return self
 
     @model_validator(mode="after")

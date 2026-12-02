@@ -435,8 +435,12 @@ def bundle_method_rebuilds(run: Run) -> bool:
         db.close()
 
 
-def _canary_verdict_for(run: Run, existing: Agent | None, bundle: ReleaseBundle) -> str | None:
-    """None when a canary applies; otherwise the reason it does not."""
+def _canary_verdict_for(
+    run: Run, existing: Agent | None, bundle: ReleaseBundle, spec: dict[str, Any]
+) -> str | None:
+    """None when a canary applies; otherwise the reason it does not. ``spec`` is the
+    release's resolved spec, the one the candidate would be minted from."""
+    from app.optimization.canary_infra import changed_agent_grants
     from app.optimization.service import canary_capability
 
     if run.action != ACTION_EXECUTE:
@@ -454,6 +458,12 @@ def _canary_verdict_for(run: Run, existing: Agent | None, bundle: ReleaseBundle)
         # A Harness canary A/Bs two versions that already exist; the release path mints
         # its candidate from the bundle's spec, which only a runtime canary can do
         return "a Harness release publishes its new version directly"
+    changed = changed_agent_grants(existing, spec)
+    if changed:
+        # the candidate would run under the running version's execution role, which
+        # grants none of the change; a direct deploy re-resolves it and re-derives the role
+        return (f"the release changes {changed}, which the running version's execution "
+                "role does not grant")
     return None
 
 
@@ -482,7 +492,7 @@ def _stage_provision(run: Run) -> pipeline.StageResult:
             if execution.get("target_agent_id")
             else None
         )
-        reason = _canary_verdict_for(run, existing, bundle)
+        reason = _canary_verdict_for(run, existing, bundle, spec)
         if reason is None:
             # candidate is minted by the deploy stage; nothing is published over the champion
             _patch_execution(

@@ -67,4 +67,16 @@ describe("SB-2 wizard panels", () => {
     expect(html).toContain("&quot;card_number&quot;:&quot;***&quot;");
     expect(html).toContain('class="sb-chip mono sb2-pause"');
   });
+
+  it("refuses agents as tools on an A2A agent", () => {
+    const row = { agentId: "a1", label: "Billing desk", toolName: "ask_billing", description: "Billing.",
+                  protocol: "http" as const, sharedFrom: null };
+    const a2aForm = (over: Partial<StrandsForm>) => ({ ...form(over), protocol: "a2a" as const });
+    const empty = renderToStaticMarkup(<StrandsToolPicker form={a2aForm({})} set={set} touched={false} />);
+    expect(empty).toContain("A2A messages carry no hop count");
+    const picked = renderToStaticMarkup(<StrandsToolPicker form={a2aForm({ agentTools: [row] })} set={set} touched={false} />);
+    expect(picked).toContain("A2A messages carry no hop count");
+    const http = renderToStaticMarkup(<StrandsToolPicker form={form({ agentTools: [row] })} set={set} touched={false} />);
+    expect(http).not.toContain("A2A messages carry no hop count");
+  });
 });

@@ -494,6 +494,22 @@ def check_builder_fields(spec: Any) -> None:
     _check_sb3(spec)
 
 
+def _delegation_taken(spec: Any) -> set[str]:
+    """The delegation tools' names when the spec delegates. Imported here: the
+    delegation schema imports this module."""
+    if getattr(spec, "delegation", None) is None:
+        return set()
+    from app.schemas.delegation import DELEGATION_TOOL_NAMES
+
+    return set(DELEGATION_TOOL_NAMES)
+
+
+def _clash_message(kind: str, name: str, spec: Any) -> str:
+    if name in _delegation_taken(spec):
+        return f"{kind} name {name!r} is taken by this agent's delegation tools — rename it"
+    return f"{kind} name {name!r} is already a tool of this agent — rename it"
+
+
 def _check_sb3(spec: Any) -> None:
     """Where the SB-3 fields may sit, and that every tool name is one tool."""
     sandbox = list(spec.sandbox_tools)
@@ -507,13 +523,11 @@ def _check_sb3(spec: Any) -> None:
         raise ValueError("custom tool names must be unique")
     taken = (
         set(spec.strands_tools) | set(sandbox) | _RESERVED_TOOL_NAMES
-        | {r.tool_name for r in spec.agent_tools}
+        | {r.tool_name for r in spec.agent_tools} | _delegation_taken(spec)
     )
     clash = sorted(set(names) & taken)
     if clash:
-        raise ValueError(
-            f"custom tool name {clash[0]!r} is already a tool of this agent — rename it"
-        )
+        raise ValueError(_clash_message("custom tool", clash[0], spec))
     clash = sorted({r.tool_name for r in spec.agent_tools} & set(sandbox))
     if clash:
         raise ValueError(
@@ -524,6 +538,12 @@ def _check_sb3(spec: Any) -> None:
 def _check_sb2(spec: Any) -> None:
     """Where the SB-2 fields may sit (the zip_runtime / code checks above cover them)."""
     refs = list(spec.agent_tools)
+    if refs and spec.protocol == "a2a":
+        raise ValueError(
+            "an A2A-protocol agent cannot call other agents as tools — A2A messages carry "
+            "no hop count, so a chain could loop (ADR-0001); serve it over http, or remove "
+            "its agent tools"
+        )
     if len(refs) > MAX_AGENT_TOOLS:
         raise ValueError(f"at most {MAX_AGENT_TOOLS} agents can be offered as tools")
     names = [r.tool_name for r in refs]
@@ -531,12 +551,10 @@ def _check_sb2(spec: Any) -> None:
         raise ValueError("agent tool names must be unique")
     if len({r.agent_id for r in refs}) != len(refs):
         raise ValueError("each agent can be offered as a tool once")
-    taken = set(spec.strands_tools) | _RESERVED_TOOL_NAMES
+    taken = set(spec.strands_tools) | _RESERVED_TOOL_NAMES | _delegation_taken(spec)
     clash = sorted(set(names) & taken)
     if clash:
-        raise ValueError(
-            f"agent tool name {clash[0]!r} is already a tool of this agent — rename it"
-        )
+        raise ValueError(_clash_message("agent tool", clash[0], spec))
     provider = spec.model_provider
     if provider is not None:
         if spec.protocol == "a2a":

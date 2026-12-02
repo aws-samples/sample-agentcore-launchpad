@@ -67,6 +67,7 @@ from app.services import (
     runtime_logs,
     snapshots,
 )
+from app.services import delegation as delegation_service
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agent_versions import list_agent_versions
 from app.services.agentcore import harness as harness_api
@@ -296,6 +297,39 @@ def _resolve_agent_tools(
     return agent_tools.resolved_spec(db, spec, agent_id=agent_id, workspace_id=ws.id)
 
 
+def _resolve_delegation(
+    db: Session,
+    spec: AgentSpec,
+    ws: WorkspaceScope,
+    agent_id: str | None,
+    viewer: Viewer,
+    previous_spec: dict[str, Any] | None = None,
+) -> AgentSpec:
+    """Delegation (ADR-0002) at save time, before any AWS call: refused under the
+    shared execution role (422); every allow-listed id ADDED relative to
+    ``previous_spec`` must be an agent the caller sees (404 otherwise, the answer a
+    missing id gets) and eligible (422), then kind / ARN are read from the ledger. An
+    id already stored skips the visibility check and resolves leniently (dropped when
+    gone, kept when only transiently ineligible) — as ``agent_access.check_pins``
+    treats stored pins, so a re-publish never breaks on an agent the editor cannot
+    see. A list that dropping would empty is refused (422), never stored as empty."""
+    if spec.delegation is None:
+        return spec
+    delegation_service.refuse_shared_role(spec)
+    stored = ((previous_spec or {}).get("delegation") or {}).get("allow") or []
+    stored_ids = frozenset(
+        ref["agent_id"] for ref in stored if isinstance(ref, dict) and ref.get("agent_id")
+    )
+    for ref in spec.delegation.allow:
+        if ref.agent_id in stored_ids:
+            continue
+        if agent_access.agent_in(db, ws.id, ref.agent_id, viewer=viewer) is None:
+            raise delegation_service.not_found(ref.agent_id)
+    return delegation_service.resolved_spec(
+        db, spec, agent_id=agent_id, workspace_id=ws.id, lenient_ids=stored_ids
+    )
+
+
 def _gate_custom_tools(
     db: Session, spec: AgentSpec, ws: WorkspaceScope, project_id: str | None
 ) -> AgentSpec:
@@ -453,6 +487,8 @@ def start_create(
         raise agent_names.name_exists_error(spec.name, _holder_id(db, viewer, existing))
     # every KB / memory the spec pins must be visible to the caller (isolation)
     agent_access.check_pins(db, viewer, ws.context, spec.model_dump())
+    # ledger-only, so a refused allow-list answers before any AWS call
+    spec = _resolve_delegation(db, spec, ws, None, viewer)
     _validate_tool_auth(db, spec, ws)
     spec = _resolve_agent_tools(db, spec, ws, None)
     spec = _gate_custom_tools(db, spec, ws, current_project())
@@ -1181,6 +1217,10 @@ def _start_redeploy(
         db, viewer, context_for_workspace(agent.workspace_id), spec.model_dump(),
         previous_spec=agent.spec or {},
     )
+    # ledger-only, so a refused allow-list answers before any AWS call
+    spec = _resolve_delegation(
+        db, spec, ws, agent.id, viewer, previous_spec=agent.spec or {}
+    )
     _validate_tool_auth(db, spec, ws)
     spec = _resolve_agent_tools(db, spec, ws, agent.id)
     spec = _gate_custom_tools(db, spec, ws, agent.project_id)
@@ -1507,6 +1547,9 @@ def invoke_agent(
     )
     started = time.monotonic()
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
+    # an agent calling other agents names its Specialists' runtime user from the
+    # signed-in member, never from the client-chosen actor_id (invoke.delegated_user_for)
+    extra["delegated_user"] = require_identity(request).username
     if context_layer_support.attached(agent.spec):
         # a COA context layer acts as the signed-in member, never as a client-chosen actor
         identity = require_identity(request)

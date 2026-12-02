@@ -57,6 +57,7 @@ def chat_stream(
     context: dict[str, str] | None = None,
     user_role: str | None = None,
     user_email: str | None = None,
+    delegated_user: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield SSE-ready events: meta → (heartbeat|tool|delta|policy_denied)* → done.
 
@@ -72,6 +73,8 @@ def chat_stream(
     the workspace M2M token or fails with a named error).
     ``console_user=False`` (public /v1) refuses as_user consent asks by name —
     see ``invoke._record_auth_sessions``.
+    ``delegated_user`` (console Chat only): the signed-in username an agent that
+    calls other agents receives — see ``invoke.delegated_user_for``.
 
     ``status_events`` (the console chat, chat-streaming §3.1) adds the working-status
     stream: ``meta.started_at`` and ``tool.started_at`` (epoch ms), ``phase``
@@ -191,6 +194,8 @@ def chat_stream(
                 # a gateway-mode Strands agent's consent gate mints for this member
                 invoke_kwargs["user_role"] = user_role
                 invoke_kwargs["user_email"] = user_email
+            if delegated_user:
+                invoke_kwargs["delegated_user"] = delegated_user
             source = invoke_agent_events(
                 agent,
                 prompt,
@@ -199,6 +204,7 @@ def chat_stream(
                 workspace=workspace,
                 **invoke_kwargs,
             )
+        source = _without_internal_events(source)
         if screen:
             source = _withhold_deltas(source, buffered)
         if status_events:
@@ -242,6 +248,25 @@ def chat_stream(
         "event": "done",
         "data": {"latency_ms": int((time.monotonic() - started) * 1000)},
     }
+
+
+# Normalized runtime events that only the synchronous invoke result carries
+# (``rt.invoke_runtime_text``): the console chat and the /v1 stream keep their
+# documented events. ``delegation_trace`` is a router turn's discover/invoke steps.
+_INTERNAL_EVENTS = frozenset({"delegation_trace"})
+
+
+def _without_internal_events(events: Iterator[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Drop ``_INTERNAL_EVENTS`` from every chat stream, whatever its options."""
+    try:
+        for event in events:
+            if event.get("event") not in _INTERNAL_EVENTS:
+                yield event
+    finally:
+        # closing this wrapper (client gone) closes the upstream stream too
+        close = getattr(events, "close", None)
+        if close is not None:
+            close()
 
 
 def _withhold_deltas(

@@ -39,7 +39,7 @@ from app.models.ledger import Agent
 from app.schemas.agent import AgentSpec
 from app.schemas.requirements import assert_safe_requirement_lines, reresolve_inputs, resolve_pins
 from app.schemas.strands_builder import STRANDS_TOOLS_REQUIREMENT
-from app.services import agent_iam, cost_tags, project_storage
+from app.services import agent_iam, cost_tags, delegation, project_storage
 from app.services import context_layer as context_layer_service
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agentcore import runtime as rt
@@ -807,9 +807,8 @@ def _deploy_spec(spec: dict[str, Any], workspace: WorkspaceContext) -> AgentSpec
 
 
 def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
-    spec = _gate_custom_tools(
-        agent, _resolve_agent_tools(agent, _deploy_spec(agent.spec, ctx.workspace))
-    )
+    spec = _resolve_agent_tools(agent, _deploy_spec(agent.spec, ctx.workspace))
+    spec = _gate_custom_tools(agent, delegation.resolve_for_deploy(agent, spec, ctx.log))
     code, source = _generate_code(spec)
     ctx.scratch["code"] = code
     ctx.log(f"{source} · {len(code)} bytes · model {spec.model_id}")

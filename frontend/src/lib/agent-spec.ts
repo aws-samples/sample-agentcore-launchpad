@@ -13,6 +13,7 @@ import type {
   ByocConfigInput,
   ByocPythonVersion,
   ContextLayerRef,
+  DelegationSpec,
   HarnessNativeTool,
   InboundAuth,
   RuntimeConfigInput,
@@ -30,6 +31,7 @@ import { DEFAULT_HARNESS_NATIVE_TOOLS, DEFAULT_TIMEOUT_SECONDS } from "./agent-d
 import { defaultRuntimeConfig, runtimeConfigSupported, runtimeConfigValid } from "./runtime-config";
 import { type CatalogMountRow, catalogMountsSpec, catalogRowsFromSpec, maxMounts, rowNeedsVpc } from "./api/storage";
 import { BYO_MOUNT_METHODS, endpointMountIssue, type MountRoute, mountRoute } from "./storage-mounts";
+import { type DelegationForm, delegationFormFromSpec, delegationSpec, delegationValid } from "./delegation";
 import { emptyStrandsForm, type StrandsForm, strandsFormFromSpec, strandsSpec, strandsValid } from "./strands-builder";
 import {
   choiceFromSpec,
@@ -571,6 +573,13 @@ export interface AgentForm {
    * states it (`null` ⇒ none).
    */
   contextLayer?: ContextLayerChoice | null;
+  /**
+   * Delegation (HTTP zip_runtime + container). Optional for the same reason as
+   * `contextLayer`: a form that does not own it (the classic wizard) omits
+   * `delegation`, so a re-publish carries the stored value; the V2 wizard always
+   * states it (`null` ⇒ off).
+   */
+  delegation?: DelegationForm | null;
 }
 
 /** How an agent reaches COA: direct (the default) or the workspace's managed COA gateway. */
@@ -691,6 +700,7 @@ export const emptyAgentForm = (method: AgentMethod = "harness"): AgentForm => ({
   inboundJwt: { ...EMPTY_JWT_FORM },
   strands: emptyStrandsForm(),
   contextLayer: null,
+  delegation: null,
 });
 
 /** Spec fields read back when an existing agent is loaded into the form. */
@@ -734,6 +744,8 @@ export interface StoredAgentSpec {
   byoc?: ByocConfigInput;
   inbound_auth?: InboundAuth | null;
   context_layer?: ContextLayerRef | null;
+  /** Delegation; absent on every spec written before it existed ⇒ off */
+  delegation?: DelegationSpec | null;
 }
 
 /** What a loaded agent contributes besides the form itself: the gateway configs and
@@ -833,6 +845,8 @@ export function formFromStoredSpec(
         ...(spec.context_layer.via === "gateway" ? { via: "gateway" as const } : {}),
       }
     : null;
+  // labels are the ids until the wizard's Delegation field has the agent list
+  form.delegation = delegationFormFromSpec(spec.delegation);
   const inbound = choiceFromSpec(spec.inbound_auth);
   form.inbound = inbound.choice;
   form.inboundJwt = inbound.form;
@@ -1183,6 +1197,7 @@ export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): Agen
       : {}),
     ...inboundAuthSpec(form),
     ...contextLayerSpec(form),
+    ...delegationSpec({ method, protocol, delegation: form.delegation }),
     ...(method === "container" && form.mcpServers.trim()
       ? { env: { LAUNCHPAD_MCP_SERVERS: form.mcpServers.trim() } }
       : {}),
@@ -1215,6 +1230,8 @@ export const REPUBLISH_CARRIED_FIELDS = [
   "code_bundle",
   "context_layer", // the classic wizard has no context-layer input; the V2 form states it
   "conversion_notes",
+  // the classic wizard has no delegation input; the V2 form states it (null ⇒ off)
+  "delegation",
   // the classic wizard has no inbound input; the V2 form states it (null ⇒ inherit)
   "inbound_auth",
   "runtime_config", // classic has no controls; V2 posts an explicit choice only when owned
@@ -1481,6 +1498,7 @@ export function agentFormValid(
   if (!inboundValid(form)) return false;
   if (!networkValid(form)) return false;
   if (!contextLayerValid(form)) return false;
+  if (!delegationValid(form)) return false;
   if (runtimeConfigSupported(form.method) && !runtimeConfigValid(form.runtimeConfig)) return false;
   if (form.method === "byoc") {
     return AGENT_NAME_RE.test(form.name) && byocValid(form) && filesystemValid(form) && !opts.byocUploading;

@@ -152,6 +152,68 @@ describe("V3 Tools & capabilities card", () => {
   });
 });
 
+describe("Delegation group", () => {
+  const delegating = (allow: { agent_id: string }[]) => agent("zip_runtime", { delegation: { allow } });
+  const v2 = (a: AgentInfo, agentNames?: Record<string, string>) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <ToolsCardV2View agent={a} facts={FACTS} telemetry={tel({})} agentNames={agentNames} />
+      </MemoryRouter>,
+    );
+  const v3Named = (a: AgentInfo, agentNames?: Record<string, string>) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <ToolsCardView agent={a} facts={FACTS} telemetry={tel({})} agentNames={agentNames} />
+      </MemoryRouter>,
+    );
+
+  it("an empty allow-list reads as any published agent, in both cards", () => {
+    for (const html of [v3(delegating([]), FACTS, tel({})), v2(delegating([]))]) {
+      expect(html).toContain('data-testid="tools-delegation"');
+      expect(html).toContain("Delegation");
+      expect(html).toContain("Any published agent");
+    }
+  });
+
+  it("an allow-list shows the agents: names when known, else the ids", () => {
+    const a = delegating([{ agent_id: "ag-1" }, { agent_id: "ag-2" }]);
+    for (const html of [v3(a, FACTS, tel({})), v2(a)]) {
+      expect(html).toContain('data-testid="tools-delegation"');
+      expect(html).toContain("ag-1");
+      expect(html).toContain("ag-2");
+      expect(html).not.toContain("Any published agent");
+    }
+    for (const html of [v3Named(a, { "ag-1": "HR specialist" }), v2(a, { "ag-1": "HR specialist" })]) {
+      expect(html).toContain("HR specialist");
+      expect(html).toContain("ag-2");
+    }
+  });
+
+  it("the version-difference banner names an empty allow-list, never `*`, in both cards", () => {
+    const versions: VersionPair = { candidateVersion: "5", liveVersion: "4", candidateSpec: { delegation: { allow: [] } }, liveSpec: {} };
+    const a = delegating([]);
+    const v2Diff = renderToStaticMarkup(
+      <MemoryRouter>
+        <ToolsCardV2View agent={a} facts={FACTS} telemetry={tel({})} versions={versions} />
+      </MemoryRouter>,
+    );
+    for (const html of [v3(a, FACTS, tel({}), versions), v2Diff]) {
+      expect(html).toContain("The candidate adds: Any published agent.");
+      expect(html).not.toContain("adds: *");
+    }
+    // a non-empty list keeps its ids; removing it names it the same way
+    const removed: VersionPair = { ...versions, candidateSpec: {}, liveSpec: { delegation: { allow: [] } } };
+    expect(v3(agent("zip_runtime", {}), FACTS, tel({}), removed)).toContain("The candidate removes: Any published agent.");
+    const listed: VersionPair = { ...versions, candidateSpec: { delegation: { allow: [{ agent_id: "ag-1" }] } } };
+    expect(v3(a, FACTS, tel({}), listed)).toContain("The candidate adds: ag-1.");
+  });
+
+  it("no Delegation, no group", () => {
+    expect(v3(agent("zip_runtime", {}), FACTS, tel({}))).not.toContain("tools-delegation");
+    expect(v2(agent("zip_runtime", {}))).not.toContain("tools-delegation");
+  });
+});
+
 describe("V2 card", () => {
   it("shows the same entries, warning and telemetry", () => {
     const html = renderToStaticMarkup(

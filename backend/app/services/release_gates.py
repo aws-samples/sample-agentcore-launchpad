@@ -585,14 +585,19 @@ def build_plan(
             ),
         }
     )
+    from app.optimization.canary_infra import changed_agent_grants
     from app.optimization.service import canary_capability
 
-    canary_ok = (
+    canary_host = (
         existing is not None
         and existing.status == "active"
         and existing.method == bundle.method
         and canary_capability(existing)["eligible"]
     )
+    # the same rule as promotion_exec._canary_verdict_for: the candidate keeps the
+    # running version's execution role, so a grant change deploys directly
+    grants_changed = changed_agent_grants(existing, bundle.spec or {}) if canary_host else None
+    canary_ok = canary_host and grants_changed is None
     items.append(
         {
             "key": "canary",
@@ -604,6 +609,9 @@ def build_plan(
                 + (
                     "there is no running agent to compare against"
                     if existing is None
+                    else f"the release changes {grants_changed}, which the running "
+                    "version's execution role does not grant"
+                    if grants_changed
                     else "this agent cannot host a runtime canary"
                 )
             ),

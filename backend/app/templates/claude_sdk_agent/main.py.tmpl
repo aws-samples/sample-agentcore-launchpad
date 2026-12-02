@@ -432,6 +432,7 @@ def _kb_mcp_servers() -> dict[str, Any]:
     }
 
 
+__LAUNCHPAD_DELEGATION_SOURCE__
 def build_options(
     memory: AgentCoreMemory | None = None, text_prompt: str | None = None
 ) -> ClaudeAgentOptions:
@@ -447,6 +448,7 @@ def build_options(
     if ALLOWED_TOOLS:
         kwargs["allowed_tools"] = ALLOWED_TOOLS
     mcp_servers = {**MCP_SERVERS, **_kb_mcp_servers()}
+    __LAUNCHPAD_DELEGATION_TURN_SERVERS__
     if mcp_servers:
         kwargs["mcp_servers"] = mcp_servers
     if memory:
@@ -637,6 +639,7 @@ async def invoke(
     )
     actor_id = str(payload.get("actor_id", "")).strip()
     events = _invocation_events(prompt, session_id, actor_id, payload.get("attachments"))
+    __LAUNCHPAD_DELEGATION_TURN_EVENTS__
     async for event in _events_with_heartbeat(events):
         yield event
 

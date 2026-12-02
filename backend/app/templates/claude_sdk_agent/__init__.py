@@ -6,7 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from app.schemas.agent import AgentSpec
+from app.schemas.delegation import DELEGATION_MCP_SERVER
 from app.templates.attachment_support import render_attachment_source
+from app.templates.delegation_support import (
+    delegation_prompt_section,
+    render_delegation_support,
+    uses_delegation,
+)
+from app.templates.feature_lines import _feature_line
 from app.templates.kb_support import (
     KB_DEEP_ITERATIONS_MULTI,
     KB_DEEP_ITERATIONS_SINGLE,
@@ -19,6 +26,13 @@ from app.templates.kb_support import (
 )
 
 TEMPLATE_DIR = Path(__file__).parent
+# Delegation's feature lines (feature_lines._feature_line): the support block + the
+# container glue, the per-turn server in build_options, and the turn around invoke's
+# events. A spec without Delegation renders none of them.
+DELEGATION_GLUE = TEMPLATE_DIR / "delegation_glue.py.tmpl"
+DELEGATION_SOURCE = "__LAUNCHPAD_DELEGATION_SOURCE__"
+DELEGATION_TURN_SERVERS = "__LAUNCHPAD_DELEGATION_TURN_SERVERS__"
+DELEGATION_TURN_EVENTS = "__LAUNCHPAD_DELEGATION_TURN_EVENTS__"
 
 # Claude Code tool names the platform allows agents to request.
 DEFAULT_ALLOWED_TOOLS = ["Task"]  # Task = subagent dispatch; Bash/Edit stay off by default
@@ -48,6 +62,35 @@ def _mcp_servers(spec: AgentSpec) -> dict[str, Any]:
     return {**free, **registry}
 
 
+def _delegation_source(spec: AgentSpec) -> str:
+    """The shared support block with the call core (the container has no SB-2 to
+    render it), then the container glue."""
+    glue = DELEGATION_GLUE.read_text(encoding="utf-8").replace(
+        "__LAUNCHPAD_DELEGATION_MCP_SERVER__", DELEGATION_MCP_SERVER
+    )
+    return (
+        render_delegation_support(spec, with_call_core=True)
+        + "\n\n\n"
+        + glue.rstrip("\n")
+        + "\n\n"
+    )
+
+
+def _apply_delegation(source: str, spec: AgentSpec) -> str:
+    on = uses_delegation(spec)
+    source = _feature_line(source, DELEGATION_SOURCE, _delegation_source(spec) if on else "")
+    source = _feature_line(
+        source,
+        DELEGATION_TURN_SERVERS,
+        "mcp_servers.update(_turn_mcp_servers(_LAUNCHPAD_DELEGATION_TURN.get()))" if on else "",
+    )
+    return _feature_line(
+        source,
+        DELEGATION_TURN_EVENTS,
+        "events = _launchpad_delegation_events(events, payload, session_id)" if on else "",
+    )
+
+
 def render_main_py(spec: AgentSpec) -> str:
     mcp_config = _mcp_servers(spec)
     kbs = mounted_kbs(spec)
@@ -61,14 +104,22 @@ def render_main_py(spec: AgentSpec) -> str:
         # Server-level means every tool it carries (kb_search, kb_deep_search) is
         # covered by this one entry.
         allowed.append(f"mcp__{KB_MCP_SERVER}")
-    source = (TEMPLATE_DIR / "main.py.tmpl").read_text(encoding="utf-8")
+    if uses_delegation(spec):
+        # server-level too: the per-turn in-process server (discover_agents, call_agent)
+        allowed.append(f"mcp__{DELEGATION_MCP_SERVER}")
+    # feature lines first, before any spec text (the system prompt) is in the source
+    source = _apply_delegation(
+        (TEMPLATE_DIR / "main.py.tmpl").read_text(encoding="utf-8"), spec
+    )
     return (
         source.replace("__LAUNCHPAD_ATTACHMENT_SOURCE__", render_attachment_source())
         .replace("__LAUNCHPAD_AGENT_NAME__", spec.name)
         .replace("__LAUNCHPAD_MODEL_ID__", spec.model_id)
         .replace(
             "__LAUNCHPAD_SYSTEM_PROMPT__",
-            repr(spec.system_prompt + kb_prompt_section(kbs)),
+            repr(
+                spec.system_prompt + kb_prompt_section(kbs) + delegation_prompt_section(spec)
+            ),
         )
         .replace("__LAUNCHPAD_MOUNTED_KBS__", repr(kbs))
         .replace("__LAUNCHPAD_KB_MCP_SERVER__", KB_MCP_SERVER)

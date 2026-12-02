@@ -1138,7 +1138,7 @@
       "meta": "REGISTRY DISCOVERY → CARD-DRIVEN ROUTING → A2A INVOCATION",
       "entry": "A2A DEMO",
       "back": "REGISTRY",
-      "askTitle": "ASK THE FRONT DESK",
+      "askTitle": "ASK THE ROUTING AGENT",
       "agent": "ROUTING AGENT",
       "question": "QUESTION",
       "placeholder": "What is Aurora Deck's refund policy?",
@@ -2581,7 +2581,6 @@
     "agent.memory_not_active": "The selected memory is not ACTIVE yet — wait for it to finish creating, then retry.",
     "identity.external_connection": "This credential was created outside Launchpad. Delete it in AgentCore Identity.",
     "identity.as_user_requires_console": "This tool acts as the signed-in user, so it needs a signed-in console user to authorize it. Use the Chat console.",
-    "registry.a2a_demo_jwt_unsupported": "This agent accepts JWT bearer tokens only, and the A2A demo calls with SigV4. Use an IAM-inbound agent, or chat with this one in the Chat console.",
     "share.not_found": "This link is not valid. It may have expired or been revoked.",
     "share.session_not_found": "This conversation is no longer available. Start a new one.",
     "share.rate_limited": "Too many messages in a short time. Please wait a moment and try again.",
@@ -2858,6 +2857,14 @@
     "agent_tools.not_runtime": "Only AgentCore Runtime agents can be called as tools — a managed Harness cannot yet.",
     "agent_tools.protocol": "An MCP server is a tool server, not an agent — attach it as a tool instead.",
     "agent_tools.self": "An agent cannot be offered to itself as a tool.",
+    "delegation.allow_emptied": "Every agent on this agent's delegation allow-list is gone or no longer eligible. Edit the allow-list — an empty list would mean any agent.",
+    "delegation.jwt_inbound": "This agent cannot be delegated to: it accepts JWT bearer tokens only, and the delegating agent signs with IAM.",
+    "delegation.not_agent": "Only AgentCore Runtime and Harness agents can be delegated to.",
+    "delegation.not_deployed": "This agent cannot be delegated to: it is not deployed.",
+    "delegation.not_found": "An agent on the delegation allow-list was not found.",
+    "delegation.protocol": "An MCP server is a tool server, not an agent — it cannot be delegated to.",
+    "delegation.self": "An agent cannot delegate to itself.",
+    "delegation.shared_role": "Delegation needs per-agent execution roles; this platform runs every agent on the shared role.",
     "agents.skill_attach_failed": "This skill could not be attached to the agent.",
     "alert.bad_comparison": "The comparison must be “above” or “below”.",
     "alert.bad_threshold": "The threshold is out of range — it cannot be negative, and an online-quality score is between 0 and 1.",
@@ -3336,8 +3343,8 @@
     "recommendation.tools_not_traced": "None of these tools appears in this run's traces — only tools the agent called can be analyzed.",
     "recommendation.tools_required": "Enter at least one tool name and description.",
     "registry.a2a_demo_agent": "Agent not found or not active.",
-    "registry.a2a_demo_failed": "The A2A demo call failed.",
-    "registry.a2a_demo_unsupported": "The A2A demo drives Runtime agents with a prompt contract only.",
+    "registry.a2a_demo_unsupported": "The A2A demo drives agents that delegate to other agents. Turn on delegation for this agent, or pick one that has it.",
+    "registry.a2a_demo_stream_ended": "The demo's connection ended before the agent answered. Try again.",
     "registry.bad_type": "Unknown registry record type.",
     "registry.field_conflict": "Edit SKILL.md inline or replace the whole bundle — not both.",
     "registry.field_type_mismatch": "A URL can only be set on an MCP record.",
@@ -10065,17 +10072,20 @@
       "currentSub": "Read-only · before/after reference",
       "demo": {
         "title": "A2A routing demo",
-        "ask": "Ask the front desk",
+        "ask": "Ask the routing agent",
         "agent": "Routing agent",
-        "agentHint": "Active zip-runtime or Studio agents; the front-desk agent is preselected",
-        "noAgents": "No eligible agent",
+        "agentHint": "Deployed agents with Delegation on; the first one is preselected",
+        "noAgents": "No agent delegates to other agents yet",
+        "noAgentsCta": "Create a Routing agent",
         "question": "Question",
         "send": "Ask",
         "asking": "Routing…",
         "flow": "Discover → select → invoke → respond",
         "flowSub": "The routing agent's own trace",
         "request": "Request",
-        "response": "Response"
+        "response": "Response",
+        "invokeFailed": "call failed",
+        "truncated": "The trace was cut short; later steps are not shown."
       },
       "attention": {
         "title": "Waiting on approval",
@@ -12793,6 +12803,10 @@
     "hrToolsDemo": {
       "label": "HR tools demo",
       "desc": "Strands agent wired to five demo HR tools over seed data — no documents needed."
+    },
+    "routingAgent": {
+      "label": "Routing agent",
+      "desc": "Has no domain knowledge: finds the right specialist agent in the Registry for every question."
     },
     "blank": {
       "label": "Start from scratch",
@@ -17614,7 +17628,8 @@
       "native": "Native execution",
       "template": "Template tools",
       "allowed": "Allowed tools",
-      "code": "Tools in code"
+      "code": "Tools in code",
+      "delegation": "Delegation"
     },
     "gatewayVia": "via gateway {{gateway}}",
     "gatewayAll": "every tool of the record",
@@ -18239,6 +18254,26 @@
     "network.open": "Open network profiles",
     "storage.open": "Open storage"
   },
+  "delegation": {
+    "label": "Delegate to other agents",
+    "hint": "At question time, finds published agents in the Registry and hands the question to the best match (A2A supported).",
+    "allowLabel": "Only these agents (optional)",
+    "allowAllHint": "Empty: every published agent of this project can be chosen.",
+    "add": "Add agent",
+    "remove": "Remove {{name}}",
+    "none": "No other deployed agent can be delegated to",
+    "blocked": "{{count}} agents of this project cannot be delegated to",
+    "tooMany": "At most {{max}} agents can be on the list.",
+    "reviewLabel": "Delegation",
+    "reviewAll": "Any published agent",
+    "block": {
+      "self": "This is the agent being edited.",
+      "not_agent": "Only AgentCore Runtime and Harness agents can be delegated to.",
+      "not_deployed": "Not deployed.",
+      "protocol": "An MCP server is a tool server, not an agent.",
+      "jwt_inbound": "Accepts JWT bearer tokens only; this agent signs with IAM."
+    }
+  },
   "strandsBuilder": {
     "group": {
       "basics": "Basics",
@@ -18359,6 +18394,7 @@
       "agentToolDuplicate": "Tool name {{detail}} is already used — rename it.",
       "agentToolDescription": "Describe when to call each agent (at most 1000 characters).",
       "agentToolCount": "At most {{detail}} agents can be offered as tools.",
+      "agentToolA2a": "An A2A agent cannot call other agents as tools — A2A messages carry no hop count, so a chain could loop. Serve it over HTTP, or remove its agent tools.",
       "providerConnection": "Pick the API key Connection that holds the provider's key.",
       "providerBaseUrl": "Enter the gateway's http(s) address — no credentials, query or fragment. {{detail}}",
       "providerConverse": "Extended thinking and prompt caching are Bedrock options — turn them off for this provider.",

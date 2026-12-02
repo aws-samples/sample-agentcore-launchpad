@@ -28,7 +28,7 @@ from app.deployer.pipeline import StageContext, StageResult, register_method
 from app.deployer.runtime_config import runtime_config_kwargs
 from app.models.ledger import Agent
 from app.schemas.agent import AgentSpec
-from app.services import agent_iam, cost_tags, ecr, project_storage
+from app.services import agent_iam, cost_tags, delegation, ecr, project_storage
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agentcore import codebuild as cb
 from app.services.agentcore import runtime as rt
@@ -77,7 +77,9 @@ def _build_context(
 
 
 def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
-    spec = AgentSpec(**agent.spec)
+    # the provision stage re-reads AgentSpec(**agent.spec): the resolved allow-list is
+    # stored on the row before it derives the role
+    spec = delegation.resolve_for_deploy(agent, AgentSpec(**agent.spec), ctx.log)
     context_dir = _build_context(spec, agent, ctx.log, ctx.workspace)
     files = sorted(str(p.relative_to(context_dir)) for p in context_dir.rglob("*") if p.is_file())
     ctx.scratch["context_dir"] = str(context_dir)

@@ -8,6 +8,7 @@ import { type AgentInfo, dlcApi } from "../../../lib/api";
 import {
   type AgentTelemetry,
   agentTelemetry,
+  loadDelegationNames,
   loadToolsFacts,
   loadVersionPair,
   type ToolsFacts,
@@ -28,6 +29,8 @@ export function ToolsCard({ agent }: { agent: AgentInfo }) {
     () => (release.data ? loadVersionPair(agent, release.data).catch(() => null) : Promise.resolve(null)),
     `v2-agent-tools-ver:${agent.id}:${agent.version}:${release.data?.state.live_version ?? ""}:${release.data?.release_mode ?? ""}`,
   );
+  const allow = toolsModel(agent, agent.spec).delegation?.allow ?? [];
+  const names = useLoad(() => loadDelegationNames(allow), `v2-agent-tools-deleg:${agent.id}:${allow.join(",")}`);
   const bust = useRef(false);
   const telemetry = useLoad(() => {
     const refresh = bust.current;
@@ -38,6 +41,7 @@ export function ToolsCard({ agent }: { agent: AgentInfo }) {
     <ToolsCardV2View
       agent={agent}
       facts={facts.data}
+      agentNames={names.data ?? undefined}
       versions={versions.data}
       telemetry={telemetry.error ? "error" : telemetry.data}
       refreshing={facts.loading || telemetry.loading}
@@ -57,10 +61,13 @@ export function ToolsCardV2View({
   telemetry,
   refreshing = false,
   onRefresh,
+  agentNames,
 }: {
   agent: AgentInfo;
   facts: ToolsFacts | null;
   versions?: VersionPair | null;
+  /** Delegation allow-list names by agent id; an id without one shows as the id */
+  agentNames?: Record<string, string>;
   telemetry: AgentTelemetry | "error" | null;
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -170,6 +177,29 @@ export function ToolsCardV2View({
         </>,
       ),
     });
+  if (model.delegation) {
+    const { allow } = model.delegation;
+    // the candidate adds or changes the allow-list
+    const isNew = model.items.some((item) => item.group === "delegation" && added.has(item.key));
+    const tone = isNew ? "blue" : "outline";
+    items.push({
+      label: t("agentTools.group.delegation"),
+      value: (
+        <div className="v2-tags" data-testid="tools-delegation">
+          {allow.length ? (
+            allow.map((id) => (
+              <Tag key={id} tone={tone} title={id}>
+                {agentNames?.[id] ?? <span className="mono">{id}</span>}
+              </Tag>
+            ))
+          ) : (
+            <Tag tone={tone}>{t("delegation.reviewAll")}</Tag>
+          )}
+          {isNew && <span className="v2-muted">{t("agentTools.diff.new")}</span>}
+        </div>
+      ),
+    });
+  }
   if (model.allowed || model.allowedDerived)
     items.push({
       label: t("agentTools.group.allowed"),

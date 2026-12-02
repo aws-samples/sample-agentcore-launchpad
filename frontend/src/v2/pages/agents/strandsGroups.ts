@@ -44,6 +44,7 @@ export const SB2_ISSUE_GROUP: Record<Sb2IssueKey, StrandsGroupKey> = {
   agentToolDuplicate: "tools",
   agentToolDescription: "tools",
   agentToolCount: "tools",
+  agentToolA2a: "tools",
   approvalTools: "tools",
   maxToolCalls: "tools",
   maskArgs: "tools",

@@ -3,7 +3,10 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
+import type { AgentTemplateInfo } from "../../../lib/api";
 import { Chooser } from "./NewAgentChooser";
+import { scenarioHref } from "./chooser";
+import { ScenarioGallery } from "./ScenarioGallery";
 
 beforeAll(async () => {
   vi.stubGlobal("document", { documentElement: {} });
@@ -46,5 +49,31 @@ describe("Chooser", () => {
     expect(html).toContain("is not a build method of its own");
     expect(html).not.toContain('class="lit"');
     expect(html).toContain("Does not change the pick");
+  });
+});
+
+describe("the launch page's scenarios", () => {
+  const row = (over: Partial<AgentTemplateInfo>) =>
+    ({ key: "faq", label_key: "templates.blank.label", description_key: "templates.blank.desc", method: "harness",
+      knowledge: "none", guardrail: false, delegation: false, ...over }) as AgentTemplateInfo;
+  const routing = row({
+    key: "routing-agent",
+    label_key: "templates.routingAgent.label",
+    description_key: "templates.routingAgent.desc",
+    method: "zip_runtime",
+    delegation: true,
+  });
+
+  it("shows the Routing agent card from the catalogue, marked as a Strands agent", () => {
+    const html = renderToStaticMarkup(<ScenarioGallery rows={[row({}), routing]} pick="blank" busy={false} onChoose={() => {}} />);
+    expect(html).toContain('data-testid="v3-scenario-routing-agent"');
+    expect(html).toContain("Routing agent");
+    expect(html).toContain("finds the right specialist agent in the Registry");
+    expect(html).toMatch(/data-testid="v3-scenario-routing-agent">.*Strands/);
+  });
+
+  it("the Routing agent continues in the V2 wizard seeded from the scenario", () => {
+    expect(scenarioHref(routing)).toBe("/v2/agents?view=new&scenario=routing-agent");
+    expect(scenarioHref(null)).toBe("/v2/agents?view=new&method=harness");
   });
 });
