@@ -463,8 +463,11 @@ def write_bundle_files(spec: AgentSpec, pkg_dir: Path) -> int:
 
 
 STUDIO_EXTRA_REQUIREMENTS = [
-    # studio's generator imports the strands_tools catalog
-    "strands-agents-tools",
+    # studio's generator imports the strands_tools catalog (calculator, file_read,
+    # file_write, shell, current_time, http_request, editor, retrieve). Pinned: left
+    # open it resolved strands-agents-tools 0.9.0 (2026-11-04), which removed
+    # calculator, current_time and others, so a fresh studio build failed at import.
+    STRANDS_TOOLS_REQUIREMENT,
 ]
 
 # Carries `openai` + `aws-bedrock-token-generator`, which the template's
