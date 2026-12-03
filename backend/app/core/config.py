@@ -434,6 +434,12 @@ class Settings(BaseSettings):
     # microVM whether or not anyone watches it; LAUNCHPAD_CODING_WATCHER_ENABLED=
     # false is the off switch (the hermetic suite uses it).
     coding_watcher_enabled: bool = True
+    # Turn on trace delivery (TRACES → X-Ray, the console's "Enable tracing") for each
+    # deployed agent's runtime — a Harness's backing runtime — in the register stage,
+    # and remove it on delete (services/resource_traces). Without it AgentCore cost
+    # visibility prices only the model calls, never Runtime compute, Memory or
+    # Gateway. LAUNCHPAD_AGENT_TRACE_DELIVERY=false is the off switch.
+    agent_trace_delivery: bool = True
     coding_watcher_interval_s: int = 15
 
     # Advisory USD-per-1M-token prices for observability cost estimates.

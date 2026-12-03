@@ -156,7 +156,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "3"
+          Value: "4"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
       Policies:
@@ -842,7 +842,10 @@ Resources:
           # Logs Insights queries over aws/spans and
           # /aws/bedrock-agentcore/runtimes/*, the CloudWatch token-usage
           # metrics, the account-level X-Ray span destination, and the log
-          # delivery pipeline the policy engine's decision log needs, and the
+          # delivery pipeline the policy engine's decision log needs (and each
+          # agent runtime's / the memory's trace delivery, which cost visibility
+          # needs: opened at deploy, deleted with the agent because AWS leaves a
+          # deleted resource's delivery source behind), and the
           # runtime log-stream listing behind the evaluation wizard's 日志
           # source (DescribeLogStreams + FilterLogEvents). None of
           # StartQuery's siblings (GetQueryResults, StopQuery,
@@ -860,7 +863,11 @@ Resources:
               - cloudwatch:GetMetricData
               - cloudwatch:ListMetrics
               - logs:CreateDelivery
+              - logs:DeleteDelivery
+              - logs:DeleteDeliveryDestination
+              - logs:DeleteDeliverySource
               - logs:DescribeDeliveries
+              - logs:DescribeDeliverySources
               - logs:DescribeLogGroups
               - logs:DescribeLogStreams
               - logs:DescribeResourcePolicies

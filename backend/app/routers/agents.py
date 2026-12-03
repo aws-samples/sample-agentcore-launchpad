@@ -64,6 +64,7 @@ from app.services import (
     oauth_sessions,
     project_quotas,
     registry_console,
+    resource_traces,
     runtime_logs,
     snapshots,
 )
@@ -203,6 +204,12 @@ def delete_agent_cloud_resource(agent: Agent, workspace: WorkspaceContext) -> bo
     asynchronous: the conversation purge reads it back before the role goes."""
     if agent.method == DISCOVERED_METHOD:
         return False
+    # Before the resource: AWS leaves a deleted runtime's trace delivery behind, and a
+    # Harness's backing runtime is only resolvable while the Harness exists. Never
+    # raises — a leftover delivery source must not block the delete.
+    traces = resource_traces.remove_agent_traces(workspace, agent)
+    if traces.get("status") == "failed":
+        logger.warning("agent %s: trace delivery left behind: %s", agent.id, traces)
     if agent.method == "harness":
         harness_method.delete_agent_resources(agent, workspace)
     elif agent.method in ("zip_runtime", "studio"):

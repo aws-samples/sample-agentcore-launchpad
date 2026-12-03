@@ -451,10 +451,22 @@ def run_policy_bootstrap(
         resources["gateway_id"],
         transaction_search_enabled=bool(tx.get("enabled")),
     )
+    # The shared launchpad_memory's spans: without its trace delivery AgentCore cost
+    # visibility never prices Memory (agent runtimes are opened per deploy by the
+    # register stage, services/resource_traces).
+    memory_traces: dict[str, Any] = {"status": "skipped", "reason": "no_memory"}
+    if resources.get("memory_arn") and resources.get("memory_id"):
+        from app.services import resource_traces
+
+        memory_traces = resource_traces.ensure_traces(
+            logs, resources["memory_arn"], resources["memory_id"],
+            transaction_search_enabled=bool(tx.get("enabled")),
+        )
     return {
         "transaction_search": tx,
         "policy_engine": {**engine, "created": engine_created},
         "policies": policies,
         "gateway_attached": attached,
         "gateway_traces": traces,
+        "memory_traces": memory_traces,
     }
