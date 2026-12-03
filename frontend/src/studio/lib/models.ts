@@ -79,6 +79,15 @@ export const BEDROCK_MODELS: BedrockModelOption[] = [
     model_id: 'global.openai.gpt-6-luna',
     model_name: 'GPT-6 Luna (global)',
   },
+  // Amazon Ergo-1.0: inference profiles only (Converse + tool use probed 2026-12-02).
+  {
+    model_id: 'global.amazon.ergo-1.0',
+    model_name: 'Amazon Ergo 1.0 (global)',
+  },
+  {
+    model_id: 'us.amazon.ergo-1.0',
+    model_name: 'Amazon Ergo 1.0 (US)',
+  },
   {
     model_id: 'global.anthropic.claude-sonnet-5-5',
     model_name: 'Claude Sonnet 5.5 (global)',

@@ -118,6 +118,11 @@ export const MODEL_CATALOG: Record<ModelSource, ModelOption[]> = {
       label: "Nova 2 Lite (global)",
       api_format: "converse_stream",
     },
+    // Amazon Ergo-1.0 (re:Invent 2026): inference profiles only — the bare
+    // `amazon.ergo-1.0` refuses on-demand. Both profiles live-probed (Converse +
+    // tool use, returns reasoningContent) in us-west-2 and us-east-1, 2026-12-02.
+    { model_id: "global.amazon.ergo-1.0", label: "Amazon Ergo 1.0 (global)", api_format: "converse_stream" },
+    { model_id: "us.amazon.ergo-1.0", label: "Amazon Ergo 1.0 (US)", api_format: "converse_stream" },
     // OpenAI GPT-5.6 Sol through the native Bedrock US cross-region inference
     // profile (Converse) — the system architect preset's default (backend
     // `system_agents/presets.py`), kept so its configure page stays on a listed id.

@@ -92,8 +92,10 @@ before the agent is invoked; omit it and the platform mints a fitting one. When
 AgentCore cannot mount a runtime bucket (HTTP 424, "S3 mount failed: access denied", the
 bucket was not found, the Region was rejected), the call answers `424 agent.mount_failed`
 with AWS's reason in `detail.reason`; a retry cannot succeed until the bucket, its policy,
-the agent's execution role or the mount's Region is fixed. On a stream both codes arrive
-as the `error` event.
+the agent's execution role or the mount's Region is fixed. An agent whose AgentCore
+Runtime is quarantined in AWS Agent Registry answers `409 agent.quarantined` (the runtime's
+`quarantineStatus` in `detail.quarantine_status`); it refuses every turn until the
+quarantine is lifted. On a stream these codes arrive as the `error` event.
 
 **Sync invoke has a deadline: use the stream for chat.** A synchronous invoke sends
 nothing until the whole answer exists, and a proxy in front of the console cuts such a

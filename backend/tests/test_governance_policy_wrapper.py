@@ -73,6 +73,8 @@ def test_update_gateway_preserves_supported_fields():
         ],
         "exceptionLevel": "DEBUG",
         "wafConfiguration": {"failureMode": "FAIL_CLOSE"},
+        "domainOverride": {"domains": ["gw.example.test"]},
+        "workloadIdentityTemplateArn": "arn:aws:iam::123:workload-identity-template/agents",
         "policyEngineConfiguration": {"arn": "arn:old", "mode": "ENFORCE"},
         "createdAt": now,
         "updatedAt": now,
@@ -103,12 +105,29 @@ def test_update_gateway_preserves_supported_fields():
         "interceptorConfigurations",
         "exceptionLevel",
         "wafConfiguration",
+        "domainOverride",
+        "workloadIdentityTemplateArn",
     ):
         assert params[field] == gateway[field]
     assert "status" not in params
     assert "gatewayArn" not in params
     assert "workloadIdentityDetails" not in params
     assert "webAclArn" not in params
+
+
+def test_update_gateway_echo_covers_every_update_gateway_member():
+    """UpdateGateway resets every omitted optional field, so the echo must name every
+    member the API takes. Read from the shipped botocore model: a new UpdateGateway
+    field (domainOverride and workloadIdentityTemplateArn arrived in 1.44.17) fails
+    here instead of being silently stripped by Launchpad's next gateway update."""
+    import botocore.session
+
+    model = botocore.session.get_session().get_service_model("bedrock-agentcore-control")
+    members = set(model.operation_model("UpdateGateway").input_shape.members)
+    # set explicitly by gateway_replace_params / changed by the caller
+    explicit = {"gatewayIdentifier", "name", "roleArn", "authorizerType",
+                "policyEngineConfiguration"}
+    assert members - explicit == set(policy._GATEWAY_UPDATE_FIELDS)
 
 
 def test_update_gateway_fetches_fresh_state():
@@ -326,3 +345,34 @@ def test_short_client_tokens_are_normalized_for_agentcore():
     assert control.create_policy_engine.call_args.kwargs["clientToken"] == expected
     assert control.create_policy.call_args.kwargs["clientToken"] == expected
     assert control.start_policy_generation.call_args.kwargs["clientToken"] == expected
+
+
+def test_bootstrap_attach_echoes_the_gateway_instead_of_resetting_it(monkeypatch):
+    """`policy_bootstrap.attach_engine_to_gateway` used to send only the authorizer and
+    the engine, so attaching reset interceptors, the KMS key, WAF, a custom domain and an
+    identity template (UpdateGateway replace semantics)."""
+    from app.services import policy_bootstrap
+
+    monkeypatch.setattr(policy_bootstrap.time, "sleep", lambda _s: None)
+    control = MagicMock()
+    control.get_gateway.return_value = {
+        "gatewayId": "gw-1",
+        "name": "gw",
+        "roleArn": "arn:role",
+        "authorizerType": "CUSTOM_JWT",
+        "authorizerConfiguration": {"customJWTAuthorizer": {"discoveryUrl": "https://i/x"}},
+        "protocolType": "MCP",
+        "kmsKeyArn": "arn:kms",
+        "interceptorConfigurations": [{"interceptor": {"lambda": {"arn": "arn:l"}},
+                                       "interceptionPoints": ["REQUEST"]}],
+        "workloadIdentityTemplateArn": "arn:aws:iam::123:workload-identity-template/t",
+        "status": "READY",
+    }
+    assert policy_bootstrap.attach_engine_to_gateway(control, "gw-1", "arn:engine") is True
+    sent = control.update_gateway.call_args.kwargs
+    assert sent["gatewayIdentifier"] == "gw-1"
+    assert sent["policyEngineConfiguration"] == {"arn": "arn:engine", "mode": "ENFORCE"}
+    for field in ("kmsKeyArn", "interceptorConfigurations", "workloadIdentityTemplateArn",
+                  "authorizerConfiguration", "protocolType"):
+        assert sent[field] == control.get_gateway.return_value[field]
+    assert "status" not in sent

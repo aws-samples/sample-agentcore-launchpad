@@ -517,6 +517,14 @@ class Settings(BaseSettings):
         "us.moonshotai.kimi-k3": {
             "input": 3.30, "output": 16.50, "cache_read": 0.33, "cache_write": 4.125,
         },
+        # Amazon Ergo-1.0 (re:Invent 2026), Bedrock model card, Standard tier, read
+        # 2026-12-02 — https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+        # Inference profiles only (the bare id refuses on-demand). Global CRIS is the
+        # unprefixed key; US Geo CRIS carries the 10% premium.
+        "ergo-1.0": {"input": 1.00, "output": 3.00, "cache_read": 0.03, "cache_write": 1.25},
+        "us.amazon.ergo-1.0": {
+            "input": 1.10, "output": 3.30, "cache_read": 0.033, "cache_write": 1.375,
+        },
     }
     model_prices_meta: dict[str, Any] = {}  # written by the price refresher
     # eval-cost §1.2: overrides of the evaluation unit prices (runtime vCPU / GB-hour,

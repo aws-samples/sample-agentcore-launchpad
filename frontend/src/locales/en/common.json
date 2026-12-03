@@ -2850,6 +2850,7 @@
     "agent.upstream_error": "The agent's model or runtime failed before answering — usually temporary. Send the turn again; if it keeps failing, open the agent's traces.",
     "agent.model_access_denied": "The agent is not allowed to call its model: its execution role does not grant the model, or this account has no access to it. Sending the turn again will not help. Redeploy the agent so its role is regenerated, enable access to the model in Amazon Bedrock, or pick another model.",
     "agent.mount_failed": "The agent's runtime could not mount its storage, so the turn did not run. Sending it again will not help: fix the bucket or file system, its policy, the agent's execution role, or the mount's Region first.",
+    "agent.quarantined": "The agent's runtime is quarantined in AWS Agent Registry, so it refuses new turns and its running sessions were stopped. Sending the turn again will not help: ask whoever quarantined it (the security or platform team) to lift the quarantine once the investigation is done.",
     "invoke.session_id_incompatible": "This agent's storage is mounted per session, so the session ID must be 33 to 256 characters, start with a letter or digit, and contain only letters, digits, \"_\" and \"-\". Pick another session ID or leave it out.",
     "agent_tools.jwt_inbound": "This agent cannot be offered as a tool: its Runtime accepts JWT bearer tokens only, and the calling agent signs with IAM.",
     "agent_tools.not_deployed": "This agent cannot be offered as a tool: it is not deployed.",
