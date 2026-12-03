@@ -262,3 +262,16 @@ def no_quarantine_readback(monkeypatch):
     from app.services import invoke
 
     monkeypatch.setattr(invoke, "runtime_quarantine_status", lambda agent, workspace: None)
+
+
+@pytest.fixture(autouse=True)
+def no_agent_trace_delivery(monkeypatch):
+    # The register stage opens, and agent deletion removes, the runtime's trace
+    # delivery on real AWS (services/resource_traces); hermetic deploy/delete tests
+    # must never reach it. tests/test_resource_traces.py drives the module directly.
+    from app.services import resource_traces
+
+    monkeypatch.setattr(resource_traces, "ensure_agent_traces",
+                        lambda workspace, agent: {"status": "skipped", "reason": "test"})
+    monkeypatch.setattr(resource_traces, "remove_agent_traces",
+                        lambda workspace, agent: {"status": "skipped", "reason": "test"})

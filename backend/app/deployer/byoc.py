@@ -818,6 +818,9 @@ def _register_mcp_server(ctx: StageContext, agent: Agent) -> StageResult:
     db = ctx.session()
     try:
         row = db.get(Agent, agent.id)
+        from app.deployer.registration import open_agent_tracing
+
+        tracing = open_agent_tracing(ctx, row)
         spec = AgentSpec(**row.spec)
         mcp = spec.mcp
         if mcp is None or not mcp.client_id:  # generate always stamps it
@@ -860,7 +863,7 @@ def _register_mcp_server(ctx: StageContext, agent: Agent) -> StageResult:
         "an approved record back to DRAFT) — refresh it from Governance → Gateway → "
         "Registry import when the catalog should list these tools"
     )
-    return StageResult(detail=detail)
+    return StageResult(detail=f"{detail} · {tracing}")
 
 
 STAGES = {

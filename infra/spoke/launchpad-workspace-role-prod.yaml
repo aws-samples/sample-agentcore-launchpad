@@ -141,7 +141,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "3"
+          Value: "4"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
       Policies:
@@ -745,7 +745,12 @@ Resources:
           # Logs Insights queries over aws/spans and
           # /aws/bedrock-agentcore/runtimes/*, the CloudWatch token-usage
           # metrics, the account-level X-Ray span destination, and the log
-          # delivery pipeline the policy engine's decision log needs. None of
+          # delivery pipeline the policy engine's decision log needs (and each
+          # agent runtime's / the memory's trace delivery, which cost visibility
+          # needs: opened at deploy, deleted with the agent because AWS leaves a
+          # deleted resource's delivery source behind; CreateDelivery to an XRAY
+          # destination writes the X-Ray resource policy as the caller, hence
+          # xray:PutResourcePolicy / ListResourcePolicies). None of
           # StartQuery's siblings (GetQueryResults, StopQuery,
           # DescribeLogGroups) accept a resource, and the account-level X-Ray
           # setting has no ARN at all.
@@ -755,7 +760,11 @@ Resources:
               - cloudwatch:GetMetricData
               - cloudwatch:ListMetrics
               - logs:CreateDelivery
+              - logs:DeleteDelivery
+              - logs:DeleteDeliveryDestination
+              - logs:DeleteDeliverySource
               - logs:DescribeDeliveries
+              - logs:DescribeDeliverySources
               - logs:DescribeLogGroups
               - logs:DescribeResourcePolicies
               - logs:FilterLogEvents
@@ -768,6 +777,8 @@ Resources:
               - logs:StartQuery
               - logs:StopQuery
               - xray:GetTraceSegmentDestination
+              - xray:ListResourcePolicies
+              - xray:PutResourcePolicy
               - xray:UpdateTraceSegmentDestination
             Resource: "*"
 

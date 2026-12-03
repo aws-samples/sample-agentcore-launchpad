@@ -5182,6 +5182,40 @@ CloudWatch a couple of minutes after the invoke). Use it to test a custom
 evaluator or investigate one session; a stored, repeatable score is the batch
 run's job (below).
 
+### Trace delivery for agent runtimes and memories
+
+AgentCore agent cost visibility prices a span only for a resource whose **tracing** is
+on (devguide "Check your setup is ready for cost"); without it only an agent's ADOT
+model-call spans reach `aws/spans`, so Runtime compute, Memory, Gateway and built-in
+tool cost never appears. Tracing is a CloudWatch vended-log delivery — source
+(`logType=TRACES`, the resource ARN) → destination (`XRAY`) → delivery — named
+`<resourceId>-traces-source` / `-traces-destination` like the console's **Enable
+tracing** and the AgentCore CLI (`services/resource_traces.py`).
+
+- **Opened per deploy** by the shared register stage (`deployer/registration.open_agent_tracing`,
+  also the BYOC MCP-server register path) for every Launchpad runtime: zip / Studio /
+  container / BYOC on the agent's own runtime, a **Harness on its backing runtime**
+  `harness_<name>-…` — a Harness ARN is refused as a TRACES source (live 2026-12-03).
+  A discovered (imported) runtime is never touched. Requires Transaction Search
+  (read, cached 10 min per workspace; never turned on here).
+- **The shared memory** (`resources.memory_arn`) is opened by the policy bootstrap next
+  to the Gateway's channel (`run_policy_bootstrap` → `memory_traces`).
+- **Removed on delete**, before the resource (`routers/agents.delete_agent_cloud_resource`):
+  AWS leaves a deleted resource's delivery source behind (orphans were found in dev),
+  and a Harness's backing runtime is only resolvable while the Harness exists.
+- An existing source under another name (the console's `WdDeliverySource-<n>`) is
+  adopted, not duplicated. Every outcome (`created` / `present` / `skipped` / `failed`)
+  is reported in the stage detail and never fails a deploy or a delete.
+- `LAUNCHPAD_AGENT_TRACE_DELIVERY=false` turns it off; `backend/scripts/enable_agent_traces.py
+  [--workspace ID] [--dry-run]` backfills agents deployed before this.
+- A spoke workspace needs template **v4** (`logs:DescribeDeliverySources`, the three
+  `logs:Delete*` delivery actions, and `xray:PutResourcePolicy` / `ListResourcePolicies` —
+  `CreateDelivery` to an XRAY destination writes the X-Ray resource policy as the caller,
+  so without them it answers AccessDenied "for this Delivery Destination"; live on the
+  936 spoke 2026-12-03); on an older stack the open/remove reports
+  `failed (AccessDeniedException)` and the console's "update the spoke stack" notice
+  shows.
+
 ### Spend attribution and threshold alerts
 
 **Spend.** The dashboard already estimates cost per model from the `model_prices` map;
