@@ -21,13 +21,13 @@ def register_stage(ctx: StageContext, agent: Agent) -> StageResult:
     db = ctx.session()
     try:
         row = db.get(Agent, agent.id)
-        tracing = open_agent_tracing(ctx, row)
         try:
             result = register_agent_record(row, ctx.workspace)
         except RegistryUnavailableError as exc:
-            detail = f"registry unavailable · register skipped · {exc.message} · {tracing}"
+            detail = f"registry unavailable · register skipped · {exc.message}"
             ctx.log(detail)
-            return StageResult(skipped=True, detail=detail)
+            # tracing does not depend on the Registry: open it on this path too
+            return StageResult(skipped=True, detail=f"{detail} · {open_agent_tracing(ctx, row)}")
         row.registry_record_id = result["record_id"]
         db.commit()
         verb = "created" if result["created"] else "refreshed"
@@ -40,6 +40,8 @@ def register_stage(ctx: StageContext, agent: Agent) -> StageResult:
             "auto-submitted" if result["created"] else "DRAFT — needs re-approval"
         )
         ctx.log(f"a2a record {verb} · {result['record_id']} · {submitted}")
+        # after the record, so the stage log still leads with the registry outcome
+        tracing = open_agent_tracing(ctx, row)
         detail = f"registry (A2A) {verb} · {result['record_id']} · {tracing}"
         if row.system_key:
             # The preset's Skill gets its own record, after the package stage has
