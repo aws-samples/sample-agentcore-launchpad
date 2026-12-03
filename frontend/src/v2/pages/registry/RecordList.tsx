@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../../../auth/auth-context";
-import { api, type DiscoverableRegistryRecord, errorMessage } from "../../../lib/api";
+import {
+  api,
+  type DiscoverableRegistryRecord,
+  errorMessage,
+  type RegistrySearchResult,
+  type RegistrySearchType,
+} from "../../../lib/api";
 import { deletedMessage, REGISTRY_STATUSES, REGISTRY_TYPES } from "../../../lib/registry";
 import { fmtTime } from "../../format";
 import { useLoad, usePaged, useV2Toast } from "../../hooks";
@@ -33,6 +39,9 @@ import { ImportGatewayDialog } from "./ImportGateway";
 import { StatusTag, SystemTag, TypeTag } from "./tags";
 
 type Tab = "records" | "discoverable";
+
+// SearchDiscoverableRegistryRecords rankings; HYBRID (keyword + semantic) is the default
+const SEARCH_TYPES: RegistrySearchType[] = ["HYBRID", "SEMANTIC", "KEYWORD"];
 
 interface ListData {
   records: RegistryRecord[];
@@ -122,6 +131,8 @@ export function RecordList() {
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
   const [searchHits, setSearchHits] = useState<RegistryRecord[] | null>(null);
+  const [searchType, setSearchType] = useState<RegistrySearchType>("HYBRID");
+  const [searchMeta, setSearchMeta] = useState<Omit<RegistrySearchResult, "records"> | null>(null);
   const [searching, setSearching] = useState(false);
   const [deleting, setDeleting] = useState<RegistryRecord | null>(null);
   // `?import=gateway` (V3's 导入 Gateway) opens the gateway picker directly
@@ -149,8 +160,12 @@ export function RecordList() {
   }, [records, searchHits, type, status, q]);
   const paged = usePaged(rows, 12);
   // an empty table after a search or a filter is "nothing matched", not "no records"
+  // HYBRID / KEYWORD only return lexical matches: a query in another language than the
+  // records finds nothing there, while SEMANTIC still ranks the nearest records
   const emptyText = searchHits
-    ? t("v2.registry.searchNoHits", { q: q.trim() })
+    ? searchMeta && searchMeta.search_type !== "SEMANTIC"
+      ? t("v2.registry.searchNoHitsTrySemantic", { q: q.trim() })
+      : t("v2.registry.searchNoHits", { q: q.trim() })
     : records.length > 0
       ? t("v2.registry.filterNoHits")
       : t("v2.registry.empty");
@@ -172,8 +187,12 @@ export function RecordList() {
     }
     setSearching(true);
     try {
-      const body = await api.registrySearch(q.trim());
-      setSearchHits(body.records);
+      const { records: hits, ...meta } = await api.registrySearch(q.trim(), {
+        searchType,
+        type: type || undefined,
+      });
+      setSearchHits(hits);
+      setSearchMeta(meta);
     } catch (err) {
       toast("error", errorMessage(err));
     } finally {
@@ -379,6 +398,14 @@ export function RecordList() {
           />
           <div className="end">
             <form className="v2-row" onSubmit={(e) => void runSearch(e)}>
+              <FilterSelect
+                label={t("v2.registry.searchMode")}
+                value={searchType}
+                onChange={(v) => setSearchType(v as RegistrySearchType)}
+                options={SEARCH_TYPES.map((st) => ({ value: st, label: t(`v2.registry.searchType.${st}`) }))}
+                title={t("v2.registry.searchModeHint")}
+                testId="v2-registry-search-type"
+              />
               <SearchInput
                 value={q}
                 onChange={(v) => {
@@ -403,6 +430,21 @@ export function RecordList() {
             }
           >
             {t("v2.registry.searchResults", { count: searchHits.length, q })}
+            {searchMeta && (
+              <>
+                {" · "}
+                {t("v2.registry.searchUsed", { mode: t(`v2.registry.searchType.${searchMeta.search_type}`) })}
+                {searchMeta.search_type !== searchMeta.requested_search_type && (
+                  <>
+                    {" · "}
+                    {t("v2.registry.searchFellBack", {
+                      mode: t(`v2.registry.searchType.${searchMeta.requested_search_type}`),
+                    })}
+                  </>
+                )}
+                {searchMeta.truncated && <>{" · "}{t("v2.registry.searchTruncated")}</>}
+              </>
+            )}
           </Alert>
         )}
         <Table

@@ -205,17 +205,89 @@ def test_wait_record_settled():
     assert record["status"] == "DRAFT"
 
 
-def test_search_caps_max_results():
+def test_search_defaults_to_hybrid_within_its_page_limit():
     client = MagicMock()
     client.search_discoverable_registry_records.return_value = {
-        "registryRecords": [{"name": "a", "recordType": "AGENT"}]
+        "registryRecords": [{"name": "a", "recordType": "AGENT"}], "searchType": "HYBRID"
     }
     out = reg.search_records(client, [RID], "expense")
-    assert out[0]["descriptorType"] == "A2A"
-    assert (
-        client.search_discoverable_registry_records.call_args.kwargs["maxResults"]
-        <= 20
+    assert out["records"][0]["descriptorType"] == "A2A"
+    assert out["search_type"] == "HYBRID" and out["truncated"] is False
+    kwargs = client.search_discoverable_registry_records.call_args.kwargs
+    # HYBRID / SEMANTIC refuse maxResults > 20 (ValidationException); KEYWORD takes 50
+    assert kwargs["searchType"] == "HYBRID" and kwargs["maxResults"] == 20
+    assert "filters" not in kwargs and "nextToken" not in kwargs
+    reg.search_records(client, [RID], "x" * 400, search_type="keyword", descriptor_type="MCP")
+    kwargs = client.search_discoverable_registry_records.call_args.kwargs
+    assert kwargs["searchType"] == "KEYWORD" and kwargs["maxResults"] == 50
+    assert len(kwargs["searchQuery"]) == reg.SEARCH_QUERY_MAX_CHARS
+    assert kwargs["filters"] == {"recordType": {"$eq": "MCP"}}
+    with pytest.raises(ValueError):
+        reg.search_records(client, [RID], "q", search_type="FUZZY")
+    with pytest.raises(ValueError):
+        reg.search_records(client, [RID], "q", descriptor_type="nope")
+
+
+def _rec(i):
+    return {"name": f"r{i}", "recordType": "MCP"}
+
+
+def test_search_follows_next_token_through_short_pages():
+    client = MagicMock()
+    client.search_discoverable_registry_records.side_effect = [
+        {"registryRecords": [], "nextToken": "t1", "searchType": "SEMANTIC"},
+        {"registryRecords": [_rec(1)], "nextToken": "t2", "searchType": "SEMANTIC"},
+        {"registryRecords": [_rec(2)], "searchType": "SEMANTIC"},
+    ]
+    out = reg.search_records(client, [RID], "q", search_type="SEMANTIC")
+    assert [r["name"] for r in out["records"]] == ["r1", "r2"] and not out["truncated"]
+    calls = [c.kwargs for c in client.search_discoverable_registry_records.call_args_list]
+    assert [c.get("nextToken") for c in calls] == [None, "t1", "t2"]
+    # the token is bound to the first page's query / type / filters
+    assert all({k: v for k, v in c.items() if k != "nextToken"} == calls[0] for c in calls)
+
+
+def test_search_stops_at_the_cap_and_says_so():
+    client = MagicMock()
+    client.search_discoverable_registry_records.side_effect = [
+        {"registryRecords": [_rec(i) for i in range(50)], "nextToken": f"t{p}"}
+        for p in range(5)
+    ]
+    out = reg.search_records(client, [RID], "", search_type="KEYWORD", max_results=120)
+    assert len(out["records"]) == 120 and out["truncated"] is True
+    assert client.search_discoverable_registry_records.call_count == 3
+    endless = MagicMock()
+    endless.search_discoverable_registry_records.return_value = {
+        "registryRecords": [], "nextToken": "t"}
+    out = reg.search_records(endless, [RID], "q")
+    assert out["records"] == [] and out["truncated"] is True
+    assert endless.search_discoverable_registry_records.call_count == reg._SEARCH_PAGES_CAP
+
+
+def test_search_falls_back_to_keyword_where_semantic_search_is_missing():
+    from botocore.exceptions import ClientError
+
+    refused = ClientError(
+        {"Error": {"Code": "ValidationException", "Message": "not available"},
+         "reason": "UnsupportedInRegion"},
+        "SearchDiscoverableRegistryRecords",
     )
+    client = MagicMock()
+    client.search_discoverable_registry_records.side_effect = [
+        refused, {"registryRecords": [_rec(1)], "searchType": "KEYWORD"}]
+    out = reg.search_records(client, [RID], "q", search_type="HYBRID")
+    assert out["search_type"] == "KEYWORD" and out["requested_search_type"] == "HYBRID"
+    calls = [c.kwargs for c in client.search_discoverable_registry_records.call_args_list]
+    assert [c["searchType"] for c in calls] == ["HYBRID", "KEYWORD"]
+    assert calls[1]["maxResults"] == 50
+    other = ClientError(
+        {"Error": {"Code": "ValidationException", "Message": "bad"},
+         "reason": "FieldValidationFailed"},
+        "SearchDiscoverableRegistryRecords",
+    )
+    client.search_discoverable_registry_records.side_effect = [other]
+    with pytest.raises(ClientError):
+        reg.search_records(client, [RID], "q")
 
 
 def test_harness_skills_round_trip():
@@ -532,3 +604,26 @@ def test_a_different_conflict_is_not_retried(monkeypatch):
     with pytest.raises(Exception, match="already PENDING_APPROVAL"):
         reg.submit_record(_Client(), "reg-1", "rec-1")
     assert calls["n"] == 1
+
+
+def test_search_route_passes_the_ranking_and_type_through(client, monkeypatch):
+    import app.services.registry_console as console_mod
+
+    data = MagicMock()
+    data.search_discoverable_registry_records.return_value = {
+        "registryRecords": [{"recordId": "r1", "name": "a", "recordType": "AGENT"}],
+        "searchType": "SEMANTIC",
+    }
+    monkeypatch.setattr(console_mod, "registry_data_client", lambda _ws: data)
+    monkeypatch.setattr(console_mod, "_registry_id", lambda _ws: "reg")
+    body = client.get("/api/registry/records/search?q=hr&search_type=SEMANTIC&type=A2A").json()
+    assert [r["record_id"] for r in body["records"]] == ["r1"]
+    assert body["search_type"] == "SEMANTIC" and body["truncated"] is False
+    kwargs = data.search_discoverable_registry_records.call_args.kwargs
+    assert kwargs["searchType"] == "SEMANTIC"
+    assert kwargs["filters"] == {"recordType": {"$eq": "AGENT"}}
+    client.get("/api/registry/records/search?q=hr")
+    assert data.search_discoverable_registry_records.call_args.kwargs["searchType"] == "HYBRID"
+    assert client.get("/api/registry/records/search?q=hr&search_type=FUZZY").status_code == 422
+    res = client.get("/api/registry/records/search?q=hr&type=nope")
+    assert res.status_code == 422 and res.json()["code"] == "registry.bad_type"

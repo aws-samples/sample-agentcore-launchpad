@@ -2012,7 +2012,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `GET` | `/api/governance/guardrail` | member | ws | 该 Workspace 是否有 `launchpad-pii` 护栏及其状态 |
 | `POST` | `/api/governance/guardrail` | admin | project | `201` → 护栏视图。创建预设，或接管同名的已有护栏 |
 | `GET` | `/api/traces/{session_id}?lookback_hours=` | member | project | 会话的 span 链路。在绑定多个项目的 Workspace 中，只能读取当前项目的对话会话（否则 `404 trace.not_found`） |
-| `GET` | `/api/registry/records/search?q=` | member | project | `{records[…]}`：注册中心语义搜索；项目外 Agent 的 A2A 记录被去掉 |
+| `GET` | `/api/registry/records/search?q=&search_type=&type=` | member | project | `{records[…], search_type, requested_search_type, truncated}`：注册中心检索（`search_type` 默认 `HYBRID`，可选 `SEMANTIC` / `KEYWORD`；`type` 为 `A2A` / `MCP` / `AGENT_SKILLS` 时在服务端筛选，未知类型 → `422 registry.bad_type`）；翻页最多取 100 条；`search_type` 为实际使用的排序方式（不支持语义检索的区域为 KEYWORD）；项目外 Agent 的 A2A 记录被去掉 |
 | `GET` | `/api/registry/attachables?refresh=` | member | project | 创建向导可挂载的已批准 MCP 服务器与技能，按 Workspace 缓存 60 秒 |
 | `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required` |
 | `PUT` | `/api/registry/records/{record_id}` | `infra` | project | `{description, url, skill_md, staging_id, index}` 中任意项 → 记录。改内容会递增记录版本；DEPRECATED、A2A 与系统托管的记录不可编辑。`400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`，`410 registry.staging_expired` |

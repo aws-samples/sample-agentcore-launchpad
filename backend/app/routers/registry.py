@@ -340,11 +340,26 @@ def list_records(
 @router.get("/records/search")
 def search(
     q: str,
+    search_type: Literal["HYBRID", "SEMANTIC", "KEYWORD"] = "HYBRID",
+    type: str | None = None,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    records = _visible_records(ws, viewer, console.console_search(ws.context, q))
-    return {"records": _with_system(ws, records)}
+    """``SearchDiscoverableRegistryRecords``: ``search_type`` picks the ranking
+    (HYBRID by default; a Region without semantic search falls back to KEYWORD and
+    ``search_type`` in the reply says so), ``type`` narrows to one record type
+    server-side, and pages are followed up to a cap — ``truncated`` flags more."""
+    try:
+        found = console.console_search(ws.context, q, search_type, type or None)
+    except ValueError as exc:  # unknown ?type= — a caller mistake, not a 500
+        raise AppError("registry.bad_type", str(exc), status_code=422) from exc
+    records = _visible_records(ws, viewer, found["records"])
+    return {
+        "records": _with_system(ws, records),
+        "search_type": found["search_type"],
+        "requested_search_type": found["requested_search_type"],
+        "truncated": found["truncated"],
+    }
 
 
 def _discoverable_out(record: dict[str, Any]) -> dict[str, Any]:
