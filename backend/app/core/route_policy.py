@@ -401,6 +401,13 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/api/governance/gateways/{gateway_id}/mode"): INFRA,
     ("POST", "/api/governance/gateways/{gateway_id}/generations"): INFRA,
     ("GET", "/api/governance/gateways/{gateway_id}/generations/{generation_id}"): MEMBER,
+    ("GET", "/api/governance/gateways/{gateway_id}/guardrails"): MEMBER,
+    # read-only POSTs (local checks / a rendered template, no AWS write): participation
+    ("POST", "/api/governance/gateways/{gateway_id}/guardrails/validate"): PERM_PROJECT_USE,
+    ("POST", "/api/governance/gateways/{gateway_id}/guardrails/draft"): PERM_PROJECT_USE,
+    # a vendor API key and the engine every gateway on it shares: administrator only
+    ("PUT", "/api/governance/gateways/{gateway_id}/guardrail-providers/{provider_id}"): ADMIN,
+    ("DELETE", "/api/governance/gateways/{gateway_id}/guardrail-providers/{provider_id}"): ADMIN,
     ("GET", "/api/governance/gateways/{gateway_id}/audit"): MEMBER,
     ("GET", "/api/governance/gateways/{gateway_id}/decisions"): MEMBER,
     ("GET", "/api/governance/operations/{operation_id}"): MEMBER,
@@ -2035,6 +2042,8 @@ _DATA_ROUTES = (
     ("DELETE", "/api/context-layer/gateway"),
     ("POST", "/api/memory/resources/{memory_id}/adopt"),
     ("POST", "/api/governance/guardrail"),
+    ("PUT", "/api/governance/gateways/{gateway_id}/guardrail-providers/{provider_id}"),
+    ("DELETE", "/api/governance/gateways/{gateway_id}/guardrail-providers/{provider_id}"),
     ("PUT", "/api/release-policies/{workspace_id}"),
     ("POST", "/api/identity/consent-portal"),
     ("DELETE", "/api/identity/consent-portal"),

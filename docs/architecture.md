@@ -3645,6 +3645,139 @@ also returns `actions_uncovered_targets: [names]` for every `http` / `inference`
 target, which the panel renders as a one-line hint ("N target(s) expose no tool
 schema: …") so an empty ACTIONS cell is not misread as a discovery failure.
 
+### Policy guardrails
+
+Launchpad has two content-protection layers, and they are complementary. The
+platform PII guardrail (`app/services/guardrail.py`, one `launchpad-pii` Bedrock
+guardrail per workspace) runs `ApplyGuardrail` on the prompt and the final answer
+inside the invoke chain — Launchpad agents call models directly, so only that layer
+sees them. **Policy guardrails** run at the AgentCore Gateway, on the traffic that
+passes through it: MCP tool calls and results, and inference targets. They are
+managed from the gateway detail's **GUARDRAILS** section and are owned by
+`app/services/policy_guardrails.py`; the wrappers (`register_guardrail_provider`,
+`remove_guardrail_provider`, `wait_policy_engine_settled`, the API-key credential
+provider calls, `policy_definition` / `validation_mode`) sit in
+`app/services/agentcore/policy.py`.
+
+A guardrail policy names a guardrail **check** in its condition
+(`BedrockGuardrails::SensitiveInformation(["EMAIL"], ["$.result.content[*].text"])`)
+and one of four effects:
+
+| Effect | What it does | Targets |
+|---|---|---|
+| `suppressOutput` | holds the whole response, checks it once, returns an error instead (`Output blocked by policy: …`) | all, incl. HTTP |
+| `interruptOutput` | screens a streamed response in 1,024-character windows, ends it with an error event | inference, MCP |
+| `redactOutput` | masks each finding (`{EMAIL}`) and lets the response continue | inference, MCP |
+| `redactInput` | masks findings in the request before the target receives it | inference, MCP |
+
+Facts the module relies on, measured live on 2026-12-02 against an isolated gateway
+(echo Lambda MCP target) unless noted as documented:
+
+- **Definition member and mode.** A guardrail statement is Dogwood: the `cedar`
+  member of `PolicyDefinition` rejects it (`unexpected token guardrails`), so it is
+  sent in the `policy` member, with `validationMode=IGNORE_ALL_FINDINGS` (the
+  authoring guidance's rule — that mode only suppresses analysis findings; parse,
+  schema and capability errors still raise). `create_policy` / `update_policy` infer
+  this from the statement; mode-only updates (promote / rollback) pass
+  `is_guardrail_policy(current)`.
+- **Behaviour on an MCP tool.** `redactOutput` and `redactInput` return the result
+  with `{EMAIL}` in place of the address (HTTP 200); `interruptOutput` and
+  `suppressOutput` answer **HTTP 403** with JSON-RPC `-32002` `Output blocked by
+  policy: Policy evaluation denied due to <policy-id>`. A `LOG_ONLY` guardrail never
+  changes the response.
+- **Checks come from the engine.** `GetPolicyEngine` returns
+  `policyInformationProviderConfiguration` — every registered provider with its
+  `providerCapabilities` (argument types, result fields = categories, methods).
+  `check_catalog` turns that into the composer's catalog, so categories and
+  checks are never hard-coded; the fixture
+  `backend/tests/fixtures/policy_provider_capabilities.json` is a real capture with
+  all five vendors registered.
+- **Third-party providers** (`CheckPoint`, `Netskope`, `PromptSecurity`,
+  `Rubrik`, `Zscaler`; `BedrockGuardrails` is built in and cannot be configured):
+  the vendor API key goes to an AgentCore Identity API-key credential provider
+  (`lp-guardrail-<provider>-<engine>-<suffix>`, Launchpad-owned, tagged managed) and
+  `UpdatePolicyEngine` registers `{providerConfiguration: {credentialProvider:
+  {apiKey: {arn}}, url: {optionalValue}}}`. AWS verifies the key with a test request;
+  a rejected key leaves the engine **`UPDATE_FAILED`**
+  (`Zscaler: Invalid credentials for provider Zscaler (HTTP 401)`) with the provider
+  still in the map — which would block every policy change on the gateway. So
+  `put_provider` rolls back (removes a new provider, or re-registers the previous key
+  and URL), deletes the key provider it just created, and returns `registered:
+  false` with the vendor's reasons. A rotation creates a *new* key provider rather
+  than overwriting the working one, and deletes the superseded Launchpad-owned one
+  only after the vendor accepts the new key. Removing a provider is refused while a
+  policy still calls its checks (`409 governance.guardrail_provider_in_use`, mirroring
+  AWS's `ConflictException`). Netskope and Rubrik have no default URL; URL host rules
+  are checked locally before the call and again by AWS (`URL host is not an endpoint
+  of this provider`, `URL must not set a port`). The key is write-only: never echoed,
+  journaled (`guardrail_provider.put` / `.delete` `PolicyChange` rows carry only the
+  credential *kind* and ARN) or logged.
+- **IAM.** Checks run with the gateway role's credentials and fail closed:
+  `launchpad-gateway-role` (CDK) and the spoke-workspace gateway role
+  (`workspace_iam.gateway_role_policy`) gain `PolicyGuardrailChecks`
+  (`bedrock:InvokeGuardrailChecks` on `*`; it was missing before — every check
+  would have denied). Vendor keys are read through the existing `IdentityVault`
+  and `IdentitySecrets` grants. `guardrail_iam_preflight` simulates these on the
+  live role and the section shows the remediation when they are missing.
+
+**Authoring.** `GET …/guardrails` returns providers, the check catalog, the four
+effects, the actions a guardrail policy can name (MCP actions from the tool schemas
+plus each inference target's candidate operations, marked `inferred`) with the
+effects each accepts and recommended data paths, the guardrail policies, and the IAM
+preflight. `POST …/guardrails/draft` renders a template from the composer's
+choices (effect, action, check, categories, threshold / level / profile, data paths)
+in the form the check's result type allows — `.count() > 0` for redaction checks,
+`.maxConfidenceScore().greaterThan(decimal("t"))`, `.categories().containsAny([…])`,
+`.confidenceScore…`, `.level == "…"`, `!<NS>::Custom("<profile>", …).allowed()` —
+and validates it; `POST …/guardrails/validate` checks any statement. Both are
+read-only (`perm:project.use`); provider `PUT` / `DELETE
+…/guardrail-providers/{provider_id}` are `ADMIN`. `validate_statement` enforces
+the documented / measured rejection rules before CreatePolicy (named actions and
+this gateway for the four effects, guardrail-only conditions, a registered provider,
+a known check and category, redaction only with a location-reporting check and at
+least one category, no streaming effect on an HTTP target) and warns about the
+documented traps that still create a policy (`redactInput` paths that can resolve
+to several values, `redactOutput` next to a `suppressOutput` on the same action, an
+MCP output path that does not read `$.result…`, a provider whose registration
+failed). `queue_policy_create` / `queue_policy_update` run the same checks
+synchronously and answer `422 governance.guardrail_invalid` with the issue list,
+so the editor shows them next to the statement instead of a failed job. When AWS
+still rejects a policy, the operation keeps the service's words structured in
+`after.failure.status_reasons` (a `CREATE_FAILED` `statusReasons` list via
+`PolicyStateError`, or the `ValidationException` message).
+
+**Outcomes.** Three surfaces recognise what a guardrail did instead of treating it
+as an unknown error:
+
+- *Spans* (`governance_spans.py`): `aws.agentcore.policy.effects` carries `[policy
+  id, effect]` tuples (`RedactOutput`, `RedactInput`, `InterruptOutput`,
+  `SuppressOutput`) and `aws.agentcore.policy.guardrails.<category>.scores` the
+  findings. For an interrupt/suppress the root `InvokeTool` span still says
+  `ALLOW` (the request was authorized) while the child Policy span says `DENY` —
+  so the row takes `DENY` when a blocking output effect is present, and carries
+  `guardrail` (`interrupted` / `suppressed` / `redacted_output` / `redacted_input`)
+  plus `guardrail_scores` (LOG_ONLY matches included). Several Policy spans on one
+  call are merged, DENY first.
+- *Metrics* (`governance_evidence.py`): `SuppressOutputs`, `InterruptOutputs` and
+  `RedactOutputs` are published with `TargetResource` = the **Policy Engine id**,
+  `RedactInputs` with the gateway id; each counter is read under the gateway first,
+  then the engine, and the answer's `guardrails.scope` says which (an engine-scoped
+  count covers every gateway sharing the engine). They never enter `evidence_count`.
+- *Policy Test and Chat*: `mcp_client` keeps a 403 that carries a JSON-RPC error
+  body as `gateway.rpc_error` (a plain 403 stays `gateway.unauthorized`);
+  `policy_denials.parse_tool_denial` recognises `Output blocked by policy` with
+  `stage: "output"`, so the Chat deny card says the tool ran and its result was
+  blocked. Policy Test resolves interrupt vs suppress from the determining policy's
+  effect, recognises redaction from `{LABEL}` masks that an ACTIVE redaction policy
+  on that action can write, and journals the ledger reason as `guardrail:<outcome> …`
+  (read back as `guardrail` in `/api/governance/decisions`).
+
+Not verified live: third-party checks (no vendor licence — the vendor path is
+covered by the captured capability fixture and hermetic tests; a fake key verified
+the `UPDATE_FAILED` path and its recovery), streaming windows on an inference
+target, and `.level == …` / `Custom(…).allowed()` template forms (CreatePolicy
+validates a vendor check only once the vendor is registered).
+
 ## Console routing
 
 The console is a single `react-router-dom` route table in `frontend/src/App.tsx`,

@@ -21,10 +21,11 @@ export function govTone(status: string | null | undefined): TagTone {
 }
 
 /** Detail sections of one Gateway (`?view=gateway&gateway=…&section=…`). */
-export type GatewaySection = "overview" | "policies" | "targets" | "rateLimits" | "decisions" | "audit";
+export type GatewaySection = "overview" | "policies" | "guardrails" | "targets" | "rateLimits" | "decisions" | "audit";
 export const GATEWAY_SECTIONS: GatewaySection[] = [
   "overview",
   "policies",
+  "guardrails",
   "targets",
   "rateLimits",
   "decisions",

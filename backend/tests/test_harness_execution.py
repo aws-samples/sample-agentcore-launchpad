@@ -515,6 +515,7 @@ def test_chat_stream_surfaces_a_gateway_policy_denial(monkeypatch):
         "tool_use_id": "t-deny",
         "reason": "No policy applies to the request (denied by default).",
         "policy_id": None,
+        "stage": "input",
         "gateway_id": "launchpad-gw-abc",
     }
     assert stream.closed == 1
@@ -545,5 +546,5 @@ def test_chat_stream_ignores_malformed_tool_result_blocks(monkeypatch):
     assert [e["event"] for e in events] == ["meta", "policy_denied", "delta", "done"]
     assert events[1]["data"] == {
         "tool": "", "tool_use_id": "t-x", "reason": "Policy evaluation denied due to cap-1",
-        "policy_id": "cap-1", "gateway_id": None,
+        "policy_id": "cap-1", "stage": "input", "gateway_id": None,
     }

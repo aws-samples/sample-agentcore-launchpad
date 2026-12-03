@@ -43,6 +43,7 @@ import { AuditSection } from "./Audit";
 import { type GatewaySection, GATEWAY_SECTIONS, targetKind, useCopy, useGovernanceOperation } from "./common";
 import { JsonBlock, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
 import { DecisionsSection } from "./Decisions";
+import { GuardrailsSection } from "./Guardrails";
 import { PolicyTestCard } from "./PolicyTest";
 import { RateLimitsSection } from "./RateLimits";
 
@@ -615,7 +616,10 @@ export function GatewayDetail({ gatewayId, section }: { gatewayId: string; secti
           >
             {policy.name}
           </LinkButton>
-          <span className="sub mono">ID: {policy.id}</span>
+          <span className="sub mono">
+            ID: {policy.id}
+            {policy.kind === "guardrail" && policy.effect ? ` · ${policy.effect}` : ""}
+          </span>
         </>
       ),
     },
@@ -891,6 +895,7 @@ export function GatewayDetail({ gatewayId, section }: { gatewayId: string; secti
 
       {section === "overview" && overview}
       {section === "policies" && policiesSection}
+      {section === "guardrails" && <GuardrailsSection gateway={gateway} refreshTick={refreshTick} />}
       {section === "targets" && targetsSection}
       {section === "rateLimits" && <RateLimitsSection gateway={gateway} operationBusy={operationBusy} refreshTick={refreshTick} />}
       {section === "decisions" && <DecisionsSection gateway={gateway} policies={policies} refreshTick={refreshTick} />}

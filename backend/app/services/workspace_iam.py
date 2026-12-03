@@ -525,6 +525,15 @@ def gateway_role_policy(account_id: str, region: str) -> dict[str, Any]:
                 "Action": "bedrock:AgenticRetrieveStream",
                 "Resource": "*",
             },
+            {
+                # Policy guardrails: the policy data plane runs Bedrock Guardrails
+                # checks with this role; without it every request that reaches a
+                # guardrail check is denied (fail closed). Not resource-scoped.
+                "Sid": "PolicyGuardrailChecks",
+                "Effect": "Allow",
+                "Action": "bedrock:InvokeGuardrailChecks",
+                "Resource": "*",
+            },
         ],
     }
 

@@ -510,3 +510,32 @@ def test_agent_files_bucket_policy_confines_a_runtime_session_to_its_own_folder(
 def test_agent_files_bucket_name_is_an_output(template: Template):
     outputs = template.to_json()["Outputs"]
     assert "AgentFilesBucketName" in outputs
+
+
+def test_gateway_role_can_run_policy_guardrail_checks(template: Template):
+    """Guardrail policies (`when guardrails {...}`, suppress/interrupt/redact
+    effects) run Bedrock Guardrails checks with the gateway role's credentials;
+    without the grant every request that reaches a check is denied (fail closed).
+    The action is not resource-scopable."""
+    template.has_resource_properties(
+        "AWS::IAM::Policy",
+        Match.object_like(
+            {
+                "PolicyDocument": Match.object_like(
+                    {
+                        "Statement": Match.array_with(
+                            [
+                                Match.object_like(
+                                    {
+                                        "Sid": "PolicyGuardrailChecks",
+                                        "Action": "bedrock:InvokeGuardrailChecks",
+                                        "Resource": "*",
+                                    }
+                                ),
+                            ]
+                        )
+                    }
+                )
+            }
+        ),
+    )

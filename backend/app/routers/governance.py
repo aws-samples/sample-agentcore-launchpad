@@ -12,8 +12,13 @@ from app.core.errors import AppError, NotFoundError
 from app.models.ledger import ChatSession, PolicyDecision
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.governance import (
+    GUARDRAIL_PROVIDER_ID_PATTERN,
     EngineRequest,
     GatewayModeRequest,
+    GuardrailDraftRequest,
+    GuardrailProviderDeleteRequest,
+    GuardrailProviderRequest,
+    GuardrailValidateRequest,
     PolicyCreateRequest,
     PolicyDeleteRequest,
     PolicyTransitionRequest,
@@ -26,7 +31,7 @@ from app.schemas.governance import (
 from app.schemas.governance import (
     GenerationRequest as ScopedGenerationRequest,
 )
-from app.services import access, governance_evidence, mcp_client
+from app.services import access, governance_evidence, mcp_client, policy_guardrails
 from app.services import governance as governance_service
 from app.services import guardrail as guardrail_service
 from app.services import traces as trace_service
@@ -35,6 +40,7 @@ from app.services.agentcore.client import control_client, iam_client
 from app.services.observability import cw_client, logs_client
 from app.services.policy_denials import (
     DENIED_MARKER,
+    OUTPUT_BLOCKED_MARKER,
     POLICY_DENIED_RPC_CODE,
     determining_policy_id,
 )
@@ -49,6 +55,8 @@ OPERATION_ID = Path(pattern=r"^[a-f0-9]{32}$")
 RATE_LIMIT_ID = Path(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}[A-Za-z0-9]$")
 # AWS targetId: exactly 10 alphanumerics
 TARGET_ID = Path(pattern=r"^[0-9a-zA-Z]{10}$")
+# third-party guardrail provider IDs (BedrockGuardrails is built in, never configured)
+PROVIDER_ID = Path(pattern=GUARDRAIL_PROVIDER_ID_PATTERN)
 
 
 @router.get("/governance/gateways")
@@ -411,6 +419,71 @@ def get_gateway_generation(
     )
 
 
+# ── Policy guardrails: providers on the engine + guardrail policy authoring ─────
+
+
+@router.get("/governance/gateways/{gateway_id}/guardrails")
+def get_gateway_guardrails(
+    gateway_id: str = GATEWAY_ID,
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Registered guardrail providers, their checks, the four effects, the actions a
+    guardrail policy can name, and whether the gateway role can run the checks."""
+    return policy_guardrails.guardrail_catalog(
+        control_client(ws.context), iam_client(ws.context), gateway_id
+    )
+
+
+@router.post("/governance/gateways/{gateway_id}/guardrails/validate")
+def validate_gateway_guardrail(
+    req: GuardrailValidateRequest,
+    gateway_id: str = GATEWAY_ID,
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Local guardrail checks for a statement (no AWS write)."""
+    return policy_guardrails.validate_view(
+        control_client(ws.context), gateway_id, req.statement, req.policy_id
+    )
+
+
+@router.post("/governance/gateways/{gateway_id}/guardrails/draft")
+def draft_gateway_guardrail(
+    req: GuardrailDraftRequest,
+    gateway_id: str = GATEWAY_ID,
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Render a guardrail policy from a template and validate it (no AWS write)."""
+    return policy_guardrails.draft_view(control_client(ws.context), gateway_id, req)
+
+
+@router.put("/governance/gateways/{gateway_id}/guardrail-providers/{provider_id}")
+def put_guardrail_provider(
+    req: GuardrailProviderRequest,
+    gateway_id: str = GATEWAY_ID,
+    provider_id: str = PROVIDER_ID,
+    db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Register / re-key / re-point a third-party provider. The API key goes to
+    AgentCore Identity and is never echoed or journaled."""
+    return policy_guardrails.put_provider(
+        db, control_client(ws.context), ws.id, gateway_id, provider_id, req
+    )
+
+
+@router.delete("/governance/gateways/{gateway_id}/guardrail-providers/{provider_id}")
+def delete_guardrail_provider(
+    req: GuardrailProviderDeleteRequest,
+    gateway_id: str = GATEWAY_ID,
+    provider_id: str = PROVIDER_ID,
+    db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    return policy_guardrails.delete_provider(
+        db, control_client(ws.context), ws.id, gateway_id, provider_id, req
+    )
+
+
 @router.get("/governance/gateways/{gateway_id}/audit")
 def get_gateway_audit(
     gateway_id: str = GATEWAY_ID,
@@ -531,7 +604,7 @@ def _is_policy_denial(exc: AppError) -> bool:
     if detail.get("code") == POLICY_DENIED_RPC_CODE:
         return True
     message = f"{detail.get('message') or ''} {exc.message}".lower()
-    if DENIED_MARKER in message:
+    if DENIED_MARKER in message or OUTPUT_BLOCKED_MARKER in message:
         return True
     return "policy" in message and ("denied" in message or "not allowed" in message)
 
@@ -588,6 +661,7 @@ def policy_test(
     principal = f"{req.username}@{ROLE_BY_USER.get(req.username, 'user')}"
     outcome, reason = "ALLOW", None
     policy_id = None
+    guardrail = None
     try:
         result = mcp_client.tools_call(
             ws.context, req.tool, req.arguments, username=req.username
@@ -596,12 +670,28 @@ def policy_test(
         # isError: true — the authorization question was still answered with a permit,
         # so this stays ALLOW.
         excerpt = str(result)[:300]
+        if enforced:
+            # a redaction guardrail passes the call and masks findings ({EMAIL})
+            guardrail = _guardrail_outcome(ws, engine_id, req.tool, result_text=str(result))
+            if guardrail:
+                reason = policy_guardrails.guardrail_reason(
+                    guardrail["outcome"],
+                    f"{','.join(guardrail['policy_ids'])} {','.join(guardrail['labels'])}",
+                )[:300]
     except AppError as exc:
         outcome = _classify(exc)
         reason = str(exc.detail or exc.message)[:300]
         excerpt = reason
         if outcome == "DENY":
             policy_id = _determining_policy_id(exc)
+            message = f"{exc.message} {reason}".lower()
+            if enforced and OUTPUT_BLOCKED_MARKER in message:
+                # the call ran; a guardrail blocked its result (interrupt / suppress)
+                guardrail = _guardrail_outcome(
+                    ws, engine_id, req.tool, blocked_policy_id=policy_id or ""
+                )
+                if guardrail:
+                    reason = policy_guardrails.guardrail_reason(guardrail["outcome"], reason)[:300]
 
     decision_id = None
     if enforced and outcome in ("ALLOW", "DENY"):
@@ -626,7 +716,32 @@ def policy_test(
         "enforced": enforced,
         "policy_engine_id": engine_id or None,
         "note": None if enforced else NOT_ENFORCED_NOTE,
+        # interrupted | suppressed | output_blocked | redacted_output | redacted_input
+        "guardrail": guardrail,
     }
+
+
+def _guardrail_outcome(
+    ws: WorkspaceScope,
+    engine_id: str,
+    tool: str,
+    *,
+    blocked_policy_id: str | None = None,
+    result_text: str | None = None,
+) -> dict[str, Any] | None:
+    """Best effort: a failed policy read must not turn a real decision into an error."""
+    try:
+        return policy_guardrails.policy_test_outcome(
+            control_client(ws.context),
+            engine_id,
+            tool,
+            blocked_policy_id=blocked_policy_id,
+            result_text=result_text,
+        )
+    except Exception:  # noqa: BLE001 - the decision itself already happened
+        if blocked_policy_id is not None:
+            return {"outcome": "output_blocked", "policy_ids": [blocked_policy_id], "labels": []}
+        return None
 
 
 @router.get("/governance/decisions")
@@ -649,6 +764,7 @@ def decision_log(
                 "tool": r.tool,
                 "outcome": r.outcome,
                 "reason": (r.reason or "")[:160],
+                "guardrail": policy_guardrails.guardrail_from_reason(r.reason),
                 "source": "demo",
             }
             for r in rows

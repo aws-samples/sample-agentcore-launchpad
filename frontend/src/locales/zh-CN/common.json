@@ -1470,7 +1470,8 @@
       "modelHelp": {
         "allowlist": "只为选中的动作生成 Cedar permit。这里的白名单是动作白名单，不是用户白名单。",
         "preserve_traffic": "为该 Gateway 的全部动作生成宽泛的基线 permit，避免默认拒绝中断现有流量；显式 forbid 策略仍然可以拦截。",
-        "custom": "不套用模板，直接编写完整 Cedar 策略；最终以 Cedar 编辑器中的内容为准。"
+        "custom": "不套用模板，直接编写完整 Cedar 策略；最终以 Cedar 编辑器中的内容为准。",
+        "guardrail": "护栏策略调用护栏检测，并使用 suppressOutput / interruptOutput / redactOutput / redactInput 之一。创建前会按该引擎的检测进行校验。"
       },
       "exactActions": "精确 GATEWAY 动作",
       "manualAction": "手动输入精确动作标识符",
@@ -3540,7 +3541,17 @@
     "chat.invalid_file_path": "该文件路径不在本会话的输出文件夹内。",
     "chat.files_unavailable": "该 Agent 没有会话输出文件夹。",
     "pipeline.run_not_generatable": "只有已完成且带 AgentCore 批量评估的评估器运行（非洞察运行）才能用于生成数据集。",
-    "pipeline.run_agent_mismatch": "该评估运行属于其他 Agent，请选择本 Pipeline 所用 Agent 的运行。"
+    "pipeline.run_agent_mismatch": "该评估运行属于其他 Agent，请选择本 Pipeline 所用 Agent 的运行。",
+    "governance.guardrail_invalid": "该护栏策略会被 AgentCore Policy 拒绝。",
+    "governance.guardrail_required": "护栏策略需要护栏效果或 `when guardrails` 条件。",
+    "governance.guardrail_profile_required": "这是厂商配置检测——请填写配置名称。",
+    "governance.guardrail_categories_required": "请为该检测至少选择一个类别。",
+    "governance.guardrail_provider_url_invalid": "该地址不是此护栏提供方的接入地址。",
+    "governance.guardrail_provider_url_required": "该护栏提供方没有默认地址——请填写你的租户地址。",
+    "governance.guardrail_provider_key_required": "注册护栏提供方需要它的 API key。",
+    "governance.guardrail_provider_builtin": "Amazon Bedrock Guardrails 为内置，由 AWS 管理。",
+    "governance.guardrail_provider_unknown": "未知的护栏提供方。",
+    "governance.guardrail_provider_in_use": "仍有策略调用该提供方的检测——请先删除或修改这些策略。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
@@ -9592,7 +9603,10 @@
         "policy": "策略",
         "identity": "身份",
         "openPolicies": "查看 Gateway 策略",
-        "openGovernance": "打开网关治理"
+        "openGovernance": "打开网关治理",
+        "outputTitle": "护栏阻断了工具结果",
+        "blocked": "已阻断",
+        "outputBody": "{{tool}} 已执行，但网关上的护栏策略阻断了它返回的内容，智能体没有收到该结果。"
       },
       "asUser": "以用户身份调用",
       "asUserHint": "开启：Runtime 收到你本人的登录 JWT。关闭：使用工作区 M2M 令牌。未手动切换时，若你通过工作区用户池登录则使用你的登录 JWT，否则使用 M2M 令牌。两种方式下记忆都按你隔离。",
@@ -10197,7 +10211,8 @@
         "targets": "目标与工具",
         "rateLimits": "限流",
         "decisions": "决策",
-        "audit": "审计"
+        "audit": "审计",
+        "guardrails": "护栏"
       },
       "manage": "纳管",
       "unmanage": "取消纳管",
@@ -10232,12 +10247,14 @@
       "model": {
         "allowlist": "白名单",
         "preserve_traffic": "保持流量",
-        "custom": "自定义 Cedar"
+        "custom": "自定义 Cedar",
+        "guardrail": "护栏"
       },
       "modelDesc": {
         "allowlist": "只放行选中的精确动作",
         "preserve_traffic": "为全部动作生成宽泛的基线放行（高风险）",
-        "custom": "不套用模板，直接编写完整 Cedar 策略"
+        "custom": "不套用模板，直接编写完整 Cedar 策略",
+        "guardrail": "用护栏检测（Bedrock Guardrails 或第三方厂商）拦截或掩码工具流量。"
       },
       "createAttachEngine": "创建并以 {{mode}} 挂载",
       "sharedEngine": "共享策略引擎",
@@ -10413,6 +10430,162 @@
         "colTools": "工具",
         "colReview": "审阅",
         "colHealth": "健康"
+      },
+      "guardrails": {
+        "title": "护栏",
+        "noEngine": "请先为该网关挂载策略引擎——护栏提供方和护栏策略都在引擎上。",
+        "providers": "护栏提供方",
+        "providersSub": "护栏策略可调用的检测。Amazon Bedrock Guardrails 为内置；第三方厂商的 API key 保存在 AgentCore Identity。",
+        "register": "注册提供方",
+        "registerTitle": "注册护栏提供方",
+        "editTitle": "修改 {{provider}}",
+        "colProvider": "提供方",
+        "colEndpoint": "接入地址",
+        "colCredential": "凭证",
+        "colChecks": "检测",
+        "colEffect": "效果",
+        "checkCount": "{{count}} 个检测",
+        "builtin": "内置",
+        "registered": "已注册",
+        "failed": "注册失败",
+        "managedByService": "由 AWS 管理",
+        "adminOnly": "只有管理员可以修改护栏提供方",
+        "remove": "移除",
+        "removeTitle": "移除护栏提供方",
+        "removeBody": "从该策略引擎移除 {{provider}}？挂载此引擎的所有网关都会失去它的检测。仍有策略调用这些检测时，AWS 会拒绝移除。",
+        "removed": "已移除 {{provider}}",
+        "saved": "{{provider}} 已注册——厂商接受了该 key",
+        "noProviders": "该引擎上没有护栏提供方。",
+        "failClosed": "检测失败即拒绝：提供方不可达或拒绝 key 时，到达其检测的请求会被拒绝。",
+        "engineSettling": "策略引擎正在更新。",
+        "credential": {
+          "iam": "AWS 凭证（网关角色）",
+          "api_key": "API key（AgentCore Identity）",
+          "unknown": "未知"
+        },
+        "credentialSource": "API key",
+        "sourceNew": "输入 key（保存在 AgentCore Identity）",
+        "sourceExisting": "使用已有的 API key 凭证提供方",
+        "apiKey": "厂商 API key",
+        "apiKeyHint": "保存在 Launchpad 自有的 AgentCore Identity 凭证提供方中；不会再次显示，也不会写入审计日志。",
+        "apiKeyRotateHint": "留空则保留当前 key；新 key 只有在厂商接受后才会替换旧 key。",
+        "credentialArn": "凭证提供方 ARN",
+        "credentialArnHint": "arn:aws:bedrock-agentcore:<region>:<account>:token-vault/default/apikeycredentialprovider/<name>",
+        "url": "检测地址",
+        "urlDefault": "留空即使用提供方默认地址（{{url}}）。仅限 https，不带端口，且须为允许的主机。",
+        "urlRequired": "必填——该提供方没有默认地址（{{hint}}）。",
+        "resetUrl": "恢复为提供方默认地址",
+        "needKey": "API key",
+        "needUrl": "提供方地址",
+        "nothingToChange": "没有需要修改的内容",
+        "verifying": "正在向厂商校验……",
+        "verifyNote": "AWS 会向厂商发送一次测试请求来校验 key。被拒绝的 key 会自动回滚，引擎保持可用。",
+        "vendorRedact": "该提供方可用于脱敏的检测：{{checks}}。",
+        "vendorNoRedact": "该提供方没有能报告位置的检测，因此不能用于脱敏，只能用于中断或拦截。",
+        "rejected": "厂商拒绝了本次注册：",
+        "restored": "引擎已恢复到之前的可用状态。",
+        "notRestored": "引擎未能自动恢复——请修正 key 或地址，或移除该提供方。",
+        "iam": {
+          "fail": "网关角色无法执行护栏检测。",
+          "unknown": "无法确认网关角色的护栏权限。",
+          "body": "缺少：{{actions}}。在角色获得该授权之前（bootstrap 会添加），到达护栏检测的请求都会被拒绝："
+        },
+        "policies": "护栏策略",
+        "policiesSub": "条件中调用了护栏检测的策略。护栏策略本身不授权：同一动作仍需要一条 permit。",
+        "newPolicy": "新建护栏策略",
+        "noPolicies": "还没有护栏策略。",
+        "effects": "效果",
+        "effectsSub": "护栏策略命中时的行为。只作用于经过网关的流量——推理与 MCP 目标；HTTP 目标只支持 suppressOutput。",
+        "effectDesc": {
+          "suppressOutput": "完整缓存响应后检测一次，命中则返回错误。适用于所有目标类型，但流式回答会一次性到达。",
+          "interruptOutput": "按约 1,024 字符的窗口检测流式响应，命中时以错误事件结束；已发送的部分不会撤回。",
+          "redactOutput": "将响应中的每个命中项替换为掩码（例如 {EMAIL}）后继续返回。需要能报告命中位置的检测。",
+          "redactInput": "在目标收到请求之前，对请求中的命中项做掩码。每个数据路径必须解析为单个字符串。"
+        },
+        "effectShort": {
+          "suppressOutput": "拦截命中的响应",
+          "interruptOutput": "中断流式响应",
+          "redactOutput": "对响应做掩码",
+          "redactInput": "对请求做掩码"
+        },
+        "redactChecks": "该引擎上可用于脱敏的检测：{{checks}}。",
+        "statementLabel": "策略语句（Cedar + 护栏）",
+        "validate": "检查护栏",
+        "valid": "护栏检查通过",
+        "invalid": "{{count}} 个问题",
+        "notGuardrail": "不是护栏语句",
+        "countsTitle": "护栏结果",
+        "countsSub": "时间窗口内护栏策略执行结果的 CloudWatch 计数。",
+        "engineScoped": "AWS 按策略引擎发布响应侧计数，共享引擎时会统计挂载该引擎的所有网关。",
+        "outcome": {
+          "interrupted": "已中断",
+          "suppressed": "已拦截",
+          "redacted_output": "响应已掩码",
+          "redacted_input": "请求已掩码",
+          "output_blocked": "响应被阻断"
+        },
+        "testOutcome": {
+          "interrupted": "工具已执行，随后 interruptOutput 策略 {{policies}} 中断了它的结果。",
+          "suppressed": "工具已执行，随后 suppressOutput 策略 {{policies}} 拦截了它的结果。",
+          "output_blocked": "工具已执行，随后护栏策略 {{policies}} 阻断了它的结果。",
+          "redacted_output": "redactOutput 策略 {{policies}} 对结果中的 {{labels}} 做了掩码。",
+          "redacted_input": "redactInput 策略 {{policies}} 在工具收到请求前对 {{labels}} 做了掩码。"
+        },
+        "issue": {
+          "actions_required": "{{effect}} 策略必须指定动作（action == AgentCore::Action::\"<target>___<action>\"）。",
+          "gateway_required": "{{effect}} 策略必须指定网关（resource == AgentCore::Gateway::\"<arn>\"）。",
+          "gateway_mismatch": "该策略指定的网关是 {{arn}}，不是当前网关。",
+          "checks_required": "{{effect}} 策略的条件由护栏检测组成，但没有找到任何检测。",
+          "condition_not_guardrail": "{{effect}} 策略的条件只能包含护栏检测（不能有 unless 或 temporal 条件）。",
+          "provider_not_registered": "{{provider}} 未在该策略引擎上注册——请先在护栏提供方中注册。",
+          "provider_failed": "{{provider}} 注册失败（{{reason}}）；它的检测会拒绝到达的每个请求。",
+          "unknown_check": "{{check}} 不是 {{provider}} 提供的检测。",
+          "unknown_category": "{{category}} 不是 {{check}} 的类别。可用类别：{{allowed}}。",
+          "paths_required": "{{check}} 至少需要一个要读取的数据路径。",
+          "redact_unsupported_check": "{{effect}} 不能使用 {{check}}：只有能报告命中位置的检测才能做掩码。",
+          "redact_needs_category": "{{effect}} 的检测必须至少指定一个类别。",
+          "redact_input_multi_value": "{{path}} 可能解析为多个值；此时网关会拒绝请求，而不是做掩码。",
+          "action_unknown": "该网关上没有目标提供 {{action}}。",
+          "http_target": "{{target}} 是 HTTP 目标：{{effect}} 只适用于推理和 MCP 目标——请改用 suppressOutput。",
+          "output_path_unusual": "{{path}} 读取的不是 MCP 工具结果（$.result.content[*].text 或 context.output.<field>）；检测找不到文本时会拒绝响应。",
+          "redact_with_suppress": "策略 {{policy}} 对 {{actions}} 使用了 suppressOutput：网关会缓存整个响应，本策略将拒绝该响应而不是做掩码。"
+        },
+        "composer": {
+          "actionHint": "策略作用的操作；每个动作一条策略。",
+          "inferredAction": "该目标可能提供的推理操作——请确认客户端调用的是哪种 API。",
+          "noActions": "没有动作支持该效果",
+          "manualAction": "或手动输入动作",
+          "manualActionHint": "覆盖列表中的选择，例如推理操作或 schema 中没有的工具。",
+          "check": "护栏检测",
+          "masks": "可掩码",
+          "result": {
+            "methods": "用聚合方法比较（count / maxConfidenceScore / categories）。",
+            "score": "返回 0 到 1 的 confidenceScore。",
+            "level": "返回严重程度字符串。",
+            "profile": "厂商配置检测：allowed() 表示厂商自己的策略是否放行该内容。",
+            "unknown": "无法识别的结果类型——请手动编辑条件。"
+          },
+          "threshold": "阈值",
+          "thresholdHint": "分数高于该值（0–1）即命中。建议先在 LOG_ONLY 模式下校准。",
+          "level": "严重程度",
+          "profile": "厂商配置",
+          "profileHint": "厂商应用的配置、项目或策略名称。",
+          "categories": "类别",
+          "paths": "数据路径（每行一个）",
+          "pathsHint": {
+            "suppressOutput": "响应文本所在位置，例如 MCP 工具的 $.result.content[*].text。",
+            "interruptOutput": "流式文本所在位置；网关每约 1,024 字符重新检测一次。",
+            "redactOutput": "只有这些路径上的文本会被掩码；请列出每一份副本（content 和 structuredContent）。",
+            "redactInput": "每个路径必须解析为请求中的单个字符串，例如 $.<argument> 或 $.messages[-1].content。"
+          },
+          "build": "生成草稿",
+          "needAction": "动作",
+          "needCheck": "检测",
+          "needCategory": "类别",
+          "needProfile": "厂商配置",
+          "needPath": "数据路径"
+        },
+        "http403Hint": "请求已获授权，但网关返回了 403——通常是护栏阻断了结果；带有效果信息的策略 span 可能仍在写入中，请几分钟后刷新。"
       }
     },
     "assistant": {

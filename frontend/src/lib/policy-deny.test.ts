@@ -27,6 +27,7 @@ describe("livePolicyDeny", () => {
       reason: DEFAULT_REASON,
       policyId: null,
       gatewayId: "launchpad-gw-abc",
+      stage: "input",
     });
     expect(policyDenyHref(deny)).toBe("/v2/governance?view=gateway&gateway=launchpad-gw-abc&section=policies");
   });
@@ -46,7 +47,24 @@ describe("restoredPolicyDeny", () => {
       reason: POLICY_REASON,
       policyId: "launchpad_payout_admin_only-qtv_30w04g",
       gatewayId: null,
+      stage: "input",
     });
     expect(policyDenyHref(deny)).toBe("/v2/governance");
+  });
+});
+
+describe("guardrail output blocks", () => {
+  const BLOCKED = "Output blocked by policy: Policy evaluation denied due to g_interrupt-_u4z0d_68n";
+
+  it("carries the output stage from the live event", () => {
+    const deny = livePolicyDeny({ tool: "crm___lookup", reason: "Policy evaluation denied due to g_interrupt-_u4z0d_68n", stage: "output" });
+    expect(deny.stage).toBe("output");
+    expect(deny.policyId).toBe("g_interrupt-_u4z0d_68n");
+  });
+
+  it("is recognised again from a restored history row", () => {
+    const deny = restoredPolicyDeny({ text: `Tool execution failed: ${BLOCKED}`, name: "crm___lookup" });
+    expect(deny.stage).toBe("output");
+    expect(deny.policyId).toBe("g_interrupt-_u4z0d_68n");
   });
 });

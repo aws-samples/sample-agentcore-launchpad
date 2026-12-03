@@ -14,6 +14,14 @@ export function StatusTag({ status, title }: { status: string | null | undefined
   );
 }
 
+/** The service's own reasons for a failed operation (CREATE_FAILED statusReasons, a
+ *  CreatePolicy ValidationException), kept structured by the backend. */
+function failureReasons(operation: GovernanceOperation): string[] {
+  const failure = (operation.after as { failure?: { status_reasons?: unknown } } | null)?.failure;
+  const reasons = failure?.status_reasons;
+  return Array.isArray(reasons) ? reasons.map(String) : [];
+}
+
 /** Status line of the last governance operation of this page. */
 export function OperationAlert({ operation }: { operation: GovernanceOperation | null }) {
   if (!operation) return null;
@@ -31,6 +39,13 @@ export function OperationAlert({ operation }: { operation: GovernanceOperation |
         <span className="mono v2-muted">{operation.id}</span>
         {operation.error && <span>{operation.error}</span>}
       </span>
+      {failureReasons(operation).length > 0 && (
+        <ul className="v2-list" data-testid="v2-governance-operation-reasons">
+          {failureReasons(operation).map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
     </Alert>
   );
 }

@@ -223,6 +223,41 @@ def test_mcp_rpc_raises_envelope_on_401(monkeypatch):
     assert err.value.code == "gateway.unauthorized"
 
 
+def test_mcp_rpc_keeps_a_guardrail_output_block_on_403(monkeypatch):
+    """An interruptOutput / suppressOutput guardrail answers 403 with a JSON-RPC
+    error body (captured live 2026-12-02): a policy decision, not an auth failure."""
+    body = (
+        '{"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":'
+        '"Output blocked by policy: Policy evaluation denied due to g_s-c25qjt8fod"}}'
+    )
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        return httpx.Response(
+            403,
+            headers={"content-type": "application/json"},
+            text=body,
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(mcp_client.httpx, "post", fake_post)
+    with pytest.raises(AppError) as err:
+        mcp_client._rpc("https://gw/mcp", "tok", "tools/call")
+    assert err.value.code == "gateway.rpc_error"
+    assert err.value.detail["code"] == -32002
+    assert err.value.detail["http_status"] == 403
+    assert "Output blocked by policy" in err.value.message
+
+
+def test_mcp_rpc_plain_403_is_still_unauthorized(monkeypatch):
+    def fake_post(url, json=None, headers=None, timeout=None):
+        return httpx.Response(403, text="Forbidden", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(mcp_client.httpx, "post", fake_post)
+    with pytest.raises(AppError) as err:
+        mcp_client._rpc("https://gw/mcp", "tok", "tools/list")
+    assert err.value.code == "gateway.unauthorized"
+
+
 def test_mcp_cognito_auth_rejection_becomes_app_error(monkeypatch):
     cognito = MagicMock()
     cognito.initiate_auth.side_effect = ClientError(

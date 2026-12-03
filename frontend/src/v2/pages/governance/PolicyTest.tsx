@@ -16,6 +16,7 @@ import {
   requiredSchemaFields,
   sortTestActions,
 } from "../../../lib/governance";
+import { GUARDRAIL_OUTCOME_TONE } from "../../../lib/guardrails";
 import { useV2Toast } from "../../hooks";
 import { Alert, Button, Card, Descriptions, Field, Select, Tag, type TagTone } from "../../ui";
 
@@ -130,7 +131,22 @@ export function PolicyTestResultView({ result, onAttachEngine }: { result: Gover
           {result.recorded ? t("v2.governance.recorded") : t("v2.governance.notRecorded")}
         </Tag>
         {result.enforced === false && <Tag tone="orange">{t("governance.policyTest.notEnforced")}</Tag>}
+        {result.guardrail && (
+          <Tag tone={GUARDRAIL_OUTCOME_TONE[result.guardrail.outcome]} testId="v2-governance-policy-test-guardrail">
+            {t(`v2.governance.guardrails.outcome.${result.guardrail.outcome}`)}
+          </Tag>
+        )}
       </div>
+      {result.guardrail && (
+        <div style={{ marginBottom: 12 }}>
+          <Alert>
+            {t(`v2.governance.guardrails.testOutcome.${result.guardrail.outcome}`, {
+              policies: result.guardrail.policy_ids.join(", ") || "—",
+              labels: result.guardrail.labels.map((label) => `{${label}}`).join(", "),
+            })}
+          </Alert>
+        </div>
+      )}
       {result.enforced === false && (
         <div style={{ marginBottom: 12 }} data-testid="v2-governance-policy-test-not-enforced">
           <Alert

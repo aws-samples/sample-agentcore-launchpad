@@ -286,6 +286,13 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("POST", f"{_GW}/rate-limits"): FREE,
     ("DELETE", f"{_GW}/rate-limits/{{rate_limit_id}}"): FREE,
     ("PUT", f"{_GW}/rate-limits/{{rate_limit_id}}"): FREE,
+    # Policy guardrails: local checks / a rendered template, and UpdatePolicyEngine
+    # (control plane) for a vendor provider — nothing billed per use. The guardrail
+    # checks themselves bill when gateway traffic reaches them, not on these routes.
+    ("POST", f"{_GW}/guardrails/validate"): FREE,
+    ("POST", f"{_GW}/guardrails/draft"): FREE,
+    ("PUT", f"{_GW}/guardrail-providers/{{provider_id}}"): FREE,
+    ("DELETE", f"{_GW}/guardrail-providers/{{provider_id}}"): FREE,
     ("POST", f"{_GW}/registry-import"): FREE,
     ("POST", f"{_GW}/retire-legacy-records"): FREE,
     ("POST", f"{_GW}/targets/{{target_id}}/synchronize"): FREE,

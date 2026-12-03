@@ -5,6 +5,7 @@ request/response shapes so product services can work with stable primitives and
 tests can inject plain client stubs.
 """
 
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -249,6 +250,119 @@ def create_policy_engine(
     return client.create_policy_engine(**params)
 
 
+BUILTIN_GUARDRAIL_PROVIDER = "BedrockGuardrails"
+
+
+def policy_engine_providers(engine: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """``policyInformationProviderConfiguration`` from a GetPolicyEngine response.
+
+    Keyed by provider ID; always includes the built-in ``BedrockGuardrails`` on a
+    current engine. A provider whose registration failed stays in the map (with its
+    capabilities) while the engine is ``UPDATE_FAILED`` — measured live 2026-12-02.
+    """
+    return dict(engine.get("policyInformationProviderConfiguration") or {})
+
+
+def register_guardrail_provider(
+    client: Any,
+    *,
+    engine_id: str,
+    provider_id: str,
+    credential_provider_arn: str | None = None,
+    url: str | None = None,
+    reset_url: bool = False,
+) -> dict[str, Any]:
+    """UpdatePolicyEngine for one third-party provider (add or change).
+
+    The update shape wraps the fields in ``providerConfiguration`` and ``url`` is an
+    ``{"optionalValue": …}`` object; omitted fields keep their value, and an empty
+    ``url`` object (``reset_url``) returns a provider to its default URL. Registering
+    a provider that is not on the engine yet needs ``credentialProvider``. The
+    service verifies the key with a test request: a rejected key leaves the engine
+    ``UPDATE_FAILED`` with ``statusReasons`` naming the provider.
+    """
+    configuration: dict[str, Any] = {}
+    if credential_provider_arn:
+        configuration["credentialProvider"] = {"apiKey": {"arn": credential_provider_arn}}
+    if url:
+        configuration["url"] = {"optionalValue": url}
+    elif reset_url:
+        configuration["url"] = {}
+    return client.update_policy_engine(
+        policyEngineId=engine_id,
+        policyInformationProviderConfiguration={
+            provider_id: {"providerConfiguration": configuration}
+        },
+    )
+
+
+def remove_guardrail_provider(client: Any, *, engine_id: str, provider_id: str) -> dict[str, Any]:
+    """An empty entry removes the provider. AWS refuses (``ConflictException``) while a
+    policy of the engine still calls the provider's checks."""
+    return client.update_policy_engine(
+        policyEngineId=engine_id,
+        policyInformationProviderConfiguration={provider_id: {}},
+    )
+
+
+def wait_policy_engine_settled(
+    client: Any,
+    engine_id: str,
+    *,
+    timeout_s: int = 180,
+    interval_s: int = 3,
+    sleeper: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Wait until the engine leaves ``UPDATING``/``CREATING`` and return it as-is.
+
+    Unlike ``wait_policy_engine_active`` this does not raise on ``UPDATE_FAILED``:
+    a provider registration that the vendor rejected is an outcome the caller
+    reports (with ``statusReasons``), not an exception.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        detail = get_policy_engine(client, engine_id)
+        if str(detail.get("status") or "") not in ("UPDATING", "CREATING"):
+            return detail
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"policy engine {engine_id} still {detail.get('status')}")
+        sleeper(interval_s)
+
+
+def find_api_key_provider(client: Any, name: str) -> dict[str, Any] | None:
+    try:
+        return client.get_api_key_credential_provider(name=name)
+    except client.exceptions.ResourceNotFoundException:
+        return None
+
+
+def put_api_key_provider(
+    client: Any, *, name: str, api_key: str, tags: dict[str, str] | None = None
+) -> str:
+    """Create or rotate the AgentCore Identity API key credential provider; its ARN.
+
+    The key goes to AgentCore Identity (backed by Secrets Manager) and nowhere else —
+    callers must never log or journal it.
+    """
+    existing = find_api_key_provider(client, name)
+    if existing is not None:
+        client.update_api_key_credential_provider(name=name, apiKey=api_key)
+        return str(existing["credentialProviderArn"])
+    params: dict[str, Any] = {"name": name, "apiKey": api_key}
+    if tags:
+        params["tags"] = tags
+    created = client.create_api_key_credential_provider(**params)
+    return str(created["credentialProviderArn"])
+
+
+def delete_api_key_provider(client: Any, name: str) -> bool:
+    try:
+        client.delete_api_key_credential_provider(name=name)
+    except client.exceptions.ResourceNotFoundException:
+        return False
+    return True
+
+
 def list_policies(client: Any, engine_id: str) -> list[dict[str, Any]]:
     return _paginate(
         client,
@@ -262,6 +376,58 @@ def get_policy(client: Any, engine_id: str, policy_id: str) -> dict[str, Any]:
     return client.get_policy(policyEngineId=engine_id, policyId=policy_id)
 
 
+GUARDRAIL_EFFECTS = ("suppressOutput", "interruptOutput", "redactOutput", "redactInput")
+_GUARDRAIL_RE = re.compile(
+    r"\bwhen\s+guardrails\s*\{|(?:^|[;\s)])(?:" + "|".join(GUARDRAIL_EFFECTS) + r")\s*\(",
+)
+_TEMPORAL_RE = re.compile(r"\b(?:when|unless)\s+temporal\s*\{")
+_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
+
+
+def _code(statement: str) -> str:
+    return _LINE_COMMENT_RE.sub("", statement or "")
+
+
+def is_guardrail_statement(statement: str) -> bool:
+    """A ``when guardrails {…}`` condition or a guardrail-only effect."""
+    return bool(_GUARDRAIL_RE.search(_code(statement)))
+
+
+def is_dogwood_statement(statement: str) -> bool:
+    """Guardrail or temporal syntax — anything plain Cedar cannot parse."""
+    code = _code(statement)
+    return bool(_GUARDRAIL_RE.search(code) or _TEMPORAL_RE.search(code))
+
+
+def is_guardrail_policy(detail: dict[str, Any]) -> bool:
+    definition = detail.get("definition") or {}
+    statement = (definition.get("policy") or definition.get("cedar") or {}).get("statement") or ""
+    return is_guardrail_statement(statement)
+
+
+def policy_definition(statement: str, *, guardrail: bool = False) -> dict[str, Any]:
+    """The ``PolicyDefinition`` union member for a statement.
+
+    A guardrail statement (``when guardrails {…}`` or one of the output/redaction
+    effects) is Dogwood, not plain Cedar: the ``cedar`` member rejects it with
+    ``unexpected token `guardrails``` (measured live 2026-12-02), so it goes in the
+    ``policy`` member, which accepts Cedar, temporal and guardrail statements.
+    """
+    dogwood = guardrail or is_dogwood_statement(statement)
+    return {"policy" if dogwood else "cedar": {"statement": statement}}
+
+
+def validation_mode(*, guardrail: bool = False) -> str:
+    """Guardrail statements are submitted with ``IGNORE_ALL_FINDINGS``.
+
+    The service's semantic analysis reports findings on correct guardrail
+    statements (the Policy authoring guidance requires this mode for them); parse,
+    schema and capability errors are still raised as ``ValidationException``. The
+    setting suppresses findings on that statement only and authorizes nothing.
+    """
+    return "IGNORE_ALL_FINDINGS" if guardrail else "FAIL_ON_ANY_FINDINGS"
+
+
 def create_policy(
     client: Any,
     *,
@@ -270,12 +436,15 @@ def create_policy(
     statement: str,
     description: str | None = None,
     client_token: str | None = None,
+    guardrail: bool | None = None,
 ) -> dict[str, Any]:
+    if guardrail is None:
+        guardrail = is_guardrail_statement(statement)
     params: dict[str, Any] = {
         "policyEngineId": engine_id,
         "name": name,
-        "definition": {"cedar": {"statement": statement}},
-        "validationMode": "FAIL_ON_ANY_FINDINGS",
+        "definition": policy_definition(statement, guardrail=guardrail),
+        "validationMode": validation_mode(guardrail=guardrail),
         "enforcementMode": "LOG_ONLY",
     }
     if description:
@@ -293,14 +462,20 @@ def update_policy(
     statement: str | None = None,
     enforcement_mode: str | None = None,
     description: str | None = None,
+    guardrail: bool | None = None,
 ) -> dict[str, Any]:
+    """UpdatePolicy. ``guardrail`` defaults to the statement's own kind; a mode-only
+    update must pass it (from ``is_guardrail_policy``) so a guardrail policy is not
+    re-validated under ``FAIL_ON_ANY_FINDINGS``."""
+    if guardrail is None:
+        guardrail = is_guardrail_statement(statement) if statement is not None else False
     params: dict[str, Any] = {
         "policyEngineId": engine_id,
         "policyId": policy_id,
-        "validationMode": "FAIL_ON_ANY_FINDINGS",
+        "validationMode": validation_mode(guardrail=guardrail),
     }
     if statement is not None:
-        params["definition"] = {"cedar": {"statement": statement}}
+        params["definition"] = policy_definition(statement, guardrail=guardrail)
     if enforcement_mode is not None:
         params["enforcementMode"] = enforcement_mode
     if description is not None:
@@ -407,6 +582,15 @@ def list_policy_generation_assets(
     )
 
 
+class PolicyStateError(RuntimeError):
+    """A resource settled in a failure status; ``reasons`` are its ``statusReasons``."""
+
+    def __init__(self, message: str, status: str, reasons: list[Any]):
+        super().__init__(message)
+        self.status = status
+        self.reasons = [str(reason) for reason in reasons]
+
+
 def _wait(
     getter: Callable[[], dict[str, Any]],
     *,
@@ -425,7 +609,7 @@ def _wait(
             return detail
         if status in failures:
             reasons = detail.get("statusReasons") or []
-            raise RuntimeError(f"{label} entered {status}: {reasons}")
+            raise PolicyStateError(f"{label} entered {status}: {reasons}", status, reasons)
         if time.monotonic() > deadline:
             raise TimeoutError(f"{label} still {status} after {timeout_s}s")
         sleeper(interval_s)

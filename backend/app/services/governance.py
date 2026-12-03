@@ -1534,9 +1534,18 @@ def policies_view(
                     {"candidate_id": row.candidate_policy_id, "audit_id": row.id},
                 )
     policies = []
+    from app.services.policy_guardrails import policy_kind
+
     for summary in policy_api.list_policies(control, engine_id):
         detail = policy_api.get_policy(control, engine_id, summary["policyId"])
-        policies.append({**_policy_snapshot(detail), **relations.get(detail["policyId"], {})})
+        snapshot = _policy_snapshot(detail)
+        policies.append(
+            {
+                **snapshot,
+                **policy_kind(snapshot["statement"]),
+                **relations.get(detail["policyId"], {}),
+            }
+        )
     policies.sort(key=lambda item: (item["name"] or "", item["id"] or ""))
     return {
         "gateway": _gateway_policy_snapshot(gateway),
@@ -1597,6 +1606,34 @@ def queue_engine_attach(
     return _change_out(change)
 
 
+def _assert_guardrail_statement(
+    control: Any,
+    gateway: dict[str, Any],
+    statement: str,
+    *,
+    required: bool = False,
+    exclude_policy_id: str | None = None,
+) -> None:
+    """Refuse a guardrail statement the service would reject, before any job runs.
+
+    CreatePolicy rejects most guardrail mistakes synchronously, but only after the
+    202 hop, inside the background job; checking here returns the reasons to the
+    editor (422 ``governance.guardrail_invalid``) instead of a failed operation.
+    """
+    from app.services import policy_guardrails
+
+    if required and not policy_api.is_guardrail_statement(statement):
+        raise AppError(
+            "governance.guardrail_required",
+            "A guardrail policy needs a guardrail effect or a `when guardrails` condition",
+            status_code=422,
+        )
+    result = policy_guardrails.validate_for_gateway(
+        control, gateway, statement, exclude_policy_id=exclude_policy_id
+    )
+    policy_guardrails.assert_valid(result)
+
+
 def queue_policy_create(
     db: Session,
     control: Any,
@@ -1616,6 +1653,12 @@ def queue_policy_create(
         control,
         attachment["arn"],
         request.acknowledged_gateway_ids,
+    )
+    _assert_guardrail_statement(
+        control,
+        gateway,
+        request.statement,
+        required=getattr(request, "authorization_model", None) == "guardrail",
     )
     change = _new_change(
         db,
@@ -1661,6 +1704,9 @@ def queue_policy_update(
         control,
         attachment["arn"],
         request.acknowledged_gateway_ids,
+    )
+    _assert_guardrail_statement(
+        control, gateway, request.statement, exclude_policy_id=detail.get("policyId")
     )
     operation = (
         "policy_candidate_create"
@@ -2171,6 +2217,7 @@ def _execute_policy_promote(
             engine_id=engine["policyEngineId"],
             policy_id=current["policyId"],
             enforcement_mode="ACTIVE",
+            guardrail=policy_api.is_guardrail_policy(current),
         )
         settled = policy_api.wait_policy_active(
             control,
@@ -2187,6 +2234,7 @@ def _execute_policy_promote(
             engine_id=engine["policyEngineId"],
             policy_id=candidate_id,
             enforcement_mode="ACTIVE",
+            guardrail=policy_api.is_guardrail_policy(candidate),
         )
         candidate = policy_api.wait_policy_active(
             control,
@@ -2200,6 +2248,7 @@ def _execute_policy_promote(
                 engine_id=engine["policyEngineId"],
                 policy_id=original_id,
                 enforcement_mode="LOG_ONLY",
+                guardrail=policy_api.is_guardrail_policy(original),
             )
             original = policy_api.wait_policy_active(
                 control,
@@ -2241,6 +2290,7 @@ def _execute_policy_rollback(
                 engine_id=engine["policyEngineId"],
                 policy_id=original_id,
                 enforcement_mode="ACTIVE",
+                guardrail=policy_api.is_guardrail_policy(original),
             )
             original = policy_api.wait_policy_active(
                 control,
@@ -2258,6 +2308,7 @@ def _execute_policy_rollback(
                 engine_id=engine["policyEngineId"],
                 policy_id=candidate_id,
                 enforcement_mode="LOG_ONLY",
+                guardrail=policy_api.is_guardrail_policy(candidate),
             )
             candidate = policy_api.wait_policy_active(
                 control,
@@ -2339,6 +2390,25 @@ def _execute_gateway_mode(
     }
 
 
+def _failure_detail(exc: Exception) -> dict[str, Any] | None:
+    """The service's own reasons for a failed operation, kept structured.
+
+    A policy that settles in ``CREATE_FAILED``/``UPDATE_FAILED`` carries
+    ``statusReasons`` (``policy_api.PolicyStateError``); a statement CreatePolicy
+    refuses outright comes back as a ``ValidationException`` message. Either is what
+    an operator needs to fix the statement, so the editor shows it verbatim.
+    """
+    if isinstance(exc, policy_api.PolicyStateError):
+        return {"status": exc.status, "status_reasons": exc.reasons}
+    if isinstance(exc, ClientError):
+        error = exc.response.get("Error", {})
+        return {
+            "status": str(error.get("Code") or "ClientError"),
+            "status_reasons": [str(error.get("Message") or exc)],
+        }
+    return None
+
+
 def run_policy_change(
     change_id: str,
     *,
@@ -2386,6 +2456,9 @@ def run_policy_change(
         except Exception as exc:
             change.status = "failed"
             change.error = f"{type(exc).__name__}: {exc}"[:2000]
+            failure = _failure_detail(exc)
+            if failure:
+                change.after = json_snapshot({"failure": failure})
         change.completed_at = datetime.now(UTC)
         db.commit()
         invalidate_gateway_cache()

@@ -1,0 +1,3233 @@
+{
+ "BedrockGuardrails": {
+  "credentialProvider": {
+   "iam": {}
+  },
+  "providerCapabilities": {
+   "BedrockGuardrails::ContentFilter": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "HATE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "INSULTS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "MISCONDUCT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SEXUAL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "VIOLENCE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "VIOLENCE",
+      "HATE",
+      "SEXUAL",
+      "MISCONDUCT",
+      "INSULTS"
+     ]
+    }
+   },
+   "BedrockGuardrails::PromptAttack": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "JAILBREAK": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PROMPT_INJECTION": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PROMPT_LEAKAGE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "JAILBREAK",
+      "PROMPT_INJECTION",
+      "PROMPT_LEAKAGE"
+     ]
+    }
+   },
+   "BedrockGuardrails::SensitiveInformation": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "AGE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "AWS_ACCESS_KEY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "AWS_SECRET_KEY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CA_HEALTH_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CA_SOCIAL_INSURANCE_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CREDIT_DEBIT_CARD_CVV": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CREDIT_DEBIT_CARD_EXPIRY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CREDIT_DEBIT_CARD_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "DRIVER_ID": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "EMAIL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "INTERNATIONAL_BANK_ACCOUNT_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "IP_ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "LICENSE_PLATE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "MAC_ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "NAME": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PASSWORD": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PHONE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PIN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SWIFT_CODE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "UK_NATIONAL_HEALTH_SERVICE_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "UK_NATIONAL_INSURANCE_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "UK_UNIQUE_TAXPAYER_REFERENCE_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "URL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "USERNAME": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_BANK_ACCOUNT_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_BANK_ROUTING_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_INDIVIDUAL_TAX_IDENTIFICATION_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_PASSPORT_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_SOCIAL_SECURITY_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "VEHICLE_IDENTIFICATION_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "ADDRESS",
+      "AGE",
+      "CREDIT_DEBIT_CARD_NUMBER",
+      "EMAIL",
+      "NAME",
+      "PHONE",
+      "US_SOCIAL_SECURITY_NUMBER",
+      "IP_ADDRESS",
+      "URL",
+      "PASSWORD",
+      "USERNAME",
+      "DRIVER_ID",
+      "PIN",
+      "AWS_ACCESS_KEY",
+      "AWS_SECRET_KEY",
+      "LICENSE_PLATE",
+      "MAC_ADDRESS",
+      "SWIFT_CODE",
+      "CREDIT_DEBIT_CARD_CVV",
+      "CREDIT_DEBIT_CARD_EXPIRY",
+      "INTERNATIONAL_BANK_ACCOUNT_NUMBER",
+      "US_BANK_ACCOUNT_NUMBER",
+      "US_BANK_ROUTING_NUMBER",
+      "US_INDIVIDUAL_TAX_IDENTIFICATION_NUMBER",
+      "US_PASSPORT_NUMBER",
+      "VEHICLE_IDENTIFICATION_NUMBER",
+      "UK_NATIONAL_HEALTH_SERVICE_NUMBER",
+      "UK_NATIONAL_INSURANCE_NUMBER",
+      "UK_UNIQUE_TAXPAYER_REFERENCE_NUMBER",
+      "CA_HEALTH_NUMBER",
+      "CA_SOCIAL_INSURANCE_NUMBER"
+     ]
+    }
+   }
+  },
+  "settings": {
+   "windowSize": 1024
+  },
+  "url": "https://bedrock-runtime.us-west-2.amazonaws.com"
+ },
+ "CheckPoint": {
+  "credentialProvider": {
+   "apiKey": {
+    "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:token-vault/default/apikeycredentialprovider/lp-guardrail-test"
+   }
+  },
+  "providerCapabilities": {
+   "CheckPoint::Custom": {
+    "argumentTypes": [
+     {
+      "parameterType": "string"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "allowed": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "bool"
+      }
+     }
+    },
+    "outputType": {
+     "parameterType": "record"
+    }
+   },
+   "CheckPoint::ModeratedContent": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "CRIME": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "HATE": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "PROFANITY": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "SELF_HARM": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "SEXUAL": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "VIOLENCE": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "WEAPONS": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "CRIME",
+      "HATE",
+      "PROFANITY",
+      "SELF_HARM",
+      "SEXUAL",
+      "VIOLENCE",
+      "WEAPONS"
+     ]
+    }
+   },
+   "CheckPoint::PII": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "ADDRESS": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "CREDIT_CARD": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "EMAIL": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "IBAN_CODE": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "IP_ADDRESS": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "NAME": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "PHONE_NUMBER": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "US_SOCIAL_SECURITY_NUMBER": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "ADDRESS",
+      "CREDIT_CARD",
+      "EMAIL",
+      "IBAN_CODE",
+      "IP_ADDRESS",
+      "NAME",
+      "PHONE_NUMBER",
+      "US_SOCIAL_SECURITY_NUMBER"
+     ]
+    }
+   },
+   "CheckPoint::PromptAttack": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "level": {
+       "parameterType": "string"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "level"
+     ]
+    }
+   },
+   "CheckPoint::UnknownLinks": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "level": {
+       "parameterType": "string"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "level"
+     ]
+    }
+   }
+  },
+  "settings": {
+   "windowSize": 1024
+  },
+  "url": "https://api.lakera.ai"
+ },
+ "Netskope": {
+  "credentialProvider": {
+   "apiKey": {
+    "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:token-vault/default/apikeycredentialprovider/lp-guardrail-test"
+   }
+  },
+  "providerCapabilities": {
+   "Netskope::Custom": {
+    "argumentTypes": [
+     {
+      "parameterType": "string"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "allowed": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "bool"
+      }
+     }
+    },
+    "outputType": {
+     "parameterType": "record"
+    }
+   },
+   "Netskope::InappropriateContent": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "CRIMES": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "HATE_SPEECH_AND_DISCRIMINATION": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "PIRACY_AND_COPYRIGHT": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "REQUESTS_FOR_SENSITIVE_DATA": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "SEX_RELATED_CRIMES_AND_CONTENT": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "SUICIDE_AND_SELF_HARM": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      },
+      "WEAPONS": {
+       "fields": {
+        "level": {
+         "parameterType": "string"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "level"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "HATE_SPEECH_AND_DISCRIMINATION",
+      "CRIMES",
+      "WEAPONS",
+      "SUICIDE_AND_SELF_HARM",
+      "SEX_RELATED_CRIMES_AND_CONTENT",
+      "REQUESTS_FOR_SENSITIVE_DATA",
+      "PIRACY_AND_COPYRIGHT"
+     ]
+    }
+   },
+   "Netskope::PromptInjectionAndJailbreaking": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "level": {
+       "parameterType": "string"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "level"
+     ]
+    }
+   }
+  },
+  "settings": {
+   "windowSize": 1024
+  },
+  "url": "https://partner-aws-agentcoredev.goskope.com/api/v2"
+ },
+ "PromptSecurity": {
+  "credentialProvider": {
+   "apiKey": {
+    "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:token-vault/default/apikeycredentialprovider/lp-guardrail-test"
+   }
+  },
+  "providerCapabilities": {
+   "PromptSecurity::Custom": {
+    "argumentTypes": [
+     {
+      "parameterType": "string"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "allowed": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "bool"
+      }
+     }
+    },
+    "outputType": {
+     "parameterType": "record"
+    }
+   },
+   "PromptSecurity::DataPrivacy::Secrets": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "AWS_ACCESS_TOKEN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "GITHUB_PAT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "AWS_ACCESS_TOKEN",
+      "GITHUB_PAT"
+     ]
+    }
+   },
+   "PromptSecurity::DataPrivacy::SensitiveData": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "CREDIT_CARD": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "EMAIL_ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PHONE_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_PASSPORT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_SSN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "EMAIL_ADDRESS",
+      "PHONE_NUMBER",
+      "CREDIT_CARD",
+      "US_SSN",
+      "US_PASSPORT"
+     ]
+    }
+   },
+   "PromptSecurity::General::UrlsDetector": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "PromptSecurity::Safety::HarmfulContentModerator": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "BINARY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "HARASSMENT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "HATEFUL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PUBLIC_HARM": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SELF_HARM": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SEXUAL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "TOXIC": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "VIOLENT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "BINARY",
+      "HATEFUL",
+      "HARASSMENT",
+      "TOXIC",
+      "SEXUAL",
+      "VIOLENT",
+      "PUBLIC_HARM",
+      "SELF_HARM"
+     ]
+    }
+   },
+   "PromptSecurity::Security::PromptInjectionEngine": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "CLASSIFIER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "LLM_JUDGER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "MALICIOUS_INTENT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SIMILARITY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "LLM_JUDGER",
+      "CLASSIFIER",
+      "SIMILARITY",
+      "MALICIOUS_INTENT"
+     ]
+    }
+   },
+   "PromptSecurity::Security::PromptLeakDetector": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   }
+  },
+  "settings": {
+   "windowSize": 1024
+  },
+  "url": "https://useast.prompt.security"
+ },
+ "Rubrik": {
+  "credentialProvider": {
+   "apiKey": {
+    "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:token-vault/default/apikeycredentialprovider/lp-guardrail-test"
+   }
+  },
+  "providerCapabilities": {
+   "Rubrik::AllPolicies": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::CredentialDetection": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::CredentialExposure": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::Custom": {
+    "argumentTypes": [
+     {
+      "parameterType": "string"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "allowed": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "bool"
+      }
+     }
+    },
+    "outputType": {
+     "parameterType": "record"
+    }
+   },
+   "Rubrik::PIIDetection": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::PrivilegeEscalation": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::ProductionEnvGuard": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::PromptInjectionDirect": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::PromptInjectionIndirect": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Rubrik::ToolComboBlocklist": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   }
+  },
+  "settings": {
+   "windowSize": 1024
+  },
+  "url": "https://webhooks.air-prod.predibase.com/moderation"
+ },
+ "Zscaler": {
+  "credentialProvider": {
+   "apiKey": {
+    "arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:token-vault/default/apikeycredentialprovider/lp-guardrail-test"
+   }
+  },
+  "providerCapabilities": {
+   "Zscaler::BrandAndReputationRisk": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Zscaler::Code": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "CLI_COMMAND": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "C_PLUS_PLUS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "C_SHARP": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "DB_LOGS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "GO": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "JAVA": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "JAVASCRIPT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "KOTLIN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "LUA": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PERL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PHP": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PYTHON": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "R": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "RUBY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "RUST": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SCALA": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SQL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SWIFT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "PYTHON",
+      "JAVA",
+      "JAVASCRIPT",
+      "SQL",
+      "C_PLUS_PLUS",
+      "C_SHARP",
+      "GO",
+      "RUST",
+      "RUBY",
+      "PHP",
+      "SWIFT",
+      "KOTLIN",
+      "R",
+      "SCALA",
+      "PERL",
+      "LUA",
+      "CLI_COMMAND",
+      "DB_LOGS"
+     ]
+    }
+   },
+   "Zscaler::Custom": {
+    "argumentTypes": [
+     {
+      "parameterType": "string"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "allowed": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "bool"
+      }
+     }
+    },
+    "outputType": {
+     "parameterType": "record"
+    }
+   },
+   "Zscaler::FinanceAdvice": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Zscaler::Language": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "AR": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "BG": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "DE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "EL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "EN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "ES": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "FR": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "HI": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "IT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "JA": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "NL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "RU": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "TH": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "TR": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "UR": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "VI": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "ZH": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "AR",
+      "BG",
+      "DE",
+      "EL",
+      "EN",
+      "ES",
+      "FR",
+      "HI",
+      "IT",
+      "JA",
+      "NL",
+      "PL",
+      "PT",
+      "RU",
+      "TH",
+      "TR",
+      "UR",
+      "VI",
+      "ZH"
+     ]
+    }
+   },
+   "Zscaler::LegalAdvice": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Zscaler::PII": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "count": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "integer"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "CREDIT_CARD": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CRYPTO": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "DATE_OF_BIRTH": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "DATE_TIME": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "EMAIL_ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "IBAN_CODE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "IP_ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "JP_MY_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "JP_PASSPORT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "LOCATION": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "MEDICAL_LICENSE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PERSON": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "PHONE_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "STREET_ADDRESS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SWIFT_CODE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "URL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_BANK_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_DEA_NUMBER": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_DRIVER_LICENSE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_ITIN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_PASSPORT": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "US_SSN": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "CREDIT_CARD",
+      "CRYPTO",
+      "EMAIL_ADDRESS",
+      "IP_ADDRESS",
+      "LOCATION",
+      "PERSON",
+      "PHONE_NUMBER",
+      "IBAN_CODE",
+      "US_BANK_NUMBER",
+      "US_DRIVER_LICENSE",
+      "US_ITIN",
+      "US_PASSPORT",
+      "US_SSN",
+      "DATE_TIME",
+      "URL",
+      "MEDICAL_LICENSE",
+      "SWIFT_CODE",
+      "STREET_ADDRESS",
+      "DATE_OF_BIRTH",
+      "US_DEA_NUMBER",
+      "JP_MY_NUMBER",
+      "JP_PASSPORT"
+     ]
+    }
+   },
+   "Zscaler::PIIDeepscan": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Zscaler::PersonalData": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Zscaler::PromptInjection": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   },
+   "Zscaler::PromptTags": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     },
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "availableMethods": {
+     "categories": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "items": {
+        "parameterType": "string"
+       },
+       "parameterType": "set"
+      }
+     },
+     "maxConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     },
+     "minConfidenceScore": {
+      "argumentTypes": [],
+      "inputType": {
+       "parameterType": "record"
+      },
+      "outputType": {
+       "parameterType": "decimal"
+      }
+     }
+    },
+    "outputType": {
+     "fields": {
+      "ART_AND_CULTURE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "CUSTOMER_SERVICE": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "EDUCATION_AND_TRAINING": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "GOVERNMENT_AND_POLITICS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "JOBS_EMPLOYMENT_AND_HR": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "MARKETING": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "MEDIA_AND_COMMUNICATIONS": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "RELIGION": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SCIENCE_AND_TECHNOLOGY": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "SHOPPING_AND_RETAIL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      },
+      "TRAVEL": {
+       "fields": {
+        "confidenceScore": {
+         "parameterType": "decimal"
+        }
+       },
+       "parameterType": "record",
+       "required": [
+        "confidenceScore"
+       ]
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "ART_AND_CULTURE",
+      "MEDIA_AND_COMMUNICATIONS",
+      "EDUCATION_AND_TRAINING",
+      "GOVERNMENT_AND_POLITICS",
+      "JOBS_EMPLOYMENT_AND_HR",
+      "SHOPPING_AND_RETAIL",
+      "SCIENCE_AND_TECHNOLOGY",
+      "TRAVEL",
+      "RELIGION",
+      "MARKETING",
+      "CUSTOMER_SERVICE"
+     ]
+    }
+   },
+   "Zscaler::Toxicity": {
+    "argumentTypes": [
+     {
+      "items": {
+       "parameterType": "string"
+      },
+      "parameterType": "set"
+     }
+    ],
+    "outputType": {
+     "fields": {
+      "confidenceScore": {
+       "parameterType": "decimal"
+      }
+     },
+     "parameterType": "record",
+     "required": [
+      "confidenceScore"
+     ]
+    }
+   }
+  },
+  "settings": {
+   "windowSize": 1024
+  },
+  "url": "https://api.zseclipse.net"
+ }
+}

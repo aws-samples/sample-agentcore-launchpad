@@ -5,12 +5,16 @@ import { useSearchParams } from "react-router-dom";
 
 import {
   api,
+  ApiError,
   type GovernanceAuthorizationModel,
   type GovernanceDecisionResponse,
   type GovernanceGatewayDetail,
   type GovernanceGeneration,
   type GovernanceOperation,
   type GovernancePolicyListResponse,
+  type GuardrailCatalog,
+  type GuardrailIssue,
+  type GuardrailValidation,
 } from "../../../lib/api";
 import {
   buildAllowlistStatement,
@@ -35,24 +39,28 @@ import {
   Tag,
 } from "../../ui";
 import { useCopy, useGovernanceOperation } from "./common";
+import { GuardrailComposer, GuardrailValidationView } from "./GuardrailComposer";
 import { OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
 
 type ConfirmAction = "save" | "promote" | "rollback";
-const MODELS: GovernanceAuthorizationModel[] = ["allowlist", "preserve_traffic", "custom"];
+const MODELS: GovernanceAuthorizationModel[] = ["allowlist", "preserve_traffic", "custom", "guardrail"];
 const GENERATION_POLL_MS = 3000;
 
 /**
  * Cedar policy editor: new LOG_ONLY policy (no `policy`) or review / save / promote / rollback.
  * `target` (a new policy only) prefills a tool-level allowlist for that gateway target's actions.
+ * `initialModel="guardrail"` opens the guardrail-policy template (Guardrails section).
  */
 export function PolicyEditor({
   gatewayId,
   policyId,
   target = null,
+  initialModel = null,
 }: {
   gatewayId: string;
   policyId: string | null;
   target?: string | null;
+  initialModel?: string | null;
 }) {
   const { t } = useTranslation();
   const [, setParams] = useSearchParams();
@@ -65,7 +73,11 @@ export function PolicyEditor({
   const [refreshing, setRefreshing] = useState(true);
   const [name, setName] = useState("launchpad_policy");
   const [description, setDescription] = useState("");
-  const [model, setModel] = useState<GovernanceAuthorizationModel>("allowlist");
+  const [model, setModel] = useState<GovernanceAuthorizationModel>(
+    initialModel === "guardrail" && !policyId ? "guardrail" : "allowlist",
+  );
+  const [guardrailCatalog, setGuardrailCatalog] = useState<GuardrailCatalog | null>(null);
+  const [validation, setValidation] = useState<GuardrailValidation | null>(null);
   const [highRiskAcknowledged, setHighRiskAcknowledged] = useState(false);
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
   const [manualInput, setManualInput] = useState("");
@@ -143,6 +155,19 @@ export function PolicyEditor({
     () => policyData?.policies.find((policy) => policy.id === policyId) ?? null,
     [policyData, policyId],
   );
+  const guardrailMode = (model === "guardrail" && !existingPolicy) || existingPolicy?.kind === "guardrail";
+  useEffect(() => {
+    if (!guardrailMode || guardrailCatalog) return;
+    api
+      .getGovernanceGuardrails(gatewayId)
+      .then(setGuardrailCatalog)
+      .catch((catalogError: unknown) => toast("error", governanceError(catalogError)));
+  }, [gatewayId, guardrailMode, guardrailCatalog, toast]);
+  // a validation answers for one statement; an edit makes it stale
+  const editStatement = (next: string) => {
+    setStatement(next);
+    setValidation(null);
+  };
   const allSelectedActions = useMemo(() => [...selectedActions, ...manualActions], [manualActions, selectedActions]);
   const evidenceCount = evidence?.decisions.length ?? 0;
   const needsSharedAck = (gateway?.shared_gateways.length ?? 0) > 1;
@@ -248,6 +273,20 @@ export function PolicyEditor({
       setOperation(result);
       toast("success", t("governance.messages.requestAccepted"));
     } catch (mutationError) {
+      if (mutationError instanceof ApiError && mutationError.code === "governance.guardrail_invalid") {
+        // the server's guardrail checks, shown next to the statement they refer to
+        const detail = (mutationError.detail ?? {}) as { errors?: GuardrailIssue[]; warnings?: GuardrailIssue[] };
+        setValidation({
+          guardrail: true,
+          effect: null,
+          actions: [],
+          checks: [],
+          errors: detail.errors ?? [],
+          warnings: detail.warnings ?? [],
+          valid: false,
+          validation_mode: "IGNORE_ALL_FINDINGS",
+        });
+      }
       toast("error", governanceError(mutationError));
     } finally {
       setBusy(null);
@@ -394,7 +433,7 @@ export function PolicyEditor({
                 </div>
               )}
 
-              {model !== "custom" && !existingPolicy && (
+              {model !== "custom" && model !== "guardrail" && !existingPolicy && (
                 <Field label={t("v2.governance.pe.exactActions")} full>
                   <div className="v2-tags">
                     {gateway.actions.map((action) => {
@@ -419,46 +458,63 @@ export function PolicyEditor({
                 </Field>
               )}
 
-              <Field label={t("v2.governance.pe.manualAction")} full hint={t("governance.policyEditor.manualActionHelp")}>
-                <div className="v2-row" style={{ flexWrap: "nowrap" }}>
-                  <input
-                    className="v2-input mono"
-                    value={manualInput}
-                    placeholder={t("governance.policyEditor.manualActionPlaceholder")}
-                    onChange={(e) => setManualInput(e.target.value)}
-                  />
-                  <Button
-                    disabled={!manualInput || manualActions.includes(manualInput)}
-                    onClick={() => {
-                      setManualActions((current) => [...current, manualInput]);
-                      setManualInput("");
-                    }}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    {t("v2.governance.pe.add")}
-                  </Button>
-                </div>
-                {manualActions.length > 0 && (
-                  <div className="v2-tags" style={{ marginTop: 8 }}>
-                    {manualActions.map((action) => (
-                      <Tag key={action} tone="orange">
-                        <span className="mono">{action}</span> · {t("v2.governance.unverified")}
-                        <button
-                          type="button"
-                          className="v2-governance-tag-x"
-                          aria-label={t("v2.governance.pe.remove")}
-                          onClick={() => setManualActions((current) => current.filter((item) => item !== action))}
-                        >
-                          <X size={12} aria-hidden="true" />
-                        </button>
-                      </Tag>
-                    ))}
+              {!(model === "guardrail" && !existingPolicy) && (
+                <Field label={t("v2.governance.pe.manualAction")} full hint={t("governance.policyEditor.manualActionHelp")}>
+                  <div className="v2-row" style={{ flexWrap: "nowrap" }}>
+                    <input
+                      className="v2-input mono"
+                      value={manualInput}
+                      placeholder={t("governance.policyEditor.manualActionPlaceholder")}
+                      onChange={(e) => setManualInput(e.target.value)}
+                    />
+                    <Button
+                      disabled={!manualInput || manualActions.includes(manualInput)}
+                      onClick={() => {
+                        setManualActions((current) => [...current, manualInput]);
+                        setManualInput("");
+                      }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      {t("v2.governance.pe.add")}
+                    </Button>
                   </div>
-                )}
-              </Field>
+                  {manualActions.length > 0 && (
+                    <div className="v2-tags" style={{ marginTop: 8 }}>
+                      {manualActions.map((action) => (
+                        <Tag key={action} tone="orange">
+                          <span className="mono">{action}</span> · {t("v2.governance.unverified")}
+                          <button
+                            type="button"
+                            className="v2-governance-tag-x"
+                            aria-label={t("v2.governance.pe.remove")}
+                            onClick={() => setManualActions((current) => current.filter((item) => item !== action))}
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </Tag>
+                      ))}
+                    </div>
+                  )}
+                </Field>
+              )}
             </div>
 
-            {!existingPolicy && model !== "custom" && (
+            {model === "guardrail" && !existingPolicy && (
+              <div style={{ marginTop: 18 }}>
+                {guardrailCatalog ? (
+                  <GuardrailComposer
+                    gateway={gateway}
+                    catalog={guardrailCatalog}
+                    onStatement={editStatement}
+                    onValidation={setValidation}
+                  />
+                ) : (
+                  <Spin />
+                )}
+              </div>
+            )}
+
+            {!existingPolicy && model !== "custom" && model !== "guardrail" && (
               <div className="v2-row v2-governance-actions">
                 <Button
                   kind="soft"
@@ -472,16 +528,25 @@ export function PolicyEditor({
             )}
 
             <div className="v2-field" style={{ marginTop: 18 }}>
-              <label>Cedar</label>
+              <label>{guardrailMode ? t("v2.governance.guardrails.statementLabel") : "Cedar"}</label>
               <textarea
                 className="v2-textarea code"
                 rows={14}
                 value={statement}
                 spellCheck={false}
-                onChange={(e) => setStatement(e.target.value)}
+                onChange={(e) => editStatement(e.target.value)}
                 data-testid="v2-governance-cedar"
               />
             </div>
+            {guardrailMode && (
+              <GuardrailValidationView
+                gatewayId={gateway.id}
+                statement={statement}
+                policyId={existingPolicy?.id ?? null}
+                validation={validation}
+                onValidation={setValidation}
+              />
+            )}
           </Card>
 
           <Card title={t("v2.governance.pe.review")} sub={t("governance.policyEditor.liveVsDraft")}>
@@ -528,7 +593,7 @@ export function PolicyEditor({
                     <pre className="v2-pre">{asset.statement}</pre>
                     {asset.findings != null && <Alert tone="warn">{JSON.stringify(asset.findings)}</Alert>}
                     <div>
-                      <Button size="sm" onClick={() => setStatement(asset.statement)}>
+                      <Button size="sm" onClick={() => editStatement(asset.statement)}>
                         {t("v2.governance.pe.useGenerated")}
                       </Button>
                     </div>

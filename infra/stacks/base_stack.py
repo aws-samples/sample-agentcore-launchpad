@@ -669,6 +669,18 @@ class LaunchpadBaseStack(Stack):
                 resources=["*"],
             )
         )
+        # Policy guardrails (when guardrails {...}, suppress/interrupt/redact effects):
+        # the policy data plane calls Bedrock Guardrails checks with credentials
+        # derived from this role; without the grant every request that reaches a
+        # check is denied. Third-party provider keys are read through the IdentityVault
+        # + IdentitySecrets grants above. Not resource-scoped.
+        gateway_role.add_to_policy(
+            iam.PolicyStatement(
+                sid="PolicyGuardrailChecks",
+                actions=["bedrock:InvokeGuardrailChecks"],
+                resources=["*"],
+            )
+        )
 
         # ---- knowledge base service role (assumed by Bedrock Managed KB) ----
         # CreateKnowledgeBase requires a roleArn; managed KBs use it to read S3
