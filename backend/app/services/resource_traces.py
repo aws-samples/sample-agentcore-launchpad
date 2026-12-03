@@ -7,7 +7,8 @@ compute, Memory, Gateway and built-in tool cost never appears (devguide
 CloudWatch vended-log delivery — source (``logType=TRACES``, the resource ARN) →
 destination (``XRAY``) → delivery — the same channel ``policy_bootstrap`` opens for
 the Gateway. The console's **Enable tracing** and the AgentCore CLI both name it
-``<resourceId>-traces-source`` / ``-traces-destination``; so does this module.
+``<resourceId>-traces-source`` / ``-traces-destination``; so does this module, as long
+as the name fits CloudWatch's 60-character limit (a longer id is cut and given a hash).
 
 Facts it relies on (live, dev us-west-2, 2026-12-03):
 
@@ -28,6 +29,7 @@ instead of raising, and a failure is reported, never called success.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -51,8 +53,24 @@ _tx_cache: dict[tuple[str, str], tuple[float, bool]] = {}
 _tx_lock = threading.Lock()
 
 
+# CloudWatch Logs caps delivery source and destination names at 60 characters
+# ([\w-]*); `<runtimeId>-traces-destination` passes it for a runtime id over 41
+# characters (live on prod: every `harness_<long name>-<suffix>` and a long zip id
+# got ValidationException).
+NAME_MAX = 60
+
+
+def _name(resource_id: str, suffix: str) -> str:
+    full = f"{resource_id}{suffix}"
+    if len(full) <= NAME_MAX:
+        return full  # the console's / CLI's name
+    digest = hashlib.sha256(resource_id.encode()).hexdigest()[:8]
+    keep = NAME_MAX - len(suffix) - len(digest) - 1
+    return f"{resource_id[:keep]}-{digest}{suffix}"
+
+
 def names(resource_id: str) -> tuple[str, str]:
-    return f"{resource_id}{SOURCE_SUFFIX}", f"{resource_id}{DEST_SUFFIX}"
+    return _name(resource_id, SOURCE_SUFFIX), _name(resource_id, DEST_SUFFIX)
 
 
 def _code(exc: Exception) -> str:

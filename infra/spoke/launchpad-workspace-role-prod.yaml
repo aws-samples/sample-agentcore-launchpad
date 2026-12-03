@@ -748,7 +748,9 @@ Resources:
           # delivery pipeline the policy engine's decision log needs (and each
           # agent runtime's / the memory's trace delivery, which cost visibility
           # needs: opened at deploy, deleted with the agent because AWS leaves a
-          # deleted resource's delivery source behind). None of
+          # deleted resource's delivery source behind; CreateDelivery to an XRAY
+          # destination writes the X-Ray resource policy as the caller, hence
+          # xray:PutResourcePolicy / ListResourcePolicies). None of
           # StartQuery's siblings (GetQueryResults, StopQuery,
           # DescribeLogGroups) accept a resource, and the account-level X-Ray
           # setting has no ARN at all.
@@ -775,6 +777,8 @@ Resources:
               - logs:StartQuery
               - logs:StopQuery
               - xray:GetTraceSegmentDestination
+              - xray:ListResourcePolicies
+              - xray:PutResourcePolicy
               - xray:UpdateTraceSegmentDestination
             Resource: "*"
 

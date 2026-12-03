@@ -366,3 +366,26 @@ def test_a_discovered_runtime_keeps_its_tracing(monkeypatch):
                         lambda workspace, agent: pytest.fail("must not touch an imported runtime"))
     agent = SimpleNamespace(id="a1", method=agents_router.DISCOVERED_METHOD)
     assert agents_router.delete_agent_cloud_resource(agent, workspace=object()) is False
+
+
+@pytest.mark.parametrize("resource_id", [
+    "harness_anycompany_energy_research-wmtdAf2UMU",          # 45: destination overflowed
+    "prod_claude_native_final_0816_23128f-3aYDnu62n1",        # 47: both overflowed
+    "x" * 100,
+])
+def test_names_fit_cloudwatchs_60_character_limit(resource_id):
+    """Live on prod 2026-12-03: 14 of 56 runtimes got ValidationException because
+    `<id>-traces-destination` was over 60 characters."""
+    import re
+
+    source, dest = rtr.names(resource_id)
+    for name in (source, dest):
+        assert len(name) <= 60 and re.fullmatch(r"[\w-]+", name)
+    assert source.endswith("-traces-source") and dest.endswith("-traces-destination")
+    assert rtr.names(resource_id) == (source, dest)  # deterministic: removal finds it
+    assert rtr.names(resource_id + "a") != (source, dest)
+
+
+def test_a_short_id_keeps_the_console_names():
+    assert rtr.names("hr_bot-AbCdEfGhIj") == (
+        "hr_bot-AbCdEfGhIj-traces-source", "hr_bot-AbCdEfGhIj-traces-destination")

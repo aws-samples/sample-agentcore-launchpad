@@ -5191,8 +5191,11 @@ tracing** and the AgentCore CLI (`services/resource_traces.py`).
   is reported in the stage detail and never fails a deploy or a delete.
 - `LAUNCHPAD_AGENT_TRACE_DELIVERY=false` turns it off; `backend/scripts/enable_agent_traces.py
   [--workspace ID] [--dry-run]` backfills agents deployed before this.
-- A spoke workspace needs template **v4** (`logs:DescribeDeliverySources` and the three
-  `logs:Delete*` delivery actions); on an older stack the open/remove reports
+- A spoke workspace needs template **v4** (`logs:DescribeDeliverySources`, the three
+  `logs:Delete*` delivery actions, and `xray:PutResourcePolicy` / `ListResourcePolicies` —
+  `CreateDelivery` to an XRAY destination writes the X-Ray resource policy as the caller,
+  so without them it answers AccessDenied "for this Delivery Destination"; live on the
+  936 spoke 2026-12-03); on an older stack the open/remove reports
   `failed (AccessDeniedException)` and the console's "update the spoke stack" notice
   shows.
 
