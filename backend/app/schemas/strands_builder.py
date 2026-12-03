@@ -37,8 +37,10 @@ StrandsTool = Literal[
 ]
 STRANDS_TOOLS: tuple[str, ...] = get_args(StrandsTool)
 
-# ``strands-agents-tools`` pin, verified with the template's strands-agents==1.47.0
-# (the backend's own lock resolves the same pair through bedrock-agentcore[simulation]).
+# ``strands-agents-tools`` pin, verified with the template's strands-agents==1.68.0: the
+# backend's dev group installs the same version, and the suite imports the seven
+# curated tools and runs a rendered agent against it. Do not move to 0.9.x: it removed
+# current_time, think and journal (an ImportError at agent start).
 STRANDS_TOOLS_REQUIREMENT = "strands-agents-tools==0.8.3"
 
 # a hostname, or "*." + hostname for its subdomains; no scheme, port or path

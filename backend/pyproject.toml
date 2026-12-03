@@ -10,7 +10,7 @@ dependencies = [
     "pydantic-settings>=2.5,<3",
     "pyyaml>=6.0,<7",
     "boto3>=1.44.17",
-    "bedrock-agentcore[simulation]==1.18.*",
+    "bedrock-agentcore[simulation]==1.30.*",
     "pip>=24",
     "playwright>=1.40,<2",
     "claude-agent-sdk>=0.2.116",
@@ -26,14 +26,19 @@ dev = [
     "pytest>=8.0",
     "httpx>=0.27",
     "pytest-xdist>=3.6",
+    # The suite imports rendered Strands templates in-process (one fake-model turn,
+    # the curated tools), so it needs the template's strands-agents-tools pin
+    # (app/schemas/strands_builder.STRANDS_TOOLS_REQUIREMENT). bedrock-agentcore
+    # [simulation] no longer pulls it in since 1.30.
+    "strands-agents-tools==0.8.3",
 ]
 
 [tool.uv]
-# strands-agents-tools (via bedrock-agentcore[simulation] → strands-agents-evals)
-# still declares pillow<13 in every release up to 0.8.10; Pillow 12.x carries
-# decoder CVEs fixed only in 13. The backend uses Pillow only for attachment
-# checks and never runs the strands_tools image tools in-process, so the cap is
-# overridden here. Drop this once strands-agents-tools allows Pillow 13.
+# strands-agents-tools (the dev group above) declares pillow<13 in every 0.8.x
+# release; Pillow 12.x carries decoder CVEs fixed only in 13. The backend uses Pillow
+# only for attachment checks and never runs the strands_tools image tools in-process,
+# so the cap is overridden here. 0.9.0 allows Pillow 13 but removed current_time,
+# think and journal — three of the curated tools — so it cannot be taken yet.
 override-dependencies = ["pillow>=13.0,<14"]
 
 [tool.ruff]

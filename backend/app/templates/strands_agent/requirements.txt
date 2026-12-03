@@ -1,5 +1,12 @@
-# AgentCore 1.17 imports experimental Bidi hooks removed by Strands 1.56.
-strands-agents[otel]==1.47.0
-bedrock-agentcore==1.18.*
-boto3>=1.43.66,<2
+# strands-agents 1.68 widened its mcp range to <2.4, and mcp 2.x removed
+# `mcp.client.streamable_http.streamablehttp_client`, which the gateway / identity /
+# context-layer tool templates import — so mcp is capped here until they move to
+# mcp 2's `streamable_http_client(url, http_client=...)`.
+# bedrock-agentcore 1.30 carries the IAM-for-Agents credential decoration (#767) and
+# the Memory integration rewritten for current Strands (1.23.1).
+strands-agents[otel]==1.68.0
+bedrock-agentcore==1.30.*
+mcp>=1.23.0,<2
+# agent-registry searchType / nextToken (Delegation) need botocore 1.44.10+
+boto3>=1.44.17,<2
 aws-opentelemetry-distro>=0.10,<1

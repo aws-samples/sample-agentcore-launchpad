@@ -4,8 +4,9 @@
 # invoke. Bump deliberately, then rebuild one container agent and invoke it
 # before shipping.
 claude-agent-sdk==0.2.*
-bedrock-agentcore==1.18.*
-# the agent-registry client (Delegation's discover_agents) needs boto3 1.43.66+
-boto3>=1.43.66,<2
+bedrock-agentcore==1.30.*
+# agent-registry searchType / nextToken (Delegation's discover_agents) need botocore
+# 1.44.10+
+boto3>=1.44.17,<2
 aws-opentelemetry-distro==0.19.*
 openinference-instrumentation-claude-agent-sdk>=0.1.3,<0.2

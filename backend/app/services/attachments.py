@@ -34,8 +34,8 @@ IMAGE_TYPES = {
 }
 # The one Pillow decoder each extension may reach. Image.open() otherwise sniffs the
 # bytes and runs whichever plugin claims them (TIFF, EPS, BMP, MSP…) before the MIME
-# check below can refuse — and the pinned Pillow 12.x (bedrock-agentcore 1.18 caps it
-# <13) carries known decoder CVEs in exactly those plugins.
+# check below can refuse — and older Pillow 12.x releases carry known decoder CVEs in
+# exactly those plugins.
 _IMAGE_FORMATS = {
     ".png": ("PNG",), ".jpg": ("JPEG",), ".jpeg": ("JPEG",), ".gif": ("GIF",),
     ".webp": ("WEBP",),

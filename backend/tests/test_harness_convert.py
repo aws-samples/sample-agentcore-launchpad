@@ -380,7 +380,10 @@ def test_flatten_requirements_dedupes_against_extras_lists_too():
     extras = hc.flatten_requirements(files, platform)
     names = {e.split(">=")[0].split("[")[0].strip().lower() for e in extras}
     assert "openai" not in names
-    assert "mcp" in names  # not named by any platform list — must survive
+    # the base list caps mcp (<2: mcp 2.x removed streamablehttp_client), so the
+    # Harness's own `mcp >= 1.19.0` is deduped against it too
+    assert "mcp" not in names
+    assert "botocore" in names  # not named by any platform list — must survive
 
 
 # ─── spec + packaging ────────────────────────────────────────────────────────
@@ -708,9 +711,11 @@ def test_the_source_ranges_are_recorded_beside_the_pins(monkeypatch):
     spec = hc.build_conversion_spec(source, files, platform, "aurora-support-rt", ws_ctx())
 
     assert spec.requirement_ranges == hc.flatten_requirements(files, platform)
-    assert spec.requirement_ranges == ["botocore[crt] >= 1.35.0", "mcp >= 1.19.0"]
+    # mcp is named by the platform's base list (capped <2), so the Harness's own
+    # `mcp >= 1.19.0` is deduped against it
+    assert spec.requirement_ranges == ["botocore[crt] >= 1.35.0"]
     # the pins are still what the (stubbed) resolver made of those same ranges
-    assert spec.requirements == ["botocore[crt]==9.9.9", "mcp==9.9.9"]
+    assert spec.requirements == ["botocore[crt]==9.9.9"]
     # and the field round-trips through the ledger shape a redeploy validates
     assert AgentSpec(**spec.model_dump()).requirement_ranges == spec.requirement_ranges
 
@@ -745,11 +750,12 @@ def test_ranges_that_do_not_fit_the_field_are_left_out_not_fatal(monkeypatch):
         source, {"main.py": MAIN_PY, "pyproject.toml": pyproject}, platform,
         "aurora-support-rt", ws_ctx(),
     )
-    assert len(spec.requirements) == 2 + 1 + 105
+    # botocore + legacy-paren + 105 (mcp is the platform's: deduped)
+    assert len(spec.requirements) == 1 + 1 + 105
     assert len(spec.requirement_ranges) == 100
     assert "legacy-paren (>=1.0)" not in spec.requirement_ranges
     assert spec.requirement_ranges[:3] == [
-        "botocore[crt] >= 1.35.0", "mcp >= 1.19.0", "pkg0 >= 1.0",
+        "botocore[crt] >= 1.35.0", "pkg0 >= 1.0", "pkg1 >= 1.0",
     ]
 
 
