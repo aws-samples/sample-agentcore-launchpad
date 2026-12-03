@@ -185,8 +185,9 @@ class TestCachesAreKeyedByWorkspace:
 
         assert again["cache"]["hit"] is True  # same workspace → cached
         assert elsewhere["cache"]["hit"] is False  # other workspace → its own query
-        # one dashboard build runs five Insights queries; two builds ran, not three
-        assert logs.queries == 10
+        # one dashboard build runs six Insights queries (incl. AgentCore's
+        # cost_by_resource); two builds ran, not three
+        assert logs.queries == 12
         obs.reset_cache()
 
     def test_the_overview_tiles_cache_per_workspace(self, monkeypatch):

@@ -4933,7 +4933,32 @@ contain prompts, OTel events, structured logs, and standard output;
 span-derived queries require `startTimeUnixNano` so correlated non-span records
 do not inflate trace, latency, error, token, or tool counts.
 
-Cost figures are **advisory estimates**: token counts × `model_prices` from
+Cost figures are **advisory estimates**, each labelled with its `cost_source`.
+**AgentCore Observability's own figure comes first** (agent cost visibility,
+preview since 2026-12 in us-west-2 / us-east-1 / us-east-2): AgentCore writes
+`attributes.aws.cost.total` (USD, public list rates, frozen once recorded) on every
+span it prices — the provider model-call span (never the Strands wrapper or
+`invoke_agent`, so summing every span's figure counts each call once, as AgentCore's
+own console does), the `AgentCore.Runtime` compute span (a zero-length trace of its
+own that still carries `session.id`), and the Gateway / Memory / built-in tool spans
+(`attributes.aws.client.cloud.resource_id` names the calling runtime, which
+`costs.client_service` charges). The query builders `parse` the number out of
+`@message` rather than summing the field: a span AgentCore could not price carries
+the **string** `unavailable`, and summing a field that holds a string in even one row
+blanks the whole Logs Insights stats result. Only the LLM-call tokens AgentCore did
+**not** price — non-Bedrock providers (Mantle wrapper-only spans), Claude Agent SDK
+containers' manual telemetry, Nova models AgentCore does not price, spans from before
+cost visibility or from a region without it — fall back to the price map
+(`observability.blended_cost`): `cost_source` is `aws`, `estimate` (price map only) or
+`mixed`, and `cost_partial` flags `unavailable` spans or unpriced fallback tokens. The
+dashboard adds AgentCore's non-model spend (`cost_by_resource`: Runtime, Gateway,
+Memory, Browser, Code Interpreter) to the per-model total once. Runtime / Gateway /
+Memory cost appears only where tracing delivery is on for that resource (AgentCore
+Harness: automatic; Runtime and the other resources: the console's *Enable tracing*);
+without it only model calls are priced. The V2 Observability views show the source
+next to every cost (`AWS` / `est.` / `AWS + est.`, with a hint tooltip).
+
+The price-map fallback is token counts × `model_prices` from
 `config/launchpad.yaml` (USD per 1M tokens, substring-matched against
 `gen_ai.request.model` or native `llm.model_name`; unknown models show token
 counts with a `—` cost). The UI labels them `≈ / EST`. The price map is kept fresh from litellm's public
@@ -5309,7 +5334,14 @@ unattributed bucket rather than being dropped — a total that looks like zero i
 one that says "unattributed" — and a service name matching no ledger agent is still
 reported, because an imported or deleted agent spent real money. Every figure is labelled
 an estimate: a model missing from the price map contributes tokens but no dollars and is
-named in `unpriced_models`, so the number is never quietly short. `GET /api/costs` and
+named in `unpriced_models`, so the number is never quietly short. Where AgentCore
+Observability priced the spans, its figure replaces the price map (`cost_source` on every
+row, see *Cost figures* above): an agent's dollars are its per-model rows plus what
+AgentCore priced beyond model calls (`aws_component_usd`, of which Runtime compute
+`aws_runtime_usd`), and a Gateway / Memory / tool span is charged to the calling runtime
+named in `aws.client.cloud.resource_id`, not to the gateway's own service name. The
+month-to-date figure behind project budgets and `cost_mtd_usd` alerts uses the same
+basis. `GET /api/costs` and
 `GET /api/costs/month-to-date` are **ADMIN** for the same reason the TTFA view is — the
 per-person breakdown names who spent what.
 
@@ -6442,7 +6474,17 @@ relying on the detail route having been opened, and records on the item how the 
 screened (`unscreened_items` in coverage when the workspace has no guardrail).
 
 **Cost is enforced, not just displayed.** `dlc/cost.estimate` prices items × k ×
-(agent per-session + judge per-item) with its basis named, and `assert_allowed` is
+(agent per-session + judge per-item) with its basis named. The agent's per-session
+figure from its last 7 days is AgentCore's span cost where present, minus Runtime
+compute (priced as its own `runtime` part); `session_metrics_bulk` reports that compute
+apart as `runtime_cost_usd`. The `managed` part is what AgentCore Evaluations bills: one
+orchestration task per evaluator per session for **every** evaluator kind ($0.50 per
+1,000 — a custom LLM or code-based evaluator pays it too, its own model / Lambda billing
+in the account as the `judge` part) plus built-in evaluators' reasoning-model tokens
+($0.20 / $1.00 per 1M in / out). `DEFAULT_EVAL_PRICES` carries those list prices (and
+Runtime v2 Arm consumption: $0.1276 per vCPU-hour, $0.0169 per GB-hour) with their
+source and date (`updated_at`), `eval_cost_prices` in `launchpad.yaml` overrides any key,
+and `run_cost` records the actual `orchestration_tasks`. `assert_allowed` is
 called on both entry points — `POST /api/eval/runs` and the release gate's
 `start_evaluation` — so `eval_cost_max_usd` / `eval_cost_confirm_usd` refuse before a
 session is spent. `PUT /api/release-policies/{workspace_id}` is where an administrator

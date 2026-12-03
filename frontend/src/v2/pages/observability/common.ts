@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { ObsTraceRow, V2Range } from "../../../lib/api";
+import type { ObsCostLabel, ObsTraceRow, V2Range } from "../../../lib/api";
 import { fmtCost } from "../../../pages/observability/format";
 import { RANGES } from "../../format";
 
@@ -88,4 +88,28 @@ export function copyText(text: string): Promise<void> {
 /** "≈$0.019" — advisory estimate; an unknown price (null) renders as "—". */
 export function approxCost(v: number | null | undefined): string {
   return v == null ? "—" : `≈${fmtCost(v)}`;
+}
+
+type Translate = (key: string) => string;
+
+/** "≈$0.019 · AWS" — the figure plus where it came from (AgentCore Observability's
+ *  span cost, the price-map estimate, or both), "· partial" when spans went unpriced.
+ *  A figure without a source (older backend) renders as plain `approxCost`. */
+export function costLabel(
+  t: Translate,
+  v: number | null | undefined,
+  label?: ObsCostLabel | null,
+): string {
+  const base = approxCost(v);
+  if (v == null || !label?.cost_source) return base;
+  const parts = [base, t(`v2.observability.costSource.${label.cost_source}`)];
+  if (label.cost_partial) parts.push(t("v2.observability.costSource.partial"));
+  return parts.join(" · ");
+}
+
+/** The tooltip explaining a cost figure's source, or undefined without one. */
+export function costHint(t: Translate, label?: ObsCostLabel | null): string | undefined {
+  if (!label?.cost_source) return undefined;
+  const hint = t(`v2.observability.costSource.hint.${label.cost_source}`);
+  return label.cost_partial ? `${hint} ${t("v2.observability.costSource.hint.partial")}` : hint;
 }

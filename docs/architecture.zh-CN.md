@@ -2498,7 +2498,26 @@ Strands 统计终端 LLM 操作(`chat` / `text_completion` /
 的查询都要求存在 `startTimeUnixNano`，避免带 trace 关联信息的非 Span 记录
 抬高 trace、延迟、错误、token 或工具调用统计。
 
-成本为**参考估算**:token 数 × `config/launchpad.yaml` 中的 `model_prices`
+成本为**参考估算**，每个数字都带 `cost_source` 标明来源。**优先采用 AgentCore
+Observability 自己的估算**（agent cost visibility，2026-12 起预览，us-west-2 / us-east-1 /
+us-east-2）：AgentCore 在它计价的每个 span 上写 `attributes.aws.cost.total`（美元，按公开价目，
+记录后不再变动）——提供方的模型调用 span（从不写在 Strands 包装 span 或 `invoke_agent` 上，因此
+把所有 span 的数字相加，每次调用只计一次，与 AgentCore 控制台的做法相同）、`AgentCore.Runtime`
+计算 span（自成一条零时长的 trace，但带 `session.id`），以及 Gateway / Memory / 内置工具 span
+（`attributes.aws.client.cloud.resource_id` 指明发起调用的运行时，由 `costs.client_service`
+计到它名下）。查询用 `parse` 从 `@message` 中取出数字，而不是直接对字段求和：AgentCore 无法计价的
+span 写的是**字符串** `unavailable`，只要有一行该字段是字符串，Logs Insights 的整个 stats 结果就会
+变空。只有 AgentCore **未计价**的 LLM 调用 token——非 Bedrock 提供方（Mantle 只有包装 span）、
+Claude Agent SDK 容器的手工遥测、AgentCore 不计价的 Nova 模型、启用成本可见性之前或不支持的
+区域里的 span——才回退到价格表（`observability.blended_cost`）：`cost_source` 为 `aws`、
+`estimate`（仅价格表）或 `mixed`，`cost_partial` 表示存在 `unavailable` span 或无法计价的回退
+token。仪表盘把 AgentCore 计价的非模型花费（`cost_by_resource`：Runtime、Gateway、Memory、
+Browser、Code Interpreter）在按模型的合计之上只加一次。Runtime / Gateway / Memory 的成本只在该
+资源开启了 tracing 投递时出现（AgentCore Harness 自动开启；Runtime 及其他资源需在控制台
+*Enable tracing*），否则只有模型调用被计价。V2 可观测性页面在每个成本旁标出来源（`AWS` /
+`估算` / `AWS + 估算`，悬停提示说明）。
+
+价格表回退为 token 数 × `config/launchpad.yaml` 中的 `model_prices`
 (每百万 token 的美元价,按子串匹配 `gen_ai.request.model` 或原生
 `llm.model_name`;未知模型只显示 token 数,成本为 `—`)。界面以
 `≈ / EST` 标注。价格表通过 litellm 的公开
@@ -2557,7 +2576,11 @@ Logs Insights 查询(`filter ispresent(scope.name) and attributes.session.id =
 仍会列出（`known: false`）并计入总额——导入或已删除的 Agent、同一 AWS 账号上的另一套部署
 （prod 与 prod2 共用一个账号）都真实花了钱。所有数字都是估算：每行按其最近一个模型的单价计价，
 价格表里没有的模型只计 token、不计金额，并列在 `unpriced_models` 中（没有模型 id 的 token 记为
-`(unknown model)`），因此总额不会悄悄偏少。非 Bedrock 的提供方（Mantle `openai.*`）只产生 Strands
+`(unknown model)`），因此总额不会悄悄偏少。AgentCore Observability 已计价的 span 以其数字代替
+价格表（每行带 `cost_source`，见上文「成本」）：一个 Agent 的金额是它按模型的各行，加上 AgentCore
+在模型调用之外计价的部分（`aws_component_usd`，其中 Runtime 计算为 `aws_runtime_usd`）；Gateway /
+Memory / 工具 span 计到 `aws.client.cloud.resource_id` 指明的调用方运行时名下，而不是网关自己的
+服务名。项目预算与 `cost_mtd_usd` 告警所用的本月花费采用同一口径。非 Bedrock 的提供方（Mantle `openai.*`）只产生 Strands
 包装 span，而仪表盘的 token 逻辑会把它当作重复项丢弃；没有提供方 token 的行改按包装 span 的 token
 计价，与仪表盘按模型统计 token 时的回退规则相同（2026-10-14 在 dev 上实测：30 天内有五个这样的服务
 此前显示为 0 token）。按人统计的查询在 1000 个会话的上限之前先按输出 token 排序，因此被截掉的是用量最小的会话，而不是任意一批。

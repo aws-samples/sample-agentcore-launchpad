@@ -7,7 +7,7 @@ import { fmtDuration, fmtNumber } from "../../format";
 import { useLoad, useV2Toast } from "../../hooks";
 import { Alert, type AttentionItem, AttentionPanel, Card, Kpi, Lamp, LinkButton, Spin } from "../../ui";
 import { ERROR_RATE_ACT, type Finding, findings, P95_SLOW_MS, P95_TIMEOUT_MS } from "./attention";
-import { approxCost, useReportCache } from "./common";
+import { costHint, costLabel, useReportCache } from "./common";
 
 function Legend({ items }: { items: { color: string; label: string }[] }) {
   return (
@@ -116,6 +116,10 @@ function TokensByModel({ data, onPricesRefreshed }: { data: ObsDashboard; onPric
   const [busy, setBusy] = useState(false);
   const rows = data.tokens_by_model;
   const grand = Math.max(1, ...rows.map((r) => r.total));
+  // what AgentCore priced beyond model calls (Runtime compute, Gateway, Memory, tools)
+  const components = (data.cost_by_resource ?? []).filter(
+    (c) => c.resource_type !== "inference" && c.priced_spans > 0,
+  );
 
   const refreshPrices = () => {
     setBusy(true);
@@ -148,8 +152,8 @@ function TokensByModel({ data, onPricesRefreshed }: { data: ObsDashboard; onPric
             <div className="v2-observability-hbar" key={r.model}>
               <div className="l">
                 <span title={r.model}>{r.model}</span>
-                <b>
-                  {fmtCompact(r.total)} · {approxCost(r.est_cost_usd)}
+                <b title={costHint(t, r)}>
+                  {fmtCompact(r.total)} · {costLabel(t, r.est_cost_usd, r)}
                 </b>
               </div>
               <div className="track" title={t("v2.observability.chart.inOut", { input: fmtNumber(r.input), output: fmtNumber(r.output) })}>
@@ -164,6 +168,13 @@ function TokensByModel({ data, onPricesRefreshed }: { data: ObsDashboard; onPric
               { color: "#14c9c9", label: t("v2.observability.chart.output") },
             ]}
           />
+          {components.length > 0 && (
+            <div className="v2-observability-note" data-testid="v2-obs-aws-components">
+              {t("v2.observability.awsComponents", {
+                items: components.map((c) => `${c.resource_type} ${costLabel(t, c.usd)}`).join(" · "),
+              })}
+            </div>
+          )}
           <div className="v2-observability-note">
             {t("obs.charts.priceNote")}
             {data.prices_meta?.updated_at != null &&
@@ -344,7 +355,7 @@ export function Dashboard({
           sub={t("v2.observability.kpi.tokensSub", {
             input: fmtCompact(tiles.tokens.input),
             output: fmtCompact(tiles.tokens.output),
-            cost: approxCost(tiles.tokens.est_cost_usd),
+            cost: costLabel(t, tiles.tokens.est_cost_usd, tiles.tokens),
           })}
         />
       </div>

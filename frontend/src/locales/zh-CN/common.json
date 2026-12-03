@@ -4593,7 +4593,7 @@
       "noTokens": "该时间范围内无 TOKEN 指标",
       "noTools": "该时间范围内无工具调用",
       "now": "现在",
-      "priceNote": "价格表：config/launchpad.yaml · model_prices",
+      "priceNote": "成本：AgentCore Observability 已计价的调用取其 Span 估算，其余按价格表（config/launchpad.yaml · model_prices）",
       "callCount": "{{count}} 次调用"
     },
     "legend": {
@@ -9879,7 +9879,22 @@
         "toolFailingHint": "成功率 {{rate}}%。",
         "openFailed": "失败链路",
         "openTraces": "链路"
-      }
+      },
+      "costSource": {
+        "aws": "AWS",
+        "estimate": "估算",
+        "mixed": "AWS + 估算",
+        "partial": "不完整",
+        "hint": {
+          "aws": "由 AgentCore Observability 按 AWS 公开价目直接在 Span 上估算（模型调用、Runtime 计算、Gateway、Memory、工具）。",
+          "estimate": "由 Launchpad 估算：Token 数 × 模型价目表。",
+          "mixed": "AgentCore Observability 的 Span 成本，加上 AgentCore 未计价的 LLM 调用按价目表的估算。",
+          "partial": "部分 Span 无法计价，数值偏低。"
+        }
+      },
+      "awsComponents": "AgentCore 另计：{{items}}",
+      "spanCost": "成本",
+      "resourceType": "资源类型"
     },
     "registry": {
       "desc": "发布 A2A Agent、MCP 工具与 Agent 技能；审批通过的记录对消费者可发现，并可挂载到 Agent",
@@ -17503,7 +17518,7 @@
         "agent": "被测 Agent",
         "runtime": "运行时计算",
         "judge": "LLM 裁判",
-        "managed": "托管评估器"
+        "managed": "AgentCore Evaluations（编排 + 内置 Token）"
       },
       "basis": {
         "history_7d": "按近 7 天流量",

@@ -7,7 +7,7 @@ import { api, type ObsSessionRow, type V2Range } from "../../../lib/api";
 import { fmtNumber, fmtTime } from "../../format";
 import { useLoad, usePaged, useV2Toast } from "../../hooks";
 import { Card, type Column, FilterSelect, LinkButton, Pager, SearchInput, Table, Tag } from "../../ui";
-import { approxCost, copyText, shortId, useReportCache } from "./common";
+import { copyText, costHint, costLabel, shortId, useReportCache } from "./common";
 
 export function CopyId({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -85,10 +85,12 @@ export function SessionList({
       title: t("v2.observability.col.tokensCost"),
       className: "num nowrap",
       render: (row) =>
-        row.tokens.total > 0 ? (
+        row.tokens.total > 0 || row.cost_source === "aws" ? (
           <>
             {fmtNumber(row.tokens.total)}
-            <span className="sub">{approxCost(row.est_cost_usd)}</span>
+            <span className="sub" title={costHint(t, row)}>
+              {costLabel(t, row.est_cost_usd, row)}
+            </span>
           </>
         ) : (
           "—"
