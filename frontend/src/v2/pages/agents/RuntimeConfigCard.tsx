@@ -1,12 +1,13 @@
 import { useTranslation } from "react-i18next";
 
-import type { CpuArchitecture } from "../../../lib/api";
+import type { CpuArchitecture, RuntimeConfigInput } from "../../../lib/api";
 import {
   cpuArchitectureOf,
   cpuArchitectureSupported,
   RUNTIME_MEMORY_BASELINES,
   runtimeConfigSupported,
   runtimeConfigValid,
+  v1Allowed,
   withCpuArchitecture,
   withRuntimePlatform,
   x86Available,
@@ -16,12 +17,15 @@ import { Alert, Card, Field, Select } from "../../ui";
 import type { SectionProps } from "./wizardKit";
 
 /** Runtime intent only; a legacy edit can leave its live settings unchanged. The CPU
- *  architecture (BYOC only) is chosen at create and read-only on an edit: AWS fixes it. */
+ *  architecture (BYOC only) is chosen at create and read-only on an edit: AWS fixes it.
+ *  Platform V1 is being retired: only an agent already stored on V1 may keep it. */
 export function RuntimeConfigCard({
-  form, set, touched, preserve = false, onCpuArchitecture,
+  form, set, touched, preserve = false, storedPlatform = null, onCpuArchitecture,
 }: Pick<SectionProps, "form" | "set"> & {
   touched: boolean;
   preserve?: boolean;
+  /** the platform the edited agent's stored spec names (null: a new agent, or unset) */
+  storedPlatform?: RuntimeConfigInput["platform_version"] | null;
   /** the staged BYOC zip's dry resolve is per CPU architecture — re-check it */
   onCpuArchitecture?: (cpu: CpuArchitecture) => void;
 }) {
@@ -44,8 +48,8 @@ export function RuntimeConfigCard({
             placeholder={preserve ? keep : undefined}
             options={[
               { value: "V2", label: t("v2.agents.wizard.runtime.v2") },
-              // X86_64 needs V2; an x86 agent never leaves it (V1 would mean ARM64)
-              { value: "V1", label: t("v2.agents.wizard.runtime.v1"), disabled: preserve && cpu === "X86_64" },
+              // V1 is being retired: offered only to an agent already on it (never x86)
+              { value: "V1", label: t("v2.agents.wizard.runtime.v1"), disabled: !v1Allowed(storedPlatform) },
             ]}
             onChange={(value) => set({
               runtimeConfig: value ? withRuntimePlatform(config, value === "V1" ? "V1" : "V2") : null,
@@ -119,6 +123,7 @@ export function RuntimeConfigCard({
         )}
       </div>
       {config?.platform_version === "V2" && <Alert>{t("v2.agents.wizard.runtime.v2Hint")}</Alert>}
+      {config?.platform_version === "V1" && <Alert tone="warn">{t("v2.agents.wizard.runtime.v1Retiring")}</Alert>}
       <a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-how-it-works.html#runtime-platform-versions" target="_blank" rel="noreferrer">
         {t("v2.agents.wizard.runtime.docs")}
       </a>

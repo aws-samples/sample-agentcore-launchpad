@@ -4,9 +4,11 @@ import {
   cpuArchitectureOf,
   cpuArchitectureSupported,
   defaultRuntimeConfig,
+  platformVersionOf,
   RUNTIME_MEMORY_BASELINES,
   runtimeConfigSupported,
   runtimeConfigValid,
+  v1Allowed,
   withCpuArchitecture,
   withRuntimePlatform,
   X86_REGIONS,
@@ -73,5 +75,21 @@ describe("CPU architecture", () => {
   it("rejects X86_64 on V1", () => {
     expect(runtimeConfigValid({ ...v2, cpu_architecture: "X86_64" })).toBe(true);
     expect(runtimeConfigValid({ ...v2, platform_version: "V1", cpu_architecture: "X86_64" })).toBe(false);
+  });
+});
+
+describe("Platform V1 retirement", () => {
+  it("allows V1 only to an agent whose stored spec already names it", () => {
+    expect(v1Allowed("V1")).toBe(true);
+    expect(v1Allowed("V2")).toBe(false);
+    expect(v1Allowed(null)).toBe(false);
+    expect(v1Allowed(undefined)).toBe(false);
+  });
+
+  it("reads the stored platform, null when a legacy spec names none", () => {
+    expect(platformVersionOf({ platform_version: "V1", billing_model: "consumption", minimum_memory_mib: null })).toBe("V1");
+    expect(platformVersionOf(defaultRuntimeConfig())).toBe("V2");
+    expect(platformVersionOf(null)).toBeNull();
+    expect(platformVersionOf(undefined)).toBeNull();
   });
 });

@@ -35,13 +35,13 @@ import {
   sourceOnMethodSwitch,
   withContextVia,
 } from "../../../lib/agent-spec";
-import { type AgentInfo, api, ApiError, type ByocPythonVersion, type CpuArchitecture, errorMessage, type SharedTemplateInfo } from "../../../lib/api";
+import { type AgentInfo, api, ApiError, type ByocPythonVersion, type CpuArchitecture, errorMessage, type RuntimeConfigInput, type SharedTemplateInfo } from "../../../lib/api";
 import { networkChoices, RUNTIME_NETWORK_PURPOSES } from "../../../lib/api/agent-network";
 import { networkProfilesApi } from "../../../lib/api/projects";
 import { useModelCatalog } from "../../../lib/model-catalog";
 import { adoptModelDefault, useModelDefaultsArrival } from "../../../lib/model-defaults";
 import { defaultModelFor, isCustomModelId, type ModelSource } from "../../../lib/models";
-import { cpuArchitectureOf } from "../../../lib/runtime-config";
+import { cpuArchitectureOf, platformVersionOf } from "../../../lib/runtime-config";
 import { useUiVersion } from "../../../lib/ui-version";
 import { useAgentProjectPick } from "../../../lib/useAgentProjectPick";
 import { apiErrorRows, intOrNull, knobProblems, MAX_TOKENS_CEILING } from "../../../pages/create/presetSettings";
@@ -918,6 +918,9 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
       {step === 1 && (
         <RuntimeConfigCard
           form={form} set={set} touched={touched} preserve={Boolean(edit)}
+          storedPlatform={edit ? platformVersionOf(
+            (edit.spec as { runtime_config?: RuntimeConfigInput | null } | undefined)?.runtime_config,
+          ) : null}
           onCpuArchitecture={changeCpuArchitecture}
         />
       )}

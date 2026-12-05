@@ -570,6 +570,14 @@ UpdateAgentRuntime 不传 `cpuConfigurations` 等于请求 ARM64,x86 runtime 会
 不匹配就拒绝(`409 byoc.image_architecture_mismatch`),读不到只记警告。详见英文版
 "CPU architecture" 一节。
 
+**平台 V1 正在下线**：新 Agent 不能再选 V1。创建时 spec 写了 V1，
+`deployer/runtime_config.platform_version_gate` 返回 `422 runtime_config.v1_retired`；
+V2 Agent 或没有设置平台的旧 Agent，重新发布时也不能改到 V1。只有存储的 spec 本来就是
+V1 的 Agent 才能保留 V1，重新发布时不传平台也照样保留。平台不做原地迁移。V1 的发布包
+可以更新目标工作区里已经在 V1 上的 Agent，但不能在那里新建 V1 Agent
+（`422 promotion.v1_retired`）。向导里 V1 选项标注"即将下线"，只对已在 V1 上的 Agent 开放。
+V2 和 V3 的 Agent 详情都会显示存储的平台版本，V1 会标注"即将下线"。
+
 三种构件类型,同一个 `spec.byoc` 配置块
 (`backend/app/schemas/agent.py::ByocConfig`):
 

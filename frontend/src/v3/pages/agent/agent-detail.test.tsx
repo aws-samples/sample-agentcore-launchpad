@@ -233,4 +233,16 @@ describe("header and basic information", () => {
     expect(cpu(agent({ method: "byoc", spec: { runtime_config: { platform_version: "V2", cpu_architecture: "X86_64" } } }))).toBe("X86_64");
     expect(cpu(agent({ method: "harness" }))).toBeUndefined();
   });
+
+  it("shows the Runtime platform and flags V1 as being retired", () => {
+    const html = (a: AgentInfo) => renderToStaticMarkup(<MemoryRouter><BasicInfoCard agent={a} /></MemoryRouter>);
+    const v1 = html(agent({ spec: { runtime_config: { platform_version: "V1", billing_model: "consumption" } } }));
+    expect(v1).toContain('data-testid="v3-agent-platform-version"');
+    expect(v1).toContain("Being retired");
+    const v2 = html(agent({ spec: { runtime_config: { platform_version: "V2", billing_model: "consumption" } } }));
+    expect(v2).toContain('data-testid="v3-agent-platform-version"');
+    expect(v2).not.toContain("Being retired");
+    expect(html(agent())).toContain("Not set (AWS default)");
+    expect(html(agent({ method: "harness" }))).not.toContain("Platform version");
+  });
 });
