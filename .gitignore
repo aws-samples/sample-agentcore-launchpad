@@ -79,5 +79,4 @@ docs/*_findings.json
 # Local working material, not part of the public repo.
 docs/brd/
 /.kiro/
-docs/agents/
 skills-lock.json
