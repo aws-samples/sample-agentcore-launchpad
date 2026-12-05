@@ -27,7 +27,11 @@ from app.deployer import container as container_method
 from app.deployer import harness as harness_method
 from app.deployer import zip_runtime as zip_method
 from app.deployer.pipeline import create_deployment, network_gate, start_deploy_async
-from app.deployer.runtime_config import carry_runtime_config, cpu_architecture_gate
+from app.deployer.runtime_config import (
+    carry_runtime_config,
+    cpu_architecture_gate,
+    platform_version_gate,
+)
 from app.models.ledger import Agent, Deployment, IdentityProvider, Job
 from app.routers.auth import require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
@@ -508,6 +512,8 @@ def start_create(
     network_gate(db, ws.context, spec.model_dump())
     # X86_64 only where AWS offers it (the image itself is checked by the deploy job)
     cpu_architecture_gate(ws.context, spec)
+    # V1 is being retired: a new agent runs on V2 (the create default) or is refused
+    platform_version_gate(spec)
     agent = Agent(
         workspace_id=ws.id,
         name=spec.name,
@@ -1218,6 +1224,8 @@ def _start_redeploy(
     # the CPU architecture is fixed at create (AWS cannot change it; never recreated)
     cpu_architecture_gate(context_for_workspace(agent.workspace_id), spec,
                           previous_spec=agent.spec or {})
+    # an agent already on V1 keeps it; none moves onto it
+    platform_version_gate(spec, previous_spec=agent.spec or {})
     # only pins ADDED relative to the stored spec must be visible: an agent pinned
     # while the workspace was shared keeps re-publishing after a switch to isolated
     agent_access.check_pins(

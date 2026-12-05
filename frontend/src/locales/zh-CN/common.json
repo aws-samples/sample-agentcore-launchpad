@@ -3551,7 +3551,9 @@
     "governance.guardrail_provider_key_required": "注册护栏提供方需要它的 API key。",
     "governance.guardrail_provider_builtin": "Amazon Bedrock Guardrails 为内置，由 AWS 管理。",
     "governance.guardrail_provider_unknown": "未知的护栏提供方。",
-    "governance.guardrail_provider_in_use": "仍有策略调用该提供方的检测——请先删除或修改这些策略。"
+    "governance.guardrail_provider_in_use": "仍有策略调用该提供方的检测——请先删除或修改这些策略。",
+    "runtime_config.v1_retired": "Runtime 平台 V1 即将下线，新 Agent 不能再选它，请改用 V2。",
+    "promotion.v1_retired": "这个发布包运行在即将下线的 V1 平台上，不能在目标工作区新建 V1 Agent。请先在 V2 上重新发布。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
@@ -6709,7 +6711,7 @@
           "platform": "平台版本",
           "platformHint": "平台版本决定 Agent 如何启动，与发布配置的版本号不同。",
           "v2": "V2 — 从快照启动",
-          "v1": "V1 — 常规启动",
+          "v1": "V1 — 常规启动（即将下线）",
           "billing": "选择计费模型",
           "consumption": "按量计费",
           "consumptionHint": "按实际 CPU 和内存用量付费。用量尚不明确，或会话大部分时间空闲时，建议从按量计费开始。",
@@ -6735,7 +6737,8 @@
           "imageRuns": "镜像支持 {{platforms}}。",
           "imagePicked": "已按镜像将 CPU 架构设为 {{cpu}}。",
           "imageMismatch": "该镜像为 {{platforms}} 构建，无法在 {{cpu}} 上运行。请选择匹配的 CPU 架构，或推送对应架构的镜像。",
-          "imageUnreadable": "无法读取镜像的架构（{{error}}）。请确认镜像是为 {{platform}} 构建的。"
+          "imageUnreadable": "无法读取镜像的架构（{{error}}）。请确认镜像是为 {{platform}} 构建的。",
+          "v1Retiring": "V1 平台即将下线：这个 Agent 可以继续留在 V1，新 Agent 不能再选它。建议改用 V2。"
         },
         "stepMethod": "选择方式",
         "stepConfig": "配置",
@@ -7207,7 +7210,10 @@
       },
       "evaluate": "评估",
       "evaluateHint": "为该 Agent 新建一次评估任务",
-      "cpuArchitecture": "CPU 架构"
+      "cpuArchitecture": "CPU 架构",
+      "platformVersion": "平台版本",
+      "platformUnset": "未设置（沿用 AWS 默认）",
+      "v1Retiring": "即将下线"
     },
     "data": {
       "title": "数据中心",
@@ -13421,7 +13427,10 @@
         "copy": "复制{{label}}",
         "copied": "已复制{{label}}",
         "copyFailed": "无法复制到剪贴板。",
-        "cpuArchitecture": "CPU 架构"
+        "cpuArchitecture": "CPU 架构",
+        "platformVersion": "平台版本",
+        "platformUnset": "未设置（沿用 AWS 默认）",
+        "v1Retiring": "即将下线"
       },
       "systemNote": "平台托管的预置 Agent {{label}}（Skill 版本 {{version}}）。只有管理员可以修改其设置，这里不能删除或转换。",
       "byoc": {

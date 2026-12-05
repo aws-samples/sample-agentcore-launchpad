@@ -377,6 +377,16 @@ and converted twins. This is not a schema default: legacy specs keep the field
 absent, old jobs and platform workers keep their existing behavior. Classic and
 canvas edits preserve settings even though they do not expose separate controls.
 
+**Platform V1 is being retired.** No new agent may choose it:
+`deployer/runtime_config.platform_version_gate` refuses a create naming V1 with 422
+`runtime_config.v1_retired`, and it refuses a re-publish that would move a V2 agent
+or an unset legacy agent onto V1. Only an agent whose stored spec already names V1
+keeps it, including when a re-publish omits the platform. Nothing migrates in place.
+A promotion bundle on V1 may update a V1 agent in the target workspace, but it can
+never create one there (422 `promotion.v1_retired`). In the wizard the V1 option is
+labelled as being retired and is enabled only for an agent already on V1. The V2 and
+V3 agent details show the stored platform and flag V1 as being retired.
+
 The shared Runtime wrappers send `platformVersion` and, for committed billing,
 `resourceConfigurations=[{"minimumMemoryInMiB": size}]`. On updates, AWS preserves
 an omitted platform version but **resets an omitted resource configuration to

@@ -6,9 +6,10 @@ deployed, invoked and observed through a single control plane.
 ## Runtime platform
 
 **Platform version**:
-The AgentCore Runtime generation an agent runs on — V1, or V2 (snapshot-started
-microVMs). Distinct from a runtime *version*, which is one immutable configuration
-snapshot of a runtime.
+The AgentCore Runtime generation an agent runs on — V2 (snapshot-started microVMs),
+the default for every new agent, or V1, which is being retired: no new agent chooses
+it. Distinct from a runtime *version*, which is one immutable configuration snapshot
+of a runtime.
 _Avoid_: runtime version (for this meaning), V2 runtime
 
 **CPU architecture**:
