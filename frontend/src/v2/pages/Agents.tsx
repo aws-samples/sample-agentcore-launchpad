@@ -27,7 +27,7 @@ import {
   useDeployProgress,
 } from "../../lib/agent-admin";
 import { bearerInvokeUrl, inboundCapable } from "../../lib/inbound-auth";
-import { cpuArchitectureOf, runtimeConfigSupported } from "../../lib/runtime-config";
+import { cpuArchitectureOf, platformVersionOf, runtimeConfigSupported } from "../../lib/runtime-config";
 import { useAgentProjectPick } from "../../lib/useAgentProjectPick";
 import { creatorLabel, fmtTime } from "../format";
 import { AgentIdentity } from "./agents/AgentIdentity";
@@ -663,6 +663,9 @@ function AgentDetail({ id }: { id: string }) {
               value: String(spec.protocol ?? "http").toUpperCase(),
             },
             ...(runtimeConfigSupported(agent.method) ? [{
+              label: t("v2.agents.platformVersion"),
+              value: <PlatformVersionValue config={spec.runtime_config as RuntimeConfigInput | null | undefined} />,
+            }, {
               label: t("v2.agents.cpuArchitecture"),
               value: <span className="mono">{cpuArchitectureOf(spec.runtime_config as RuntimeConfigInput | null | undefined)}</span>,
             }] : []),
@@ -787,4 +790,17 @@ export function V2Agents() {
   if (view === "identity" && id) return <AgentIdentity key={id} id={id} />;
   if (view === "source" && id) return <AgentSource key={id} id={id} />;
   return <AgentList />;
+}
+
+/** The Runtime platform a stored spec names; V1 is flagged as being retired (GLOSSARY.md). */
+function PlatformVersionValue({ config }: { config: RuntimeConfigInput | null | undefined }) {
+  const { t } = useTranslation();
+  const platform = platformVersionOf(config);
+  if (!platform) return <span className="v2-muted">{t("v2.agents.platformUnset")}</span>;
+  return (
+    <span data-testid="v2-agent-platform-version-value">
+      <span className="mono">{platform}</span>
+      {platform === "V1" && <> <Tag tone="orange">{t("v2.agents.v1Retiring")}</Tag></>}
+    </span>
+  );
 }

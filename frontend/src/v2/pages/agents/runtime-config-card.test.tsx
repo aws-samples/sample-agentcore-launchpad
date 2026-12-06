@@ -109,6 +109,22 @@ describe("Runtime configuration card", () => {
     expect(html).toContain("cannot change after the agent is created");
   });
 
+  it("offers V1 only to an agent already stored on it, being retired", () => {
+    const v1Option = () => control("v2-agent-platform-version").options.find((o) => o.value === "V1");
+    render(form());
+    expect(v1Option()?.disabled).toBe(true);
+    expect(v1Option()?.label).toContain("being retired");
+    controls.clear();
+    render({ ...form(), runtimeConfig: null }, true);
+    expect(v1Option()?.disabled).toBe(true);
+    controls.clear();
+    const v1 = { platform_version: "V1" as const, billing_model: "consumption" as const, minimum_memory_mib: null };
+    const html = renderToStaticMarkup(<RuntimeConfigCard form={{ ...form(), runtimeConfig: v1 }} set={vi.fn()}
+      touched={false} preserve storedPlatform="V1" />);
+    expect(v1Option()?.disabled).toBe(false);
+    expect(html).toContain("Platform V1 is being retired");
+  });
+
   it("does not expose unsupported controls for Harness", () => {
     expect(render({ ...form(), method: "harness" }).html).toBe("");
     expect(controls.size).toBe(0);

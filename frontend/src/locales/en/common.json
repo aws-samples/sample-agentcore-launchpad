@@ -3551,7 +3551,9 @@
     "governance.guardrail_provider_key_required": "Registering a guardrail provider needs its API key.",
     "governance.guardrail_provider_builtin": "Amazon Bedrock Guardrails is built in and managed by AWS.",
     "governance.guardrail_provider_unknown": "Unknown guardrail provider.",
-    "governance.guardrail_provider_in_use": "A policy still calls this provider's checks — delete or update it first."
+    "governance.guardrail_provider_in_use": "A policy still calls this provider's checks — delete or update it first.",
+    "runtime_config.v1_retired": "Runtime platform V1 is being retired and a new agent cannot choose it. Use V2.",
+    "promotion.v1_retired": "The bundle runs on platform V1, which is being retired, so it cannot create a V1 agent in the target workspace. Re-publish it on V2 first."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",
@@ -6709,7 +6711,7 @@
           "platform": "Platform version",
           "platformHint": "The platform controls how the agent starts, not its published configuration version.",
           "v2": "V2 — snapshot-based startup",
-          "v1": "V1 — standard startup",
+          "v1": "V1 — standard startup (being retired)",
           "billing": "Choose a billing model",
           "consumption": "Consumption-based",
           "consumptionHint": "Pay for actual CPU and memory use. A good starting point when usage is unknown or sessions are mostly idle.",
@@ -6735,7 +6737,8 @@
           "imageRuns": "The image supports {{platforms}}.",
           "imagePicked": "CPU architecture set to {{cpu}} to match the image.",
           "imageMismatch": "This image is built for {{platforms}} and cannot run on {{cpu}}. Choose the matching CPU architecture or push an image for it.",
-          "imageUnreadable": "Could not read the image's architecture ({{error}}). Make sure it is built for {{platform}}."
+          "imageUnreadable": "Could not read the image's architecture ({{error}}). Make sure it is built for {{platform}}.",
+          "v1Retiring": "Platform V1 is being retired: this agent may stay on V1, but no new agent can choose it. Consider moving to V2."
         },
         "stepMethod": "Creation method",
         "stepConfig": "Configure",
@@ -7207,7 +7210,10 @@
       },
       "evaluate": "Evaluate",
       "evaluateHint": "Create an evaluation task for this agent",
-      "cpuArchitecture": "CPU architecture"
+      "cpuArchitecture": "CPU architecture",
+      "platformVersion": "Platform version",
+      "platformUnset": "Not set (AWS default)",
+      "v1Retiring": "Being retired"
     },
     "data": {
       "title": "Data center",
@@ -13421,7 +13427,10 @@
         "copy": "Copy {{label}}",
         "copied": "{{label}} copied",
         "copyFailed": "Could not copy to the clipboard.",
-        "cpuArchitecture": "CPU architecture"
+        "cpuArchitecture": "CPU architecture",
+        "platformVersion": "Platform version",
+        "platformUnset": "Not set (AWS default)",
+        "v1Retiring": "Being retired"
       },
       "systemNote": "Platform-managed preset {{label}} (skill version {{version}}). Only administrators can change its settings; it cannot be deleted or converted here.",
       "byoc": {

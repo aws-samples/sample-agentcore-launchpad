@@ -303,6 +303,19 @@ def assert_cpu_architecture_fits(db: Session, bundle: ReleaseBundle, target: Wor
             status_code=422,
         )
     holder, _foreign = target_holder(db, target.id, bundle.agent_name, None)
+    # Platform version V1 is being retired (GLOSSARY.md): a V1 bundle may only update
+    # an agent already on V1 in the target, never create one there.
+    platform = ((bundle.spec or {}).get("runtime_config") or {}).get("platform_version")
+    held = (((holder.spec or {}).get("runtime_config") or {}).get("platform_version")
+            if holder is not None and holder.resource_id else None)
+    if platform == "V1" and held != "V1":
+        raise AppError(
+            "promotion.v1_retired",
+            f"{bundle.agent_name} runs on Runtime platform V1, which is being retired; "
+            f"it cannot create an agent on V1 in {target.id} — re-publish it on V2 first",
+            {"platform_version": "V1", "target_workspace_id": target.id},
+            status_code=422,
+        )
     if holder is None or not holder.resource_id:
         return
     current = cpu_architecture_of((holder.spec or {}).get("runtime_config"))

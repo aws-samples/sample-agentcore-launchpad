@@ -13,6 +13,19 @@ export const defaultRuntimeConfig = (): RuntimeConfigInput => ({
   minimum_memory_mib: null,
 });
 
+/** Platform V1 is being retired (GLOSSARY.md): a new agent never chooses it, and only an
+ *  agent whose stored spec already names V1 may keep it — mirrors the backend's
+ *  `platform_version_gate`. */
+export const v1Allowed = (storedPlatform: string | null | undefined): boolean =>
+  storedPlatform === "V1";
+
+/** The platform a stored spec's `runtime_config` names; null when it names none (a
+ *  legacy agent keeping whatever AWS gave it). */
+export const platformVersionOf = (
+  config: RuntimeConfigInput | null | undefined,
+): RuntimeConfigInput["platform_version"] | null =>
+  config?.platform_version === "V1" || config?.platform_version === "V2" ? config.platform_version : null;
+
 /** Regions where Runtime V2 offers X86_64 — mirrors `X86_REGIONS` in
  *  backend/app/services/agentcore/runtime.py (a backend test keeps the two equal). */
 export const X86_REGIONS: readonly string[] = [

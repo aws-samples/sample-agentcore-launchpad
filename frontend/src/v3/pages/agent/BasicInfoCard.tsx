@@ -4,12 +4,23 @@ import { Link } from "react-router-dom";
 
 import { methodLabel } from "../../../components/methodChipMeta";
 import type { AgentInfo } from "../../../lib/api";
-import { cpuArchitectureOf, runtimeConfigSupported } from "../../../lib/runtime-config";
+import { cpuArchitectureOf, platformVersionOf, runtimeConfigSupported } from "../../../lib/runtime-config";
 import { Chip, Panel } from "../../ui";
 import { Copyable } from "./Copyable";
 import { when } from "./format";
 
-/** Display name, resource name, id, method, protocol, the CPU architecture (Runtime
+/** The Runtime platform a stored spec names; V1 is flagged as being retired. */
+function platformVersionCell(platform: "V1" | "V2" | null, t: (key: string) => string): ReactNode {
+  if (!platform) return t("v3.agent.basic.platformUnset");
+  return (
+    <span key="platform" data-testid="v3-agent-platform-version">
+      <span className="mono">{platform}</span>
+      {platform === "V1" && <> <Chip s="wait">{t("v3.agent.basic.v1Retiring")}</Chip></>}
+    </span>
+  );
+}
+
+/** Display name, resource name, id, method, protocol, the Runtime platform, the CPU architecture (Runtime
  *  methods: ARM64, or X86_64 for a BYOC agent created on it), creator, times, Registry
  *  record, ARN. */
 export function BasicInfoCard({ agent }: { agent: AgentInfo }) {
@@ -21,6 +32,11 @@ export function BasicInfoCard({ agent }: { agent: AgentInfo }) {
     [t("v3.agent.basic.id"), <Copyable key="id" value={agent.id} label={t("v3.agent.basic.id")} />],
     [t("v3.agent.basic.method"), <Chip key="method">{methodLabel(agent.method)}</Chip>],
     [t("v3.agent.basic.protocol"), String(spec.protocol ?? "http").toUpperCase()],
+    ...(runtimeConfigSupported(agent.method)
+      ? [[t("v3.agent.basic.platformVersion"), platformVersionCell(
+        platformVersionOf(spec.runtime_config as Parameters<typeof platformVersionOf>[0]), t,
+      )] as [string, ReactNode]]
+      : []),
     ...(runtimeConfigSupported(agent.method)
       ? [[t("v3.agent.basic.cpuArchitecture"),
         <span key="cpu" className="mono" data-testid="v3-agent-cpu-architecture">

@@ -156,6 +156,27 @@ def runtime_config_kwargs(
     return kwargs
 
 
+def platform_version_gate(
+    spec: AgentSpec, *, previous_spec: dict[str, Any] | None = None,
+) -> None:
+    """Platform version V1 is being retired (GLOSSARY.md): a new agent never chooses it
+    and no agent moves onto it (422 ``runtime_config.v1_retired``). A re-publish of an
+    agent whose stored spec already names V1 keeps it — nothing migrates in place."""
+    config = spec.runtime_config
+    if config is None or config.platform_version != "V1":
+        return
+    previous = (previous_spec or {}).get("runtime_config") or {}
+    if previous.get("platform_version") == "V1":
+        return
+    raise AppError(
+        "runtime_config.v1_retired",
+        "Runtime platform version V1 is being retired and a new agent cannot choose "
+        "it — use V2",
+        {"platform_version": "V1"},
+        status_code=422,
+    )
+
+
 def cpu_architecture_gate(
     workspace: Any, spec: AgentSpec, *, previous_spec: dict[str, Any] | None = None,
 ) -> None:
