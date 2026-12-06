@@ -46,6 +46,7 @@ from app.routers.assistant import router as assistant_router
 from app.routers.auth import OPEN_CONSOLE_REMEDY, auth_middleware
 from app.routers.auth import enabled as auth_enabled
 from app.routers.auth import router as auth_router
+from app.routers.aws_context import router as aws_context_router
 from app.routers.budgets import router as budgets_router
 from app.routers.channels import console_router as channel_links_router
 from app.routers.channels import router as channels_router
@@ -257,6 +258,7 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     app.include_router(system_agents_router)
     app.include_router(assistant_router)  # architect assistant (SE-039)
     app.include_router(knowledge_router)  # managed knowledge bases + retrieval playground
+    app.include_router(aws_context_router)  # the workspace's AWS Context Agent Contexts
     app.include_router(context_layer_router)  # the connected COA deployment + member consent
     app.include_router(chat_router)
     app.include_router(memory_router)  # read-only short-/long-term memory console

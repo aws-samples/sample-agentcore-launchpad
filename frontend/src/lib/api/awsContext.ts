@@ -1,0 +1,116 @@
+/**
+ * AWS Context's console client (`/api/aws-context`): the workspace's Agent Contexts
+ * (GLOSSARY.md) — read with the workspace's own credentials in its own account and
+ * region — and the streaming playground over AgenticRetrieveStream. Read-only: Agent
+ * Contexts are created and curated in the AWS console.
+ */
+import { getJson, postStream } from "../api";
+
+const enc = encodeURIComponent;
+
+export type AgentContextStatus = "CREATING" | "ACTIVE" | "UPDATING" | "DELETING" | "FAILED" | "UNKNOWN";
+
+/** `services/aws_context.AGENT_CONTEXT_ID_RE` */
+export const AGENT_CONTEXT_ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export interface AgentContextSummary {
+  id: string;
+  arn: string | null;
+  name: string;
+  description: string;
+  status: AgentContextStatus | string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AgentContextList {
+  agent_contexts: AgentContextSummary[];
+  account_id: string;
+  region: string;
+  /** the AWS-hosted MCP server agents reach every Agent Context in the region through */
+  mcp_endpoint: string;
+}
+
+export type AgentContextConnectionType =
+  | "GLUE_DATA_CATALOG"
+  | "BEDROCK_KNOWLEDGE_BASE"
+  | "DATABRICKS"
+  | "SNOWFLAKE"
+  | string;
+
+export interface AgentContextConnection {
+  connection_id: string;
+  type: AgentContextConnectionType | null;
+  ontology_ids: string[];
+  /** `<level>:<id>` path segments, e.g. `glueDatabase:anyhr` */
+  path: string[];
+  name: string | null;
+  status: string | null;
+  source_arn: string | null;
+  /** why the connection could not be read (an AWS error code), null when it was */
+  error: string | null;
+}
+
+export interface AgentContextDetail extends AgentContextSummary {
+  mcp_server_url: string;
+  region: string;
+  entity_resolution: string | null;
+  trace_analysis: string | null;
+  workforce_sign_in: string | null;
+  encryption: string | null;
+  connections: AgentContextConnection[];
+}
+
+export interface AgentContextTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AgentContextPlaygroundInput {
+  query: string;
+  history: AgentContextTurn[];
+  session_id?: string | null;
+}
+
+/** Playground SSE events (`services/aws_context` normalizes AgenticRetrieveStream). */
+export interface AgentContextStepEvent {
+  step: "Planning" | "Retrieval" | string | null;
+  status: "IN_PROGRESS" | "SUCCEEDED" | "FAILED" | string | null;
+  message: string;
+  actions: { query: string; sources: string[] }[];
+  warnings: string[];
+  failures: string[];
+}
+
+export interface AgentContextReference {
+  kind: "document" | "node" | "edge";
+  id: string;
+}
+
+export interface AgentContextSource {
+  kind: "document" | "node" | "edge" | string;
+  id: string;
+  label: string;
+  snippet: string;
+}
+
+export interface AgentContextDoneEvent {
+  answer: string;
+  citations: { start: number | null; end: number | null; references: AgentContextReference[] }[];
+  sources: AgentContextSource[];
+  source_count: number;
+  total_ms: number | null;
+}
+
+export interface AgentContextErrorEvent {
+  code: string;
+  message: string;
+}
+
+export const listAgentContexts = () => getJson<AgentContextList>("/api/aws-context");
+
+export const getAgentContext = (id: string) =>
+  getJson<{ agent_context: AgentContextDetail }>(`/api/aws-context/${enc(id)}`);
+
+export const agentContextPlayground = (id: string, body: AgentContextPlaygroundInput, signal?: AbortSignal) =>
+  postStream(`/api/aws-context/${enc(id)}/playground`, body, signal);

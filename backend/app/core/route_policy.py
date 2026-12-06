@@ -349,6 +349,12 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/knowledge-bases/{kb_id}/data-sources/{ds_id}/ingestion-jobs"): MEMBER,
     ("POST", "/api/knowledge-bases/{kb_id}/data-sources/{ds_id}/sync"): PERM_PROJECT_WRITE,
     ("POST", "/api/knowledge-bases/{kb_id}/query"): PERM_PROJECT_USE,  # retrieval playground
+    # ---- AWS Context: the workspace's Agent Contexts, read with the workspace's own
+    # credentials (ADR 0003) — every member sees them, like KBs and gateways; the
+    # playground runs a billed AgenticRetrieveStream, so it is project participation ----
+    ("GET", "/api/aws-context"): MEMBER,
+    ("GET", "/api/aws-context/{agent_context_id}"): MEMBER,
+    ("POST", "/api/aws-context/{agent_context_id}/playground"): PERM_PROJECT_USE,
     # ---- COA context layer: connecting a deployment creates a Connection (a vaulted
     # client secret) and a workload identity, so it is ADMIN; a member's own
     # consent, revocation and COA reads (as that member) are participation in the

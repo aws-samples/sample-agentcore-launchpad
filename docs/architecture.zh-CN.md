@@ -2354,7 +2354,45 @@ ingestion 失败时才暴露。
 `launchpad-kb-gw` 属于「引导邻接」而非引导创建，因此拆除脚本按名字连同它的目标一起
 清扫——见 [teardown.zh-CN.md](teardown.zh-CN.md)。
 
+## AWS Context
+
+`/v2/aws-context`（`frontend/src/v2/pages/AwsContext.tsx`）展示工作区的
+**Agent Context**（见 GLOSSARY.md）。Agent Context 是 AWS Context 的资源，由已连接的数据库
+（AWS Glue 数据目录、Databricks、Snowflake）和文档（Bedrock 知识库）构建而成，是一张包含实体、
+关系和本体映射的上下文图谱。事实来源是 AWS，台账不存任何数据。Agent Context 及其连接和策展都在
+AWS 控制台中创建和维护，本页只做读取。
+
+- **范围**：只列出工作区所在账号和区域的 Agent Context（`ListAgentContexts`），不支持通过资源策略
+  跨账号访问，也不支持跨区域访问。所有调用都使用工作区自己的凭证
+  （`WorkspaceContext.client("context")`），不涉及成员 token，所以工作区成员都能看到全部
+  Agent Context，与知识库、网关的做法一致（ADR 0003）。
+- **读取**（`services/aws_context.py`，所有预览版 API 的结构都只出现在这个模块里）：列表返回摘要。
+  详情调用 `GetAgentContext`，并用 `GetConnection` 解析每个连接映射，得到名称、状态、数据源 ARN、
+  路径段和本体 id；读不到的连接保留原映射，并给出 AWS 错误码。详情还会显示 `mcpServerUrl`
+  （缺省时回退为 `https://context-mcp.<region>.api.aws/mcp`），这是 Agent 访问
+  Agent Context 的端点。
+- **演练场**（`POST /api/aws-context/{id}/playground`，SSE）：用工作区凭证发起一次
+  `AgenticRetrieveStream`（读取超时 310 秒，不重试）。boto3 的事件流是阻塞的，由一个工作线程读入
+  队列；AWS Context 没有输出时，每 15 秒发送一条 `: keep-alive` 注释。后端对事件流做如下归一化：
+  - trace 事件 → `step`（`Planning` / `Retrieval`，带上每一步执行的查询和检索器 ARN）；
+  - `responseEvent` 分片 → `token`；
+  - 最终的 `result` → `done`（回答、引用，以及去重后最多 30 条检索来源，每条摘录不超过 400 字符）；
+  - 模型定义的流内异常和其他失败 → `error`（`aws_context.*`）。
+
+  回答有时只出现在 `result` 里，没有任何 `responseEvent` 分片（2026-12-05 实测）。控制台会把已回答的
+  轮次作为 `messages` 历史一并发送（最多最近 10 轮），并为每段对话附带一个 `sessionId`。该路由
+  计费（`SOURCE_AWS_CONTEXT`），计入调用者所在项目的预算。
+- **权限**：hub 凭证是管理员级别（见 setup.md）。spoke 工作区角色（模板 v5）新增了
+  `AwsContextRead`：`ListAgentContexts`、`GetAgentContext`、`GetConnection` 和
+  `AgenticRetrieveStream`，资源为 `*`，因为列出操作是账号级的。Agent 不使用这个角色，而是用自己的
+  执行角色读取所绑定的 Agent Context（ADR 0003）。
+- **导航**："AWS Context" 取代了构建分组中上下文层原来的位置，也出现在精简侧边栏中。下面的 COA
+  上下文层改名为 **COA 上下文（旧版）**，路由不变，只在专家模式中显示。
+
 ## 上下文层（COA）
+
+> **旧版**：控制台现在把这个页面标为"COA 上下文（旧版）"。已有 Agent 保留 COA 绑定，新功能请改用
+> Agent Context（见上文 AWS Context）。
 
 `/v2/context-layer` 把工作区连接到一个 **COA**（Context Ontology Accelerator）部署——一个
 独立部署的产品，提供受治理的指标、归纳出的本体、文档知识图谱，以及对源数据受访问控制的

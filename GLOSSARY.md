@@ -30,6 +30,20 @@ An S3 Files or EFS access point mounted through the service's regional endpoint,
 a PUBLIC agent on platform version V2 — no subnets, security groups or mount targets.
 _Avoid_: PUBLIC mount, public file system, internet mount
 
+## Business context
+
+**Agent Context**:
+An AWS Context resource that maps a business's data and documents (terms, metrics,
+rules and the relationships between them) for agents to retrieve from. An agent is
+bound to at most one, and reads it under the agent's own identity, not the end user's.
+_Avoid_: Context layer (that is the legacy COA integration), knowledge base, namespace
+
+**Context layer**:
+The legacy integration with a separately deployed Context Ontology Accelerator (COA),
+reached with each member's own sign-in. Existing agents keep it; no new agent binds to
+it. Being replaced by Agent Context.
+_Avoid_: Context layer (for an Agent Context), COA namespace (for an Agent Context)
+
 ## Agent-to-agent delegation
 
 **Delegation**:

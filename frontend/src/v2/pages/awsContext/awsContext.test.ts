@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+
+import type { AgentContextDoneEvent } from "../../../lib/api/awsContext";
+import {
+  answerOf,
+  applyEvent,
+  failTurn,
+  finishTurn,
+  historyOf,
+  MAX_HISTORY_TURNS,
+  MAX_STEPS,
+  newSessionId,
+  newTurn,
+  rankedSources,
+  uncitedReferences,
+} from "./playgroundState";
+import { awsContextView, connectionTypeKey, statusSignal, stepSignal, viewSearch } from "./views";
+
+const params = (q: string) => new URLSearchParams(q);
+const AC = "ac-ffe7d5132756480e9cd58ac3e1b0d6b2";
+
+describe("AWS Context views", () => {
+  it("routes list, detail and playground, refusing malformed ids", () => {
+    expect(awsContextView(params(""))).toEqual({ view: "list" });
+    expect(awsContextView(params(`view=detail&id=${AC}`))).toEqual({ view: "detail", id: AC });
+    expect(awsContextView(params("view=detail&id=Bad_Id"))).toEqual({ view: "list" });
+    expect(awsContextView(params("view=detail"))).toEqual({ view: "list" });
+    expect(awsContextView(params(`view=playground&id=${AC}`))).toEqual({ view: "playground", id: AC });
+    expect(awsContextView(params("view=playground&id=../x"))).toEqual({ view: "playground", id: null });
+  });
+
+  it("round-trips a view through its search params", () => {
+    for (const view of [{ view: "list" }, { view: "detail", id: AC }, { view: "playground", id: AC }, { view: "playground", id: null }] as const) {
+      expect(awsContextView(params(new URLSearchParams(viewSearch(view)).toString()))).toEqual(view);
+    }
+  });
+
+  it("maps statuses, steps and source types", () => {
+    expect(statusSignal("ACTIVE")).toBe("ok");
+    expect(statusSignal("CREATING")).toBe("wait");
+    expect(statusSignal("FAILED")).toBe("act");
+    expect(statusSignal(null)).toBe("off");
+    expect(stepSignal("IN_PROGRESS")).toBe("wait");
+    expect(stepSignal("SUCCEEDED")).toBe("ok");
+    expect(connectionTypeKey("GLUE_DATA_CATALOG")).toBe("v2.awsContext.type.glue");
+    expect(connectionTypeKey("SOMETHING_NEW")).toBeNull();
+  });
+});
+
+const done: AgentContextDoneEvent = {
+  answer: "在职共 54 人。",
+  citations: [{ start: 0, end: 8, references: [{ kind: "node", id: "glueTable:employees" }, { kind: "document", id: "s3://b/lost.md" }] }],
+  sources: [
+    { kind: "document", id: "s3://b/hr-lv-001.md", label: "hr-lv-001.md", snippet: "年假" },
+    { kind: "node", id: "glueTable:employees", label: "employees", snippet: "员工主数据" },
+  ],
+  source_count: 2,
+  total_ms: 19000,
+};
+
+describe("AWS Context playground turns", () => {
+  it("folds steps, tokens and the final result; ignores anything after it", () => {
+    let turn = newTurn(1, "q");
+    turn = applyEvent(turn, "step", { step: "Planning", status: "IN_PROGRESS", message: "m", actions: [], warnings: [], failures: [] });
+    turn = applyEvent(turn, "token", { text: "在职" });
+    turn = applyEvent(turn, "token", { text: "共" });
+    expect(answerOf(turn)).toBe("在职共");
+    turn = applyEvent(turn, "done", done);
+    expect(turn.phase).toBe("done");
+    expect(answerOf(turn)).toBe("在职共 54 人。");
+    expect(applyEvent(turn, "token", { text: "late" })).toBe(turn);
+    expect(applyEvent(newTurn(2, "q"), "token", "not an object").text).toBe("");
+  });
+
+  it("caps the steps it keeps", () => {
+    let turn = newTurn(1, "q");
+    for (let i = 0; i < MAX_STEPS + 5; i += 1) turn = applyEvent(turn, "step", { step: "Retrieval", status: "SUCCEEDED", message: String(i), actions: [], warnings: [], failures: [] });
+    expect(turn.steps).toHaveLength(MAX_STEPS);
+  });
+
+  it("ends a cut-off stream as incomplete, an aborted one as stopped, and keeps a finished one", () => {
+    expect(finishTurn(newTurn(1, "q"), false).error?.code).toBe("aws_context.incomplete");
+    expect(finishTurn(newTurn(1, "q"), true).phase).toBe("stopped");
+    const errored = applyEvent(newTurn(1, "q"), "error", { code: "aws_context.access_denied", message: "no" });
+    expect(finishTurn(errored, false)).toBe(errored);
+    expect(failTurn(newTurn(1, "q"), "network", "down").error).toEqual({ code: "network", message: "down" });
+  });
+
+  it("sends only answered turns as history, the newest ten", () => {
+    const turns = Array.from({ length: MAX_HISTORY_TURNS + 2 }, (_, i) => applyEvent(newTurn(i, `q${i}`), "done", { ...done, answer: `a${i}` }));
+    turns.push(newTurn(99, "pending"));
+    turns.push(failTurn(newTurn(100, "failed"), "x", ""));
+    const history = historyOf(turns);
+    expect(history).toHaveLength(MAX_HISTORY_TURNS * 2);
+    expect(history[0]).toEqual({ role: "user", content: "q2" });
+    expect(history.at(-1)).toEqual({ role: "assistant", content: `a${MAX_HISTORY_TURNS + 1}` });
+  });
+
+  it("ranks cited sources first and lists cited ids missing from the context", () => {
+    expect(rankedSources(done).map((s) => [s.source.label, s.cited])).toEqual([["employees", true], ["hr-lv-001.md", false]]);
+    expect(uncitedReferences(done)).toEqual(["s3://b/lost.md"]);
+  });
+
+  it("mints a session id AWS Context accepts", () => {
+    expect(newSessionId(() => 0.5)).toMatch(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
+  });
+});

@@ -4777,7 +4777,58 @@ canvas and `protocol="a2a"`.
 teardown sweeps it by name together with its targets — see
 [teardown.md](teardown.md).
 
+## AWS Context
+
+`/v2/aws-context` (`frontend/src/v2/pages/AwsContext.tsx`) shows the workspace's
+**Agent Contexts** (GLOSSARY.md). An Agent Context is an AWS Context resource built
+from connected databases (AWS Glue Data Catalog, Databricks, Snowflake) and documents
+(Bedrock knowledge bases): a context graph of entities, relationships and ontology
+mappings. AWS is the source of truth, and the ledger stores nothing. Agent Contexts,
+their connections and curation are created and maintained in the AWS console. The page
+only reads them.
+
+- **Scope.** The page lists the Agent Contexts in the workspace's own account and
+  region (`ListAgentContexts`). There is no cross-account access through a resource
+  policy and no cross-region access. Every call uses the workspace's own credentials
+  (`WorkspaceContext.client("context")`). No member token is involved, so every
+  member sees every Agent Context there, like knowledge bases and gateways
+  (ADR 0003).
+- **Reads** (`services/aws_context.py`; all preview-API shapes stay in this module).
+  The list returns summaries. The detail calls `GetAgentContext` and resolves each
+  connection mapping with `GetConnection`: name, status, source ARN, path segments
+  and ontology ids. A connection that cannot be read keeps its mapping and names the
+  AWS error code. The detail also shows `mcpServerUrl` (falling back to
+  `https://context-mcp.<region>.api.aws/mcp`), which is where agents reach the
+  Agent Context.
+- **Playground** (`POST /api/aws-context/{id}/playground`, SSE). It runs one
+  `AgenticRetrieveStream` with the workspace's credentials (read timeout 310 s, no
+  retry). A worker thread reads the blocking boto3 event stream into a queue, and a
+  `: keep-alive` comment is sent every 15 s while AWS Context is silent. The backend
+  normalizes the stream:
+  - trace events become `step` events (`Planning` / `Retrieval`, with the queries and
+    retriever ARNs each step ran);
+  - `responseEvent` chunks become `token` events;
+  - the final `result` becomes `done` (answer, citations, up to 30 deduplicated
+    retrieved sources with 400-character snippets);
+  - modelled stream exceptions and failures become `error` events (`aws_context.*`).
+
+  The answer may arrive only in `result`, with no `responseEvent` chunks (observed
+  live on 2026-12-05). The console sends its answered turns as `messages` history,
+  the newest 10, plus a per-conversation `sessionId`. The route is billable
+  (`SOURCE_AWS_CONTEXT`) against the caller's project budget.
+- **Permissions.** Hub credentials are administrator-level (setup.md). A spoke
+  workspace role (template v5) adds `AwsContextRead`: `ListAgentContexts`,
+  `GetAgentContext`, `GetConnection` and `AgenticRetrieveStream` on `*`, because
+  listing is account-scoped. Agents never use this role: an agent reads its own
+  Agent Context with its execution role (ADR 0003).
+- **Navigation.** "AWS Context" takes the place of the context layer in the Build
+  group, and it also appears in the pared-down sidebar. The COA context layer below
+  is renamed **COA Context (Legacy)**, keeps its route and is expert-mode only.
+
 ## Context layer (COA)
+
+> **Legacy.** The console now labels this page "COA Context (Legacy)". Existing
+> agents keep their COA binding; new work uses an Agent Context ([AWS Context](#aws-context)).
 
 `/v2/context-layer` connects a workspace to one **COA** (Context Ontology
 Accelerator) deployment — a separately deployed product with governed metrics, an

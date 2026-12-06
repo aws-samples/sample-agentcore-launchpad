@@ -141,7 +141,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "4"
+          Value: "5"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
       Policies:
@@ -407,6 +407,22 @@ Resources:
                 Action:
                   - agent-registry:*
                   - bedrock-agentcore:*
+                Resource: "*"
+
+              # ── AWS Context (the console's Agent Contexts page) ─────────────
+              # Read-only: the console lists and reads the account's Agent
+              # Contexts and their connections, and its playground runs one
+              # AgenticRetrieveStream. ListAgentContexts is account-scoped, so the
+              # resource is "*"; the boundary is again THIS account. Agents read
+              # their own Agent Context with their execution role, granted per
+              # agent on that one ARN (ADR 0003), not with this role.
+              - Sid: AwsContextRead
+                Effect: Allow
+                Action:
+                  - context:AgenticRetrieveStream
+                  - context:GetAgentContext
+                  - context:GetConnection
+                  - context:ListAgentContexts
                 Resource: "*"
 
               # ── Cognito ────────────────────────────────────────────────────
