@@ -103,7 +103,8 @@ export function uncitedReferences(result: AgentContextDoneEvent): string[] {
   return out;
 }
 
-/** A playground conversation id (groups the turns in AWS Context's traces). */
-export function newSessionId(random: () => number = Math.random): string {
-  return `lp-${Date.now().toString(36)}-${Math.floor(random() * 1e9).toString(36)}`;
+/** A playground conversation id (groups the turns in AWS Context's traces), from the
+ *  platform's CSPRNG — unguessable, so one member's traces never collide with another's. */
+export function newSessionId(uuid: () => string = () => crypto.randomUUID()): string {
+  return `lp-${uuid().replace(/-/g, "")}`;
 }

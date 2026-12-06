@@ -102,6 +102,7 @@ describe("AWS Context playground turns", () => {
   });
 
   it("mints a session id AWS Context accepts", () => {
-    expect(newSessionId(() => 0.5)).toMatch(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
+    expect(newSessionId(() => "123e4567-e89b-12d3-a456-426614174000")).toBe("lp-123e4567e89b12d3a456426614174000");
+    expect(newSessionId()).toMatch(/^lp-[0-9a-f]{32}$/);
   });
 });
