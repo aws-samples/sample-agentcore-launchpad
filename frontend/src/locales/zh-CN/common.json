@@ -3558,7 +3558,12 @@
     "aws_context.not_found": "工作区所在的账号和区域中不存在这个 Agent Context。",
     "aws_context.access_denied": "AWS Context 拒绝了本工作区的凭证。请检查工作区角色的 context:* 权限。",
     "aws_context.unavailable": "AWS Context 暂时不可用，或者这个区域没有提供该服务。",
-    "aws_context.incomplete": "AWS Context 没有完成回答就结束了，请重试。"
+    "aws_context.incomplete": "AWS Context 没有完成回答就结束了，请重试。",
+    "agent_context.unsupported": "这个 Agent 不能绑定 Agent Context（只有 Harness、HTTP Strands 和 Claude Agent SDK Agent 可以，且不能与 COA 上下文层同时使用）。",
+    "agent_context.not_found": "工作区所在的账号和区域中不存在这个 Agent Context。",
+    "agent_context.not_active": "这个 Agent Context 还不是 ACTIVE 状态。",
+    "agent_context.shared_role": "绑定 Agent Context 需要本工作区启用每个 Agent 独立的执行角色。",
+    "context_layer.legacy": "COA 上下文层已是旧版，不能再为 Agent 新增绑定，请改为绑定 Agent Context。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
@@ -12167,7 +12172,13 @@
         "type": "数据源类型",
         "scope": "范围",
         "ontologies": "本体",
-        "unreadable": "无法读取"
+        "unreadable": "无法读取",
+        "newAgent": "用它创建 Agent",
+        "agents": "已绑定的 Agent",
+        "agentsSub": "本工作区中读取这个 Agent Context 的 Agent",
+        "noAgents": "还没有 Agent 绑定这个 Agent Context。",
+        "hiddenAgent": "你无权查看的 Agent",
+        "method": "创建方式"
       },
       "playground": {
         "title": "演练场",
@@ -12191,6 +12202,29 @@
           "edge": "关系"
         },
         "hint": "使用本工作区的凭证调用 AgenticRetrieveStream。每次提问都由 AWS 计费，并计入你所在项目的预算。"
+      },
+      "wizard": {
+        "title": "AWS Context",
+        "sub": "绑定一个 Agent Context：Agent 用自己的执行角色读取业务上下文。",
+        "none": "不绑定",
+        "pick": "Agent Context",
+        "pickHint": "本工作区账号在 {{region}} 区域的 Agent Context，只能绑定状态为 ACTIVE 的。",
+        "empty": "这个账号和区域下还没有 Agent Context。请先在 AWS 控制台中创建，再回到这里选择。参见",
+        "tools": "工具",
+        "toolsHint": "AgenticRetrieveStream 一次调用就能给出带引用的回答；底层工具让 Agent 自己规划检索。这里决定模型能调用哪些工具。保存时还会解析 Agent Context 的数据源（没有配置 data access role 的连接），并授予 Agent 角色读取权限。",
+        "advanced": "高级：同时开放 SearchAgentContext、TraverseAgentContext 和 ExecuteSql",
+        "legacy": "这个 Agent 使用旧版 COA 上下文层（命名空间 {{name}}）。改用 Agent Context 后，下次部署会移除 COA 绑定，并且不能再切回。",
+        "switch": "改用 AWS Context",
+        "identity": "读取身份",
+        "identityValue": "Agent 自己的执行角色（不是对话者本人）",
+        "note": {
+          "harness": "Harness 把 AWS Context 的 MCP 服务器挂载为远程 MCP 工具，用执行角色签名，不需要代理。",
+          "zip_runtime": "Strands 运行时通过 mcp-proxy-for-aws 打开 MCP 客户端，用执行角色签名。",
+          "container": "Claude Agent SDK 运行镜像里预装的固定版本 mcp-proxy-for-aws stdio 代理，用执行角色签名。"
+        },
+        "sources": "数据源授权",
+        "sourcesNone": "无需授权",
+        "skipped": "未授权"
       }
     },
     "coding": {

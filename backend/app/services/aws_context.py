@@ -193,6 +193,155 @@ def get_agent_context(ctx: WorkspaceContext, agent_context_id: str) -> dict[str,
     }
 
 
+# ── binding an agent ─────────────────────────────────────────────────────────
+
+
+MAX_S3_LOCATIONS = 50
+
+
+def _s3_prefix(location: str) -> str | None:
+    """``s3://bucket/key/`` of a table location (a trailing slash so a grant on
+    ``prefix*`` never reaches a sibling ``prefix-other/``), or None if not S3."""
+    if not location.startswith("s3://"):
+        return None
+    rest = location[len("s3://"):]
+    bucket, _, key = rest.partition("/")
+    if not bucket:
+        return None
+    key = key.rstrip("/")
+    return f"s3://{bucket}/{key}/" if key else f"s3://{bucket}/"
+
+
+def _glue_source(
+    ctx: WorkspaceContext, database: str, skipped: list[str],
+) -> dict[str, Any] | None:
+    """A Glue database the caller must read: its ARN and its tables' S3 prefixes.
+    Lake Formation-managed tables get no IAM grant (Lake Formation hands out their
+    credentials) and are reported instead."""
+    glue = ctx.client("glue")
+    locations: list[str] = []
+    governed = 0
+    try:
+        for page in glue.get_paginator("get_tables").paginate(DatabaseName=database):
+            for table in page.get("TableList", []):
+                if table.get("IsRegisteredWithLakeFormation"):
+                    governed += 1
+                    continue
+                prefix = _s3_prefix(str((table.get("StorageDescriptor") or {})
+                                        .get("Location") or ""))
+                if prefix and prefix not in locations:
+                    locations.append(prefix)
+    except (ClientError, BotoCoreError) as exc:
+        skipped.append(f"glue database {database}: tables unreadable ({type(exc).__name__})")
+        return None
+    if governed:
+        skipped.append(
+            f"glue database {database}: {governed} Lake Formation table(s) need a Lake "
+            "Formation grant to the agent's role"
+        )
+    if len(locations) > MAX_S3_LOCATIONS:
+        # too many tables to list: grant their buckets' common roots instead
+        locations = sorted({loc.split("/", 3)[0] + "//" + loc.split("/", 3)[2] + "/"
+                            for loc in locations})[:MAX_S3_LOCATIONS]
+    return {
+        "kind": "glue_database",
+        "arn": f"arn:{ctx.partition}:glue:{ctx.region}:{ctx.account_id}:database/{database}",
+        "s3_locations": locations,
+    }
+
+
+def resolve_sources(
+    ctx: WorkspaceContext, detail: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The data sources the Agent Context reads with the caller's credentials, so the
+    bound agent's role must read them too (AWS Context reads a connection without a
+    data access role through forward access sessions; design: hybrid grants), and a
+    note for every connection that gets no grant."""
+    control = _client(ctx)
+    sources: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for mapping in detail.get("connectionMappings") or []:
+        connection_id = str(mapping.get("connectionId") or "")
+        label = connection_id.rsplit("/", 1)[-1]
+        try:
+            conn = control.get_connection(connectionId=connection_id)
+        except (ClientError, BotoCoreError) as exc:
+            skipped.append(f"{label}: connection unreadable ({type(exc).__name__})")
+            continue
+        label = str(conn.get("name") or label)
+        if ((conn.get("accessConfig") or {}).get("iamRole") or {}).get("roleArn"):
+            skipped.append(f"{label}: read by its data access role")
+            continue
+        kind = (conn.get("dataSource") or {}).get("type") or mapping.get("type")
+        arn = str(((conn.get("dataSource") or {}).get("location") or {}).get("arn") or "")
+        if kind == "BEDROCK_KNOWLEDGE_BASE" and ":knowledge-base/" in arn:
+            sources.append({"kind": "knowledge_base", "arn": arn})
+        elif kind == "GLUE_DATA_CATALOG":
+            segments = mapping.get("pathSegments") or [
+                seg for sel in (conn.get("scope") or {}).get("selectors") or []
+                for seg in sel.get("path") or []
+            ]
+            databases = [str(seg.get("id")) for seg in segments
+                         if seg.get("level") == "glueDatabase" and seg.get("id")]
+            if not databases:
+                skipped.append(f"{label}: no Glue database in scope, no grant")
+            for database in dict.fromkeys(databases):
+                source = _glue_source(ctx, database, skipped)
+                if source is not None:
+                    sources.append(source)
+        else:
+            skipped.append(f"{label}: {kind} sources read as the signed-in user, no grant")
+    return sources[:20], skipped[:20]
+
+
+def bind_agent_context(ctx: WorkspaceContext, spec: Any, *, per_agent_roles: bool) -> Any:
+    """The save-time check of a spec's Agent Context (design Q14, Q16), before any row
+    or job: the agent must run on its own execution role (a shared role would open the
+    Agent Context to every agent — 422 ``agent_context.shared_role``), and the Agent
+    Context must exist ACTIVE in the workspace's account and region (422
+    ``agent_context.not_found`` / ``agent_context.not_active``). Returns the spec with
+    the Agent Context's current name and its resolved, server-owned ``sources`` /
+    ``skipped`` (whatever a client sent there is replaced); a spec without one passes
+    through untouched."""
+    ref = getattr(spec, "agent_context", None)
+    if ref is None:
+        return spec
+    if not per_agent_roles:
+        raise AppError(
+            "agent_context.shared_role",
+            "binding an Agent Context needs per-agent execution roles: on the shared role "
+            "the grant would let every agent read it",
+            {"agent_context_id": ref.agent_context_id}, status_code=422,
+        )
+    try:
+        detail = _client(ctx).get_agent_context(agentContextId=ref.agent_context_id)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            raise AppError(
+                "agent_context.not_found",
+                f"Agent Context '{ref.agent_context_id}' does not exist in "
+                f"{ctx.account_id} / {ctx.region}",
+                {"agent_context_id": ref.agent_context_id, "region": ctx.region},
+                status_code=422,
+            ) from exc
+        raise _error(exc, ref.agent_context_id) from exc
+    except BotoCoreError as exc:
+        raise _error(exc, ref.agent_context_id) from exc
+    status = detail.get("status")
+    if status != "ACTIVE":
+        raise AppError(
+            "agent_context.not_active",
+            f"Agent Context '{ref.agent_context_id}' is {status}, not ACTIVE",
+            {"agent_context_id": ref.agent_context_id, "status": status}, status_code=422,
+        )
+    name = str(detail.get("name") or ref.name or "")[:256]
+    sources, skipped = resolve_sources(ctx, detail)
+    bound = type(ref).model_validate({
+        **ref.model_dump(), "name": name, "sources": sources, "skipped": skipped,
+    })
+    return spec.model_copy(update={"agent_context": bound})
+
+
 # ── playground ───────────────────────────────────────────────────────────────
 
 

@@ -698,7 +698,16 @@ created_at, updated_at}`。webhook URL 只写不读——响应只带 `has_webho
 
 ## 控制台上下文层 API（COA）/ Console Context Layer API
 
-> 旧版：控制台中这个模块现在标为"COA 上下文（旧版）"。
+Agent 通过 `AgentSpec.agent_context` =
+`{agent_context_id, name?, tools?: [AgenticRetrieveStream | SearchAgentContext | TraverseAgentContext | ExecuteSql]}`
+绑定 Agent Context（仅限 harness、HTTP zip_runtime 和 container；`tools` 默认为
+`[AgenticRetrieveStream]`）。`POST /api/agents` 和 `POST /api/agents/{id}/redeploy` 可能返回
+`422 agent_context.not_found | agent_context.not_active | agent_context.shared_role`，spec
+校验器可能返回 `agent_context.unsupported`。详情接口还会返回 `agents`，即工作区中绑定了这个
+Agent Context 的 Agent。
+
+> 旧版：控制台中这个模块现在标为"COA 上下文（旧版）"。创建时带 `context_layer`，或者重新发布时
+> 新增它，都会返回 `422 context_layer.legacy`。
 
 `/api/context-layer/*` 把工作区连接到一个 COA（Context Ontology Accelerator）部署，并
 **以当前登录成员的身份**读取 COA。账本 `context_layers` 行只存标识；运行时状态、回调登记

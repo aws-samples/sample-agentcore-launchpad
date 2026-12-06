@@ -51,6 +51,7 @@ from app.services.requirements_txt import (
 )
 from app.services.skill_ingest import SKILL_BUNDLE_MAX_BYTES, SKILL_NAME_RE
 from app.services.workspace import WorkspaceContext
+from app.templates import agent_context_support
 from app.templates.strands_agent import base_requirements, render_main_py
 from app.templates.strands_agent.builder import custom_tool_files, custom_tool_requirements
 
@@ -499,7 +500,7 @@ PROVIDER_EXTRA_REQUIREMENTS = {
 
 def platform_requirements(
     method: str, model_source: str, protocol: str = "http", strands_tools: bool = False,
-    model_provider: str | None = None,
+    model_provider: str | None = None, agent_context: bool = False,
 ) -> list[str]:
     """Every requirement the package stage adds on top of `spec.requirements`.
 
@@ -522,8 +523,12 @@ def platform_requirements(
     (strands-builder SB-1) — the pinned package joins either Strands base set.
     ``model_provider``: the SB-2 provider kind (``anthropic`` / ``litellm``), whose
     client package joins the HTTP base set.
+    ``agent_context``: the spec binds an Agent Context — the in-process SigV4 MCP
+    client (``agent_context_support.STRANDS_REQUIREMENT``) joins the HTTP base set.
     """
     tools_extra = [STRANDS_TOOLS_REQUIREMENT] if strands_tools else []
+    if agent_context and protocol == "http" and method != "studio":
+        tools_extra = [*tools_extra, agent_context_support.STRANDS_REQUIREMENT]
     if protocol == "a2a":
         from app.templates.strands_a2a_agent import a2a_base_requirements
 
@@ -548,6 +553,7 @@ def _spec_platform_requirements(spec: AgentSpec) -> list[str]:
         spec.method, spec.model_source, spec.protocol,
         strands_tools=bool(spec.strands_tools),
         model_provider=spec.model_provider.kind if spec.model_provider else None,
+        agent_context=spec.agent_context is not None,
     )
 
 

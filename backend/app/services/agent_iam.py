@@ -45,7 +45,7 @@ from app.schemas.agent import (
 )
 from app.schemas.strands_builder import uses_code_interpreter
 from app.services.workspace import WorkspaceContext
-from app.templates import context_layer_support
+from app.templates import agent_context_support, context_layer_support
 
 logger = logging.getLogger(__name__)
 
@@ -582,6 +582,29 @@ def _delegation_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
     return out
 
 
+def _agent_context_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, Any]]:
+    """The bound Agent Context (ADR 0003): the AWS Context read actions on that one
+    Agent Context's ARN in this account and region, and read on the sources it reads
+    with the caller's credentials. ``context-mcp:InvokeMcp`` (use of
+    AWS Context's MCP endpoint) is allowed by default; it is granted explicitly so an
+    account that denies it by default still lets the bound agent through."""
+    ident = agent_context_support.agent_context_id(spec)
+    actions = agent_context_support.iam_actions(spec)
+    if not ident or not actions:
+        return []
+    return [
+        {"Sid": "AgentContextRead", "Effect": "Allow", "Action": actions,
+         "Resource": [agent_context_support.agent_context_arn(
+             ctx.partition, ctx.region, ctx.account_id, ident)]},
+        # UNSCOPABLE: the MCP endpoint's own action names no Agent Context.
+        {"Sid": "AgentContextMcp", "Effect": "Allow", "Action": ["context-mcp:InvokeMcp"],
+         "Resource": "*"},
+        # the sources AWS Context reads with this role's credentials (no data access
+        # role on their connection), exactly as the save path resolved them
+        *agent_context_support.source_statements(agent_context_support.source_grants(spec)),
+    ]
+
+
 def _preset_kb_oauth_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, Any]]:
     """The exact OAuth2-credential-provider grants the harness devguide lists for an
     OAuth-protected gateway ("Execution role policy → OAuth2 credential provider",
@@ -734,6 +757,7 @@ def policy_document(
     statements.extend(_tool_auth_statements(spec, ctx))
     statements.extend(_agent_tool_statements(spec, ctx))
     statements.extend(_delegation_statements(spec, ctx))
+    statements.extend(_agent_context_statements(spec, ctx))
     if system_preset and spec.knowledge_bases:
         statements.extend(_preset_kb_oauth_statements(spec, ctx))
     elif _uses_gateway(spec):

@@ -1176,6 +1176,7 @@ export interface AgentSpecInput extends StrandsSpecFields {
   /** The COA namespace the agent reads governed context from (harness + HTTP
    * zip_runtime); `null` detaches it. Omitted ⇒ a re-publish carries the stored ref. */
   context_layer?: ContextLayerRef | null;
+  agent_context?: AgentContextRef | null;
   /** Delegation (GLOSSARY.md): `discover_agents` + `call_agent` on a zip_runtime /
    *  container agent with protocol "http". `{allow: []}` = on, any APPROVED Specialist;
    *  omitted / null ⇒ off. */
@@ -4049,6 +4050,22 @@ function contextNsPath(id: string, rest = ""): string {
 }
 
 /** `AgentSpec.context_layer`: one COA namespace (harness + HTTP zip_runtime). */
+/** The AWS Context Agent Context an agent reads with its own execution role
+ *  (`AgentSpec.agent_context`; harness, HTTP zip_runtime, container). */
+export type AgentContextTool = "AgenticRetrieveStream" | "SearchAgentContext" | "TraverseAgentContext" | "ExecuteSql";
+
+export interface AgentContextRef {
+  agent_context_id: string;
+  /** denormalized display name (the save path refreshes it from AWS) */
+  name?: string;
+  /** the AWS Context read operations the agent may call (absent ⇒ AgenticRetrieveStream) */
+  tools?: AgentContextTool[];
+  /** server-owned: the data sources the agent's role reads (resolved at save) */
+  sources?: { kind: "knowledge_base" | "glue_database"; arn: string; s3_locations?: string[] }[];
+  /** server-owned: why a connection got no grant */
+  skipped?: string[];
+}
+
 export interface ContextLayerRef {
   namespace_id: string;
   namespace_name?: string;

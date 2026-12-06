@@ -184,6 +184,7 @@ __LAUNCHPAD_GATEWAY_SOURCE__
 
 
 __LAUNCHPAD_CONTEXT_GATEWAY_SOURCE__
+__LAUNCHPAD_AGENT_CONTEXT_SOURCE__
 __LAUNCHPAD_IDENTITY_SOURCE__
 __LAUNCHPAD_STRANDS_BUILDER_SOURCE__
 
@@ -407,6 +408,7 @@ async def _turn_events(
             session_id,
             GATEWAY_TOOLS(stack, gateway_access_token)
             + __LAUNCHPAD_CONTEXT_GATEWAY_TOOLS_FN__(stack, gateway_access_token)
+            + __LAUNCHPAD_AGENT_CONTEXT_TOOLS_FN__(stack)
             + IDENTITY_TOOLS(stack, session_id, force_reauth),
             session_manager=session_manager,
         )

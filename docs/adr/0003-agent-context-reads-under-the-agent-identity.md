@@ -2,10 +2,11 @@
 
 AWS Context authorizes every retrieval for the identity that signs the request, and a
 caller sees only what that identity may see. An agent bound to an Agent Context signs
-with its own execution role. That role is granted exactly the retrieval actions for the
-tools the agent exposes, on that one Agent Context's ARN. There is no per-member
-sign-in, consent card or token broker. This is a deliberate break from the legacy
-Context layer (COA), which reached COA with each member's own OAuth token.
+with its own execution role. That role is granted the AWS Context read actions on that
+one Agent Context's ARN, and read on each data source AWS Context reads with the
+caller's credentials (a connection without a data access role). There is no
+per-member sign-in, consent card or token broker. This is a deliberate break from the
+legacy Context layer (COA), which reached COA with each member's own OAuth token.
 
 ## Considered options
 
@@ -28,3 +29,10 @@ Context layer (COA), which reached COA with each member's own OAuth token.
   refused there.
 - Moving to end-user identity later changes the IAM model, every invoke entrance, and
   which entrances may call the agent. It is a migration, not a toggle.
+- AWS Context reads a connection's source as the caller unless the connection has a
+  data access role (forward access sessions; found live 2026-12-05). So the agent's
+  role also reads those sources directly: the knowledge base (`bedrock:Retrieve`,
+  `GetDocumentContent`), and the Glue database with its tables' S3 prefixes. The save
+  path resolves them from the Agent Context; a changed connection needs a re-publish.
+  A connection with a data access role needs no grant, and Lake Formation tables need a
+  Lake Formation grant the platform does not make.

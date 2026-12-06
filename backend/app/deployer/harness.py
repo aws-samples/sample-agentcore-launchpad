@@ -37,7 +37,7 @@ from app.services.agentcore import harness as hc
 from app.services.agentcore.client import control_client
 from app.services.memory import memory_arn_for
 from app.services.workspace import WorkspaceContext
-from app.templates import context_layer_support
+from app.templates import agent_context_support, context_layer_support
 
 logger = logging.getLogger("launchpad.deploy")
 
@@ -166,6 +166,9 @@ def strip_generated_prompt(spec: AgentSpec, text: str) -> str:
         context = context_layer_support.addendum_for(spec, tool_prefix=prefix)
         if context and context in text:
             text = text.replace(context, "").rstrip()
+    agent_context = agent_context_support.prompt_addendum(spec, "harness")
+    if agent_context and agent_context in text:
+        text = text.replace(agent_context, "").rstrip()
     note = mounts.prompt_note(spec)
     if note and note in text:
         text = text.replace(note, "").rstrip()
@@ -196,6 +199,7 @@ def build_create_params(
     gateway_attachments: list[dict[str, Any]] | None = None,
     shared_gateway_arn: str | None = None,
     vpc: dict[str, list[str]] | None = None,
+    region: str | None = None,
 ) -> dict:
     """AgentSpec → CreateHarness kwargs. Harness names disallow hyphens.
 
@@ -214,6 +218,8 @@ def build_create_params(
     # the BYO mounts the agent can use (storage-mounts §3.2)
     system_prompt += mounts.prompt_note(spec)
     system_prompt += _context_prompt(spec)
+    # the bound Agent Context's id + tool guidance (agent_context_support)
+    system_prompt += agent_context_support.prompt_addendum(spec, "harness")
     params: dict[str, Any] = {
         "harnessName": spec.name.replace("-", "_"),
         "executionRoleArn": execution_role_arn,
@@ -327,6 +333,13 @@ def build_create_params(
                 },
             }
         )
+    if spec.agent_context is not None:
+        # AWS Context's MCP server, SigV4-signed as context-mcp with the execution role
+        # (ADR 0003); the region is the workspace's — an Agent Context is never read
+        # across regions (design Q6)
+        if not region:
+            raise ValueError("binding an Agent Context needs the workspace region")
+        tools.append(agent_context_support.harness_tool(region))
     if tools:
         params["tools"] = tools
     if spec.skills:
@@ -335,6 +348,10 @@ def build_create_params(
         allowed = []
         for pattern in selected_tool_patterns(tools, bool(spec.skills), spec.native_tools):
             scope = gateway_scopes.get(pattern.removeprefix("@"))
+            if pattern == f"@{agent_context_support.SERVER_NAME}" and spec.agent_context:
+                # only the opened AWS Context tools, never the server's write tools
+                allowed.extend(agent_context_support.harness_selectors(spec))
+                continue
             allowed.extend(
                 gateway_target_selectors(pattern.removeprefix("@"), scope[0], shared=scope[1])
                 if scope else [pattern]
@@ -351,6 +368,9 @@ def build_create_params(
                 allowed.append(f"@{name}")
         # gateway mode: the managed COA gateway is the context layer, never filtered out
         # by an explicit list (the direct path appends ``@coa`` per turn the same way)
+        if spec.agent_context is not None:
+            allowed.extend(sel for sel in agent_context_support.harness_selectors(spec)
+                           if sel not in allowed)
         selector = context_layer_support.GATEWAY_SELECTOR
         if (
             context_layer_support.via_gateway(spec)
@@ -462,6 +482,7 @@ def _pinned_params(
         gateway_attachments=attachments,
         shared_gateway_arn=workspace.resources.get("gateway_arn"),
         vpc=spec_vpc(spec, workspace.id),
+        region=workspace.region,
     )
 
 
@@ -547,6 +568,7 @@ def _build_live_params(
         gateway_attachments=attachments,
         shared_gateway_arn=resources.get("gateway_arn"),
         vpc=spec_vpc(spec, workspace.id),
+        region=workspace.region,
     )
 
 

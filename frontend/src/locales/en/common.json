@@ -3558,7 +3558,12 @@
     "aws_context.not_found": "This Agent Context does not exist in the workspace's account and Region.",
     "aws_context.access_denied": "AWS Context refused this workspace's credentials. Check the workspace role's context:* permissions.",
     "aws_context.unavailable": "AWS Context is unavailable right now, or not offered in this Region.",
-    "aws_context.incomplete": "AWS Context ended the answer before it finished. Try again."
+    "aws_context.incomplete": "AWS Context ended the answer before it finished. Try again.",
+    "agent_context.unsupported": "This agent cannot bind an Agent Context (only Harness, HTTP Strands and Claude Agent SDK agents can, and not next to the COA context layer).",
+    "agent_context.not_found": "The Agent Context does not exist in this workspace's account and Region.",
+    "agent_context.not_active": "The Agent Context is not ACTIVE yet.",
+    "agent_context.shared_role": "Binding an Agent Context needs per-agent execution roles in this workspace.",
+    "context_layer.legacy": "The COA context layer is legacy: no agent can attach it anew. Bind an Agent Context instead."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",
@@ -12167,7 +12172,13 @@
         "type": "Source type",
         "scope": "Scope",
         "ontologies": "Ontologies",
-        "unreadable": "Not readable"
+        "unreadable": "Not readable",
+        "newAgent": "Create an agent with it",
+        "agents": "Bound agents",
+        "agentsSub": "Agents in this workspace that read this Agent Context",
+        "noAgents": "No agent is bound to this Agent Context yet.",
+        "hiddenAgent": "An agent you cannot see",
+        "method": "Method"
       },
       "playground": {
         "title": "Playground",
@@ -12191,6 +12202,29 @@
           "edge": "Relation"
         },
         "hint": "Runs AgenticRetrieveStream with this workspace's credentials. Each question is billed by AWS and counts against your project budget."
+      },
+      "wizard": {
+        "title": "AWS Context",
+        "sub": "Bind an Agent Context: the agent reads business context with its own execution role.",
+        "none": "None",
+        "pick": "Agent Context",
+        "pickHint": "Agent Contexts of this workspace's account in {{region}}. Only ACTIVE ones can be bound.",
+        "empty": "No Agent Context in this account and Region yet. Create one in the AWS console, then pick it here. See",
+        "tools": "Tools",
+        "toolsHint": "AgenticRetrieveStream answers a question with citations in one call; the low-level tools let the agent plan its own retrieval. This decides what the model can call. The agent's role also reads the Agent Context's data sources (connections without a data access role), resolved when you save.",
+        "advanced": "Advanced: also open SearchAgentContext, TraverseAgentContext and ExecuteSql",
+        "legacy": "This agent reads the legacy COA context layer (namespace {{name}}). Switch it to an Agent Context: the COA binding is removed on the next deploy, and it cannot be switched back.",
+        "switch": "Switch to AWS Context",
+        "identity": "Reads as",
+        "identityValue": "The agent's own execution role (not the person chatting)",
+        "note": {
+          "harness": "The Harness mounts AWS Context's MCP server as a remote MCP tool and signs with its execution role. No proxy is needed.",
+          "zip_runtime": "The Strands runtime opens an MCP client over mcp-proxy-for-aws and signs with its execution role.",
+          "container": "The Claude Agent SDK runs the pinned mcp-proxy-for-aws stdio proxy, installed in the image, and signs with its execution role."
+        },
+        "sources": "Source access",
+        "sourcesNone": "None needed",
+        "skipped": "Not granted"
       }
     },
     "coding": {

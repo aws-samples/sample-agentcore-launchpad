@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import {
+  agentContextSupported,
   type AgentForm,
   BYOC_BUILTINS,
   byocBuiltinLabelKey,
@@ -219,6 +220,16 @@ export function WizardReview({
           ),
         }]
       : [];
+    const agentContext = form.agentContext && agentContextSupported(form)
+      ? [{
+          label: t("v2.awsContext.wizard.title"),
+          value: (
+            <span data-testid="v2-agent-review-aws-context">
+              {form.agentContext.name || none} · {mono(form.agentContext.id)} · {form.agentContext.tools.join(", ")}
+            </span>
+          ),
+        }]
+      : [];
     // Delegation: a row only when it is on (HTTP Strands / container)
     const delegation = form.delegation && delegationSupported(form)
       ? [{
@@ -235,6 +246,7 @@ export function WizardReview({
     const common = [
       { label: t("v2.agents.wizard.skills"), value: list(skillNames) },
       { label: t("v2.agents.kbTitle"), value: kbValue },
+      ...agentContext,
       ...context,
       memory,
     ];

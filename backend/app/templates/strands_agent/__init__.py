@@ -13,6 +13,7 @@ uses two.
 from pathlib import Path
 
 from app.schemas.agent import AgentSpec
+from app.templates import agent_context_support
 from app.templates.attachment_support import render_attachment_source
 from app.templates.context_layer_support import render_context_gateway_source
 from app.templates.delegation_support import delegation_prompt_section
@@ -46,6 +47,10 @@ TEMPLATE_DIR = Path(__file__).parent
 # and the term adding its tools to the turn's tool list (``_turn_events``).
 CONTEXT_GATEWAY_SOURCE = "__LAUNCHPAD_CONTEXT_GATEWAY_SOURCE__"
 CONTEXT_GATEWAY_TOOLS_FN = "__LAUNCHPAD_CONTEXT_GATEWAY_TOOLS_FN__"
+# The bound Agent Context (AWS Context): its MCP client block, and the term adding its
+# tools to the turn's tool list.
+AGENT_CONTEXT_SOURCE = "__LAUNCHPAD_AGENT_CONTEXT_SOURCE__"
+AGENT_CONTEXT_TOOLS_FN = "__LAUNCHPAD_AGENT_CONTEXT_TOOLS_FN__"
 
 
 def _identity_source(spec: AgentSpec) -> str:
@@ -85,6 +90,11 @@ def render_main_py(spec: AgentSpec) -> str:
     source = _feature_line(
         source, CONTEXT_GATEWAY_TOOLS_FN, "context_gateway_tools" if context_gateway else ""
     )
+    agent_context = agent_context_support.render_strands_source(spec)
+    source = _feature_line(source, AGENT_CONTEXT_SOURCE, agent_context and agent_context + "\n\n")
+    source = _feature_line(
+        source, AGENT_CONTEXT_TOOLS_FN, "agent_context_tools" if agent_context else ""
+    )
     kbs = mounted_kbs(spec)
     # Both KB tools land in DEFAULT_TOOL_DESCRIPTIONS so the config-bundle A/B
     # contract can tune each one; spec overrides still win (they merge after).
@@ -98,6 +108,7 @@ def render_main_py(spec: AgentSpec) -> str:
     )
     system_prompt = (
         spec.system_prompt + kb_prompt_section(kbs) + delegation_prompt_section(spec)
+        + agent_context_support.prompt_addendum(spec, "zip_runtime")
     )
     # Toolkit tools are registered by *name* (the functions are inlined just above
     # the assignment), so this renders as a Python list literal, not a repr.

@@ -2386,6 +2386,63 @@ AWS 控制台中创建和维护，本页只做读取。
   `AwsContextRead`：`ListAgentContexts`、`GetAgentContext`、`GetConnection` 和
   `AgenticRetrieveStream`，资源为 `*`，因为列出操作是账号级的。Agent 不使用这个角色，而是用自己的
   执行角色读取所绑定的 Agent Context（ADR 0003）。
+- **绑定 Agent**（`AgentSpec.agent_context = {agent_context_id, name, tools}`，
+  `templates/agent_context_support.py`）：Harness、HTTP `zip_runtime` 和 Claude Agent SDK
+  `container` 可以绑定一个 Agent Context。`studio`、`byoc`、A2A 运行时，以及带
+  `code` / `code_bundle` 的 spec 都会被拒绝（`agent_context.unsupported`）。一个 Agent
+  只从一个来源读取业务上下文，所以这个字段与旧版 `context_layer` 互斥。创建和重新发布时，
+  保存路径（`aws_context.bind_agent_context`）在以下情况返回 422：
+  - Agent Context 在工作区所在的账号和区域中不存在或不是 ACTIVE
+    （`agent_context.not_found` / `.not_active`）；
+  - 工作区让所有 Agent 共用一个执行角色（`agent_context.shared_role`）。
+
+  检查通过时，保存会从 AWS 刷新 `name`。Agent 用自己的执行角色以 `context-mcp` 签名
+  （ADR 0003），不需要成员授权，所以 `/v1`、评估回放、灰度和委派都和其他 Agent 一样能用。
+  三种方式都按 AWS 的
+  [SDK 与框架指南](https://docs.aws.amazon.com/context/latest/userguide/sdks-and-frameworks.html)
+  接入：
+  - **Harness**：挂载 `remote_mcp` 工具 `aws_context`，出站认证为
+    `outboundAuth.awsIam {service: context-mcp, region}`，不需要代理。`allowedTools` 只列出
+    已开放的工具（`@aws_context/aws_context_context___<Op>`），不会放开整个服务器，因为它
+    也提供写类工具。登录用户那一轮的 tools override 会读回已部署的配置，所以不会丢掉这个工具。
+  - **Strands**：`agent_context_tools.py.tmpl` 每一轮打开
+    `strands.tools.mcp.MCPClient(aws_iam_streamablehttp_client(...))`，只保留已开放的工具，
+    出错时不影响这一轮。依赖固定为 `mcp-proxy-for-aws>=1.8,<2`：2.x 需要 mcp 2，而 Strands
+    镜像把 mcp 限制在 2 以下。
+  - **Claude Agent SDK**：`mcp_servers.aws_context` 是 stdio 代理 `mcp-proxy-for-aws-cli`
+    （`--service context-mcp --read-timeout 310 --tool-timeout 360`），`allowed_tools` 精确到
+    工具。镜像把 `mcp-proxy-for-aws-cli==2.0.0` 装进独立的虚拟环境 `/opt/mcp-proxy`，而不是
+    运行 AWS 示例里的 `uvx …@latest`，所以冷启动时不需要下载。这个 MCP 服务器配置在运行时
+    生成，这样才能把运行时的 `AWS_*` 凭证变量放进 `env`。
+
+  IAM：每个 Agent 的策略 `AgentContextRead` 授予
+  `arn:aws:context:<region>:<account>:agent-context/<id>` 上全部四个 AWS Context 读取操作，
+  外加 `context-mcp:InvokeMcp`。只授予 `AgenticRetrieveStream` 不够，因为智能检索会以调用方
+  身份执行搜索、遍历和 SQL（2026-12-05 实测报错 "missing context:SearchAgentContext"）。已开放的
+  工具只决定模型能调用哪些。
+
+  另外，如果连接没有配置 data access role，AWS Context 会**以调用方身份**读取它的数据源。
+  因此保存时，`aws_context.resolve_sources` 会写入由服务端维护的 `agent_context.sources`：
+  - 知识库 → `AgentContextKb`（对该知识库的 `bedrock:Retrieve` 和 `GetDocumentContent`）；
+  - 映射范围内的 Glue 数据库 → `AgentContextGlue`（对目录、数据库和 `table/<db>/*` 的
+    `glue:Get*`），以及对其表所在 S3 前缀的 `AgentContextS3Read` / `S3List`。
+
+  没有授权的连接会记在 `agent_context.skipped` 里，并说明原因：
+  - 由自己的 data access role 读取；
+  - 含 Lake Formation 表，需要单独的 Lake Formation 授权，平台不代为授予；
+  - Snowflake 或 Databricks，按登录用户读取。
+
+  客户端提交的 `sources` 会在保存时被覆盖；连接变更后需要重新发布。Agent Context 不按项目
+  隔离，所以隔离项目的权限边界允许对 `agent-context/*` 执行读取操作，并且只放行该项目各 Agent
+  已写入的那些数据源。三种方式都会追加同一段提示词
+  `## Agent Context (AWS Context)`，按 AWS 指南的要求写明 `agentContextId`；从 Harness
+  读回的提示词由 `strip_generated_prompt` 去掉这一段。绑定了 Agent Context 的 Harness 不能
+  转换为运行时，因为导出的代码会丢失这个绑定。详情页列出已绑定的 Agent，并提供
+  "用它创建 Agent"，会把向导的 `agent_context` / `agent_context_name` 预先填好。
+- **旧版 COA 上下文层不再接受新绑定**：创建时带 `context_layer`，或者给原本没有绑定的
+  Agent 重新发布时加上它，都会返回 `422 context_layer.legacy`。已经绑定的 Agent 可以照常
+  重新发布。向导里的 COA 卡片只用来显示已有的绑定，AWS Context 卡片提供单向的
+  "改用 AWS Context"。COA 命名空间页面不再提供"挂载到 Agent"。
 - **导航**："AWS Context" 取代了构建分组中上下文层原来的位置，也出现在精简侧边栏中。下面的 COA
   上下文层改名为 **COA 上下文（旧版）**，路由不变，只在专家模式中显示。
 

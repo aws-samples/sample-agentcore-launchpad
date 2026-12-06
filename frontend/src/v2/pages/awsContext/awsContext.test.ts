@@ -106,3 +106,18 @@ describe("AWS Context playground turns", () => {
     expect(newSessionId()).toMatch(/^lp-[0-9a-f]{32}$/);
   });
 });
+
+describe("AWS Context wizard prefill", () => {
+  it("reads a well-formed id and a bounded name, ignoring anything else", async () => {
+    const { agentContextPrefill, newAgentLink, editAgentLink } = await import("./attach");
+    expect(agentContextPrefill(params(`agent_context=${AC}&agent_context_name=HR`))).toEqual({
+      id: AC, name: "HR", tools: ["AgenticRetrieveStream"],
+    });
+    expect(agentContextPrefill(params("agent_context=Bad_Id"))).toBeNull();
+    expect(agentContextPrefill(params(""))).toBeNull();
+    const link = newAgentLink({ id: AC, name: "HR" });
+    expect(link).toBe(`/v2/agents?view=new&method=harness&agent_context=${AC}&agent_context_name=HR`);
+    expect(agentContextPrefill(new URLSearchParams(link.split("?")[1]))?.id).toBe(AC);
+    expect(editAgentLink("a1", { id: AC, name: "" })).toBe(`/v2/agents?view=edit&id=a1&agent_context=${AC}`);
+  });
+});

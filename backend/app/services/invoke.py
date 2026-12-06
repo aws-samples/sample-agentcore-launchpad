@@ -44,7 +44,7 @@ from app.services.runtime_discovery import (
     require_invoke_capability,
 )
 from app.services.workspace import WorkspaceContext, context_for_workspace
-from app.templates import context_layer_support, gateway_support
+from app.templates import agent_context_support, context_layer_support, gateway_support
 from app.templates.identity_support import as_user_connections_stored
 
 logger = logging.getLogger(__name__)
@@ -423,7 +423,10 @@ def harness_user_overrides(
     detail: dict[str, Any] = {}
     has_gateways = any(tool.get("type") == "gateway" for tool in spec.get("tools") or [])
     coa_gateway = context_layer_support.uses_gateway(spec)
-    if coa_tool is not None or coa_gateway or has_gateways or (
+    # a bound Agent Context is a deployed remote_mcp tool the spec's tool list does not
+    # name: read the deployed configuration back so the override keeps it
+    agent_context = agent_context_support.ref_of(spec) is not None
+    if coa_tool is not None or coa_gateway or agent_context or has_gateways or (
         explicit is not None and any(p.startswith("@") or "/" in p for p in explicit)
     ):
         # The spec's Gateway label is not its resolved Harness alias. Read the
@@ -481,6 +484,10 @@ def harness_user_overrides(
         tool["name"] == context_layer_support.GATEWAY_ALIAS for tool in tools
     ):
         allowed = [*allowed, selector]  # as at deploy: an explicit list keeps the layer
+    if agent_context and any(t["name"] == agent_context_support.SERVER_NAME for t in tools):
+        # as at deploy: an explicit list keeps the Agent Context's opened tools
+        allowed = [*allowed, *(sel for sel in agent_context_support.harness_selectors(spec)
+                               if sel not in allowed)]
     if coa_tool is not None:
         if any(tool["name"] == coa_tool["name"] for tool in tools):
             raise ValueError(

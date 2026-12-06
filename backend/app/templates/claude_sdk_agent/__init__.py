@@ -7,6 +7,7 @@ from typing import Any
 
 from app.schemas.agent import AgentSpec
 from app.schemas.delegation import DELEGATION_MCP_SERVER
+from app.templates import agent_context_support
 from app.templates.attachment_support import render_attachment_source
 from app.templates.delegation_support import (
     delegation_prompt_section,
@@ -33,6 +34,10 @@ DELEGATION_GLUE = TEMPLATE_DIR / "delegation_glue.py.tmpl"
 DELEGATION_SOURCE = "__LAUNCHPAD_DELEGATION_SOURCE__"
 DELEGATION_TURN_SERVERS = "__LAUNCHPAD_DELEGATION_TURN_SERVERS__"
 DELEGATION_TURN_EVENTS = "__LAUNCHPAD_DELEGATION_TURN_EVENTS__"
+# The bound Agent Context's feature lines: the stdio MCP server builder, and the
+# server's place in build_options.
+AGENT_CONTEXT_SOURCE = "__LAUNCHPAD_AGENT_CONTEXT_SOURCE__"
+AGENT_CONTEXT_SERVERS = "__LAUNCHPAD_AGENT_CONTEXT_SERVERS__"
 
 # Claude Code tool names the platform allows agents to request.
 DEFAULT_ALLOWED_TOOLS = ["Task"]  # Task = subagent dispatch; Bash/Edit stay off by default
@@ -107,9 +112,18 @@ def render_main_py(spec: AgentSpec) -> str:
     if uses_delegation(spec):
         # server-level too: the per-turn in-process server (discover_agents, call_agent)
         allowed.append(f"mcp__{DELEGATION_MCP_SERVER}")
+    # tool-level, unlike the others: the AWS Context server also serves write tools
+    # the agent must never call
+    allowed += agent_context_support.claude_allowed_tools(spec)
     # feature lines first, before any spec text (the system prompt) is in the source
     source = _apply_delegation(
         (TEMPLATE_DIR / "main.py.tmpl").read_text(encoding="utf-8"), spec
+    )
+    agent_context = agent_context_support.render_claude_source(spec)
+    source = _feature_line(source, AGENT_CONTEXT_SOURCE, agent_context)
+    source = _feature_line(
+        source, AGENT_CONTEXT_SERVERS,
+        "mcp_servers.update(_agent_context_mcp_servers())" if agent_context else "",
     )
     return (
         source.replace("__LAUNCHPAD_ATTACHMENT_SOURCE__", render_attachment_source())
@@ -119,6 +133,7 @@ def render_main_py(spec: AgentSpec) -> str:
             "__LAUNCHPAD_SYSTEM_PROMPT__",
             repr(
                 spec.system_prompt + kb_prompt_section(kbs) + delegation_prompt_section(spec)
+                + agent_context_support.prompt_addendum(spec, "container")
             ),
         )
         .replace("__LAUNCHPAD_MOUNTED_KBS__", repr(kbs))
@@ -153,6 +168,16 @@ def assemble_build_context(spec: AgentSpec, target_dir: Path) -> Path:
     target_dir.mkdir(parents=True)
     for name in ("Dockerfile", "requirements.txt", "buildspec.yml", "README.md"):
         shutil.copy2(TEMPLATE_DIR / name, target_dir / name)
+    if agent_context_support.agent_context_id(spec):
+        # the pinned AWS Context stdio proxy, before the app layers (cached across builds)
+        dockerfile = (target_dir / "Dockerfile").read_text(encoding="utf-8")
+        marker = "WORKDIR /app\n"
+        if marker not in dockerfile:
+            raise ValueError("the Claude SDK Dockerfile lost its WORKDIR anchor")
+        (target_dir / "Dockerfile").write_text(
+            dockerfile.replace(marker, agent_context_support.dockerfile_lines() + "\n" + marker, 1),
+            encoding="utf-8",
+        )
     # .claude scaffold ships empty since the fact-checker sample was dropped —
     # git can't track empty dirs, so copy only if a future scaffold reappears;
     # the skill bundler creates .claude/skills/ on demand.

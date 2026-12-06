@@ -14,9 +14,14 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.core.db import get_db
+from app.models.ledger import Agent
 from app.routers.workspaces import WorkspaceScope, require_workspace
-from app.services import aws_context
+from app.services import agent_access, aws_context
+from app.services.visibility import Viewer, require_viewer
+from app.templates import agent_context_support
 
 router = APIRouter(prefix="/api/aws-context", tags=["aws-context"])
 
@@ -52,12 +57,42 @@ def list_agent_contexts(ws: WorkspaceScope = Depends(require_workspace)) -> dict
     }
 
 
+def bound_agents(
+    db: Session, viewer: Viewer, workspace_id: str, agent_context_id: str,
+) -> list[dict[str, Any]]:
+    """The workspace's live agents bound to this Agent Context (ledger only); one the
+    caller may not see keeps its place in the count, without id or name."""
+    rows = (
+        db.query(Agent)
+        .filter(Agent.workspace_id == workspace_id, Agent.status != "deleted")
+        .all()
+    )
+    hidden = agent_access.hidden_agent_ids(db, viewer, workspace_id)
+    out = []
+    for agent in rows:
+        if agent_context_support.agent_context_id(agent.spec or {}) != agent_context_id:
+            continue
+        visible = agent.id not in hidden
+        out.append({
+            "id": agent.id if visible else None,
+            "name": agent.name if visible else None,
+            "method": agent.method,
+            "tools": agent_context_support.opened_tools(agent.spec or {}),
+        })
+    return out
+
+
 @router.get("/{agent_context_id}")
 def get_agent_context(
-    agent_context_id: AgentContextId, ws: WorkspaceScope = Depends(require_workspace),
+    agent_context_id: AgentContextId,
+    db: Session = Depends(get_db),
+    viewer: Viewer = Depends(require_viewer),
+    ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
-    """One Agent Context with its connections resolved."""
-    return {"agent_context": aws_context.get_agent_context(ws.context, agent_context_id)}
+    """One Agent Context with its connections resolved, and the agents bound to it."""
+    detail = aws_context.get_agent_context(ws.context, agent_context_id)
+    return {"agent_context": {**detail, "agents": bound_agents(
+        db, viewer, ws.id, agent_context_id)}}
 
 
 @router.post("/{agent_context_id}/playground")

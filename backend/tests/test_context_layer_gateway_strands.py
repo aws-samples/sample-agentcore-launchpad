@@ -314,23 +314,15 @@ def _body(ref: dict, name: str = NAME) -> dict:
             "context_layer": ref}
 
 
-def test_create_in_gateway_mode_needs_the_gateway(client, account, launched):
-    _set_ref(None)
-    response = client.post("/api/agents", json=_body(VIA_GATEWAY))
-    assert response.status_code == 409
-    assert response.json()["code"] == "context_layer.gateway_unavailable"
+def test_create_in_gateway_mode_is_refused_the_layer_is_legacy(client, account, launched):
+    """No agent attaches the COA context layer anew (design Q2), with or without the
+    managed gateway."""
+    for ref in (None, GATEWAY_REF):
+        _set_ref(ref)
+        response = client.post("/api/agents", json=_body(VIA_GATEWAY))
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == "context_layer.legacy"
     assert launched == []
-
-    _set_ref(GATEWAY_REF)
-    created = client.post("/api/agents", json=_body(VIA_GATEWAY))
-    assert created.status_code == 202, created.text
-    assert created.json()["agent"]["spec"]["context_layer"] == VIA_GATEWAY
-    assert len(launched) == 1
-    db = SessionLocal()
-    try:
-        assert [a["name"] for a in gw.gateway_agents(db, "default")] == [NAME]
-    finally:
-        db.close()
 
 
 # ── the generated runtime ────────────────────────────────────────────────────

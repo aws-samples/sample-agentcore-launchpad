@@ -78,21 +78,17 @@ def _body(**fields):
             "context_layer": REF, **fields}
 
 
-def test_create_is_refused_when_no_layer_is_connected(client, launched, monkeypatch):
-    fx.install(monkeypatch)
-    response = client.post("/api/agents", json=_body())
-    assert response.status_code == 409
-    assert response.json()["code"] == "context_layer.not_connected"
-    assert launched == []
-
-
-def test_create_is_accepted_once_a_layer_is_connected(client, launched, monkeypatch):
+def test_create_is_refused_the_layer_is_legacy(client, launched, monkeypatch):
+    """No agent attaches the COA context layer anew (design Q2), connected or not."""
     account = fx.install(monkeypatch)
+    response = client.post("/api/agents", json=_body())
+    assert response.status_code == 422
+    assert response.json()["code"] == "context_layer.legacy"
     fx.connect_default(account)
     response = client.post("/api/agents", json=_body())
-    assert response.status_code == 202, response.text
-    assert response.json()["agent"]["spec"]["context_layer"] == REF
-    assert len(launched) == 1
+    assert response.status_code == 422
+    assert response.json()["code"] == "context_layer.legacy"
+    assert launched == []
 
 
 def test_create_on_an_unsupported_method_answers_422(client, launched, monkeypatch):

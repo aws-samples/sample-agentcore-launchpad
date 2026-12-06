@@ -10,6 +10,7 @@ import {
   type AgentInfo,
   type AgentVersionsInfo,
   api,
+  type AgentContextRef,
   type ContextLayerRef,
   type DeploymentInfo,
   errorMessage,
@@ -561,6 +562,7 @@ function AgentDetail({ id }: { id: string }) {
   const spec = (agent.spec ?? {}) as Record<string, unknown>;
   const deployment = agent.deployments?.[0] ?? agent.deployment ?? null;
   const contextRef = spec.context_layer as ContextLayerRef | null | undefined;
+  const agentContextRef = spec.agent_context as AgentContextRef | null | undefined;
   const source = spec.source_harness as { agent_name?: string } | undefined;
   const notes = (spec.conversion_notes as Record<string, string> | undefined) ?? {};
   const byoc = agent.method === "byoc" ? ((spec.byoc as ByocSummary | undefined) ?? null) : null;
@@ -745,6 +747,40 @@ function AgentDetail({ id }: { id: string }) {
           ) : (
             <span className="v2-muted">—</span>
           )}
+        </Card>
+      )}
+      {agentContextRef?.agent_context_id && (
+        <Card title={t("v2.awsContext.wizard.title")} testId="v2-agent-aws-context">
+          <Descriptions
+            items={[
+              { label: t("v2.awsContext.colName"), value: agentContextRef.name || "—" },
+              {
+                label: t("v2.awsContext.colId"),
+                value: (
+                  <Link to={`/v2/aws-context?view=detail&id=${encodeURIComponent(agentContextRef.agent_context_id)}`} className="mono">
+                    {agentContextRef.agent_context_id}
+                  </Link>
+                ),
+              },
+              {
+                label: t("v2.awsContext.wizard.tools"),
+                value: <span className="mono" data-testid="v2-agent-aws-context-tools">{(agentContextRef.tools ?? ["AgenticRetrieveStream"]).join(" · ")}</span>,
+              },
+              { label: t("v2.awsContext.wizard.identity"), value: t("v2.awsContext.wizard.identityValue") },
+              {
+                label: t("v2.awsContext.wizard.sources"),
+                value: agentContextRef.sources?.length ? (
+                  <span className="mono" data-testid="v2-agent-aws-context-sources">
+                    {agentContextRef.sources.map((src) => src.arn.split(/[:/]/).slice(-1)[0]).join(" · ")}
+                  </span>
+                ) : t("v2.awsContext.wizard.sourcesNone"),
+              },
+              ...(agentContextRef.skipped?.length ? [{
+                label: t("v2.awsContext.wizard.skipped"),
+                value: <span className="v2-muted" data-testid="v2-agent-aws-context-skipped">{agentContextRef.skipped.join("; ")}</span>,
+              }] : []),
+            ]}
+          />
         </Card>
       )}
       {contextRef?.namespace_id && (

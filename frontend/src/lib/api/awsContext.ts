@@ -51,6 +51,14 @@ export interface AgentContextConnection {
   error: string | null;
 }
 
+/** An agent bound to the Agent Context; one the caller may not see has no id or name. */
+export interface AgentContextBoundAgent {
+  id: string | null;
+  name: string | null;
+  method: string;
+  tools: string[];
+}
+
 export interface AgentContextDetail extends AgentContextSummary {
   mcp_server_url: string;
   region: string;
@@ -59,6 +67,8 @@ export interface AgentContextDetail extends AgentContextSummary {
   workforce_sign_in: string | null;
   encryption: string | null;
   connections: AgentContextConnection[];
+  /** the workspace's agents bound to it (absent on a console before agent binding) */
+  agents?: AgentContextBoundAgent[];
 }
 
 export interface AgentContextTurn {
