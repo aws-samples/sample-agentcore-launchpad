@@ -112,6 +112,9 @@ class BoundaryInputs:
     # its `discover_agents` searches is the workspace's
     delegation: bool = False
     registry_arn: str = ""
+    # the sources the project's Agent Context agents read with their own role
+    # (`agent_context_support.source_grants`, merged): (grant kind, ARNs)
+    agent_context_grants: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def partition(self) -> str:
@@ -152,6 +155,28 @@ def _storage_bucket_statements(inp: BoundaryInputs) -> list[dict[str, Any]]:
 
 
 EXTRA_BOUNDARY_STATEMENT_BUILDERS.append(_storage_bucket_statements)
+
+
+def _agent_context_statements(inp: BoundaryInputs) -> list[dict[str, Any]]:
+    """Agent Contexts are not project-scoped (design Q18): the boundary allows the read
+    actions on any Agent Context of this account and region; each agent's identity
+    policy still names its own one (`agent_iam._agent_context_statements`)."""
+    from app.templates import agent_context_support
+
+    return [
+        {"Sid": "AgentContext", "Effect": "Allow",
+         "Action": [f"context:{op}" for op in agent_context_support.READ_TOOLS],
+         "Resource": [f"arn:{inp.partition}:context:{inp.region}:{inp.account_id}"
+                      ":agent-context/*"]},
+        {"Sid": "AgentContextMcp", "Effect": "Allow", "Action": ["context-mcp:InvokeMcp"],
+         "Resource": "*"},
+        # the project's agents' Agent Context sources, exactly as their policies grant
+        *agent_context_support.source_statements(
+            {kind: list(arns) for kind, arns in inp.agent_context_grants}, sid="AcSrc"),
+    ]
+
+
+EXTRA_BOUNDARY_STATEMENT_BUILDERS.append(_agent_context_statements)
 
 
 # ── the document ──────────────────────────────────────────────────────────────
@@ -459,8 +484,13 @@ class _Needs:
     api_key: set[str] = field(default_factory=set)
     outputs: bool = False
     delegation: bool = False
+    agent_context: dict[str, set[str]] = field(default_factory=dict)
 
     def add_spec(self, spec: Any) -> None:
+        from app.templates import agent_context_support
+
+        for kind, arns in agent_context_support.source_grants(spec).items():
+            self.agent_context.setdefault(kind, set()).update(arns)
         if getattr(getattr(spec, "filesystem", None), "outputs", None) is not None:
             self.outputs = True
         if getattr(spec, "delegation", None) is not None:
@@ -539,6 +569,9 @@ def inputs_for(project_id: str, workspace: Any, *, extra_specs: Iterable[Any] = 
         api_key_connections=tuple(sorted(needs.api_key)),
         application_inference_profiles=profiles,
         agent_files_bucket=(resources.get("agent_files_bucket", "") if needs.outputs else ""),
+        agent_context_grants=tuple(
+            (kind, tuple(sorted(arns))) for kind, arns in sorted(needs.agent_context.items())
+            if arns),
         delegation=needs.delegation,
         registry_arn=resources.get("registry_arn", ""),
     )

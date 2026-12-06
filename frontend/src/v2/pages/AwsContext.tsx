@@ -1,11 +1,12 @@
 import { MessagesSquare, RotateCcw, Send, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { Markdown } from "../../components/Markdown";
 import { ApiError, errorMessage, localizedMessage } from "../../lib/api";
 import {
+  type AgentContextBoundAgent,
   type AgentContextConnection,
   type AgentContextDetail,
   type AgentContextSummary,
@@ -14,6 +15,7 @@ import {
   listAgentContexts,
 } from "../../lib/api/awsContext";
 import { sseEvents } from "../../lib/chat";
+import { methodLabel } from "../../components/methodChipMeta";
 import { fmtDuration, fmtTime } from "../format";
 import { useLoad, useV2Toast } from "../hooks";
 import { SIGNAL_TONE } from "../signals";
@@ -32,6 +34,7 @@ import {
 } from "../ui";
 import "./chat/chat.css";
 import "./contextLayer/contextLayer.css";
+import { newAgentLink } from "./awsContext/attach";
 import {
   answerOf,
   applyEvent,
@@ -149,10 +152,17 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
         title={ac?.name ?? id}
         onBack={() => go({ view: "list" })}
         end={
-          <Button kind="primary" onClick={() => go({ view: "playground", id })} disabled={!ac || ac.status !== "ACTIVE"} testId="aws-context-detail-ask">
-            <MessagesSquare size={14} aria-hidden="true" />
-            {t("v2.awsContext.ask")}
-          </Button>
+          <>
+            <Button onClick={() => go({ view: "playground", id })} disabled={!ac || ac.status !== "ACTIVE"} testId="aws-context-detail-ask">
+              <MessagesSquare size={14} aria-hidden="true" />
+              {t("v2.awsContext.ask")}
+            </Button>
+            {ac && ac.status === "ACTIVE" && (
+              <Link className="v2-btn primary" to={newAgentLink({ id: ac.id, name: ac.name })} data-testid="aws-context-new-agent">
+                {t("v2.awsContext.detail.newAgent")}
+              </Link>
+            )}
+          </>
         }
       />
       {detail.loading && !ac && <Spin />}
@@ -206,6 +216,24 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
                     ? row.ontology_ids.map((o) => <Tag key={o} tone="outline">{o.split("/").pop()}</Tag>)
                     : "—",
                 },
+              ]}
+            />
+          </Card>
+          <Card title={t("v2.awsContext.detail.agents")} sub={t("v2.awsContext.detail.agentsSub")} flush testId="aws-context-agents">
+            <Table<AgentContextBoundAgent>
+              rowKey={(row) => row.id ?? `hidden-${row.method}-${row.tools.join()}`}
+              rows={ac.agents ?? []}
+              empty={t("v2.awsContext.detail.noAgents")}
+              columns={[
+                {
+                  key: "name",
+                  title: t("v2.awsContext.colName"),
+                  render: (row) => row.id
+                    ? <Link to={`/v2/agents?view=detail&id=${encodeURIComponent(row.id)}`}>{row.name}</Link>
+                    : <span className="v2-muted">{t("v2.awsContext.detail.hiddenAgent")}</span>,
+                },
+                { key: "method", title: t("v2.awsContext.detail.method"), render: (row) => methodLabel(row.method) },
+                { key: "tools", title: t("v2.awsContext.wizard.tools"), render: (row) => <span className="mono">{row.tools.join(" · ")}</span> },
               ]}
             />
           </Card>

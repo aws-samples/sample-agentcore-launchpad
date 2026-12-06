@@ -12,6 +12,8 @@ import type {
   ConnectionKind,
   ByocConfigInput,
   ByocPythonVersion,
+  AgentContextRef,
+  AgentContextTool,
   ContextLayerRef,
   DelegationSpec,
   HarnessNativeTool,
@@ -574,12 +576,67 @@ export interface AgentForm {
    */
   contextLayer?: ContextLayerChoice | null;
   /**
+   * The AWS Context Agent Context (harness, HTTP zip_runtime, container). Optional for
+   * the same reason as `contextLayer`: the classic wizard omits `agent_context`, so a
+   * re-publish carries the stored ref; the V2 wizard always states it (`null` ⇒ none).
+   */
+  agentContext?: AgentContextChoice | null;
+  /**
    * Delegation (HTTP zip_runtime + container). Optional for the same reason as
    * `contextLayer`: a form that does not own it (the classic wizard) omits
    * `delegation`, so a re-publish carries the stored value; the V2 wizard always
    * states it (`null` ⇒ off).
    */
   delegation?: DelegationForm | null;
+}
+
+/** The Agent Context a form binds; `name` is display-only. */
+export interface AgentContextChoice {
+  id: string;
+  name: string;
+  tools: AgentContextTool[];
+}
+
+/** The AWS Context read tools, in the backend's order (`agent_context_support.READ_TOOLS`);
+ *  the first is the default, the rest are the low-level tools behind "advanced". */
+export const AGENT_CONTEXT_TOOLS: readonly AgentContextTool[] = [
+  "AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql",
+];
+export const DEFAULT_AGENT_CONTEXT_TOOLS: AgentContextTool[] = ["AgenticRetrieveStream"];
+
+/** Where an Agent Context can be wired: a Harness, an HTTP Strands runtime, or a
+ *  Claude Agent SDK container — mirrors `agent_context_support.SUPPORTED_METHODS`. */
+export const agentContextSupported = (form: Pick<AgentForm, "method" | "protocol">) =>
+  form.method === "harness" || form.method === "container" ||
+  (form.method === "zip_runtime" && form.protocol === "http");
+
+/** `tools` in the backend's order, deduplicated; never empty (the default stands in). */
+export function agentContextTools(tools: readonly string[] | null | undefined): AgentContextTool[] {
+  const picked = AGENT_CONTEXT_TOOLS.filter((t) => tools?.includes(t));
+  return picked.length ? picked : [...DEFAULT_AGENT_CONTEXT_TOOLS];
+}
+
+/** The wizard's advanced switch (design Q5): on ⇒ every read tool, off ⇒
+ *  AgenticRetrieveStream alone. */
+export const agentContextAdvanced = (choice: AgentContextChoice | null | undefined): boolean =>
+  !!choice && choice.tools.some((tool) => tool !== "AgenticRetrieveStream");
+
+export const agentContextToolsFor = (advanced: boolean): AgentContextTool[] =>
+  advanced ? [...AGENT_CONTEXT_TOOLS] : [...DEFAULT_AGENT_CONTEXT_TOOLS];
+
+/** The spec's `agent_context`: omitted when the form does not own it, `null` when
+ *  nothing is bound (or the method cannot carry one), else the ref. */
+export function agentContextSpec(form: AgentForm): Pick<AgentSpecInput, "agent_context"> {
+  if (form.agentContext === undefined) return {};
+  const choice = form.agentContext;
+  if (!choice || !agentContextSupported(form) || !choice.id.trim()) return { agent_context: null };
+  return {
+    agent_context: {
+      agent_context_id: choice.id.trim(),
+      ...(choice.name.trim() ? { name: choice.name.trim() } : {}),
+      tools: agentContextTools(choice.tools),
+    },
+  };
 }
 
 /** How an agent reaches COA: direct (the default) or the workspace's managed COA gateway. */
@@ -700,6 +757,7 @@ export const emptyAgentForm = (method: AgentMethod = "harness"): AgentForm => ({
   inboundJwt: { ...EMPTY_JWT_FORM },
   strands: emptyStrandsForm(),
   contextLayer: null,
+  agentContext: null,
   delegation: null,
 });
 
@@ -744,6 +802,7 @@ export interface StoredAgentSpec {
   byoc?: ByocConfigInput;
   inbound_auth?: InboundAuth | null;
   context_layer?: ContextLayerRef | null;
+  agent_context?: AgentContextRef | null;
   /** Delegation; absent on every spec written before it existed ⇒ off */
   delegation?: DelegationSpec | null;
 }
@@ -843,6 +902,13 @@ export function formFromStoredSpec(
         namespaceId: spec.context_layer.namespace_id,
         namespaceName: spec.context_layer.namespace_name ?? "",
         ...(spec.context_layer.via === "gateway" ? { via: "gateway" as const } : {}),
+      }
+    : null;
+  form.agentContext = spec.agent_context?.agent_context_id
+    ? {
+        id: spec.agent_context.agent_context_id,
+        name: spec.agent_context.name ?? "",
+        tools: agentContextTools(spec.agent_context.tools),
       }
     : null;
   // labels are the ids until the wizard's Delegation field has the agent list
@@ -1197,6 +1263,7 @@ export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): Agen
       : {}),
     ...inboundAuthSpec(form),
     ...contextLayerSpec(form),
+    ...agentContextSpec(form),
     ...delegationSpec({ method, protocol, delegation: form.delegation }),
     ...(method === "container" && form.mcpServers.trim()
       ? { env: { LAUNCHPAD_MCP_SERVERS: form.mcpServers.trim() } }
@@ -1228,6 +1295,7 @@ export const buildAgentSpec = (form: AgentForm, cat: AgentFormCatalogs): AgentSp
 export const REPUBLISH_CARRIED_FIELDS = [
   "code",
   "code_bundle",
+  "agent_context", // the classic wizard has no Agent Context input; the V2 form states it
   "context_layer", // the classic wizard has no context-layer input; the V2 form states it
   "conversion_notes",
   // the classic wizard has no delegation input; the V2 form states it (null ⇒ off)

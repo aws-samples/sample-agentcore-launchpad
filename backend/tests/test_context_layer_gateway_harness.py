@@ -391,25 +391,23 @@ def _body(ref: dict, name: str = "hr-gw") -> dict:
     return {"name": name, "method": "harness", "system_prompt": "help", "context_layer": ref}
 
 
-def test_create_in_gateway_mode_needs_the_gateway(client, account, launched):
-    _set_ref(None)
-    response = client.post("/api/agents", json=_body(VIA_GATEWAY))
-    assert response.status_code == 409
-    assert response.json()["code"] == "context_layer.gateway_unavailable"
+def test_create_is_refused_the_layer_is_legacy(client, account, launched):
+    """No agent attaches the COA context layer anew (design Q2), in either mode."""
+    for ref in (VIA_GATEWAY, NS):
+        response = client.post("/api/agents", json=_body(ref))
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == "context_layer.legacy"
     assert launched == []
 
 
-def test_create_stores_the_mode_and_the_gateway_lists_the_agent(client, account, launched):
-    response = client.post("/api/agents", json=_body(VIA_GATEWAY))
-    assert response.status_code == 202, response.text
-    agent = response.json()["agent"]
-    assert agent["spec"]["context_layer"] == VIA_GATEWAY
-    direct = client.post("/api/agents", json=_body({**NS, "via": "direct"}, name="hr-direct"))
-    assert direct.status_code == 202, direct.text
-    assert direct.json()["agent"]["spec"]["context_layer"] == NS
-    assert len(launched) == 2
+def test_stored_agents_list_the_mode_and_the_gateway(client, account, launched):
     db = SessionLocal()
     try:
+        for name, ref in (("hr-gw", VIA_GATEWAY), ("hr-direct", NS)):
+            db.add(Agent(workspace_id="default", name=name, method="harness",
+                         spec=AgentSpec(**_body(ref, name=name)).model_dump(),
+                         status="active"))
+        db.commit()
         # the raw-spec reads behind the gateway card and the disable guard
         assert [a["name"] for a in gw.gateway_agents(db, "default")] == ["hr-gw"]
         assert {a["name"] for a in context_layer.referencing_agents(db, "default")} == {

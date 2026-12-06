@@ -56,6 +56,7 @@ from app.services import (
     agent_source,
     agent_templates,
     agent_tools,
+    aws_context,
     byoc_uploads,
     context_layer,
     context_layer_gateway,
@@ -246,6 +247,23 @@ def delete_agent_role(agent: Agent, workspace: WorkspaceContext) -> bool:
         get_settings(),
         workspace,
         lambda msg: logger.info("agent %s: %s", agent.id, msg),
+    )
+
+
+def _refuse_new_context_layer(spec: AgentSpec, previous_spec: dict[str, Any] | None) -> None:
+    """The COA context layer is legacy (GLOSSARY.md, design Q2): an agent that already
+    attaches it keeps re-publishing, but no agent attaches it anew — a create, or a
+    re-publish of an agent stored without one, is refused (422
+    ``context_layer.legacy``). New work binds an Agent Context."""
+    if spec.context_layer is None:
+        return
+    if previous_spec is not None and previous_spec.get("context_layer"):
+        return
+    raise AppError(
+        "context_layer.legacy",
+        "the COA context layer is legacy and no agent can attach it anew — bind an "
+        "Agent Context (agent_context) instead",
+        {}, status_code=422,
     )
 
 
@@ -500,7 +518,11 @@ def start_create(
     agent_access.check_pins(db, viewer, ws.context, spec.model_dump())
     # ledger-only, so a refused allow-list answers before any AWS call
     spec = _resolve_delegation(db, spec, ws, None, viewer)
+    _refuse_new_context_layer(spec, None)
     _validate_tool_auth(db, spec, ws)
+    # an Agent Context exists ACTIVE here and the agent gets its own role (Q14, Q16)
+    spec = aws_context.bind_agent_context(
+        ws.context, spec, per_agent_roles=get_settings().per_agent_execution_roles)
     spec = _resolve_agent_tools(db, spec, ws, None)
     spec = _gate_custom_tools(db, spec, ws, current_project())
     spec = _server_owned_mcp(spec, None)
@@ -1236,7 +1258,11 @@ def _start_redeploy(
     spec = _resolve_delegation(
         db, spec, ws, agent.id, viewer, previous_spec=agent.spec or {}
     )
+    _refuse_new_context_layer(spec, agent.spec or {})
     _validate_tool_auth(db, spec, ws)
+    spec = aws_context.bind_agent_context(
+        context_for_workspace(agent.workspace_id), spec,
+        per_agent_roles=get_settings().per_agent_execution_roles)
     spec = _resolve_agent_tools(db, spec, ws, agent.id)
     spec = _gate_custom_tools(db, spec, ws, agent.project_id)
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55) —
@@ -1461,6 +1487,16 @@ def convert_agent(
             "context_layer.unsupported_method",
             "an agent with a COA context layer cannot be converted to a runtime — the "
             "exported code would lose the context layer",
+            {"reason": "conversion"},
+            status_code=422,
+        )
+    if (source.spec or {}).get("agent_context"):
+        # the exported code_bundle never renders the AWS Context tools (AgentSpec refuses
+        # an Agent Context next to code/code_bundle)
+        raise AppError(
+            "agent_context.unsupported",
+            "an agent bound to an Agent Context cannot be converted to a runtime — the "
+            "exported code would lose it; bind it again after converting",
             {"reason": "conversion"},
             status_code=422,
         )

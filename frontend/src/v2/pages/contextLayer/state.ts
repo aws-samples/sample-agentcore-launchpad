@@ -29,16 +29,17 @@ export const authStatusOf = (status: ContextLayerStatus | null | undefined): Con
   status?.connected ? status.authorization?.status ?? "none" : "none";
 
 /**
- * Whether the wizard shows the context-layer section: the workspace is connected
- * and the method can carry a layer — or the form already attaches one (an edited
- * agent keeps the section so the ref stays visible and removable).
+ * Whether the wizard shows the (legacy) context-layer section: only while the form
+ * already attaches one — an edited COA agent keeps the section so the ref stays
+ * visible and removable. No agent attaches the COA context layer anew (design Q2):
+ * new work binds an Agent Context. `status` is kept for the call sites' shape.
  */
 export function sectionVisible(
-  status: ContextLayerStatus | null | undefined,
+  _status: ContextLayerStatus | null | undefined,
   form: Pick<AgentForm, "method" | "protocol" | "contextLayer">,
 ): boolean {
   if (!contextLayerSupported(form)) return false;
-  return Boolean(status?.connected) || Boolean(form.contextLayer?.namespaceId);
+  return Boolean(form.contextLayer?.namespaceId);
 }
 
 /**

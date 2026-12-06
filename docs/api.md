@@ -1126,12 +1126,20 @@ read-only, and nothing is stored in the ledger. See
 | Method | Path | Policy | Result |
 |---|---|---|---|
 | `GET` | `/api/aws-context` | member | `{agent_contexts: [{id, arn, name, description, status, created_at, updated_at}], account_id, region, mcp_endpoint}`, newest first |
-| `GET` | `/api/aws-context/{agent_context_id}` | member | `{agent_context: {…summary, mcp_server_url, region, entity_resolution, trace_analysis, workforce_sign_in, encryption, connections: [{connection_id, type, ontology_ids, path, name, status, source_arn, error}]}}`. `404 aws_context.not_found`, `403 aws_context.access_denied`, `502 aws_context.unavailable` |
+| `GET` | `/api/aws-context/{agent_context_id}` | member | `{agent_context: {…summary, mcp_server_url, region, entity_resolution, trace_analysis, workforce_sign_in, encryption, connections: [{connection_id, type, ontology_ids, path, name, status, source_arn, error}], agents: [{id, name, method, tools}]}}`. `agents` are the workspace's live agents bound to it; one the caller may not see has `id`/`name` null. `404 aws_context.not_found`, `403 aws_context.access_denied`, `502 aws_context.unavailable` |
 | `POST` | `/api/aws-context/{agent_context_id}/playground` | `project.use`, billable | Body `{query (≤ 4000), history?: [{role: user\|assistant, content}], session_id?}` → SSE: `step {step, status, message, actions, warnings, failures}`, `token {text}`, `done {answer, citations, sources, source_count, total_ms}`, `error {code, message}`, and `: keep-alive` comments |
 
 ## Console Context Layer API (COA)
 
-> Legacy: the console labels this module "COA Context (Legacy)".
+An agent binds an Agent Context through `AgentSpec.agent_context` =
+`{agent_context_id, name?, tools?: [AgenticRetrieveStream | SearchAgentContext | TraverseAgentContext | ExecuteSql]}`
+(harness, HTTP zip_runtime and container; `tools` defaults to `[AgenticRetrieveStream]`).
+`POST /api/agents` and `POST /api/agents/{id}/redeploy` answer `422
+agent_context.not_found | agent_context.not_active | agent_context.shared_role`, and
+the spec validator answers `agent_context.unsupported`.
+
+> Legacy: the console labels this module "COA Context (Legacy)". A create with
+> `context_layer`, or a re-publish adding one, answers `422 context_layer.legacy`.
 
 `/api/context-layer/*` connects a workspace to one COA (Context Ontology
 Accelerator) deployment and reads COA **as the signed-in member**. The ledger

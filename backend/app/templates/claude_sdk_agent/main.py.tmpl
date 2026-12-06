@@ -433,6 +433,7 @@ def _kb_mcp_servers() -> dict[str, Any]:
 
 
 __LAUNCHPAD_DELEGATION_SOURCE__
+__LAUNCHPAD_AGENT_CONTEXT_SOURCE__
 def build_options(
     memory: AgentCoreMemory | None = None, text_prompt: str | None = None
 ) -> ClaudeAgentOptions:
@@ -448,6 +449,7 @@ def build_options(
     if ALLOWED_TOOLS:
         kwargs["allowed_tools"] = ALLOWED_TOOLS
     mcp_servers = {**MCP_SERVERS, **_kb_mcp_servers()}
+    __LAUNCHPAD_AGENT_CONTEXT_SERVERS__
     __LAUNCHPAD_DELEGATION_TURN_SERVERS__
     if mcp_servers:
         kwargs["mcp_servers"] = mcp_servers

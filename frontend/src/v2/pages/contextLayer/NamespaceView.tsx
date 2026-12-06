@@ -1,4 +1,4 @@
-import { Link2, MessageSquareText } from "lucide-react";
+import { MessageSquareText } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,7 +12,6 @@ import {
 import { fmtTime } from "../../format";
 import type { Loaded } from "../../hooks";
 import { Alert, Button, Card, Descriptions, FlowHeader, Lamp, SearchInput, Spin, SubTabs, Table, Tag } from "../../ui";
-import { AttachDialog } from "./AttachDialog";
 import { CoaErrorNotice, ConsoleLink, GateNotice, StatusLamp } from "./common";
 import { namespaceLabel } from "./state";
 import { useCoaLoad } from "./useCoaLoad";
@@ -293,7 +292,6 @@ export function NamespaceView({
   const gate = moduleGate(status);
   const consoleUrl = status.data?.console_url ?? null;
   const ns = useCoaLoad(() => api.getContextLayerNamespace(id), `context-layer-ns:${id}`, gate === "ready");
-  const [attach, setAttach] = useState(false);
   const back = () => go({ view: "overview" });
   const detail = ns.data?.namespace ?? null;
   const label = detail ? namespaceLabel(detail) : id;
@@ -325,10 +323,7 @@ export function NamespaceView({
               <MessageSquareText size={14} aria-hidden="true" />
               {t("v2.contextLayer.playground.title")}
             </Button>
-            <Button kind="primary" disabled={!detail} onClick={() => setAttach(true)} testId="context-layer-attach-open">
-              <Link2 size={14} aria-hidden="true" />
-              {t("v2.contextLayer.attach.action")}
-            </Button>
+            {/* legacy: no agent attaches the COA context layer anew (design Q2) */}
           </>
         }
       />
@@ -364,7 +359,7 @@ export function NamespaceView({
           {tab === "ontology" && <OntologyTab id={id} consoleUrl={consoleUrl} onAuthorized={status.reload} />}
         </>
       )}
-      {attach && detail && <AttachDialog ns={{ id, name: label }} onClose={() => setAttach(false)} />}
+
     </>
   );
 }

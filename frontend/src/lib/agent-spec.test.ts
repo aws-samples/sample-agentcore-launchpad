@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  agentContextAdvanced,
+  agentContextSpec,
+  agentContextSupported,
+  agentContextTools,
+  agentContextToolsFor,
   type AgentFormCatalogs,
   agentFormValid,
   authToolIssues,
@@ -468,6 +473,51 @@ describe("storage catalog mounts in the wizard (storage-mounts SM-2)", () => {
     const inline = [1, 2, 3].map((i) => ({ arn: `arn:aws:s3files:us-east-1:1:ap/${i}`, path: `/mnt/in${i}` }));
     expect(filesystemIssues({ ...base, s3Mounts: inline.slice(0, 2), catalogMounts: picks }).tooMany).toBe(false);
     expect(filesystemIssues({ ...base, s3Mounts: inline, catalogMounts: picks }).tooMany).toBe(true);
+  });
+});
+
+describe("Agent Context binding", () => {
+  const AC = "ac-ffe7d5132756480e9cd58ac3e1b0d6b2";
+  const form = (method: "harness" | "zip_runtime" | "container" = "harness") => ({
+    ...emptyAgentForm(method),
+    name: "hr-agent",
+    agentContext: { id: AC, name: "anycompany-hr", tools: agentContextToolsFor(false) },
+  });
+
+  it("is offered to harness, HTTP Strands and the Claude SDK container only", () => {
+    expect(agentContextSupported({ method: "harness", protocol: "http" })).toBe(true);
+    expect(agentContextSupported({ method: "container", protocol: "http" })).toBe(true);
+    expect(agentContextSupported({ method: "zip_runtime", protocol: "http" })).toBe(true);
+    expect(agentContextSupported({ method: "zip_runtime", protocol: "a2a" })).toBe(false);
+    expect(agentContextSupported({ method: "byoc", protocol: "mcp" })).toBe(false);
+    expect(agentContextSupported({ method: "byoc", protocol: "http" })).toBe(false);
+  });
+
+  it("posts the ref with its tools, null when unbound or unsupported, nothing when not owned", () => {
+    expect(agentContextSpec(form())).toEqual({
+      agent_context: { agent_context_id: AC, name: "anycompany-hr", tools: ["AgenticRetrieveStream"] },
+    });
+    expect(buildAgentSpec(form("container"), CATALOGS).agent_context?.agent_context_id).toBe(AC);
+    expect(agentContextSpec({ ...form(), agentContext: null })).toEqual({ agent_context: null });
+    expect(agentContextSpec({ ...form(), agentContext: undefined })).toEqual({});
+    expect(agentContextSpec({ ...form("zip_runtime"), protocol: "a2a" })).toEqual({ agent_context: null });
+  });
+
+  it("switches the advanced tools as one set, in the backend's order", () => {
+    expect(agentContextToolsFor(true)).toEqual(["AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql"]);
+    expect(agentContextAdvanced({ id: AC, name: "", tools: agentContextToolsFor(true) })).toBe(true);
+    expect(agentContextAdvanced({ id: AC, name: "", tools: agentContextToolsFor(false) })).toBe(false);
+    expect(agentContextTools(["ExecuteSql", "AgenticRetrieveStream", "Nope"])).toEqual(["AgenticRetrieveStream", "ExecuteSql"]);
+    expect(agentContextTools([])).toEqual(["AgenticRetrieveStream"]);
+  });
+
+  it("reads a stored ref back into the form", () => {
+    const stored = { name: "hr-agent", method: "harness", system_prompt: "help",
+      agent_context: { agent_context_id: AC, name: "hr", tools: ["AgenticRetrieveStream", "ExecuteSql"] } };
+    const { form: loaded } = formFromStoredSpec("harness", "hr-agent", stored);
+    expect(loaded.agentContext).toEqual({ id: AC, name: "hr", tools: ["AgenticRetrieveStream", "ExecuteSql"] });
+    const { form: none } = formFromStoredSpec("harness", "hr-agent", { name: "hr-agent", method: "harness", system_prompt: "x" });
+    expect(none.agentContext).toBeNull();
   });
 });
 

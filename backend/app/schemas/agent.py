@@ -4,7 +4,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.core.config import Settings, get_settings
@@ -34,7 +34,7 @@ from app.schemas.strands_builder import (
     check_builder_fields,
 )
 from app.services.agentcore.filesystem_kinds import OUTPUTS_DEFAULT_PATH
-from app.templates import context_layer_support
+from app.templates import agent_context_support, context_layer_support
 
 # Latest Sonnet inference profile available in the target account (verified via
 # bedrock list-inference-profiles; there is no "sonnet-5" profile).
@@ -272,6 +272,53 @@ class GuardrailConfig(BaseModel):
 
     enabled: bool = False
     mode: Literal["anonymize", "block"] = "anonymize"
+class AgentContextSource(BaseModel):
+    """One data source an Agent Context reads with the CALLER's credentials (a
+    connection without a data access role), so the agent's role needs read on it
+    (design: hybrid source grants). Server-owned: the save path resolves it from AWS
+    (`aws_context.bind_agent_context`) and replaces whatever a client sent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["knowledge_base", "glue_database"]
+    # the knowledge base's ARN, or the Glue database's ARN
+    arn: str = Field(min_length=1, max_length=2048, pattern=r"^arn:aws[a-z-]*:(bedrock|glue):")
+    # glue_database: the S3 prefixes its tables live under (s3://bucket/prefix/)
+    s3_locations: list[str] = Field(default_factory=list, max_length=50)
+
+
+class AgentContextRef(BaseModel):
+    """The AWS Context Agent Context this agent reads (GLOSSARY.md), with its own
+    execution role (ADR 0003) — in the workspace's account and region only.
+
+    ``name`` is denormalized at selection time for the prompt and the detail view
+    (the save path refreshes it from AWS); AWS Context is addressed by
+    ``agent_context_id`` only. ``tools`` are the AWS Context read operations the
+    model may call (``agent_context_support.READ_TOOLS``); IAM carries every read
+    action, because agentic retrieval itself runs them as the caller.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_context_id: str = Field(min_length=1, max_length=180, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    name: str = Field(default="", max_length=256)
+    tools: list[Literal[
+        "AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql"
+    ]] = Field(default_factory=lambda: [agent_context_support.DEFAULT_TOOL], min_length=1)
+
+    # Server-owned (design: hybrid source grants), resolved at save from the Agent
+    # Context's connections: the sources the agent's role must read, and why any other
+    # connection got no grant (a data access role reads it, or it is not supported).
+    sources: list[AgentContextSource] = Field(
+        default_factory=list, max_length=20, exclude_if=lambda v: not v)
+    skipped: list[str] = Field(default_factory=list, max_length=20, exclude_if=lambda v: not v)
+
+    @field_validator("tools")
+    @classmethod
+    def _unique_in_order(cls, value: list[str]) -> list[str]:
+        return [name for name in agent_context_support.READ_TOOLS if name in set(value)]
+
+
 class ContextLayerRef(BaseModel):
     """One namespace of the workspace's connected COA context layer.
 
@@ -969,6 +1016,10 @@ class AgentSpec(BaseModel):
     # member (harness + HTTP zip_runtime; see app/templates/context_layer_support.py).
     # Omitted from the dump when unset, so every other stored spec keeps its shape.
     context_layer: ContextLayerRef | None = Field(default=None, exclude_if=lambda v: v is None)
+    # The AWS Context Agent Context this agent reads with its own execution role (harness,
+    # HTTP zip_runtime and container; app/templates/agent_context_support.py). Exclusive
+    # with the legacy COA ``context_layer``; omitted from the dump when unset.
+    agent_context: AgentContextRef | None = Field(default=None, exclude_if=lambda v: v is None)
     # Bring-your-own-code settings — required iff method="byoc"
     byoc: ByocConfig | None = None
     # Inbound authentication of this agent's Runtime. None = inherit the
@@ -1487,6 +1538,44 @@ class AgentSpec(BaseModel):
         if unsupported:
             raise PydanticCustomError(
                 "context_layer.unsupported_method", unsupported, {"method": self.method}
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _agent_context_supported(self) -> "AgentSpec":
+        """Where an Agent Context can be wired: a Harness (a SigV4 remote_mcp tool), an
+        HTTP Strands runtime rendered from the template, or a Claude Agent SDK
+        container (both render the MCP client). Refused, not dropped, everywhere else —
+        and never next to a COA context layer: an agent has one source of business
+        context."""
+        if self.agent_context is None:
+            return self
+        unsupported = None
+        if self.context_layer is not None:
+            unsupported = (
+                "an agent reads one source of business context: remove the COA context "
+                "layer to bind an Agent Context"
+            )
+        elif self.method not in agent_context_support.SUPPORTED_METHODS:
+            unsupported = (
+                f"the {self.method} method cannot bind an Agent Context — only harness, "
+                "zip_runtime and container agents can"
+            )
+        elif self.method == "zip_runtime" and self.protocol != "http":
+            unsupported = "protocol=a2a runtimes cannot bind an Agent Context"
+        elif self.code or self.code_bundle:
+            unsupported = (
+                "an Agent Context cannot be combined with code/code_bundle — those specs "
+                "deploy their own source and never render the AWS Context tools"
+            )
+        elif any(tool.name == agent_context_support.SERVER_NAME for tool in self.tools):
+            unsupported = (
+                f"tool name {agent_context_support.SERVER_NAME!r} is reserved for the "
+                "Agent Context"
+            )
+        if unsupported:
+            raise PydanticCustomError(
+                "agent_context.unsupported", unsupported, {"method": self.method}
             )
         return self
 

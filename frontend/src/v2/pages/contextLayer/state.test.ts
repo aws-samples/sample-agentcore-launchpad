@@ -42,12 +42,14 @@ const catalogs = {
 };
 
 describe("section visibility", () => {
-  it("shows for a connected workspace on harness and HTTP Strands only", () => {
-    expect(sectionVisible(connected, { method: "harness", protocol: "http", contextLayer: null })).toBe(true);
-    expect(sectionVisible(connected, { method: "zip_runtime", protocol: "http", contextLayer: null })).toBe(true);
-    expect(sectionVisible(connected, { method: "zip_runtime", protocol: "a2a", contextLayer: null })).toBe(false);
-    expect(sectionVisible(connected, { method: "container", protocol: "http", contextLayer: null })).toBe(false);
-    expect(sectionVisible(connected, { method: "byoc", protocol: "http", contextLayer: null })).toBe(false);
+  it("is legacy: shows only where the agent already attaches a namespace (design Q2)", () => {
+    const attached = { namespaceId: NS, namespaceName: "" };
+    expect(sectionVisible(connected, { method: "harness", protocol: "http", contextLayer: null })).toBe(false);
+    expect(sectionVisible(connected, { method: "zip_runtime", protocol: "http", contextLayer: null })).toBe(false);
+    expect(sectionVisible(connected, { method: "harness", protocol: "http", contextLayer: attached })).toBe(true);
+    expect(sectionVisible(connected, { method: "zip_runtime", protocol: "http", contextLayer: attached })).toBe(true);
+    expect(sectionVisible(connected, { method: "zip_runtime", protocol: "a2a", contextLayer: attached })).toBe(false);
+    expect(sectionVisible(connected, { method: "container", protocol: "http", contextLayer: attached })).toBe(false);
   });
 
   it("hides when nothing is connected, unless the agent already attaches a namespace", () => {

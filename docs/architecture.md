@@ -4821,6 +4821,79 @@ only reads them.
   `GetAgentContext`, `GetConnection` and `AgenticRetrieveStream` on `*`, because
   listing is account-scoped. Agents never use this role: an agent reads its own
   Agent Context with its execution role (ADR 0003).
+- **Binding an agent** (`AgentSpec.agent_context = {agent_context_id, name, tools}`,
+  `templates/agent_context_support.py`). Harness, HTTP `zip_runtime` and Claude Agent
+  SDK `container` agents can bind one Agent Context; `studio`, `byoc`, A2A runtimes
+  and `code` / `code_bundle` specs are refused (`agent_context.unsupported`). An
+  agent reads business context from one source, so the field is exclusive with the
+  legacy `context_layer`. The save path (create and redeploy,
+  `aws_context.bind_agent_context`) answers 422 in three cases:
+  - the Agent Context is not ACTIVE in the workspace's account and region
+    (`agent_context.not_found` / `.not_active`);
+  - the workspace runs agents on one shared execution role (`agent_context.shared_role`);
+  - otherwise it passes, and the save refreshes `name` from AWS.
+
+  The agent signs as `context-mcp` with its own execution role (ADR 0003). There is
+  no member consent, so `/v1`, evaluation replays, canaries and Delegation all work
+  as they do for any agent. Each method is wired the way AWS's
+  [SDKs and frameworks guide](https://docs.aws.amazon.com/context/latest/userguide/sdks-and-frameworks.html)
+  shows:
+  - **Harness**: a `remote_mcp` tool `aws_context` with
+    `outboundAuth.awsIam {service: context-mcp, region}`, and no proxy. `allowedTools`
+    names exactly the opened tools (`@aws_context/aws_context_context___<Op>`), never
+    the whole server, which also serves write tools. A logged-in turn's tools
+    override reads the deployed configuration back, so it keeps the tool.
+  - **Strands**: `agent_context_tools.py.tmpl` opens
+    `strands.tools.mcp.MCPClient(aws_iam_streamablehttp_client(...))` per turn,
+    keeps only the opened tools and fails soft. It pins
+    `mcp-proxy-for-aws>=1.8,<2`: 2.x needs mcp 2, and the Strands images cap mcp
+    below 2.
+  - **Claude Agent SDK**: `mcp_servers.aws_context` is the stdio proxy
+    `mcp-proxy-for-aws-cli` (`--service context-mcp --read-timeout 310
+    --tool-timeout 360`) with tool-level `allowed_tools`. The image installs
+    `mcp-proxy-for-aws-cli==2.0.0` into its own virtualenv (`/opt/mcp-proxy`)
+    instead of running AWS's `uvx …@latest`, so a cold start downloads nothing. The
+    server is built at runtime so that it can pass the runtime's `AWS_*` credential
+    variables in `env`.
+
+  IAM: the per-agent policy's `AgentContextRead` grants all four AWS Context read
+  actions on `arn:aws:context:<region>:<account>:agent-context/<id>`, plus
+  `context-mcp:InvokeMcp`. Granting only `AgenticRetrieveStream` is not enough:
+  agentic retrieval runs search, traversal and SQL as the caller (observed live
+  2026-12-05: "missing context:SearchAgentContext"). The opened tools only decide what
+  the model can call.
+
+  AWS Context also reads each connection's source **as the caller** unless that
+  connection has a data access role. At save time, `aws_context.resolve_sources`
+  therefore stamps the server-owned `agent_context.sources`:
+  - a knowledge base produces `AgentContextKb` (`bedrock:Retrieve` and
+    `GetDocumentContent` on that KB);
+  - a Glue database in the mapping's scope produces `AgentContextGlue` (`glue:Get*` on
+    the catalog, the database and `table/<db>/*`) and
+    `AgentContextS3Read`/`S3List` on its tables' S3 prefixes.
+
+  `agent_context.skipped` notes every connection that gets no grant, and why:
+  - it is read by its own data access role;
+  - it has Lake Formation tables (they need a Lake Formation grant, which the platform
+    does not make);
+  - it is a Snowflake or Databricks source, which is read as the signed-in user.
+
+  The save path replaces any `sources` a client sends, and a connection change needs a
+  re-publish. An isolated project's boundary allows the read actions on
+  `agent-context/*`, because Agent Contexts are not project-scoped, plus exactly the
+  sources its agents were stamped with. Every method
+  appends the same prompt section, `## Agent Context (AWS Context)`, which carries the
+  `agentContextId` as AWS's guide asks. `strip_generated_prompt` removes it from a
+  prompt read back from a Harness. Converting a Harness that has an Agent Context
+  into a runtime is refused, because the exported code would lose the binding. The
+  detail page lists the bound agents and offers "Create an agent with it", which
+  prefills the wizard (`agent_context` / `agent_context_name`).
+- **The legacy COA layer takes no new agents.** A create with `context_layer`, or a
+  re-publish that adds one to an agent stored without it, is refused with 422
+  `context_layer.legacy`. An agent already attached keeps re-publishing. In the
+  wizard, the COA card only shows an existing binding, and the AWS Context card offers
+  a one-way "Switch to AWS Context". The COA namespace page no longer offers
+  "attach to agent".
 - **Navigation.** "AWS Context" takes the place of the context layer in the Build
   group, and it also appears in the pared-down sidebar. The COA context layer below
   is renamed **COA Context (Legacy)**, keeps its route and is expert-mode only.

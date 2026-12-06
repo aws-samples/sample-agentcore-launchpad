@@ -17,8 +17,8 @@ import {
   authToolIssues,
   buildAgentSpec,
   byocIssues,
+  agentContextSupported,
   contextLayerValid,
-  contextLayerVia,
   defaultModelForMethod,
   emptyAgentForm,
   entrypointAfterUpload,
@@ -33,7 +33,6 @@ import {
   type StoredAgentExtras,
   sourceForMethod,
   sourceOnMethodSwitch,
-  withContextVia,
 } from "../../../lib/agent-spec";
 import { type AgentInfo, api, ApiError, type ByocPythonVersion, type CpuArchitecture, errorMessage, type RuntimeConfigInput, type SharedTemplateInfo } from "../../../lib/api";
 import { networkChoices, RUNTIME_NETWORK_PURPOSES } from "../../../lib/api/agent-network";
@@ -72,8 +71,9 @@ import { ProjectCard } from "./ProjectCard";
 import { TemplateGallery } from "./TemplateGallery";
 import { formFromSharedTemplate, formFromTemplate } from "./templateForms";
 import { GuardrailCard, MemoryCard, ModelCard, type SectionProps, SkillsKbCard, type WizardCatalogs, type WizardUi } from "./wizardKit";
-import { contextPrefill } from "../contextLayer/attach";
+import { AGENT_CONTEXT_PARAM, agentContextPrefill } from "../awsContext/attach";
 import { sectionVisible } from "../contextLayer/state";
+import { AgentContextSection } from "./AgentContextSection";
 import { ContextLayerSection } from "./ContextLayerSection";
 import { IdentityCard } from "./IdentityCard";
 import { InboundCard } from "./InboundAuthFields";
@@ -132,9 +132,10 @@ function initialDraft(params: URLSearchParams): Draft {
   if (method === "zip_runtime" && params.get("protocol") === "a2a") form.protocol = "a2a";
   if (gateway) form.selectedGateway = [gateway];
   if (skill) form.skills = [skill];
-  // "Attach to agent" from the Context Layer page (`context_ns` / `context_name`)
-  const context = contextPrefill(params);
-  if (context) form.contextLayer = context;
+  // "Create an agent" from the AWS Context page (`agent_context` / `agent_context_name`);
+  // the legacy COA context layer takes no new agents (design Q2)
+  const agentContext = agentContextPrefill(params);
+  if (agentContext && agentContextSupported(form)) form.agentContext = agentContext;
   return {
     form,
     step: isMethod(method) || gateway || skill ? 1 : 0,
@@ -150,13 +151,16 @@ function keepNetwork(cur: AgentForm, next: AgentForm): AgentForm {
   return { ...next, networkProfileId: cur.networkProfileId, networkVpc: cur.networkVpc };
 }
 
-/** An existing agent loaded for a re-publish: straight to the configure step. A
- *  `context_ns` prefill (Context Layer "attach") replaces its stored namespace and
- *  keeps its access mode. */
+/** An existing agent loaded for a re-publish: straight to the configure step. An
+ *  `agent_context` prefill (AWS Context "bind") replaces its stored Agent Context
+ *  and keeps its opened tools; a legacy COA agent keeps its layer until the member
+ *  switches it in the AWS Context card. */
 function editDraft(agent: AgentInfo, params: URLSearchParams): Draft {
   const { form, extras } = formFromStoredSpec(agent.method as AgentMethod, agent.name, agent.spec);
-  const context = contextPrefill(params);
-  if (context) form.contextLayer = withContextVia(context, contextLayerVia(form.contextLayer));
+  const agentContext = agentContextPrefill(params);
+  if (agentContext && agentContextSupported(form) && !form.contextLayer) {
+    form.agentContext = { ...agentContext, tools: form.agentContext?.tools ?? agentContext.tools };
+  }
   return { form, step: 1, extras };
 }
 
@@ -208,7 +212,9 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
   const [touched, setTouched] = useState(false);
   // Harness quick setup: the default for a fresh create; a re-publish or a
   // gateway/skill prefill starts on the full form. The member can flip either way.
-  const [canQuick] = useState(() => !edit && !params.get("gateway") && !params.get("skill"));
+  // a Registry or AWS Context prefill opens the full form, where its card is shown
+  const [canQuick] = useState(() => !edit && !params.get("gateway") && !params.get("skill")
+    && !params.get(AGENT_CONTEXT_PARAM));
   const [fullForm, setFullForm] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -573,6 +579,9 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
       kbSlot={kbNote === undefined ? undefined : kbField(kbNote)}
     />
   );
+  const agentContextCard = agentContextSupported(form) ? (
+    <AgentContextSection form={form} set={set} />
+  ) : null;
   const contextCard = sectionVisible(contextStatus.data, form) ? (
     <ContextLayerSection
       form={form}
@@ -781,6 +790,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
           {modelCard({ knobs: true })}
           <HarnessToolsCard {...section} />
           {skillsKb(t("create.configure.kbNote"))}
+          {agentContextCard}
           {contextCard}
           <FilesystemCard form={form} set={set} touched={touched} />
           <MemoryCard {...section} loop />
@@ -829,6 +839,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
                       />
                     )}
                     {skillsKb(t("create.configure.kbNoteDirect"))}
+                    {agentContextCard}
                     {contextCard}
                   </>
                 )}
@@ -863,6 +874,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
           {modelCard({ showSource: false, sourceNote: t("v2.agents.wizard.claudeSourcePinned"), claudeOnly: true })}
           <ContainerToolsCard {...section} />
           {skillsKb(t("create.configure.kbNoteDirect"))}
+          {agentContextCard}
           <FilesystemCard form={form} set={set} touched={touched} />
           {inboundCard}
           <MemoryCard {...section} loop={false} note={t("create.configure.note")} />
