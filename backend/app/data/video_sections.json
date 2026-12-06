@@ -100,11 +100,20 @@
       "path": "/v2/coding"
     },
     {
+      "id": "aws-context",
+      "categoryId": "build",
+      "title": {
+        "en": "AWS Context",
+        "zh-CN": "AWS Context"
+      },
+      "path": "/v2/aws-context"
+    },
+    {
       "id": "context-layer",
       "categoryId": "build",
       "title": {
-        "en": "Context layer",
-        "zh-CN": "上下文层"
+        "en": "COA Context (Legacy)",
+        "zh-CN": "COA 上下文（旧版）"
       },
       "path": "/v2/context-layer"
     },

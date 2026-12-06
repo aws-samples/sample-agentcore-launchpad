@@ -1517,6 +1517,22 @@ export async function sendJson<T>(
   return parseResponse<T>(path, res);
 }
 
+/**
+ * A streaming POST (an SSE answer) for feature modules under `lib/api/`: a non-2xx
+ * answer throws the same `ApiError` as `sendJson`; a 2xx returns the open `Response`
+ * for `sseEvents` to read.
+ */
+export async function postStream(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) await parseResponse<never>(path, res);
+  return res;
+}
+
 /** Console copy for a non-2xx `Response` a page fetched itself (same envelope rules). */
 export async function responseMessage(res: Response): Promise<string> {
   try {

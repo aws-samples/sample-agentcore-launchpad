@@ -30,6 +30,7 @@ import {
   Target,
   Users,
   Wallet,
+  Waypoints,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -109,8 +110,10 @@ export const V2_NAV: V2NavGroup[] = [
       { to: "/v2/coding", labelKey: "v2.nav.coding", icon: SquareTerminal, v2: true, business: true },
       { to: "/v2/registry", labelKey: "nav.registry", icon: SquareStack, v2: true, hintKey: "glossary.registry" },
       { to: "/v2/knowledge-bases", labelKey: "nav.knowledgeBases", icon: LibraryBig, v2: true, business: true, hintKey: "glossary.knowledgeBase" },
-      // the COA context layer this workspace is connected to; in the pared-down sidebar too
-      { to: "/v2/context-layer", labelKey: "nav.contextLayer", icon: Network, v2: true, business: true, hintKey: "glossary.contextLayer" },
+      // the workspace's AWS Context Agent Contexts (GLOSSARY.md); in the pared-down sidebar too
+      { to: "/v2/aws-context", labelKey: "nav.awsContext", icon: Waypoints, v2: true, business: true, hintKey: "glossary.agentContext" },
+      // the legacy COA context layer: existing agents keep it, no new agent binds to it
+      { to: "/v2/context-layer", labelKey: "nav.contextLayer", icon: Network, v2: true, hintKey: "glossary.contextLayer" },
     ],
   },
   {

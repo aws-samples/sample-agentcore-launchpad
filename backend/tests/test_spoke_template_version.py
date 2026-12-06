@@ -27,9 +27,9 @@ SPOKE = Path(__file__).resolve().parents[2] / "infra" / "spoke"
 # templates, then paste the new values printed by the failing assertion.
 FINGERPRINTS = {
     "launchpad-workspace-role.yaml":
-        "b31ea7c4cb34c51b24500ccaa85ace1bb3624d5c9c9d8c86e2e577120488d519",
+        "4d22e72cea5dbe7b08a92ecc161eabeb0aea7654685f465545f9f29a7b8334b3",
     "launchpad-workspace-role-prod.yaml":
-        "519aabe098ca6fea321a29802679800da42dd59af68343748f03bcff0b169cb4",
+        "41734485bda3905aeaf7bc6c3a05d9b2c6dddfcf9e0ffea95a2193e9a694ec59",
 }
 ROLE_ARN = "arn:aws:iam::444455556666:role/LaunchpadWorkspaceRole"
 

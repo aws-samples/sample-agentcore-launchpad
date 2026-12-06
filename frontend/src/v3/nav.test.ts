@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { V2_NAV } from "../v2/nav";
-import { hostedGroups, isActive, V3_AFTER, v3TwinOf } from "./nav";
+import { hideableGroups, hostedGroups, isActive, V3_AFTER, v3TwinOf } from "./nav";
 
 describe("hostedGroups", () => {
   it("reaches every V2 page V3 has not rebuilt", () => {
@@ -21,9 +21,17 @@ describe("hostedGroups", () => {
     expect(items.find((i) => i.labelKey === "v3.nav.create")?.to).toBe("/v3/create");
   });
 
-  it("lists the Agent IDE and the context layer for members in the build group", () => {
+  it("lists the Agent IDE, AWS Context and the legacy COA context layer for members in the build group", () => {
     const build = hostedGroups(false).find((g) => g.items.some((i) => i.to === "/v2/coding"));
-    expect(build?.items.map((i) => i.to)).toEqual(expect.arrayContaining(["/v2/coding", "/v2/context-layer"]));
+    const paths = build?.items.map((i) => i.to) ?? [];
+    expect(paths).toEqual(expect.arrayContaining(["/v2/coding", "/v2/aws-context", "/v2/context-layer"]));
+    // AWS Context takes the context layer's place; the legacy entry follows it
+    expect(paths.indexOf("/v2/aws-context")).toBe(paths.indexOf("/v2/context-layer") - 1);
+  });
+
+  it("offers both AWS Context and the legacy COA context layer to Menu settings", () => {
+    const keys = hideableGroups().flatMap((g) => g.items.map((i) => i.railKey));
+    expect(keys).toEqual(expect.arrayContaining(["/v2/aws-context", "/v2/context-layer"]));
   });
 
   it("lists the V3-only Models page in the admin group, for administrators only", () => {

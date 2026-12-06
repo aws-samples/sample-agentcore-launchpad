@@ -11,7 +11,7 @@ const BUSINESS = [
   "/v2/agents",
   "/v2/coding",
   "/v2/knowledge-bases",
-  "/v2/context-layer",
+  "/v2/aws-context",
   "/v2/chat",
   "/v2/promotions",
   "/v2/issues",

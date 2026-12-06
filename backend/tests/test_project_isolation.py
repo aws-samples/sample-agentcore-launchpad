@@ -387,6 +387,9 @@ PARAMS: dict[str, Any] = {
     # a COA namespace (UUID, digits only so the ghost id stays well-formed) — the
     # workspace's context layer, read through the platform's COA connection
     "namespace_id": lambda i: "00000000-0000-4000-8000-000000000001",
+    # an AWS Context Agent Context: account-wide, not project-scoped (design Q18) —
+    # well-formed so the route is reached, and it names no ledger row of either project
+    "agent_context_id": lambda i: "ac-0000000000000000ghost",
 }
 
 # (path, param) → a value where one name means different rows on different routes

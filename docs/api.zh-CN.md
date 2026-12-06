@@ -684,7 +684,21 @@ created_at, updated_at}`。webhook URL 只写不读——响应只带 `has_webho
 `aws.conflict` 等）。资源映射里没有 `kb_role_arn`（创建）或没有 `artifacts_bucket`
 （上传）的工作区尚未完成引导，会返回点明缺失键的 `500`。
 
+## 控制台 AWS Context API / Console AWS Context API
+
+`/api/aws-context/*` 用工作区自己的凭证，在工作区所在的账号和区域内读取 Agent Context
+（AWS Context）（ADR 0003）。这些路由只读，台账不存储任何数据。详见
+[architecture.zh-CN.md](architecture.zh-CN.md)。
+
+| 方法 | 路径 | 策略 | 结果 |
+|---|---|---|---|
+| `GET` | `/api/aws-context` | member | `{agent_contexts: [{id, arn, name, description, status, created_at, updated_at}], account_id, region, mcp_endpoint}`，按创建时间倒序 |
+| `GET` | `/api/aws-context/{agent_context_id}` | member | `{agent_context: {…摘要, mcp_server_url, region, entity_resolution, trace_analysis, workforce_sign_in, encryption, connections: [{connection_id, type, ontology_ids, path, name, status, source_arn, error}]}}`。可能返回 `404 aws_context.not_found`、`403 aws_context.access_denied` 或 `502 aws_context.unavailable` |
+| `POST` | `/api/aws-context/{agent_context_id}/playground` | `project.use`，计费 | 请求体 `{query（≤ 4000）, history?: [{role: user\|assistant, content}], session_id?}` → SSE 事件：`step`、`token`、`done`、`error`，以及 `: keep-alive` 注释 |
+
 ## 控制台上下文层 API（COA）/ Console Context Layer API
+
+> 旧版：控制台中这个模块现在标为"COA 上下文（旧版）"。
 
 `/api/context-layer/*` 把工作区连接到一个 COA（Context Ontology Accelerator）部署，并
 **以当前登录成员的身份**读取 COA。账本 `context_layers` 行只存标识；运行时状态、回调登记

@@ -221,7 +221,8 @@
     "announcements": "公告管理",
     "connections": "出站凭证",
     "myConnections": "我的授权",
-    "contextLayer": "上下文层"
+    "contextLayer": "COA 上下文（旧版）",
+    "awsContext": "AWS Context"
   },
   "videos": {
     "kicker": "// 学习",
@@ -3553,7 +3554,11 @@
     "governance.guardrail_provider_unknown": "未知的护栏提供方。",
     "governance.guardrail_provider_in_use": "仍有策略调用该提供方的检测——请先删除或修改这些策略。",
     "runtime_config.v1_retired": "Runtime 平台 V1 即将下线，新 Agent 不能再选它，请改用 V2。",
-    "promotion.v1_retired": "这个发布包运行在即将下线的 V1 平台上，不能在目标工作区新建 V1 Agent。请先在 V2 上重新发布。"
+    "promotion.v1_retired": "这个发布包运行在即将下线的 V1 平台上，不能在目标工作区新建 V1 Agent。请先在 V2 上重新发布。",
+    "aws_context.not_found": "工作区所在的账号和区域中不存在这个 Agent Context。",
+    "aws_context.access_denied": "AWS Context 拒绝了本工作区的凭证。请检查工作区角色的 context:* 权限。",
+    "aws_context.unavailable": "AWS Context 暂时不可用，或者这个区域没有提供该服务。",
+    "aws_context.incomplete": "AWS Context 没有完成回答就结束了，请重试。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
@@ -11843,7 +11848,7 @@
       }
     },
     "contextLayer": {
-      "title": "上下文层",
+      "title": "COA 上下文（旧版）",
       "desc": "此工作区读取受治理上下文的 COA（Context Ontology Accelerator）部署。Agent 和本页面都以你的身份调用 COA，因此你能看到什么由 COA 的授权决定。",
       "notConnected": "未连接",
       "askAdmin": "此工作区尚未连接 COA 部署。请联系管理员连接。",
@@ -12129,6 +12134,63 @@
           "authorizeOwn": "重新授权，并用你自己的 COA 账号登录。",
           "authorizeDemo": "重新授权，并用体验账号登录。"
         }
+      }
+    },
+    "awsContext": {
+      "title": "AWS Context",
+      "desc": "Agent Context：AWS Context 根据数据库和文档构建的业务上下文。Agent 用自己的身份读取。",
+      "scope": "账号 {{account}}、区域 {{region}} 下的 Agent Context，使用本工作区的凭证读取。",
+      "empty": "这个账号和区域下还没有 Agent Context。请先在 AWS Context 控制台中创建。",
+      "manageHint": "Agent Context 及其连接和策展都在 AWS 控制台中创建和维护，本页只做读取。",
+      "colName": "名称",
+      "colId": "ID",
+      "colStatus": "状态",
+      "colDescription": "描述",
+      "colUpdated": "更新时间",
+      "ask": "提问",
+      "type": {
+        "glue": "AWS Glue 数据目录",
+        "kb": "Bedrock 知识库",
+        "databricks": "Databricks",
+        "snowflake": "Snowflake"
+      },
+      "detail": {
+        "overview": "概览",
+        "region": "区域",
+        "mcp": "MCP 端点",
+        "entityResolution": "实体解析",
+        "traceAnalysis": "轨迹分析",
+        "encryption": "加密",
+        "connections": "连接",
+        "connectionsSub": "AWS Context 构建这个 Agent Context 所用的数据源",
+        "noConnections": "没有连接。",
+        "type": "数据源类型",
+        "scope": "范围",
+        "ontologies": "本体",
+        "unreadable": "无法读取"
+      },
+      "playground": {
+        "title": "演练场",
+        "pick": "选择 Agent Context",
+        "needPick": "请先选择一个 Agent Context，再提问。",
+        "empty": "输入问题。AWS Context 会规划检索、搜索上下文图谱并查询数据源，然后给出带引用的回答。",
+        "placeholder": "就这个 Agent Context 提问（Enter 发送，Shift+Enter 换行）",
+        "send": "发送",
+        "stop": "停止",
+        "reset": "新对话",
+        "you": "你",
+        "streaming": "回答中",
+        "stopped": "已停止",
+        "thinking": "规划中…",
+        "steps": "检索步骤（{{count}}）",
+        "sources": "检索到的上下文（{{count}}）· {{cited}} 处引用",
+        "cited": "已引用",
+        "kind": {
+          "document": "文档",
+          "node": "实体",
+          "edge": "关系"
+        },
+        "hint": "使用本工作区的凭证调用 AgenticRetrieveStream。每次提问都由 AWS 计费，并计入你所在项目的预算。"
       }
     },
     "coding": {
@@ -12868,7 +12930,8 @@
     "mcp": "模型上下文协议（MCP），连接 Agent 与外部工具和数据的开放标准。",
     "cedarPolicy": "用 Cedar 语言编写的规则，决定 Agent 的工具能做什么、不能做什么，每次调用都会校验。",
     "knowledgeBase": "可检索的文档库，Agent 从中查找资料，用你自己的内容作答。",
-    "contextLayer": "来自已连接 COA 部署的受治理业务上下文：指标、本体和文档。Agent 以对话者本人的身份、在其 COA 授权范围内读取。",
+    "agentContext": "AWS Context 根据数据库和文档构建的业务上下文，包括术语、指标、规则以及它们之间的关系。绑定了它的 Agent 以 Agent 自己的身份读取。",
+    "contextLayer": "与单独部署的 COA（Context Ontology Accelerator）的旧版集成：指标、本体和文档，Agent 以对话者本人的身份读取。已有的 Agent 继续使用，新 Agent 请改用 Agent Context。",
     "memory": "让 Agent 记住当前对话，并可选地记住每位用户的长期信息。",
     "evaluator": "评分规则（通常是 LLM 评审），从正确性、有用性等维度给 Agent 的回答打分。",
     "onlineEvaluation": "持续抽样给线上真实对话打分，尽早发现质量下滑。",
@@ -12889,7 +12952,8 @@
       "mcp": "MCP",
       "cedarPolicy": "Cedar 策略",
       "knowledgeBase": "知识库",
-      "contextLayer": "上下文层",
+      "agentContext": "Agent Context",
+      "contextLayer": "COA 上下文（旧版）",
       "memory": "记忆",
       "evaluator": "评估器",
       "onlineEvaluation": "在线评估",

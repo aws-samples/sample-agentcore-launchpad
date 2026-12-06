@@ -53,9 +53,9 @@ describe("glossaryMatches", () => {
 });
 
 describe("glossary terms", () => {
-  it("are the 20 platform terms, without the Agent-DLC criteria", () => {
-    expect(GLOSSARY_TERMS).toHaveLength(20);
-    expect(new Set(GLOSSARY_TERMS).size).toBe(20);
+  it("are the 21 platform terms, without the Agent-DLC criteria", () => {
+    expect(GLOSSARY_TERMS).toHaveLength(21);
+    expect(new Set(GLOSSARY_TERMS).size).toBe(21);
     expect(isGlossaryTerm("criteria")).toBe(false);
   });
 

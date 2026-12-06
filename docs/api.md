@@ -1116,7 +1116,22 @@ AWS `ClientError` goes through the global mapping above (`aws.validation`,
 or no `artifacts_bucket` (uploads) has not been bootstrapped and raises a `500`
 naming the missing key.
 
+## Console AWS Context API
+
+`/api/aws-context/*` reads the workspace's Agent Contexts (AWS Context) with the
+workspace's own credentials, in its own account and region (ADR 0003). The routes are
+read-only, and nothing is stored in the ledger. See
+[architecture.md](architecture.md#aws-context).
+
+| Method | Path | Policy | Result |
+|---|---|---|---|
+| `GET` | `/api/aws-context` | member | `{agent_contexts: [{id, arn, name, description, status, created_at, updated_at}], account_id, region, mcp_endpoint}`, newest first |
+| `GET` | `/api/aws-context/{agent_context_id}` | member | `{agent_context: {…summary, mcp_server_url, region, entity_resolution, trace_analysis, workforce_sign_in, encryption, connections: [{connection_id, type, ontology_ids, path, name, status, source_arn, error}]}}`. `404 aws_context.not_found`, `403 aws_context.access_denied`, `502 aws_context.unavailable` |
+| `POST` | `/api/aws-context/{agent_context_id}/playground` | `project.use`, billable | Body `{query (≤ 4000), history?: [{role: user\|assistant, content}], session_id?}` → SSE: `step {step, status, message, actions, warnings, failures}`, `token {text}`, `done {answer, citations, sources, source_count, total_ms}`, `error {code, message}`, and `: keep-alive` comments |
+
 ## Console Context Layer API (COA)
+
+> Legacy: the console labels this module "COA Context (Legacy)".
 
 `/api/context-layer/*` connects a workspace to one COA (Context Ontology
 Accelerator) deployment and reads COA **as the signed-in member**. The ledger

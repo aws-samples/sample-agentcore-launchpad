@@ -59,6 +59,7 @@ SOURCE_GOVERNANCE = "governance"
 SOURCE_MODELS_PROBE = "models_probe"
 SOURCE_CODING = "coding"
 SOURCE_CONTEXT_LAYER = "context_layer"
+SOURCE_AWS_CONTEXT = "aws_context"
 
 
 @dataclass(frozen=True)
@@ -79,8 +80,8 @@ FREE = Free()
 
 # The prefixes whose every mutating route is classified (the guard test's scope).
 BILLABLE_PREFIXES = (
-    "/api/agents", "/api/assistant", "/api/chat", "/api/coding", "/api/context-layer",
-    "/api/conversations", "/api/demos",
+    "/api/agents", "/api/assistant", "/api/aws-context", "/api/chat", "/api/coding",
+    "/api/context-layer", "/api/conversations", "/api/demos",
     "/api/eval", "/api/execute", "/api/experiments", "/api/fix-code", "/api/golden-sets",
     "/api/governance", "/api/knowledge-bases", "/api/mcp-servers", "/api/memory",
     "/api/model-probe", "/api/observability", "/api/promotions", "/api/registry",
@@ -167,6 +168,8 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("PUT", "/api/coding/repos/{repo_id}/file"): FREE,
     ("POST", "/api/coding/repos/{repo_id}/interrupt"): FREE,
     ("POST", "/api/coding/repos/{repo_id}/turns"): Billable(SOURCE_CODING),
+    # ---- AWS Context: the playground runs an AgenticRetrieveStream (AWS bills it) ----
+    ("POST", "/api/aws-context/{agent_context_id}/playground"): Billable(SOURCE_AWS_CONTEXT),
     # ---- the COA context layer: connecting, consent and the demo account are
     # bookkeeping; the playground runs a COA agent turn (model tokens) ----
     ("PUT", "/api/context-layer"): FREE,

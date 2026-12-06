@@ -173,6 +173,7 @@ const V2Assistant = lazy(() => import("./v2/pages/Assistant").then((m) => ({ def
 const V2Registry = lazy(() => import("./v2/pages/Registry").then((m) => ({ default: m.V2Registry })));
 const V2KnowledgeBases = lazy(() => import("./v2/pages/KnowledgeBases").then((m) => ({ default: m.V2KnowledgeBases })));
 const V2ContextLayer = lazy(() => import("./v2/pages/ContextLayer").then((m) => ({ default: m.V2ContextLayer })));
+const V2AwsContext = lazy(() => import("./v2/pages/AwsContext").then((m) => ({ default: m.V2AwsContext })));
 const V2SkillLab = lazy(() => import("./v2/pages/SkillLab").then((m) => ({ default: m.V2SkillLab })));
 const V2Coding = lazy(() => import("./v2/pages/coding/Coding").then((m) => ({ default: m.V2Coding })));
 const V2Chat = lazy(() => import("./v2/pages/Chat").then((m) => ({ default: m.V2Chat })));
@@ -462,6 +463,7 @@ export default function App() {
                 <Route path="assistant" element={<V2Assistant />} />
                 <Route path="registry" element={<V2Registry />} />
                 <Route path="knowledge-bases" element={<V2KnowledgeBases />} />
+                <Route path="aws-context" element={<V2AwsContext />} />
                 <Route path="context-layer" element={<V2ContextLayer />} />
                 <Route path="skill-lab" element={<V2SkillLab />} />
                 <Route path="coding" element={<V2Coding />} />
