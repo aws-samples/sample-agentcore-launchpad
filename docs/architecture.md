@@ -5249,6 +5249,20 @@ Harness: automatic; Runtime and the other resources: the console's *Enable traci
 without it only model calls are priced. The V2 Observability views show the source
 next to every cost (`AWS` / `est.` / `AWS + est.`, with a hint tooltip).
 
+**Memory-only traces are not trajectories.** With a memory's tracing on, AgentCore
+writes a span for every Memory API call. A call inside an agent invocation joins that
+trace. A call with no trace context, such as the Launchpad backend reading a session's
+events or a memory's records, becomes a parentless trace of its own whose
+`service.name` is the memory id (`launchpad_memory-…`). The trace and session lists
+drop a trace or session made only of Memory spans (`memory.id` or an
+`AWS::BedrockAgentCore::Memory` resource type, `observability.MEMORY_SPAN_FIELD`),
+and `ROOT_SPAN_FILTER` never takes a Memory span as a root (`NOT_MEMORY_SPAN`: a filter
+predicate cannot use arithmetic or `strcontains()`), so the dashboard's trace counts
+skip them too. A session's agent already skips side spans (`_SPAN_ROLE_FIELDS`, the
+backend's reads carry the session id they read), and the dashboard's agent count uses
+the same `s_agent_service`. Memory spans inside an agent's trace stay in its counts and
+cost, and `cost_by_resource` still reports all Memory spend.
+
 The price-map fallback is token counts × `model_prices` from
 `config/launchpad.yaml` (USD per 1M tokens, substring-matched against
 `gen_ai.request.model` or native `llm.model_name`; unknown models show token

@@ -2684,6 +2684,16 @@ Browser、Code Interpreter）在按模型的合计之上只加一次。Runtime /
 *Enable tracing*），否则只有模型调用被计价。V2 可观测性页面在每个成本旁标出来源（`AWS` /
 `估算` / `AWS + 估算`，悬停提示说明）。
 
+**只有 Memory Span 的轨迹不是 Agent 轨迹。** Memory 开启 tracing 后，AgentCore 会为每次 Memory
+API 调用写一个 Span。Agent 调用内部的 Memory 请求并入该次调用的轨迹；没有 trace 上下文的请求（例如
+Launchpad 后端读取会话事件或记忆记录）会成为一条独立、无父节点的轨迹，其 `service.name` 就是
+memory id（`launchpad_memory-…`）。轨迹列表和会话列表会丢弃只由 Memory Span 组成的轨迹或会话
+（带 `memory.id` 或资源类型为 `AWS::BedrockAgentCore::Memory`，见
+`observability.MEMORY_SPAN_FIELD`）；`ROOT_SPAN_FILTER` 也不会把 Memory Span 当作根节点
+（`NOT_MEMORY_SPAN`：filter 条件里不能用算术或 `strcontains()`），因此仪表盘的轨迹数同样不计这些读取。
+仪表盘的 Agent 数与会话归属一样只看非附带 Span（`_SPAN_ROLE_FIELDS` 的 `s_agent_service`）。
+Agent 轨迹里的 Memory Span 仍计入其步数与成本，`cost_by_resource` 仍完整报告 Memory 花费。
+
 价格表回退为 token 数 × `config/launchpad.yaml` 中的 `model_prices`
 (每百万 token 的美元价,按子串匹配 `gen_ai.request.model` 或原生
 `llm.model_name`;未知模型只显示 token 数,成本为 `—`)。界面以
