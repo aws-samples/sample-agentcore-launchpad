@@ -551,7 +551,7 @@ export function PipelineEditor({ id }: { id: string | null }) {
             />
           )}
           {isAgentcore && !fromRun && acPreview && (
-            <AgentcorePreviewCard preview={acPreview} picked={!!agentName} loading={sessions.loading} error={sessions.error ?? agentList.error} />
+            <AgentcorePreviewCard preview={acPreview} agentId={agentId} picked={!!agentName} loading={sessions.loading} error={sessions.error ?? agentList.error} />
           )}
           {isAgentcore && last?.generation && <GenerationRunCard run={last} />}
           {!isLogs && !isAgentcore && (
