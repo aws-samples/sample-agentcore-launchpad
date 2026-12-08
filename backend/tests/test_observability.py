@@ -310,11 +310,42 @@ def test_span_aggregates_preserve_string_metadata_with_latest():
     trace_query = obs.q_trace_aggregates()
     session_query = obs.q_session_aggregates()
     assert "latest(attributes.session.id) as session_id" in trace_query
+    assert "latest(resource.attributes.service.name) as service" in trace_query
+    assert "coalesce(agent_service, any_service) as service" in session_query
     for query in (trace_query, session_query):
-        assert "latest(resource.attributes.service.name) as service" in query
         assert "latest(telemetry_model) as model" in query
         assert "max(resource.attributes.service.name)" not in query
         assert "max(telemetry_model)" not in query
+
+
+def test_session_aggregates_attribute_sessions_by_agent_spans_only():
+    # The platform's chat-history read is an AgentCore Memory `ListEvents` span that
+    # carries the session's session.id (observed live, 2026-12-08): it must not
+    # decide the session's agent, its first/last activity or its trace count.
+    query = obs.q_session_aggregates()
+    assert '"AWS::BedrockAgentCore::")' in query and '"::Runtime") as s_side' in query
+    assert "if(s_side > 0, null, resource.attributes.service.name) as s_agent_service" in query
+    assert "latest(s_agent_service) as agent_service" in query
+    assert "min(s_agent_start) as agent_first_ns, max(s_agent_end) as agent_last_ns" in query
+    assert "count_distinct(s_agent_trace) as agent_traces" in query
+    # a session with no agent span at all keeps the all-span values
+    assert "coalesce(agent_last_ns, any_last_ns) as last_ns" in query
+    assert "if(agent_traces > 0, agent_traces, any_traces) as traces" in query
+    # side spans still feed cost; the sort sees the agent-side "last active"
+    assert "sum(s_aws_cost) as aws_cost" in query
+    assert query.index("as last_ns") < query.index("| sort last_ns desc")
+
+
+def test_session_row_reads_the_agent_side_columns():
+    row = obs._session_row(
+        {"session_id": "s1", "service": "harness_hr.DEFAULT", "traces": "3",
+         "first_ns": "1796544640022000130", "last_ns": "1.796546633741E18",
+         "any_service": "launchpad_memory-x", "any_last_ns": "1796699547841999870"},
+        lambda s: s or "unknown", set(),
+    )
+    assert row["agent"] == "harness_hr.DEFAULT"
+    assert row["traces"] == 3
+    assert row["last"] == "2026-12-06T08:43:53+00:00"
 
 
 def test_parse_message_events_from_runtime_log_record():
