@@ -111,10 +111,27 @@ describe("AgentcoreSourceFields / AgentcorePreviewCard", () => {
   it("marks sessions that are still active as held back", () => {
     const row = { session_id: "s1", service: null, agent: "hr-bot", traces: 2, llm_calls: 1, errors: 0, tokens: { input: 0, output: 0, total: 0 }, est_cost_usd: null, first: null, last: null, platform: true } as ObsSessionRow;
     const html = renderToStaticMarkup(
-      <AgentcorePreviewCard preview={{ picked: [], fresh: [row], overflow: 0, singleTurn: 1 }} picked loading={false} error={null} />,
+      <AgentcorePreviewCard preview={{ picked: [], fresh: [row], overflow: 0, singleTurn: 1 }} agentId="a1" picked loading={false} error={null} />,
     );
     expect(html).toContain("Too recent");
     expect(html).toContain("1 single-turn session(s) left out");
+  });
+
+  it("shows each session's input and output columns and a view action", () => {
+    const row = { session_id: "s1", service: null, agent: "hr-bot", traces: 2, llm_calls: 1, errors: 0, tokens: { input: 0, output: 0, total: 0 }, est_cost_usd: null, first: null, last: "2026-12-06T08:00:00Z", platform: true } as ObsSessionRow;
+    const withAgent = renderToStaticMarkup(
+      <AgentcorePreviewCard preview={{ picked: [row], fresh: [], overflow: 0, singleTurn: 0 }} agentId="a1" picked loading={false} error={null} />,
+    );
+    expect(withAgent).toContain(">Input<");
+    expect(withAgent).toContain(">Output<");
+    expect(withAgent).toContain("2 traces");
+    // content is still loading on the first render
+    expect(withAgent).toContain("…");
+    expect(withAgent).toContain("v2-pipeline-ac-view-s1");
+    const noAgent = renderToStaticMarkup(
+      <AgentcorePreviewCard preview={{ picked: [row], fresh: [], overflow: 0, singleTurn: 0 }} agentId={null} picked loading={false} error={null} />,
+    );
+    expect(noAgent).not.toContain("v2-pipeline-ac-view-s1");
   });
 });
 

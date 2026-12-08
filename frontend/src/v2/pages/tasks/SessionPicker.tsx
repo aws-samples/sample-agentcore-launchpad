@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, type ObsSessionPreview, type ObsSessionRow } from "../../../lib/api";
+import type { ObsSessionRow } from "../../../lib/api";
 import { fmtTime } from "../../format";
-import { useLoad, usePaged } from "../../hooks";
-import { Alert, Button, type Column, Descriptions, Drawer, FilterSelect, LinkButton, Pager, SearchInput, Spin, Table, Tag } from "../../ui";
+import { usePaged } from "../../hooks";
+import { PreviewText, SessionDrawer, SessionStatus } from "../../SessionContent";
+import { useSessionPreviews } from "../../sessionPreviews";
+import { Button, type Column, FilterSelect, LinkButton, Pager, SearchInput, Table } from "../../ui";
 
 const PAGE_SIZE = 10;
 
@@ -37,9 +39,7 @@ export function SessionPicker({
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [onlyPicked, setOnlyPicked] = useState(false);
-  const [previews, setPreviews] = useState<Record<string, ObsSessionPreview>>({});
   const [open, setOpen] = useState<ObsSessionRow | null>(null);
-  const pending = useRef(new Set<string>());
 
   const picked = useMemo(() => new Set(selected), [selected]);
   const rows = useMemo(() => {
@@ -53,28 +53,11 @@ export function SessionPicker({
   }, [sessions, q, status, onlyPicked, picked]);
   const paged = usePaged(rows, PAGE_SIZE);
 
-  // one request for the page's rows that have no preview yet (and none in flight)
-  useEffect(() => {
-    const want = paged.slice.filter((s) => !previews[s.session_id] && !pending.current.has(s.session_id)).map((s) => s.session_id);
-    if (want.length === 0) return;
-    want.forEach((sid) => pending.current.add(sid));
-    const merge = (got: ObsSessionPreview[]) =>
-      setPreviews((prev) => ({ ...prev, ...Object.fromEntries(got.map((p) => [p.session_id, p])) }));
-    const first = new Map(paged.slice.map((s) => [s.session_id, s.first]));
-    api
-      .obsSessionPreviews(
-        want.map((sid) => ({ session_id: sid, first: first.get(sid) ?? null })),
-        agentId,
-      )
-      .then((res) => merge(res.previews))
-      .catch(() =>
-        merge(want.map((sid) => ({ session_id: sid, available: false, reason: "read_failed", input: null, output: null, user_turns: 0 }))),
-      )
-      .finally(() => want.forEach((sid) => pending.current.delete(sid)));
-  }, [paged.slice, previews, agentId]);
+  // previews load for the current page's rows only, and are kept across page flips
+  const { previews, reset } = useSessionPreviews(paged.slice, agentId);
 
   const refresh = () => {
-    setPreviews({});
+    reset();
     onRefresh();
   };
   const toggle = (sid: string) => onChange(picked.has(sid) ? selected.filter((s) => s !== sid) : [...selected, sid]);
@@ -194,102 +177,15 @@ export function SessionPicker({
         <SessionDrawer
           session={open}
           agentId={agentId}
-          picked={picked.has(open.session_id)}
-          onToggle={() => toggle(open.session_id)}
           onClose={() => setOpen(null)}
+          testId="v2-task-session-drawer"
+          footer={
+            <Button kind={picked.has(open.session_id) ? undefined : "primary"} onClick={() => toggle(open.session_id)} testId="v2-task-session-toggle">
+              {picked.has(open.session_id) ? t("v2.tasks.sessions.unpick") : t("v2.tasks.sessions.pick")}
+            </Button>
+          }
         />
       )}
     </>
-  );
-}
-
-function SessionStatus({ session }: { session: ObsSessionRow }) {
-  const { t } = useTranslation();
-  return session.errors ? <Tag tone="red">{t("v2.traces.error", { count: session.errors })}</Tag> : <Tag tone="green">{t("v2.traces.ok")}</Tag>;
-}
-
-function PreviewText({ preview, side }: { preview: ObsSessionPreview | undefined; side: "input" | "output" }) {
-  const { t } = useTranslation();
-  if (!preview) return <span className="v2-muted">…</span>;
-  if (!preview.available) {
-    // the reason is said once, in the input cell
-    if (side === "output") return <span className="v2-muted">—</span>;
-    const failed = preview.reason === "read_failed" || preview.reason === "memory_unavailable";
-    return <span className="v2-muted">{t(failed ? "v2.tasks.sessions.readFailed" : "v2.tasks.sessions.noContent")}</span>;
-  }
-  const text = preview[side];
-  if (!text) return <span className="v2-muted">{side === "output" ? t("v2.tasks.sessions.noReply") : "—"}</span>;
-  return (
-    <span className="clip" style={{ maxWidth: 340 }} title={text}>
-      {text}
-    </span>
-  );
-}
-
-function SessionDrawer({
-  session,
-  agentId,
-  picked,
-  onToggle,
-  onClose,
-}: {
-  session: ObsSessionRow;
-  agentId: string;
-  picked: boolean;
-  onToggle: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const transcript = useLoad(
-    () => api.obsSessionTranscript(session.session_id, agentId, session.first),
-    `picker-transcript:${session.session_id}:${agentId}`,
-  );
-  const turns = transcript.data?.transcript.turns ?? [];
-  return (
-    <Drawer
-      open
-      title={t("v2.tasks.sessions.detailTitle")}
-      onClose={onClose}
-      testId="v2-task-session-drawer"
-      footer={
-        <Button kind={picked ? undefined : "primary"} onClick={onToggle} testId="v2-task-session-toggle">
-          {picked ? t("v2.tasks.sessions.unpick") : t("v2.tasks.sessions.pick")}
-        </Button>
-      }
-    >
-      <div className="v2-stack" style={{ gap: 16 }}>
-        <Descriptions
-          one
-          items={[
-            { label: t("v2.traces.colSession"), value: <span className="mono">{session.session_id}</span> },
-            { label: t("v2.pipelines.traceCount"), value: session.traces },
-            { label: t("v2.traces.colStatus"), value: <SessionStatus session={session} /> },
-            { label: t("v2.traces.colStart"), value: fmtTime(session.first) },
-            { label: t("v2.pipelines.lastActive"), value: fmtTime(session.last) },
-          ]}
-        />
-        <div>
-          <h3 className="v2-sec-title" style={{ fontSize: 14 }}>
-            {t("v2.traces.conversation")}
-          </h3>
-          {transcript.loading ? (
-            <Spin />
-          ) : transcript.error ? (
-            <Alert tone="error">{transcript.error}</Alert>
-          ) : turns.length === 0 ? (
-            <p className="v2-muted">
-              {transcript.data?.transcript.available === false ? t("v2.traces.noTranscript") : t("v2.traces.noTurns")}
-            </p>
-          ) : (
-            turns.map((turn, i) => (
-              <div key={i} className={turn.role.toLowerCase() === "user" ? "v2-turn user" : "v2-turn"}>
-                <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : "Agent"}</span>
-                <div className="msg">{turn.text}</div>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-    </Drawer>
   );
 }

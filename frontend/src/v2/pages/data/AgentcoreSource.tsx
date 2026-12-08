@@ -2,9 +2,10 @@
 // sessions a run would send, the generation options of the logic step, and the
 // last run's generation report. Pure rules live in lib/pipelineAgentcore.
 import { Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AgentInfo, V2PipelineBody, V2PipelineRun, V2PipelineSource, V2Range } from "../../../lib/api";
+import type { AgentInfo, ObsSessionRow, V2PipelineBody, V2PipelineRun, V2PipelineSource, V2Range } from "../../../lib/api";
 import type { EvaluationRunInfo, EvaluationRunResults } from "../../../lib/evaluation";
 import {
   AGENTCORE_MAX_SESSIONS,
@@ -24,6 +25,8 @@ import {
   sessionsFromOf,
 } from "../../../lib/pipelineAgentcore";
 import { fmtScore, fmtTime, RANGES, rangeLabel, scoreTone } from "../../format";
+import { PreviewText, SessionDrawer, SessionStatus } from "../../SessionContent";
+import { useSessionPreviews } from "../../sessionPreviews";
 import { Alert, Button, Card, Descriptions, Field, LinkButton, Segmented, Select, Table, Tag, type TagTone } from "../../ui";
 
 type Source = V2PipelineSource;
@@ -232,19 +235,28 @@ export function RunPreviewCard({
 
 export function AgentcorePreviewCard({
   preview,
+  agentId,
   picked,
   loading,
   error,
 }: {
   preview: AgentcorePreview;
+  /** the chosen platform agent: its sessions' content is read with its memory */
+  agentId: string | null;
   /** whether an agent is chosen yet */
   picked: boolean;
   loading: boolean;
   error: string | null;
 }) {
   const { t } = useTranslation();
-  type Row = AgentcorePreview["picked"][number] & { held: boolean };
-  const rows: Row[] = [...preview.picked.map((s) => ({ ...s, held: false })), ...preview.fresh.map((s) => ({ ...s, held: true }))];
+  type Row = ObsSessionRow & { held: boolean };
+  const rows: Row[] = useMemo(
+    () => [...preview.picked.map((s) => ({ ...s, held: false })), ...preview.fresh.map((s) => ({ ...s, held: true }))],
+    [preview],
+  );
+  // what each session said, so a row is recognised by its content rather than its id
+  const { previews } = useSessionPreviews(rows, agentId);
+  const [open, setOpen] = useState<ObsSessionRow | null>(null);
   const notes = [
     preview.fresh.length > 0 && t("v2.pipelines.ac.previewFresh", { count: preview.fresh.length, minutes: FRESH_MINUTES }),
     preview.overflow > 0 && t("v2.pipelines.ac.previewOverflow", { count: preview.overflow }),
@@ -262,13 +274,27 @@ export function AgentcorePreviewCard({
       )}
       <Table
         columns={[
-          { key: "sid", title: t("v2.traces.colSession"), render: (s: Row) => <span className="mono">{s.session_id}</span> },
-          { key: "traces", title: t("v2.pipelines.traceCount"), className: "num", render: (s: Row) => s.traces },
           {
-            key: "errors",
-            title: t("v2.traces.colStatus"),
-            render: (s: Row) => (s.errors ? <Tag tone="red">{t("v2.traces.error", { count: s.errors })}</Tag> : <Tag tone="green">{t("v2.traces.ok")}</Tag>),
+            key: "sid",
+            title: t("v2.traces.colSession"),
+            render: (s: Row) => {
+              const turns = previews[s.session_id]?.user_turns;
+              return (
+                <>
+                  <span className="mono ellipsis" style={{ maxWidth: 150 }} title={s.session_id}>
+                    {s.session_id}
+                  </span>
+                  <span className="sub">
+                    {t("v2.tasks.sessions.traces", { count: s.traces })}
+                    {turns ? ` · ${t("v2.tasks.sessions.turns", { count: turns })}` : ""}
+                  </span>
+                </>
+              );
+            },
           },
+          { key: "input", title: t("v2.tasks.sessions.colInput"), render: (s: Row) => <PreviewText preview={previews[s.session_id]} side="input" /> },
+          { key: "output", title: t("v2.tasks.sessions.colOutput"), render: (s: Row) => <PreviewText preview={previews[s.session_id]} side="output" /> },
+          { key: "errors", title: t("v2.traces.colStatus"), render: (s: Row) => <SessionStatus session={s} /> },
           { key: "last", title: t("v2.pipelines.lastActive"), className: "nowrap", render: (s: Row) => fmtTime(s.last) },
           {
             key: "send",
@@ -282,6 +308,17 @@ export function AgentcorePreviewCard({
                 <Tag tone="blue">{t("v2.pipelines.ac.send")}</Tag>
               ),
           },
+          {
+            key: "ops",
+            title: t("v2.common.actions"),
+            className: "right",
+            render: (s: Row) =>
+              agentId ? (
+                <LinkButton onClick={() => setOpen(s)} testId={`v2-pipeline-ac-view-${s.session_id}`}>
+                  {t("v2.common.view")}
+                </LinkButton>
+              ) : null,
+          },
         ]}
         rows={rows}
         rowKey={(s) => s.session_id}
@@ -290,6 +327,7 @@ export function AgentcorePreviewCard({
         empty={picked ? t("v2.pipelines.previewEmpty") : t("v2.pipelines.ac.previewPickAgent")}
         testId="v2-pipeline-ac-preview"
       />
+      {open && agentId && <SessionDrawer session={open} agentId={agentId} onClose={() => setOpen(null)} testId="v2-pipeline-ac-session-drawer" />}
     </Card>
   );
 }
