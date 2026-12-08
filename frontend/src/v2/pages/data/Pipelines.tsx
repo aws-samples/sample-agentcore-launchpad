@@ -45,6 +45,7 @@ import {
 } from "../../ui";
 import { AgentcoreLogic, AgentcorePreviewCard, AgentcoreSourceFields, GenerationRunCard, RunPreviewCard } from "./AgentcoreSource";
 import { LogFormatStep, LogSourceFields } from "./LogSource";
+import { TracesPreviewCard } from "./TracesPreview";
 
 const STATUS_TONE: Record<V2Pipeline["status"], TagTone> = {
   idle: "gray",
@@ -321,7 +322,9 @@ export function PipelineEditor({ id }: { id: string | null }) {
   );
   const runResults = useLoad(() => (runId ? api.evaluationRunResults(runId) : Promise.resolve(null)), `pipeline-run-results:${runId}`);
   // AgentCore 生成 reads one platform agent's sessions
-  const agentList = useLoad(() => (isAgentcore ? api.listAgents() : Promise.resolve(null)), `pipeline-agents:${isAgentcore ? "on" : "off"}`);
+  // and the Agent 轨迹 preview reads each session's content with its platform agent
+  const needAgents = isAgentcore || (!!draft && !isLogs);
+  const agentList = useLoad(() => (needAgents ? api.listAgents() : Promise.resolve(null)), `pipeline-agents:${needAgents ? "on" : "off"}`);
 
   if (id && draft === null && existing.data) {
     const p = existing.data;
@@ -351,6 +354,8 @@ export function PipelineEditor({ id }: { id: string | null }) {
   }, [sessions.data, draft]);
   const agents = useMemo(() => [...new Set((sessions.data?.sessions ?? []).map((s) => s.agent).filter(Boolean))].sort(), [sessions.data]);
   const genAgents = useMemo(() => generationAgents(agentList.data?.agents ?? []), [agentList.data]);
+  // sessions are labelled by the agent's ledger name (`build_agent_mapper`)
+  const agentIds = useMemo(() => new Map((agentList.data?.agents ?? []).map((a) => [a.name, a.id])), [agentList.data]);
   const pickedAgent = genAgents.find((a) => a.id === draft?.source.agent_id);
   // sessions are labelled by the agent's (ledger) name; a saved pipeline remembers it
   const agentName = pickedAgent?.name ?? (draft?.source.agent_id ? draft.source.agent : null) ?? null;
@@ -555,26 +560,13 @@ export function PipelineEditor({ id }: { id: string | null }) {
           )}
           {isAgentcore && last?.generation && <GenerationRunCard run={last} />}
           {!isLogs && !isAgentcore && (
-          <Card title={t("v2.pipelines.preview")} sub={sessions.loading ? undefined : t("v2.pipelines.previewSub", { count: matching.length, take: Math.min(matching.length, draft.source.max_sessions) })}>
-            <Table
-              columns={[
-                { key: "sid", title: t("v2.traces.colSession"), render: (s: (typeof matching)[number]) => <span className="mono">{s.session_id}</span> },
-                { key: "agent", title: "Agent", render: (s: (typeof matching)[number]) => s.agent },
-                { key: "traces", title: t("v2.pipelines.traceCount"), className: "num", render: (s: (typeof matching)[number]) => s.traces },
-                {
-                  key: "errors",
-                  title: t("v2.traces.colStatus"),
-                  render: (s: (typeof matching)[number]) => (s.errors ? <Tag tone="red">{t("v2.traces.error", { count: s.errors })}</Tag> : <Tag tone="green">{t("v2.traces.ok")}</Tag>),
-                },
-                { key: "last", title: t("v2.pipelines.lastActive"), className: "nowrap", render: (s: (typeof matching)[number]) => fmtTime(s.last) },
-              ]}
-              rows={matching.slice(0, 8)}
-              rowKey={(s) => s.session_id}
+            <TracesPreviewCard
+              matching={matching}
+              take={Math.min(matching.length, draft.source.max_sessions)}
+              agentIds={agentIds}
               loading={sessions.loading}
               error={sessions.error}
-              empty={t("v2.pipelines.previewEmpty")}
             />
-          </Card>
           )}
         </>
       )}
