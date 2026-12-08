@@ -323,17 +323,35 @@ def test_session_aggregates_attribute_sessions_by_agent_spans_only():
     # carries the session's session.id (observed live, 2026-12-08): it must not
     # decide the session's agent, its first/last activity or its trace count.
     query = obs.q_session_aggregates()
-    assert '"AWS::BedrockAgentCore::")' in query and '"::Runtime") as s_side' in query
+    assert '"AWS::BedrockAgentCore::")\n           as s_agentcore' in query
+    assert '"::Runtime")\n           as s_side' in query
     assert "if(s_side > 0, null, resource.attributes.service.name) as s_agent_service" in query
     assert "latest(s_agent_service) as agent_service" in query
-    assert "min(s_agent_start) as agent_first_ns, max(s_agent_end) as agent_last_ns" in query
-    assert "count_distinct(s_agent_trace) as agent_traces" in query
-    # a session with no agent span at all keeps the all-span values
-    assert "coalesce(agent_last_ns, any_last_ns) as last_ns" in query
-    assert "if(agent_traces > 0, agent_traces, any_traces) as traces" in query
+    assert "coalesce(agent_service, any_service) as service" in query
     # side spans still feed cost; the sort sees the agent-side "last active"
     assert "sum(s_aws_cost) as aws_cost" in query
     assert query.index("as last_ns") < query.index("| sort last_ns desc")
+
+
+def test_session_aggregates_count_turns_without_the_runtime_meter():
+    # AgentCore writes one `AgentCore.Runtime` compute span per metering interval,
+    # each in its own trace, while the runtime session lives (33-37 for a 1-2 turn
+    # chat, measured live 2026-12-08): it may name the agent but must not count as
+    # a turn nor stretch the session's last activity over the idle tail.
+    query = obs.q_session_aggregates()
+    assert "if(s_agentcore > 0, null, traceId) as s_own_trace" in query
+    assert "count_distinct(s_own_trace) as own_traces" in query
+    assert "min(s_own_start) as own_first_ns, max(s_own_end) as own_last_ns" in query
+    # each falls back a tier when a session has no span of the agent's own
+    assert "coalesce(own_first_ns, agent_first_ns, any_first_ns) as first_ns" in query
+    assert "coalesce(own_last_ns, agent_last_ns, any_last_ns) as last_ns" in query
+    assert (
+        "if(own_traces > 0, own_traces, if(agent_traces > 0, agent_traces, any_traces))"
+        in query
+    )
+    # the Runtime span still names the agent: `service` skips side spans only
+    assert "if(s_side > 0, null, resource.attributes.service.name)" in query
+    assert "if(s_agentcore > 0, null, resource.attributes.service.name)" not in query
 
 
 def test_session_row_reads_the_agent_side_columns():

@@ -488,37 +488,53 @@ def q_root_spans(trace_ids: list[str] | None = None, limit: int = 3 * TRACE_LIMI
 """
 
 
-# A span AgentCore writes for a service the session merely touched (Memory, Gateway,
-# ...) carries the session's `session.id` too, but is not the agent's: the platform's
-# own chat-history read is a Memory `ListEvents` span stamped with that session id, so
-# letting it count made a session the playground had just shown belong to
-# `launchpad_memory-*`, move its "last active" to the read, and gain a trace per read.
-# `AgentCore.Runtime` is the agent's own runtime and stays. Such side spans still feed
-# cost / tokens / errors; only who-and-when (service, first/last, traces) skips them.
-_SIDE_SPAN_FIELDS = """fields
+# Which of a session's spans may say who ran it and when. Every span AgentCore writes
+# itself carries `aws.resource.type = AWS::BedrockAgentCore::*` and the session's
+# `session.id`, but none of them is a turn of the conversation:
+# - a side span (Memory, Gateway, ...) is not even the agent's: the platform's own
+#   chat-history read is a Memory `ListEvents` span stamped with the session id, so
+#   letting it count made a session the playground had just shown belong to
+#   `launchpad_memory-*`, move its "last active" to the read, and gain a trace per read;
+# - an `AgentCore.Runtime` span is the agent's compute meter: it names the agent's
+#   runtime (a fair `service`), but AgentCore writes one per metering interval, each in
+#   a trace of its own, for as long as the runtime session lives — 33-37 of them for a
+#   one- or two-turn chat with a ~35 min idle tail (measured live, 2026-12-08), which
+#   made every Runtime-backed session "multi-turn" and active long after its last turn.
+# So `service` skips side spans, and first/last/traces read the agent's own spans (the
+# container's telemetry and `POST /invocations`). Each falls back a tier when a session
+# has none of those spans (e.g. an agent exporting no telemetry of its own). Cost,
+# tokens and errors still sum every span.
+_SPAN_ROLE_FIELDS = """fields
            strcontains(coalesce(attributes.aws.resource.type, ""), "AWS::BedrockAgentCore::")
-         - strcontains(coalesce(attributes.aws.resource.type, ""), "::Runtime") as s_side
+           as s_agentcore,
+         s_agentcore - strcontains(coalesce(attributes.aws.resource.type, ""), "::Runtime")
+           as s_side
 | fields if(s_side > 0, null, resource.attributes.service.name) as s_agent_service,
          if(s_side > 0, null, startTimeUnixNano) as s_agent_start,
          if(s_side > 0, null, endTimeUnixNano) as s_agent_end,
-         if(s_side > 0, null, traceId) as s_agent_trace"""
+         if(s_side > 0, null, traceId) as s_agent_trace,
+         if(s_agentcore > 0, null, startTimeUnixNano) as s_own_start,
+         if(s_agentcore > 0, null, endTimeUnixNano) as s_own_end,
+         if(s_agentcore > 0, null, traceId) as s_own_trace"""
 
 
 def q_session_aggregates(limit: int = SESSION_LIMIT) -> str:
-    # `latest`/`min`/`max`/`count_distinct` skip the nulls side spans leave (verified
-    # live, 2026-12-08); a session with no agent span at all keeps the all-span values.
+    # `latest`/`min`/`max`/`count_distinct` skip the nulls the role fields leave
+    # (verified live, 2026-12-08).
     return f"""
 {SPANS_SOURCE}
 | filter ispresent(startTimeUnixNano) and ispresent(attributes.session.id)
 | {_COST_FIELDS}
-| {_SIDE_SPAN_FIELDS}
-| stats count_distinct(s_agent_trace) as agent_traces, count_distinct(traceId) as any_traces,
+| {_SPAN_ROLE_FIELDS}
+| stats count_distinct(s_own_trace) as own_traces,
+        count_distinct(s_agent_trace) as agent_traces, count_distinct(traceId) as any_traces,
         sum(is_llm) as llm_calls,
         sum(llm_in) as tokens_in,
         sum(llm_out) as tokens_out,
         sum(llm_cache_read) as cache_read, sum(llm_cache_write) as cache_write,
         {_COST_STATS},
         sum(is_error) as errors,
+        min(s_own_start) as own_first_ns, max(s_own_end) as own_last_ns,
         min(s_agent_start) as agent_first_ns, max(s_agent_end) as agent_last_ns,
         min(startTimeUnixNano) as any_first_ns, max(endTimeUnixNano) as any_last_ns,
         latest(s_agent_service) as agent_service,
@@ -527,9 +543,10 @@ def q_session_aggregates(limit: int = SESSION_LIMIT) -> str:
         latest(telemetry_model) as model
   by attributes.session.id as session_id
 | fields coalesce(agent_service, any_service) as service,
-         coalesce(agent_first_ns, any_first_ns) as first_ns,
-         coalesce(agent_last_ns, any_last_ns) as last_ns,
-         if(agent_traces > 0, agent_traces, any_traces) as traces
+         coalesce(own_first_ns, agent_first_ns, any_first_ns) as first_ns,
+         coalesce(own_last_ns, agent_last_ns, any_last_ns) as last_ns,
+         if(own_traces > 0, own_traces, if(agent_traces > 0, agent_traces, any_traces))
+           as traces
 | sort last_ns desc
 | limit {limit}
 """

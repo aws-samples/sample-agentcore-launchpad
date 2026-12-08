@@ -5208,7 +5208,14 @@ bypassing it. Ranges are whitelisted (`1h/6h/24h/7d`); trace ids
 (`^[0-9a-f]{32}$`) and session ids (`^[A-Za-z0-9_\-#:.@]{8,256}$` — `#`/`:`/`.`/`@`
 admit composite ids such as `<ulid>#feishu#<chat_id>` from external callers) are validated at
 the router **and** re-checked in the query builders before being interpolated
-into Logs Insights query strings. Token sums use one framework-specific
+into Logs Insights query strings. A session row's who-and-when is read from the
+agent's own spans: AgentCore-written spans carry the session's `session.id` too
+(`aws.resource.type = AWS::BedrockAgentCore::*`), so Memory/Gateway side spans
+(the platform's own chat-history read is a Memory `ListEvents`) never pick the
+row's `service`, and neither they nor the `AgentCore.Runtime` compute meter (one
+span and trace per metering interval while the runtime session lives) count
+toward `traces` or `first`/`last`; each falls back a tier for a session without
+such spans, and cost, tokens and errors still sum every span. Token sums use one framework-specific
 token-bearing span: terminal LLM operations (`chat` / `text_completion` /
 `generate_content`) for Strands, or the native OpenInference `AGENT` root for
 Claude Agent SDK. Strands agent-level `invoke_agent` spans and framework

@@ -2652,7 +2652,11 @@ Chat Playground 的「会话记忆」右栏通过 `OPEN IN MEMORY ↗` 深链进
 (`1h/6h/24h/7d`);trace id(`^[0-9a-f]{32}$`)与 session id
 (`^[A-Za-z0-9_\-#:.@]{8,256}$`,`#`/`:`/`.`/`@` 用于兼容外部调用方拼接的
 `<ulid>#feishu#<chat_id>` 这类复合 id)在路由层校验,并在查询构造器中**再次校验**后才会
-插入 Logs Insights 查询字符串。TOKEN 求和按框架只选择一个携带用量的 Span:
+插入 Logs Insights 查询字符串。会话行的归属与时间只看 Agent 自己的 Span：AgentCore 自己写的 Span
+（`aws.resource.type = AWS::BedrockAgentCore::*`）同样带着会话的 `session.id`，所以 Memory/Gateway
+附带 Span（平台读取对话历史本身就是一次 Memory `ListEvents`）不决定该行的 `service`；它们和
+`AgentCore.Runtime` 计费 Span（运行时会话存续期间每个计量周期一个 Span、一个 trace）都不计入
+`traces` 与 `first`/`last`。会话里没有这类 Span 时逐级回退；成本、TOKEN 与错误仍汇总全部 Span。TOKEN 求和按框架只选择一个携带用量的 Span:
 Strands 统计终端 LLM 操作(`chat` / `text_completion` /
 `generate_content`),Claude Agent SDK 统计原生 OpenInference `AGENT`
 根 Span。Strands 的 agent 级 `invoke_agent` Span 与框架 wrapper 会重复
