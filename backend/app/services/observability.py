@@ -81,7 +81,30 @@ NANOS_PER_MS = 1_000_000
 # OTel sources that emit a true root. A trace can hold two `POST /invocations`
 # spans (a Harness and its backing runtime), so anything that counts traces must
 # aggregate per traceId first (see the dashboard queries).
-ROOT_SPAN_FILTER = '(not ispresent(parentSpanId) or name = "POST /invocations")'
+#
+# AgentCore Memory spans (1 / 0). With the memory's trace delivery open (#411, so
+# AgentCore prices Memory), AgentCore writes a span for every Memory API call, carrying
+# `memory.id` (devguide "Provided span data") and, once priced, `aws.resource.type
+# AWS::BedrockAgentCore::Memory`. A call made inside an agent invocation joins that
+# trace; one with no incoming trace context (the Launchpad backend reading a session's
+# events or a memory's records) is a parentless trace of its own whose service.name is
+# the memory id. Such a memory-only trace is no agent's trajectory: it is never a root,
+# and the trace and session lists drop a trace / session made of nothing else. The
+# spans stay in every sum, so a mixed trace keeps its Memory spans and their cost.
+MEMORY_SPAN_FIELD = (
+    "(1 - (1 - ispresent(attributes.memory.id))"
+    ' * (1 - strcontains(coalesce(attributes.aws.resource.type, ""), "::Memory")))'
+)
+# The same test as a `filter` predicate: Logs Insights refuses arithmetic or
+# strcontains() as a filter condition (MalformedQueryException, live 2026-12-08).
+NOT_MEMORY_SPAN = (
+    'not ispresent(attributes.memory.id)'
+    ' and coalesce(attributes.aws.resource.type, "") not like /::Memory/'
+)
+ROOT_SPAN_FILTER = (
+    '(not ispresent(parentSpanId) or name = "POST /invocations")'
+    f" and {NOT_MEMORY_SPAN}"
+)
 
 # Anthropic-convention multipliers applied when a price entry has no explicit
 # cache_read / cache_write rate — advisory, like every cost figure here.
@@ -363,6 +386,7 @@ def q_trace_aggregates(session_id: str | None = None, limit: int = TRACE_LIMIT) 
 {SPANS_SOURCE}
 | filter {" and ".join(filters)}
 | {_COST_FIELDS}
+| fields {MEMORY_SPAN_FIELD} as s_is_memory
 | stats count(*) as span_count, sum(is_llm) as llm_count,
         sum(llm_in) as tokens_in,
         sum(llm_out) as tokens_out,
@@ -375,8 +399,10 @@ def q_trace_aggregates(session_id: str | None = None, limit: int = TRACE_LIMIT) 
         latest(resource.attributes.service.name) as service,
         latest(resource.attributes.{SPAN_PROJECT_ATTR}) as project,
         latest(telemetry_model) as model,
-        count_distinct(telemetry_model) as model_count
+        count_distinct(telemetry_model) as model_count,
+        sum(s_is_memory) as memory_spans
   by traceId
+| filter memory_spans < span_count
 | sort start_ns desc
 | limit {limit}
 """
@@ -526,6 +552,7 @@ def q_session_aggregates(limit: int = SESSION_LIMIT) -> str:
 | filter ispresent(startTimeUnixNano) and ispresent(attributes.session.id)
 | {_COST_FIELDS}
 | {_SPAN_ROLE_FIELDS}
+| fields {MEMORY_SPAN_FIELD} as s_is_memory
 | stats count_distinct(s_own_trace) as own_traces,
         count_distinct(s_agent_trace) as agent_traces, count_distinct(traceId) as any_traces,
         sum(is_llm) as llm_calls,
@@ -540,8 +567,10 @@ def q_session_aggregates(limit: int = SESSION_LIMIT) -> str:
         latest(s_agent_service) as agent_service,
         latest(resource.attributes.service.name) as any_service,
         latest(resource.attributes.{SPAN_PROJECT_ATTR}) as project,
-        latest(telemetry_model) as model
+        latest(telemetry_model) as model,
+        count(*) as span_count, sum(s_is_memory) as memory_spans
   by attributes.session.id as session_id
+| filter memory_spans < span_count
 | fields coalesce(agent_service, any_service) as service,
          coalesce(own_first_ns, agent_first_ns, any_first_ns) as first_ns,
          coalesce(own_last_ns, agent_last_ns, any_last_ns) as last_ns,
@@ -582,8 +611,9 @@ def q_dashboard_distincts(scope: str = "") -> str:
     return f"""
 {SPANS_SOURCE}{scope}
 | filter ispresent(startTimeUnixNano) and ispresent(attributes.session.id)
+| {_SPAN_ROLE_FIELDS}
 | stats count_distinct(attributes.session.id) as sessions,
-        count_distinct(resource.attributes.service.name) as agents
+        count_distinct(s_agent_service) as agents
 """
 
 

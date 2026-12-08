@@ -288,6 +288,42 @@ def test_session_filtered_query_is_well_formed():
     assert not query.startswith("|")
 
 
+def test_memory_only_traces_and_sessions_are_not_listed():
+    # The Launchpad backend's own Memory reads (ListEvents / ListMemoryRecords) become
+    # parentless traces whose service.name is the memory id once the memory's trace
+    # delivery is open: the trace and session lists drop a row made only of Memory
+    # spans, after aggregating, so a mixed trace still counts its Memory spans and cost.
+    assert "attributes.memory.id" in obs.MEMORY_SPAN_FIELD
+    assert '"::Memory"' in obs.MEMORY_SPAN_FIELD
+    for query in (
+        obs.q_trace_aggregates(),
+        obs.q_trace_aggregates(session_id="abc12345"),
+        obs.q_session_aggregates(),
+    ):
+        assert f"| fields {obs.MEMORY_SPAN_FIELD} as s_is_memory" in query
+        assert "sum(s_is_memory) as memory_spans" in query
+        # filtered after the stats (on the aggregate), never on the raw spans
+        assert query.index("memory_spans\n  by ") < query.index(
+            "| filter memory_spans < span_count"
+        ) < query.index("| sort")
+    assert "count(*) as span_count" in obs.q_session_aggregates()
+    # a Memory span is never a trace's root: dashboards and root lookups skip it. A
+    # filter predicate cannot be arithmetic / strcontains() (MalformedQueryException).
+    assert obs.NOT_MEMORY_SPAN in obs.ROOT_SPAN_FILTER
+    assert "strcontains" not in obs.ROOT_SPAN_FILTER
+    assert "not ispresent(attributes.memory.id)" in obs.NOT_MEMORY_SPAN
+    assert "not like /::Memory/" in obs.NOT_MEMORY_SPAN
+    for query in (obs.q_root_spans(), obs.q_dashboard_series("24h"), obs.q_dashboard_totals()):
+        assert obs.ROOT_SPAN_FILTER in query
+
+
+def test_dashboard_agent_count_skips_side_spans():
+    # the backend's Memory reads carry a session's id, but the memory is no agent
+    distincts = obs.q_dashboard_distincts()
+    assert f"| {obs._SPAN_ROLE_FIELDS}\n" in distincts
+    assert "count_distinct(s_agent_service) as agents" in distincts
+
+
 def test_global_span_queries_cover_legacy_and_unified_groups():
     queries = [
         obs.q_trace_aggregates(),
