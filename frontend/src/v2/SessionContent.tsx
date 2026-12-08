@@ -44,7 +44,8 @@ export function SessionDrawer({
   testId = "v2-session-drawer",
 }: {
   session: ObsSessionRow;
-  agentId: string;
+  /** attributes a session no ledger row claims (see `useSessionPreviews`) */
+  agentId?: string | null;
   footer?: ReactNode;
   onClose: () => void;
   testId?: string;
@@ -52,7 +53,7 @@ export function SessionDrawer({
   const { t } = useTranslation();
   const transcript = useLoad(
     () => api.obsSessionTranscript(session.session_id, agentId, session.first),
-    `session-transcript:${session.session_id}:${agentId}`,
+    `session-transcript:${session.session_id}:${agentId ?? ""}`,
   );
   const turns = transcript.data?.transcript.turns ?? [];
   return (

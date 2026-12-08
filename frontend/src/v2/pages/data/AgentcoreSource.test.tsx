@@ -113,7 +113,7 @@ describe("AgentcoreSourceFields / AgentcorePreviewCard", () => {
     const html = renderToStaticMarkup(
       <AgentcorePreviewCard preview={{ picked: [], fresh: [row], overflow: 0, singleTurn: 1 }} agentId="a1" picked loading={false} error={null} />,
     );
-    expect(html).toContain("Too recent");
+    expect(html).toContain("Deferred (active)");
     expect(html).toContain("1 single-turn session(s) left out");
   });
 
@@ -173,7 +173,7 @@ describe("run-sourced generation (P3)", () => {
         error={null}
       />,
     );
-    expect(html).toContain("1 session(s) will be sent");
+    expect(html).toContain("1 session(s) included in this run");
     expect(html).toContain("0.30");
     expect(html).toContain("Above threshold");
     expect(html).toContain("Unscored");
