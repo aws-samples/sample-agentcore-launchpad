@@ -4779,7 +4779,8 @@ teardown sweeps it by name together with its targets — see
 
 ## AWS Context
 
-`/v2/aws-context` (`frontend/src/v2/pages/AwsContext.tsx`) shows the workspace's
+`/v2/aws-context` and `/v3/aws-context` share `frontend/src/v2/pages/AwsContext.tsx`.
+V3 uses its own shell and theme through the V2 hosting adapter. Both show the workspace's
 **Agent Contexts** (GLOSSARY.md). An Agent Context is an AWS Context resource built
 from connected databases (AWS Glue Data Catalog, Databricks, Snowflake) and documents
 (Bedrock knowledge bases): a context graph of entities, relationships and ontology
@@ -4805,21 +4806,62 @@ only reads them.
   retry). A worker thread reads the blocking boto3 event stream into a queue, and a
   `: keep-alive` comment is sent every 15 s while AWS Context is silent. The backend
   normalizes the stream:
-  - trace events become `step` events (`Planning` / `Retrieval`, with the queries and
-    retriever ARNs each step ran);
-  - `responseEvent` chunks become `token` events;
-  - the final `result` becomes `done` (answer, citations, up to 30 deduplicated
-    retrieved sources with 400-character snippets);
-  - modelled stream exceptions and failures become `error` events (`aws_context.*`).
+  - Trace events become `step` events in arrival order. Each carries the AWS event ID,
+    occurrence time, elapsed time at the backend, status, warnings, failures and any
+    planned queries and retriever identifiers.
+  - `responseEvent` chunks become `token` events.
+  - The final `result` becomes `done` with the answer, citations and up to 100 retrieved
+    sources deduplicated by kind and ID. Cited sources have priority at the cap.
+    Each source includes up to 400 characters of text and selected display metadata.
+  - Modelled stream exceptions and failures become `error` events (`aws_context.*`).
 
   The answer may arrive only in `result`, with no `responseEvent` chunks (observed
   live on 2026-12-05). The console sends its answered turns as `messages` history,
   the newest 10, plus a per-conversation `sessionId`. The route is billable
   (`SOURCE_AWS_CONTEXT`) against the caller's project budget.
+- **Chat with context** (`?view=playground&id=…`). The connection diagram shows
+  what is available. The trace follows service events, including speculative retrieval
+  before planning and parallel actions. Each marker represents one event. Stepping
+  through a finished turn makes no AWS calls. A retriever links to a returned node
+  only on an exact ID match. AWS provides ranked context across the whole turn, so
+  the UI does not assign individual results to queries by order or by text similarity.
+  The Context tab filters by entity kind, text and citation status. Each numbered
+  citation links an original answer range (end exclusive) to its references. A missing
+  source still shows its ID. A stopped or failed turn retains any events already received.
+  The browser keeps the first 100 events per turn and flags overflow.
+
+  The console keeps the conversation and imported questions in page memory. Changing
+  Agent Context, project or workspace clears them. New conversation keeps the questions
+  and rotates the session ID. Load questions reads up to 200 valid `scenarios[].query`
+  strings from a JSON file up to 1 MiB. Choosing a question fills the composer.
+  Only submitting it starts a billable request. Expected answers and assertions never
+  enter the message history.
+
+  See [AWS Context agentic retrieval](https://docs.aws.amazon.com/context/latest/userguide/agentic-retrieval.html)
+  for the stream semantics.
+- **Connection drill-down** (`POST /api/aws-context/{id}/schema`). Expanding a
+  connection uses `SearchAgentContext` with a table or document node-type filter.
+  Results must include that mapped connection's ARN. Opening a table revalidates
+  its ID against those results and calls `TraverseAgentContext` for one outgoing
+  `AWS::CONTEXT::HAS_COLUMN` hop. Columns must match both the parent ID and the
+  connection. The browser caches expansions while the connection tab stays open.
+  The view describes indexed metadata. Ranked search can omit tables and
+  DynamoDB fields can be absent. Each operation reads up to five pages and stops
+  on an empty page or repeated token. No SQL or source records are requested.
+- **Full-screen graphs.** The Sources view opens with cited sources only. All
+  sources includes the remaining retrieved items without another AWS call.
+  Items are grouped by table ID or display category. A referenced parent can
+  be visible even when that table
+  has no retrieved snippet. Solid table links come from `tableNodeId`. Dashed
+  paths organize results for display. Citation paths connects answer spans to
+  references by kind and ID, retaining ID-only references. Changing the graph
+  selection or zoom never issues a retrieval. Both consoles share the same graph.
 - **Permissions.** Hub credentials are administrator-level (setup.md). A spoke
-  workspace role (template v5) adds `AwsContextRead`: `ListAgentContexts`,
-  `GetAgentContext`, `GetConnection` and `AgenticRetrieveStream` on `*`, because
-  listing is account-scoped. Agents never use this role: an agent reads its own
+  workspace role grants `AwsContextRead` for `ListAgentContexts`, `GetAgentContext`,
+  `GetConnection` and `AgenticRetrieveStream`. Template v6 adds `AwsContextGraphRead`
+  for `SearchAgentContext` and `TraverseAgentContext` on that account's Agent Contexts.
+  The schema and playground routes both require `project.use` and pass through the
+  project budget check. Agents never use this role. An agent reads its own
   Agent Context with its execution role (ADR 0003).
 - **Binding an agent** (`AgentSpec.agent_context = {agent_context_id, name, tools}`,
   `templates/agent_context_support.py`). Harness, HTTP `zip_runtime` and Claude Agent

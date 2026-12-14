@@ -24,9 +24,9 @@ describe("hostedGroups", () => {
   it("lists the Agent IDE, AWS Context and the legacy COA context layer for members in the build group", () => {
     const build = hostedGroups(false).find((g) => g.items.some((i) => i.to === "/v2/coding"));
     const paths = build?.items.map((i) => i.to) ?? [];
-    expect(paths).toEqual(expect.arrayContaining(["/v2/coding", "/v2/aws-context", "/v2/context-layer"]));
+    expect(paths).toEqual(expect.arrayContaining(["/v2/coding", "/v3/aws-context", "/v2/context-layer"]));
     // AWS Context takes the context layer's place; the legacy entry follows it
-    expect(paths.indexOf("/v2/aws-context")).toBe(paths.indexOf("/v2/context-layer") - 1);
+    expect(paths.indexOf("/v3/aws-context")).toBe(paths.indexOf("/v2/context-layer") - 1);
   });
 
   it("offers both AWS Context and the legacy COA context layer to Menu settings", () => {
@@ -99,6 +99,7 @@ describe("v3TwinOf", () => {
   it("sends a rebuilt V2 page to its V3 page", () => {
     expect(v3TwinOf("/v2", "")).toBe("/v3");
     expect(v3TwinOf("/v2/chat", "?agent=a")).toBe("/v3/chat?agent=a");
+    expect(v3TwinOf("/v2/aws-context", "?view=playground&id=ac-1")).toBe("/v3/aws-context?view=playground&id=ac-1");
     expect(v3TwinOf("/v2/registry", "")).toBe("/v3/registry");
     expect(v3TwinOf("/v2/registry", "?view=detail&id=r1")).toBe("/v3/registry?id=r1");
     expect(v3TwinOf("/v2/knowledge-bases", "?view=detail&id=kb1&tab=retrieve")).toBe("/v3/knowledge?id=kb1");

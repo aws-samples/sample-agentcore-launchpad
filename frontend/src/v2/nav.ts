@@ -52,6 +52,8 @@ export interface V2NavItem {
   perm?: string;
   /** shown in the pared-down `business` sidebar mode too (see lib/nav-mode.ts) */
   business?: boolean;
+  /** Show the New badge beside this module in both console sidebars. */
+  isNew?: boolean;
   /** exact-match active state (the /v2 index) */
   end?: boolean;
   /** other path prefixes that belong to this entry (e.g. the classic create
@@ -111,7 +113,7 @@ export const V2_NAV: V2NavGroup[] = [
       { to: "/v2/registry", labelKey: "nav.registry", icon: SquareStack, v2: true, hintKey: "glossary.registry" },
       { to: "/v2/knowledge-bases", labelKey: "nav.knowledgeBases", icon: LibraryBig, v2: true, business: true, hintKey: "glossary.knowledgeBase" },
       // the workspace's AWS Context Agent Contexts (GLOSSARY.md); in the pared-down sidebar too
-      { to: "/v2/aws-context", labelKey: "nav.awsContext", icon: Waypoints, v2: true, business: true, hintKey: "glossary.agentContext" },
+      { to: "/v2/aws-context", labelKey: "nav.awsContext", icon: Waypoints, v2: true, business: true, isNew: true, hintKey: "glossary.agentContext" },
       // the legacy COA context layer: existing agents keep it, no new agent binds to it
       { to: "/v2/context-layer", labelKey: "nav.contextLayer", icon: Network, v2: true, hintKey: "glossary.contextLayer" },
     ],

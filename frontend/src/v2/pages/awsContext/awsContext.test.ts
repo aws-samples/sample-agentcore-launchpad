@@ -76,6 +76,7 @@ describe("AWS Context playground turns", () => {
     let turn = newTurn(1, "q");
     for (let i = 0; i < MAX_STEPS + 5; i += 1) turn = applyEvent(turn, "step", { step: "Retrieval", status: "SUCCEEDED", message: String(i), actions: [], warnings: [], failures: [] });
     expect(turn.steps).toHaveLength(MAX_STEPS);
+    expect(turn.truncated).toBe(true);
   });
 
   it("ends a cut-off stream as incomplete, an aborted one as stopped, and keeps a finished one", () => {
@@ -119,5 +120,24 @@ describe("AWS Context wizard prefill", () => {
     expect(link).toBe(`/v2/agents?view=new&method=harness&agent_context=${AC}&agent_context_name=HR`);
     expect(agentContextPrefill(new URLSearchParams(link.split("?")[1]))?.id).toBe(AC);
     expect(editAgentLink("a1", { id: AC, name: "" })).toBe(`/v2/agents?view=edit&id=a1&agent_context=${AC}`);
+  });
+});
+
+describe("AWS Context evidence", () => {
+  it("slices the original answer by character and refuses invalid ranges", async () => {
+    const { passage } = await import("./playgroundState");
+    expect(passage("📦**退货**", 3, 5)).toBe("退货");
+    expect(passage("ab", 0, 3)).toBe("");
+    expect(passage("ab", null, 1)).toBe("");
+  });
+
+  it("keeps node and document identity separate and discards answer keys", async () => {
+    const { shortId, scenarioQuestions } = await import("./playgroundState");
+    expect(shortId("glueTable:arn%3Aaws%3Aglue%3Atable%252Freturns")).toBe("returns");
+    expect(shortId("a%xy")).toBe("a%xy");
+    expect(scenarioQuestions({ scenarios: [null, { query: " ask ", groundTruth: "hidden" }, { query: 3 }] })).toEqual(["ask"]);
+    const result = { ...done, sources: [{ ...done.sources[0], id: "glueTable:employees" }] };
+    expect(rankedSources(result)[0].cited).toBe(false);
+    expect(uncitedReferences(result)).toContain("glueTable:employees");
   });
 });

@@ -20,7 +20,7 @@ event      data
 step       ``{step, status, message, actions: [{query, sources}]}`` — AWS Context's
            trace events (``Planning`` / ``Retrieval``; message ≤ 300 chars)
 token      ``{text}`` — answer text as AWS Context streams it
-done       ``{answer, citations: [{start, end, references}], sources (≤ 30),
+done       ``{answer, citations: [{start, end, references}], sources (≤ 100),
            source_count, total_ms}``
 error      ``{code, message}`` — ``aws_context.*`` codes
 =========  =====================================================================
@@ -68,7 +68,8 @@ MAX_MESSAGE_CHARS = 35000
 STREAM_READ_TIMEOUT_S = 310
 HEARTBEAT_S = 15.0
 STEP_MESSAGE_MAX = 300
-SOURCE_LIMIT = 30
+SOURCE_LIMIT = 100
+QUERY_LIMIT = 35000
 SNIPPET_MAX = 400
 
 def mcp_endpoint(region: str) -> str:
@@ -349,16 +350,19 @@ def sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
-def _step(event: dict[str, Any]) -> dict[str, Any]:
+def _step(event: dict[str, Any], started: float) -> dict[str, Any]:
     attrs = event.get("attributes") or {}
     actions = []
     for action in attrs.get("actions") or []:
         actions.append({
-            "query": str(action.get("inputQuery") or "")[:STEP_MESSAGE_MAX],
+            "query": str(action.get("inputQuery") or "")[:QUERY_LIMIT],
             "sources": [str(s.get("identifier")) for s in action.get("sourceRetrievers") or []
                         if s.get("identifier")],
         })
     return {
+        "id": event.get("id"),
+        "occurred_at": _iso(event.get("occurredAt")),
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
         "step": attrs.get("step"),
         "status": attrs.get("status"),
         "message": str(attrs.get("message") or "")[:STEP_MESSAGE_MAX],
@@ -401,29 +405,122 @@ def _source(item: dict[str, Any]) -> dict[str, Any]:
         label = str(props.get("name") or props.get("classLabel") or props.get("tableName")
                     or ident)
     text = ((item.get("content") or {}).get("text") or item.get("summary") or
-            props.get("description") or "")
-    return {"kind": kind, "id": ident, "label": label[:200],
-            "snippet": str(text)[:SNIPPET_MAX]}
+            props.get("description") or props.get("definition") or "")
+    # Preserve only display metadata. Never forward arbitrary properties or binary content.
+    source = {"kind": kind, "id": ident, "label": label[:200],
+              "snippet": str(text)[:SNIPPET_MAX]}
+    for key in ("nodeType", "vendor", "databaseName", "tableName", "dataType", "schemaName"):
+        if isinstance(props.get(key), str) and props[key]:
+            source[key] = props[key][:200]
+    if isinstance(props.get("tableNodeId"), str):
+        source["tableNodeId"] = props["tableNodeId"]
+    if kind == "edge" and edge.get("from") and edge.get("to"):
+        source.update(fromId=edge["from"], toId=edge["to"])
+    return source
+
+
+_TABLE = "AWS::CONTEXT::TABLE"
+_COLUMN = "AWS::CONTEXT::COLUMN"
+_DOCUMENT = "AWS::BEDROCK_KNOWLEDGE_BASE::DOCUMENT"
+_SCHEMA_PAGES = 5
+
+
+def _belongs_to(item: dict[str, Any], connection_id: str) -> bool:
+    """Join on the actual Context connection ARN, never on a display name."""
+    props = item.get("properties") or {}
+    ids = _property(props.get("aws:context:connection-arns"))
+    if isinstance(ids, str):
+        try:
+            ids = json.loads(ids)
+        except ValueError:
+            return False
+    return isinstance(ids, list) and connection_id in ids
+
+
+def _schema_nodes(
+    client: Any, context_id: str, connection_id: str, kind: str, table_id: str | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Bounded graph reads. Search is ranked discovery, not a catalog inventory."""
+    args: dict[str, Any] = {"agentContextId": context_id}
+    if table_id:
+        read = client.traverse_agent_context
+        args.update(nodeId=table_id, maxResults=200, traversalStrategy={
+            "direction": "OUTGOING", "maxDepth": 1, "edgeTypes": ["AWS::CONTEXT::HAS_COLUMN"],
+        })
+    else:
+        read = client.search_agent_context
+        args.update(query="document" if kind == _DOCUMENT else "table", searchType="AUTO",
+                    maxResults=50, filter={"equalTo": {
+                        "key": "nodeType", "value": {"stringValue": kind},
+                    }})
+    found: dict[str, dict[str, Any]] = {}
+    for _ in range(_SCHEMA_PAGES):
+        page = read(**args)
+        if page.get("authorizationRequired"):
+            raise AppError("aws_context.access_denied", "Source requires sign-in", status_code=403)
+        items = page.get("items") or []
+        for item in items:
+            if not item.get("nodeId") or not _belongs_to(item, connection_id):
+                continue
+            source = _source(item)
+            if source.get("nodeType") != kind:
+                continue
+            if table_id and source.get("tableNodeId") != table_id:
+                continue
+            found[source["id"]] = source
+        token = page.get("nextToken")
+        # AUTO can continue issuing tokens on empty pages after the last hit.
+        if not token or not items or token == args.get("nextToken"):
+            break
+        args["nextToken"] = token
+    return sorted(found.values(), key=lambda s: s["label"].casefold()), bool(token and items)
+
+
+def browse_schema(
+    ctx: WorkspaceContext, agent_context_id: str, connection_id: str, table_id: str | None,
+) -> dict[str, Any]:
+    """Only browse nodes of a connection mapped to this workspace's Agent Context."""
+    client = _client(ctx)
+    missing = NotFoundError("aws_context.schema_not_found", "Unknown connection or table")
+    try:
+        context = client.get_agent_context(agentContextId=agent_context_id)
+        mapping = next((m for m in context.get("connectionMappings") or []
+                        if m.get("connectionId") == connection_id), None)
+        if not mapping:
+            raise missing
+        documents = mapping.get("type") == "BEDROCK_KNOWLEDGE_BASE"
+        nodes, limited = _schema_nodes(client, agent_context_id, connection_id,
+                                       _DOCUMENT if documents else _TABLE)
+        if table_id:
+            if documents or not any(node["id"] == table_id for node in nodes):
+                raise missing
+            nodes, limited = _schema_nodes(client, agent_context_id, connection_id,
+                                           _COLUMN, table_id)
+    except (ClientError, BotoCoreError) as exc:
+        raise _error(exc, agent_context_id) from exc
+    return {"items": nodes, "limited": limited}
 
 
 def done_data(result: dict[str, Any], total_ms: int) -> dict[str, Any]:
     retrieved = result.get("retrievedContext") or []
-    seen: set[str] = set()
-    sources = []
+    citations = [
+        {"start": c.get("startIndex"), "end": c.get("endIndex"),
+         "references": [_reference(r) for r in c.get("references") or []]}
+        for c in result.get("citations") or []
+    ]
+    cited = {(r["kind"], r["id"]) for c in citations for r in c["references"]}
+    sources = {}
     for item in retrieved:
         source = _source(item)
-        if source["id"] in seen:
-            continue
-        seen.add(source["id"])
-        sources.append(source)
+        sources.setdefault((source["kind"], source["id"]), source)
+    # When capped, reserve room for cited entries, preserving rank within each group.
+    keys = list(sources)
+    if len(keys) > SOURCE_LIMIT:
+        keys.sort(key=lambda key: key not in cited)
     return {
         "answer": result.get("answer") or "",
-        "citations": [
-            {"start": c.get("startIndex"), "end": c.get("endIndex"),
-             "references": [_reference(r) for r in c.get("references") or []]}
-            for c in result.get("citations") or []
-        ],
-        "sources": sources[:SOURCE_LIMIT],
+        "citations": citations,
+        "sources": [sources[k] for k in keys[:SOURCE_LIMIT]],
         "source_count": len(sources),
         "total_ms": total_ms,
     }
@@ -437,7 +534,7 @@ def normalize(event: dict[str, Any], started: float) -> list[tuple[str, dict[str
     """One boto3 stream event → zero or more (SSE event, data) pairs."""
     out: list[tuple[str, dict[str, Any]]] = []
     if "traceEvent" in event:
-        out.append(("step", _step(event["traceEvent"])))
+        out.append(("step", _step(event["traceEvent"], started)))
     if "responseEvent" in event:
         text = (event["responseEvent"] or {}).get("text") or ""
         if text:

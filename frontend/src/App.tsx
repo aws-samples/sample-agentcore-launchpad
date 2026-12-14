@@ -386,6 +386,11 @@ export default function App() {
                 }
               />
               <Route
+                element={<RouteChunk><V3Shell hosted="v2" /></RouteChunk>}
+              >
+                <Route path="v3/aws-context" element={<V2AwsContext />} />
+              </Route>
+              <Route
                 path="v3"
                 element={
                   <RouteChunk>

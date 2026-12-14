@@ -95,6 +95,21 @@ def get_agent_context(
         db, viewer, ws.id, agent_context_id)}}
 
 
+class SchemaRequest(BaseModel):
+    connection_id: str = Field(min_length=1, max_length=2048)
+    table_id: str | None = Field(default=None, min_length=1, max_length=4096)
+
+
+@router.post("/{agent_context_id}/schema")
+def browse_schema(
+    agent_context_id: AgentContextId,
+    req: SchemaRequest,
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Discover connected tables and documents or expand one table's indexed columns."""
+    return aws_context.browse_schema(ws.context, agent_context_id, req.connection_id, req.table_id)
+
+
 @router.post("/{agent_context_id}/playground")
 def playground(
     agent_context_id: AgentContextId,

@@ -1,7 +1,7 @@
 import { PlayCircle } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useMatch, useNavigate } from "react-router-dom";
 
 import { useVideoCatalog } from "../../../lib/useVideoCatalog";
 import {
@@ -25,7 +25,7 @@ const CatalogContext = createContext<VideoCatalog | null>(null);
 
 /**
  * Per-module demo videos: the shell loads the published catalog once and every
- * PageHeader gets a 演示视频 button when its sidebar module has V2 recordings.
+ * PageHeader gets a 演示视频 button for its module and console version.
  * A failed load just shows no button.
  */
 export function ModuleDemoProvider({ children }: { children: ReactNode }) {
@@ -44,21 +44,23 @@ export function ModuleDemoProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function ModuleDemoButton() {
+export function ModuleDemoButton({ v3Only = false }: { v3Only?: boolean }) {
   const { t } = useTranslation();
   const catalog = useContext(CatalogContext);
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState(false);
-  const item = activeNavItem(pathname, search);
+  const v3Context = useMatch("/v3/aws-context");
+  if (v3Only && !v3Context) return null;
+  const item = activeNavItem(v3Context ? "/v2/aws-context" : pathname, search);
   // the library itself is where every video already is
   const collection = catalog && item && item.to !== LIBRARY_PATH
-    ? moduleVideoCollection(catalog, item.videoPath?.(new URLSearchParams(search)) ?? item.to)
+    ? moduleVideoCollection(catalog, item.videoPath?.(new URLSearchParams(search)) ?? item.to, v3Context ? "v3" : "v2")
     : null;
   if (!collection) return null;
   const count = collection.videos.length;
   return (
     <>
-      <Button size="sm" title={t("videos.moduleDemoHint")} onClick={() => setOpen(true)} testId="v2-module-demo">
+      <Button size={v3Context ? undefined : "sm"} title={t("videos.moduleDemoHint")} onClick={() => setOpen(true)} testId="v2-module-demo">
         <PlayCircle size={14} aria-hidden="true" />
         {count > 1 ? `${t("videos.moduleDemo")} · ${count}` : t("videos.moduleDemo")}
       </Button>
@@ -73,8 +75,9 @@ function ModuleDemoDrawer({ collection, onClose }: { collection: VideoCollection
   const locale: VideoLocale = i18n.resolvedLanguage?.startsWith("zh") ? "zh-CN" : "en";
   const [currentId, setCurrentId] = useState(collection.videos[0].id);
   const video = collection.videos.find((item) => item.id === currentId) ?? collection.videos[0];
+  const library = video.consoleVersion === "v3" ? "/v3/videos" : LIBRARY_PATH;
   const openInLibrary = () =>
-    navigate(`${LIBRARY_PATH}?${new URLSearchParams({ view: "watch", video: video.id, version: "v2" })}`);
+    navigate(`${library}?${new URLSearchParams({ view: "watch", video: video.id, version: video.consoleVersion })}`);
   return (
     <Drawer
       wide
@@ -107,7 +110,7 @@ function DemoPlayback({
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const { media, alerts, mediaFailed, playChapter } = useVideoPlayback(video, locale);
+  const { media, alerts, mediaFailed, playChapter } = useVideoPlayback(video, locale, { autoPlay: video.consoleVersion === "v3" });
   const hasSeries = videos.length > 1;
   const [directory, setDirectory] = useState<"series" | "chapters">(hasSeries ? "series" : "chapters");
   return (

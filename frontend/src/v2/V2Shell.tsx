@@ -272,6 +272,7 @@ export function V2Shell({ classic = false }: { classic?: boolean }) {
                           >
                             <Icon size={16} aria-hidden="true" />
                             {t(item.labelKey)}
+                            {item.isNew && <span className="v2-nav-new">{t("nav.newBadge")}</span>}
                           </Link>
                         );
                       })}

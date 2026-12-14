@@ -354,6 +354,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # playground runs a billed AgenticRetrieveStream, so it is project participation ----
     ("GET", "/api/aws-context"): MEMBER,
     ("GET", "/api/aws-context/{agent_context_id}"): MEMBER,
+    ("POST", "/api/aws-context/{agent_context_id}/schema"): PERM_PROJECT_USE,
     ("POST", "/api/aws-context/{agent_context_id}/playground"): PERM_PROJECT_USE,
     # ---- COA context layer: connecting a deployment creates a Connection (a vaulted
     # client secret) and a workload identity, so it is ADMIN; a member's own
