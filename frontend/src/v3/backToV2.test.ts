@@ -30,6 +30,7 @@ describe("v2CounterpartOf", () => {
 
   it("carries the record and the tab across", () => {
     expect(v2CounterpartOf("/v3/registry", "?id=r1")).toBe("/v2/registry?view=detail&id=r1");
+    expect(v2CounterpartOf("/v3/aws-context", "?view=playground&id=ac-1")).toBe("/v2/aws-context?view=playground&id=ac-1");
     expect(v2CounterpartOf("/v3/releases", "?id=p1")).toBe("/v2/promotions?view=detail&id=p1");
     expect(v2CounterpartOf("/v3/governance", "?tab=tools")).toBe("/v2/governance?tab=tools");
     expect(v2CounterpartOf("/v3/tasks", "?view=detail&id=t1")).toBe("/v2/eval/tasks?view=detail&id=t1");

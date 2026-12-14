@@ -169,6 +169,7 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("POST", "/api/coding/repos/{repo_id}/interrupt"): FREE,
     ("POST", "/api/coding/repos/{repo_id}/turns"): Billable(SOURCE_CODING),
     # ---- AWS Context: the playground runs an AgenticRetrieveStream (AWS bills it) ----
+    ("POST", "/api/aws-context/{agent_context_id}/schema"): Billable(SOURCE_AWS_CONTEXT),
     ("POST", "/api/aws-context/{agent_context_id}/playground"): Billable(SOURCE_AWS_CONTEXT),
     # ---- the COA context layer: connecting, consent and the demo account are
     # bookkeeping; the playground runs a COA agent turn (model tokens) ----

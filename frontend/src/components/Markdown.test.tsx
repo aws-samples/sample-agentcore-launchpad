@@ -31,6 +31,11 @@ describe("Markdown model-output repairs", () => {
       '<div class="md"><p><strong>ok</strong> and <code>**raw**</code></p></div>',
     );
   });
+
+  it("preserves a field name inside Chinese emphasis from AWS Context", () => {
+    const out = html("退款从**退款完成日期（`refund_date`）**当天开始冲减净销售额。");
+    expect(out).toContain("退款从<strong>退款完成日期（<code>refund_date</code>）</strong>当天");
+  });
 });
 
 describe("Markdown links", () => {

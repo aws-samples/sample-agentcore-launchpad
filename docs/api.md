@@ -1127,7 +1127,8 @@ read-only, and nothing is stored in the ledger. See
 |---|---|---|---|
 | `GET` | `/api/aws-context` | member | `{agent_contexts: [{id, arn, name, description, status, created_at, updated_at}], account_id, region, mcp_endpoint}`, newest first |
 | `GET` | `/api/aws-context/{agent_context_id}` | member | `{agent_context: {…summary, mcp_server_url, region, entity_resolution, trace_analysis, workforce_sign_in, encryption, connections: [{connection_id, type, ontology_ids, path, name, status, source_arn, error}], agents: [{id, name, method, tools}]}}`. `agents` are the workspace's live agents bound to it; one the caller may not see has `id`/`name` null. `404 aws_context.not_found`, `403 aws_context.access_denied`, `502 aws_context.unavailable` |
-| `POST` | `/api/aws-context/{agent_context_id}/playground` | `project.use`, billable | Body `{query (≤ 4000), history?: [{role: user\|assistant, content}], session_id?}` → SSE: `step {step, status, message, actions, warnings, failures}`, `token {text}`, `done {answer, citations, sources, source_count, total_ms}`, `error {code, message}`, and `: keep-alive` comments |
+| `POST` | `/api/aws-context/{agent_context_id}/schema` | `project.use`, billable | Body `{connection_id, table_id?}` → `{items, limited}`. Use the mapped connection ID from the detail. Supply a table's returned `id` as `table_id` to fetch indexed columns. Items carry `id`, `label`, `nodeType`, `snippet` and available schema metadata. Unknown mappings or tables return `404 aws_context.schema_not_found`. |
+| `POST` | `/api/aws-context/{agent_context_id}/playground` | `project.use`, billable | Body `{query (≤ 4000), history?: [{role: user\|assistant, content}], session_id?}` → SSE: `step {id, occurred_at, elapsed_ms, step, status, message, actions, warnings, failures}`, `token {text}`, `done {answer, citations, sources, source_count, total_ms}`, `error {code, message}`, and `: keep-alive` comments |
 
 ## Console Context Layer API (COA)
 

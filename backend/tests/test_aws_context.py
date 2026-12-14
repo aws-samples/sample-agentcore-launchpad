@@ -285,3 +285,99 @@ def test_messages_keep_the_last_hundred_turns():
     out = aws_context.messages_for("last", history)
     assert len(out) == aws_context.MAX_MESSAGES
     assert out[-1] == {"role": "USER", "content": "last"}
+
+
+def test_trace_keeps_query_timing_and_service_identity():
+    query = "SELECT " + "column, " * 90 + "last_column FROM tickets"
+    event = {"traceEvent": {**TRACE["traceEvent"], "attributes": {
+        "actions": [{"inputQuery": query}], "warnings": [{"message": "partial"}],
+    }}}
+    _, step = aws_context.normalize(event, 0)[0]
+    assert step["id"] == "t1" and step["occurred_at"] == T0.isoformat()
+    assert step["elapsed_ms"] >= 0
+    assert step["actions"][0]["query"] == query
+    assert step["warnings"] == ["partial"]
+
+
+def test_cited_metadata_survives_cap_and_same_id_across_kinds(monkeypatch):
+    monkeypatch.setattr(aws_context, "SOURCE_LIMIT", 2)
+    result = aws_context.done_data({
+        "retrievedContext": [
+            {"entityType": "NODE", "nodeId": "other"},
+            {"entityType": "DOCUMENT", "documentId": "same"},
+            {"entityType": "NODE", "nodeId": "same", "properties": {
+                "name": {"stringValue": "status"}, "vendor": {"stringValue": "DYNAMODB"},
+                "tableNodeId": {"stringValue": "table:1"}, "extra": {"stringValue": "private"},
+            }},
+        ],
+        "citations": [{"references": [{"nodeId": "same"}, {"documentId": "same"}]}],
+    }, 17)
+    assert result["source_count"] == 3
+    doc, node = result["sources"]
+    assert doc["kind"] == "document"
+    assert node == {"kind": "node", "label": "status", "id": "same", "snippet": "",
+                    "vendor": "DYNAMODB", "tableNodeId": "table:1"}
+
+
+def _graph_node(node_id, kind, connection="arn:conn/glue", **metadata):
+    return {"nodeId": node_id, "properties": {
+        "name": {"stringValue": node_id},
+        "nodeType": {"stringValue": kind},
+        "aws:context:connection-arns": {"stringValue": json.dumps([connection])},
+        **{k: {"stringValue": v} for k, v in metadata.items()},
+    }}
+
+
+def test_graph_drilldown_pages_and_checks_membership(fake, client):
+    api = fake["client"]
+    table = _graph_node("orders", "AWS::CONTEXT::TABLE")
+    other = _graph_node("foreign", "AWS::CONTEXT::TABLE", connection="arn:conn/other")
+    column = _graph_node("order_id", "AWS::CONTEXT::COLUMN", tableNodeId="orders",
+                         dataType="string", extra="private")
+    wrong = _graph_node("other", "AWS::CONTEXT::COLUMN", tableNodeId="foreign")
+    malformed = _graph_node("malformed", "AWS::CONTEXT::TABLE")
+    malformed["properties"]["aws:context:connection-arns"]["stringValue"] = "arn:conn/glue"
+
+    def search(**params):
+        assert params["agentContextId"] == AC
+        if "nextToken" not in params:
+            return {"items": [other, malformed], "nextToken": "next"}
+        return {"items": [table, table]}
+
+    def traverse(**params):
+        assert params["nodeId"] == "orders"
+        assert params["traversalStrategy"]["edgeTypes"] == ["AWS::CONTEXT::HAS_COLUMN"]
+        return {"items": [wrong, column]}
+
+    api.search_agent_context = search
+    api.traverse_agent_context = traverse
+    path = f"/api/aws-context/{AC}/schema"
+    body = {"connection_id": "arn:conn/glue"}
+    assert client.post(path, json={"connection_id": "other"}).status_code == 404
+    assert client.post(path, json={**body, "table_id": "foreign"}).status_code == 404
+    res = client.post(path, json=body)
+    assert [x["id"] for x in res.json()["items"]] == ["orders"]
+    res = client.post(path, json={**body, "table_id": "orders"})
+    assert [x["id"] for x in res.json()["items"]] == ["order_id"]
+    assert res.json()["items"][0]["dataType"] == "string"
+    assert "private" not in res.text
+
+
+def test_graph_documents_and_empty_search_tail(fake):
+    api = fake["client"]
+    doc = _graph_node("rules", "AWS::BEDROCK_KNOWLEDGE_BASE::DOCUMENT", connection="arn:conn/kb")
+    pages = iter([{"items": [doc], "nextToken": "one"}, {"items": [], "nextToken": "two"}])
+    api.search_agent_context = lambda **kwargs: next(pages)
+    result = aws_context.browse_schema(ws_ctx(), AC, "arn:conn/kb", None)
+    assert result["items"][0]["id"] == "rules" and not result["limited"]
+    api.search_agent_context = lambda **kwargs: {"authorizationRequired": {"message": "sign in"}}
+    with pytest.raises(AppError, match="sign-in"):
+        aws_context.browse_schema(ws_ctx(), AC, "arn:conn/kb", None)
+
+
+def test_retrieved_edge_keeps_its_exact_endpoints():
+    result = aws_context.done_data({"retrievedContext": [
+        {"entityType": "EDGE", "edgeId": {"from": "a → b", "to": "c"}},
+    ]}, 1)
+    edge = result["sources"][0]
+    assert edge["fromId"] == "a → b" and edge["toId"] == "c"

@@ -2356,7 +2356,7 @@ ingestion 失败时才暴露。
 
 ## AWS Context
 
-`/v2/aws-context`（`frontend/src/v2/pages/AwsContext.tsx`）展示工作区的
+`/v2/aws-context` 和 `/v3/aws-context`（`frontend/src/v2/pages/AwsContext.tsx`）展示工作区的
 **Agent Context**（见 GLOSSARY.md）。Agent Context 是 AWS Context 的资源，由已连接的数据库
 （AWS Glue 数据目录、Databricks、Snowflake）和文档（Bedrock 知识库）构建而成，是一张包含实体、
 关系和本体映射的上下文图谱。事实来源是 AWS，台账不存任何数据。Agent Context 及其连接和策展都在
@@ -2374,15 +2374,19 @@ AWS 控制台中创建和维护，本页只做读取。
 - **演练场**（`POST /api/aws-context/{id}/playground`，SSE）：用工作区凭证发起一次
   `AgenticRetrieveStream`（读取超时 310 秒，不重试）。boto3 的事件流是阻塞的，由一个工作线程读入
   队列；AWS Context 没有输出时，每 15 秒发送一条 `: keep-alive` 注释。后端对事件流做如下归一化：
-  - trace 事件 → `step`（`Planning` / `Retrieval`，带上每一步执行的查询和检索器 ARN）；
+  - trace 事件 → `step`（`Planning` / `Retrieval`，包含事件标识、时间、计划查询和检索器标识）；
   - `responseEvent` 分片 → `token`；
-  - 最终的 `result` → `done`（回答、引用，以及去重后最多 30 条检索来源，每条摘录不超过 400 字符）；
+  - 最终的 `result` → `done`（回答、引用，以及按类型和标识去重后最多 100 条检索来源，每条摘录不超过 400 字符）；
   - 模型定义的流内异常和其他失败 → `error`（`aws_context.*`）。
 
   回答有时只出现在 `result` 里，没有任何 `responseEvent` 分片（2026-12-05 实测）。控制台会把已回答的
   轮次作为 `messages` 历史一并发送（最多最近 10 轮），并为每段对话附带一个 `sessionId`。该路由
   计费（`SOURCE_AWS_CONTEXT`），计入调用者所在项目的预算。
-- **权限**：hub 凭证是管理员级别（见 setup.md）。spoke 工作区角色（模板 v5）新增了
+- **连接下钻**（`POST /api/aws-context/{id}/schema`）按连接标识检索已索引的表或文档，再沿
+  `HAS_COLUMN` 关系读取列。结果取决于 AWS Context 的索引和排序。该接口与演练场一样需要
+  `project.use` 权限并受项目预算控制。全屏图谱使用本轮已有结果展示来源关系和引用路径。
+- **权限**：hub 凭证是管理员级别（见 setup.md）。spoke 工作区角色的模板 v6 为本账号的 Agent
+  Context 增加了 `SearchAgentContext` 和 `TraverseAgentContext` 权限，保留原有的
   `AwsContextRead`：`ListAgentContexts`、`GetAgentContext`、`GetConnection` 和
   `AgenticRetrieveStream`，资源为 `*`，因为列出操作是账号级的。Agent 不使用这个角色，而是用自己的
   执行角色读取所绑定的 Agent Context（ADR 0003）。

@@ -54,6 +54,21 @@ function rewrite(parent: Parent): void {
     if (child.type === "text") {
       for (const piece of citations(child.value)) {
         if (piece.type === "text") {
+          // A field name in a Chinese answer can split literal emphasis across
+          // three nodes, e.g. **退款日期（`refund_date`）**当天. Preserve inline code.
+          const left = children.at(-2);
+          const code = children.at(-1);
+          if (left?.type === "text" && code?.type === "inlineCode" && /^）\*\*(?=\p{Script=Han})/u.test(piece.value)) {
+            const opening = /\*\*([^*\n]*（)$/u.exec(left.value);
+            if (opening) {
+              children.splice(-2);
+              if (opening.index) children.push({ type: "text", value: left.value.slice(0, opening.index) });
+              children.push({ type: "strong", children: [
+                { type: "text", value: opening[1] }, code, { type: "text", value: "）" },
+              ] });
+              piece.value = piece.value.slice(3);
+            }
+          }
           if (piece.value) children.push(...emphasis(piece));
         } else {
           children.push(piece);

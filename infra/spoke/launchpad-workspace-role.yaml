@@ -156,7 +156,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "5"
+          Value: "6"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
       Policies:
@@ -499,6 +499,13 @@ Resources:
               # resource is "*"; the boundary is again THIS account. Agents read
               # their own Agent Context with their execution role, granted per
               # agent on that one ARN (ADR 0003), not with this role.
+              - Sid: AwsContextGraphRead
+                Effect: Allow
+                Action:
+                  - context:SearchAgentContext
+                  - context:TraverseAgentContext
+                Resource:
+                  Fn::Sub: "arn:${AWS::Partition}:context:*:${AWS::AccountId}:agent-context/*"
               - Sid: AwsContextRead
                 Effect: Allow
                 Action:

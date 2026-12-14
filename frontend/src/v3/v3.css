@@ -296,6 +296,10 @@ body.v3-body {
 .v3 .v3-rail-group-head .chev { transition: transform 0.15s var(--v3-ease); }
 .v3 .v3-rail-group-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .v3 .v3-rail a.v3-rail-sub { height: 32px; padding-left: 22px; font-size: 13px; }
+.v3 .v3-nav-new {
+  flex: none; padding: 0 5px; border-radius: 4px; font: 600 10px/16px var(--v3-mono);
+  color: var(--v3-ok); background: var(--v3-ok-dim);
+}
 /* hosting a V2 or classic page: their modals and drawers are fixed inside the
    page, so <main> must not be a stacking context that pins them under the rail */
 .v3 .v3-main.hosted { z-index: auto; }

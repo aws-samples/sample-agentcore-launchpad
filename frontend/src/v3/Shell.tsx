@@ -514,6 +514,7 @@ export function V3Shell({ hosted }: { hosted?: "v2" | "classic" } = {}) {
                       >
                         <Icon size={15} aria-hidden="true" />
                         {t(item.labelKey)}
+                        {item.isNew && <span className="v3-nav-new">{t("nav.newBadge")}</span>}
                       </Link>
                     );
                   })}

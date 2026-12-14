@@ -4,7 +4,7 @@
  * region — and the streaming playground over AgenticRetrieveStream. Read-only: Agent
  * Contexts are created and curated in the AWS console.
  */
-import { getJson, postStream } from "../api";
+import { getJson, postStream, sendJson } from "../api";
 
 const enc = encodeURIComponent;
 
@@ -84,6 +84,9 @@ export interface AgentContextPlaygroundInput {
 
 /** Playground SSE events (`services/aws_context` normalizes AgenticRetrieveStream). */
 export interface AgentContextStepEvent {
+  id?: string | null;
+  occurred_at?: string | null;
+  elapsed_ms?: number;
   step: "Planning" | "Retrieval" | string | null;
   status: "IN_PROGRESS" | "SUCCEEDED" | "FAILED" | string | null;
   message: string;
@@ -98,6 +101,15 @@ export interface AgentContextReference {
 }
 
 export interface AgentContextSource {
+  vendor?: string;
+  nodeType?: string;
+  tableNodeId?: string;
+  schemaName?: string;
+  fromId?: string;
+  toId?: string;
+  databaseName?: string;
+  tableName?: string;
+  dataType?: string;
   kind: "document" | "node" | "edge" | string;
   id: string;
   label: string;
@@ -124,3 +136,13 @@ export const getAgentContext = (id: string) =>
 
 export const agentContextPlayground = (id: string, body: AgentContextPlaygroundInput, signal?: AbortSignal) =>
   postStream(`/api/aws-context/${enc(id)}/playground`, body, signal);
+
+export interface ContextSchema {
+  items: AgentContextSource[];
+  limited: boolean;
+}
+
+export const browseContextSchema = (id: string, connectionId: string, tableId?: string) =>
+  sendJson<ContextSchema>(`/api/aws-context/${enc(id)}/schema`, "POST", {
+    connection_id: connectionId, table_id: tableId,
+  });
