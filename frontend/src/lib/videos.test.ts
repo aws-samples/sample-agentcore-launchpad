@@ -35,6 +35,18 @@ const catalog: VideoCatalog = {
 };
 
 describe("moduleVideoCollection", () => {
+  it("keeps the published V3 order for AWS Context without falling back to V2", () => {
+    const path = "/v2/aws-context";
+    const mixed = {
+      ...catalog,
+      collections: [{ ...catalog.collections[0], path, videoIds: ["legacy", "query", "intro"] }],
+      videos: [video("intro", "v3"), video("legacy", "v2"), video("query", "v3")],
+    };
+    expect(moduleVideoCollection(mixed, path, "v3")?.videos.map((v) => v.id)).toEqual(["query", "intro"]);
+    expect(moduleVideoCollection(mixed, path)?.videos.map((v) => v.id)).toEqual(["legacy"]);
+    expect(moduleVideoCollection(catalog, "/v2/agents", "v3")).toBeNull();
+  });
+
   it("keeps only the module's V2 recordings in playlist order", () => {
     const collection = moduleVideoCollection(catalog, "/v2/agents");
     expect(collection?.videos.map((item) => item.id)).toEqual(["agents-v2", "byoc-v2"]);

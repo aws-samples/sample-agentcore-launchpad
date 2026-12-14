@@ -32,6 +32,7 @@ import {
   Tag,
 } from "../ui";
 import "./chat/chat.css";
+import { ModuleDemoButton } from "./videos/ModuleDemo";
 import { Inspector, type Selection } from "./awsContext/Inspector";
 import "./awsContext/playground.css";
 import { newAgentLink } from "./awsContext/attach";
@@ -152,6 +153,7 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
         onBack={() => go({ view: "list" })}
         end={
           <>
+            <ModuleDemoButton v3Only />
             <Button onClick={() => go({ view: "playground", id })} disabled={!ac || ac.status !== "ACTIVE"} testId="aws-context-detail-ask">
               <MessagesSquare size={14} aria-hidden="true" />
               {t("v2.awsContext.ask")}
@@ -408,9 +410,12 @@ function Playground({ id, go }: { id: string | null; go: Go }) {
           onChange={(value) => go({ view: "playground", id: value || null }, true)}
           testId="aws-context-play-pick"
         />}
-        end={<Button onClick={reset} disabled={turns.length === 0} testId="aws-context-play-reset">
-          <RotateCcw size={14} />{t("v2.awsContext.playground.reset")}
-        </Button>}
+        end={<>
+          <ModuleDemoButton v3Only />
+          <Button onClick={reset} disabled={turns.length === 0} testId="aws-context-play-reset">
+            <RotateCcw size={14} />{t("v2.awsContext.playground.reset")}
+          </Button>
+        </>}
       />
       {list.error && <Alert tone="error" action={<Button onClick={list.reload}>{t("v2.common.retry")}</Button>}>{list.error}</Alert>}
       {!ready && !list.loading && !list.error && <Alert>{t("v2.awsContext.playground.needPick")}</Alert>}

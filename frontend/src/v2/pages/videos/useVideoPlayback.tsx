@@ -10,7 +10,7 @@ import { Alert, Button } from "../../ui";
  * watch page and the per-module demo drawer. Key the caller on the video id so
  * switching episodes remounts it; unmounting pauses the media.
  */
-export function useVideoPlayback(video: LibraryVideo, locale: VideoLocale) {
+export function useVideoPlayback(video: LibraryVideo, locale: VideoLocale, { autoPlay = false } = {}) {
   const { t } = useTranslation();
   const playerRef = useRef<HTMLVideoElement>(null);
   const pendingSeek = useRef<number | null>(null);
@@ -22,10 +22,11 @@ export function useVideoPlayback(video: LibraryVideo, locale: VideoLocale) {
   useEffect(() => {
     const player = playerRef.current;
     player?.scrollIntoView({ block: "nearest" });
+    if (autoPlay && player) startPlayback(player);
     // Selection and route changes unmount this keyed player. Pause explicitly so
     // detached media cannot keep speaking while the next video loads.
     return () => player?.pause();
-  }, []);
+  }, [autoPlay]);
 
   function applyPendingSeek(player: HTMLVideoElement) {
     if (pendingSeek.current === null || player.readyState < HTMLMediaElement.HAVE_METADATA) return;
@@ -46,6 +47,10 @@ export function useVideoPlayback(video: LibraryVideo, locale: VideoLocale) {
     pendingSeek.current = startSeconds;
     setPlayBlocked(false);
     applyPendingSeek(player);
+    startPlayback(player);
+  }
+
+  function startPlayback(player: HTMLVideoElement) {
     // Keep play() in the user gesture, even before metadata exists. The pending
     // seek is applied by loadedmetadata while this playback request is loading.
     void player.play().catch((error: unknown) => {

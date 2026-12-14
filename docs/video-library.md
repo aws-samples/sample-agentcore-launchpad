@@ -96,6 +96,12 @@ reaches its module's button once it is published under that module. The shell
 reloads the catalog when the administrator leaves video management; other open
 tabs pick changes up on their next page load.
 
+The hosted V3 AWS Context list, detail and chat pages use the same drawer with
+the AWS Context module's **V3** playlist. Selecting **Demo videos** plays the
+first published episode in module order. Selecting another episode starts it
+in place. Closing the drawer preserves the current page and chat. The library
+link opens the current episode in V3.
+
 ## Infrastructure
 
 The optional, standalone `launchpad-videos` stack is defined by

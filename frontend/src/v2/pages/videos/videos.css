@@ -117,6 +117,9 @@
 .v2 .v2-videos-dir-foot { padding: 10px 24px 14px; border-top: 1px solid var(--v2-line-2); }
 
 /* per-module demo drawer (PageHeader 演示视频): one column, the drawer body scrolls */
+.v3 .v3-host :is(.v2-page-head, .v2-flow-head) .end:has([data-testid="v2-module-demo"]) {
+  flex-wrap: wrap; align-items: center; justify-content: flex-end;
+}
 .v2 .v2-videos-demo .v2-videos-player { border-radius: var(--v2-radius-sm); }
 .v2 .v2-videos-demo-details { padding: 14px 0 4px; }
 .v2 .v2-videos-demo-dir { margin-top: 12px; padding: 12px 0 8px; border-top: 1px solid var(--v2-line-2); }

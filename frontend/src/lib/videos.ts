@@ -121,9 +121,9 @@ export function videoCollectionsByVersion(
   }));
 }
 
-/** The V2 recordings of the module whose sidebar entry is `path`, or null when it has none. */
-export function moduleVideoCollection(catalog: VideoCatalog, path: string): VideoCollection | null {
-  return videoCollectionsByVersion(videoCollections(catalog), "v2")
+/** The catalog uses V2 sidebar paths for every recording version. */
+export function moduleVideoCollection(catalog: VideoCatalog, path: string, version: ConsoleVersion = "v2"): VideoCollection | null {
+  return videoCollectionsByVersion(videoCollections(catalog), version)
     .find((collection) => collection.path === path) ?? null;
 }
 
