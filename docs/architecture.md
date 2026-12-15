@@ -4839,6 +4839,19 @@ only reads them.
 
   See [AWS Context agentic retrieval](https://docs.aws.amazon.com/context/latest/userguide/agentic-retrieval.html)
   for the stream semantics.
+- **Data flow.** Both playgrounds group a turn into retrieval planning, indexed
+  context, data retrieval, synthesis and the returned answer. The numbered walkthrough
+  reuses the turn in memory. The Trace tab retains the service's actual event order.
+  Completed events drive the counts. Only a returned node with a `sourceQuery`
+  supplies a query result, independent of planned actions. The backend keeps up to
+  12 previews before deduplicating sources, with 400 summary characters and 4,000
+  query characters each. Repeated results for one table stay separate. A citation
+  can identify the table without identifying a particular query. Document counts
+  distinguish text fragments from distinct document IDs. The first text fragment
+  provides the preview. Explicit connection IDs link indexed sources to connections.
+  The optional S3 location button revalidates the table through the schema endpoint,
+  then reads `glue:GetTable` for the mapped database in the workspace catalog. This
+  separate lookup requires Glue access and never reads S3 objects.
 - **Connection drill-down** (`POST /api/aws-context/{id}/schema`). Expanding a
   connection uses `SearchAgentContext` with a table or document node-type filter.
   Results must include that mapped connection's ARN. Opening a table revalidates

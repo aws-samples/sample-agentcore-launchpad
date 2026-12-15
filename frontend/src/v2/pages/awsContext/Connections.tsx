@@ -4,9 +4,8 @@ import { useTranslation } from "react-i18next";
 
 import { errorMessage } from "../../../lib/api";
 import {
-  browseContextSchema, getAgentContext, type AgentContextConnection, type AgentContextSource, type ContextSchema,
+  browseContextSchema, type AgentContextDetail, type AgentContextConnection, type AgentContextSource, type ContextSchema,
 } from "../../../lib/api/awsContext";
-import { useLoad } from "../../hooks";
 import { Alert, Button, Lamp, Spin } from "../../ui";
 import { GraphDialog } from "./GraphDialog";
 import { shortId } from "./playgroundState";
@@ -63,9 +62,10 @@ function SchemaList({ title, load, active, choose, retry, icon }: {
   );
 }
 
-export function Connections({ id }: { id: string }) {
+export function Connections({ id, context, error }: {
+  id: string; context?: AgentContextDetail; error: string | null;
+}) {
   const { t } = useTranslation();
-  const { data, error } = useLoad(() => getAgentContext(id), id);
   const [full, setFull] = useState(false);
   const [connection, setConnection] = useState<AgentContextConnection>();
   const [table, setTable] = useState<AgentContextSource>();
@@ -87,8 +87,7 @@ export function Connections({ id }: { id: string }) {
     }
   };
   if (error) return <Alert tone="error">{error}</Alert>;
-  if (!data) return <Spin />;
-  const context = data.agent_context;
+  if (!context) return <Spin />;
   const tree = (
     <div className="ac-schema">
       <section className="ac-map">

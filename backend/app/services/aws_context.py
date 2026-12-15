@@ -71,6 +71,8 @@ STEP_MESSAGE_MAX = 300
 SOURCE_LIMIT = 100
 QUERY_LIMIT = 35000
 SNIPPET_MAX = 400
+RESULT_PREVIEW_LIMIT = 12
+
 
 def mcp_endpoint(region: str) -> str:
     """The AWS-hosted MCP server for every Agent Context in ``region``."""
@@ -390,6 +392,18 @@ def _property(value: Any) -> Any:
     return value
 
 
+def _connection_ids(item: dict[str, Any]) -> list[str]:
+    value = _property((item.get("properties") or {}).get("aws:context:connection-arns"))
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if not isinstance(value, list):
+        return []
+    return [s for s in value if isinstance(s, str) and s]
+
+
 def _source(item: dict[str, Any]) -> dict[str, Any]:
     kind = str(item.get("entityType") or "").lower() or "node"
     props = {k: _property(v) for k, v in (item.get("properties") or {}).items()}
@@ -414,6 +428,13 @@ def _source(item: dict[str, Any]) -> dict[str, Any]:
             source[key] = props[key][:200]
     if isinstance(props.get("tableNodeId"), str):
         source["tableNodeId"] = props["tableNodeId"]
+    ids = _connection_ids(item)
+    if ids:
+        source["connectionIds"] = [s[:2048] for s in ids[:10]]
+    if isinstance(props.get("tableArn"), str):
+        source["tableArn"] = props["tableArn"][:2048]
+    if props.get("source") == "ONTOLOGY" or "ONTOLOGY" in str(source.get("nodeType")):
+        source["ontology"] = True
     if kind == "edge" and edge.get("from") and edge.get("to"):
         source.update(fromId=edge["from"], toId=edge["to"])
     return source
@@ -427,14 +448,7 @@ _SCHEMA_PAGES = 5
 
 def _belongs_to(item: dict[str, Any], connection_id: str) -> bool:
     """Join on the actual Context connection ARN, never on a display name."""
-    props = item.get("properties") or {}
-    ids = _property(props.get("aws:context:connection-arns"))
-    if isinstance(ids, str):
-        try:
-            ids = json.loads(ids)
-        except ValueError:
-            return False
-    return isinstance(ids, list) and connection_id in ids
+    return connection_id in _connection_ids(item)
 
 
 def _schema_nodes(
@@ -476,8 +490,36 @@ def _schema_nodes(
     return sorted(found.values(), key=lambda s: s["label"].casefold()), bool(token and items)
 
 
+def _table_storage(
+    ctx: WorkspaceContext, mapping: dict[str, Any], table: dict[str, Any],
+) -> dict[str, str] | None:
+    """Only resolve a verified, local Glue table. Never follow resource links or read S3."""
+    database, name = table.get("databaseName"), table.get("tableName")
+    databases = [s.get("id") for s in mapping.get("pathSegments") or []
+                 if s.get("level") == "glueDatabase"]
+    if (mapping.get("type") != "GLUE_DATA_CATALOG" or not database or not name
+            or database not in databases or "/" in name or "/" in database):
+        return None
+    arn = f"arn:{ctx.partition}:glue:{ctx.region}:{ctx.account_id}:table/{database}/{name}"
+    if table.get("tableArn") != arn:
+        return None
+    data = ctx.client("glue").get_table(
+        CatalogId=ctx.account_id, DatabaseName=database, Name=name,
+    ).get("Table") or {}
+    if (data.get("TargetTable") or data.get("DatabaseName") != database
+            or data.get("Name") != name or data.get("CatalogId") != ctx.account_id):
+        return None
+    descriptor = data.get("StorageDescriptor") or {}
+    location = descriptor.get("Location") or ""
+    if not re.fullmatch(r"s3://[a-z0-9.-]+/[^?#\r\n]*", location):
+        return None
+    fmt = (data.get("Parameters") or {}).get("classification") or descriptor.get("InputFormat")
+    return {"location": location, "format": str(fmt or "").split(".")[-1][:80]}
+
+
 def browse_schema(
     ctx: WorkspaceContext, agent_context_id: str, connection_id: str, table_id: str | None,
+    *, storage_only: bool = False,
 ) -> dict[str, Any]:
     """Only browse nodes of a connection mapped to this workspace's Agent Context."""
     client = _client(ctx)
@@ -486,14 +528,17 @@ def browse_schema(
         context = client.get_agent_context(agentContextId=agent_context_id)
         mapping = next((m for m in context.get("connectionMappings") or []
                         if m.get("connectionId") == connection_id), None)
-        if not mapping:
+        if not mapping or (storage_only and not table_id):
             raise missing
         documents = mapping.get("type") == "BEDROCK_KNOWLEDGE_BASE"
         nodes, limited = _schema_nodes(client, agent_context_id, connection_id,
                                        _DOCUMENT if documents else _TABLE)
         if table_id:
-            if documents or not any(node["id"] == table_id for node in nodes):
+            table = next((node for node in nodes if node["id"] == table_id), None)
+            if documents or not table:
                 raise missing
+            if storage_only:
+                return {"storage": _table_storage(ctx, mapping, table)}
             nodes, limited = _schema_nodes(client, agent_context_id, connection_id,
                                            _COLUMN, table_id)
     except (ClientError, BotoCoreError) as exc:
@@ -510,9 +555,36 @@ def done_data(result: dict[str, Any], total_ms: int) -> dict[str, Any]:
     ]
     cited = {(r["kind"], r["id"]) for c in citations for r in c["references"]}
     sources = {}
+    previews = []
+    result_count = 0
     for item in retrieved:
         source = _source(item)
-        sources.setdefault((source["kind"], source["id"]), source)
+        entry = sources.setdefault((source["kind"], source["id"]), source)
+        if source["kind"] == "document":
+            text = (item.get("content") or {}).get("text")
+            if text and not entry.get("fragmentCount"):
+                entry["snippet"] = source["snippet"]
+            entry["fragmentCount"] = entry.get("fragmentCount", 0) + int(bool(text))
+        if entry.get("queryResult") and source.get("nodeType") == _TABLE:
+            # DynamoDB can use the same node ID for the indexed table and SQL rows.
+            entry.update(source)
+        # A table ARN can occur more than once with different queries. Keep those
+        # results separate even though citations can only address the shared ID.
+        query = _property((item.get("properties") or {}).get("sourceQuery"))
+        if source["kind"] != "node" or not isinstance(query, str) or not query.strip():
+            continue
+        entry["queryResult"] = True
+        result_count += 1
+        if len(previews) < RESULT_PREVIEW_LIMIT:
+            summary = str(item.get("summary") or "")
+            footer = re.search(r"(?:^|\n)\((\d{1,12}) rows?\)\s*$", summary)
+            previews.append({
+                "id": source["id"], "query": query[:4000],
+                "summary": summary[:SNIPPET_MAX],
+                "row_count": int(footer[1]) if footer else None,
+                "truncated": len(summary) > SNIPPET_MAX,
+                "query_truncated": len(query) > 4000,
+            })
     # When capped, reserve room for cited entries, preserving rank within each group.
     keys = list(sources)
     if len(keys) > SOURCE_LIMIT:
@@ -522,6 +594,8 @@ def done_data(result: dict[str, Any], total_ms: int) -> dict[str, Any]:
         "citations": citations,
         "sources": [sources[k] for k in keys[:SOURCE_LIMIT]],
         "source_count": len(sources),
+        "query_results": previews,
+        "query_result_count": result_count,
         "total_ms": total_ms,
     }
 

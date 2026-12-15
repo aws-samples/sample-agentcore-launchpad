@@ -66,3 +66,23 @@ describe("Chat with context inspector", () => {
     expect(html).not.toContain("Uncited text");
   });
 });
+
+describe("Data flow tab", () => {
+  it("keeps the plan visible during retrieval and after a stop", () => {
+    const html = render("flow", trace);
+    expect(html).toContain("SELECT count(*) FROM tickets");
+    expect(html).toContain("AgenticRetrieveStream");
+    expect(html).toContain("ac-flow-full");
+    expect(render("flow", { ...trace, phase: "stopped" })).not.toContain("ac-flow-result");
+  });
+
+  it("escapes returned cells and provides citation controls alongside real result sets", () => {
+    const html = render("flow", { ...turn, result: { ...turn.result!, query_result_count: 1,
+      query_results: [{ id: "t", query: "SELECT title FROM t", summary: "title\n<img>\n(1 row)",
+        row_count: 1, truncated: false, query_truncated: false }] } });
+    expect(html).toContain("ac-flow-result");
+    expect(html).toContain("<td>&lt;img&gt;</td>");
+    expect(html).toContain("Citation 1");
+    expect(html).toContain("Uncited text");
+  });
+});
