@@ -39,7 +39,7 @@ def cloud(monkeypatch):
         type(ws), "client", lambda self, service: iam if service == "iam" else control
     )
     monkeypatch.setattr(aws_context, "active_detail", lambda *args: {"name": "HR"})
-    monkeypatch.setattr(aws_context, "resolve_sources", lambda *args: ([], []))
+    monkeypatch.setattr(aws_context, "resolve_sources", lambda *args, **kwargs: ([], []))
     state = {"targets": []}
     iam.get_role.side_effect = client_error("NoSuchEntity")
 
@@ -363,3 +363,67 @@ def test_requiring_users_suspends_the_managed_role(cloud):
         assert policy["Statement"][0]["Effect"] == "Deny"
         with pytest.raises(AppError, match="End-user"):
             cg.manage(db, cloud.ws, AC, cmd("enable", locked["revision"]))
+
+
+def test_initial_discovery_retries_only_transient_rpc_errors(monkeypatch):
+    def error(reason):
+        return AppError("aws_context.discovery_failed", "discovery", {"reason": reason})
+
+    wait = Mock()
+    monkeypatch.setattr(target.time, "sleep", wait)
+    validate = Mock(side_effect=[error("rpc_error"), {"status": "READY"}, error("access_denied")])
+    monkeypatch.setattr(target, "validate", validate)
+    assert target.validate_after_write(None, None) == {"status": "READY"}
+    with pytest.raises(AppError):
+        target.validate_after_write(None, None)
+    wait.assert_called_once_with(1)
+    validate.side_effect = error("rpc_error")
+    with pytest.raises(AppError):
+        target.validate_after_write(None, None)
+    assert validate.call_count == 8
+
+
+def test_managed_role_only_reads_explicit_local_connector_tables(monkeypatch):
+    ws = ws_ctx()
+    connection = "arn:aws:glue:us-west-2:111122223333:connection/hr"
+    table = "arn:aws:dynamodb:us-west-2:111122223333:table/"
+
+    def path(arn):
+        return [{"level": "glueService", "id": "DYNAMODB"}, {"level": "dynamoDbTable", "id": arn}]
+
+    control = Mock()
+    conn = control.get_connection.return_value = {
+        "dataSource": {"type": "GLUE_DATA_CATALOG", "location": {"arn": connection}},
+        "scope": {
+            "selectors": [
+                {"path": path(arn)}
+                for arn in (
+                    table + "tickets",
+                    table + "other",
+                    table + "*",
+                    table.replace("us-west-2", "us-east-1") + "x",
+                    table.replace("111122223333", "123456789012") + "private",
+                )
+            ]
+        },
+    }
+    monkeypatch.setattr(aws_context, "_client", lambda ctx: control)
+    mapping = {"connectionId": "hr"}
+    detail = {"connectionMappings": [mapping]}
+    assert not aws_context.resolve_sources(ws, detail)[0]
+
+    def statements():
+        sources, _ = aws_context.resolve_sources(ws, detail, gateway=True)
+        return target._connector_grants(ws, sources)
+
+    use, validate, read = statements()
+    assert use["Condition"]["StringEquals"]["aws:RequestedRegion"] == ws.region
+    assert validate["Resource"] == [connection.split("connection/")[0] + "catalog", connection]
+    assert read["Resource"] == [table + "other", table + "tickets"]
+    mapping["pathSegments"] = path(table + "tickets")
+    assert statements()[-1]["Resource"] == [table + "tickets"]
+    mapping["pathSegments"] = path(table + "missing")
+    assert statements() == []
+    mapping.pop("pathSegments")
+    conn["accessConfig"] = {"iamRole": {"roleArn": "managed"}}
+    assert statements() == []

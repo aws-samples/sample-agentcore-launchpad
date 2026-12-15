@@ -569,9 +569,11 @@ async def _query_events(
                     chunks.append(block.text)
                     message_text.append(block.text)
                 elif isinstance(block, ToolUseBlock):
-                    # SDK-MCP tools are namespaced mcp__<server>__<name>;
-                    # Claude Code built-ins (Task, …) pass through unchanged.
-                    name = block.name.split("__")[-1]
+                    # Remove only the SDK namespace. Gateway tools contain
+                    # additional triple underscores in the operation name.
+                    name = block.name
+                    if name.startswith("mcp__"):
+                        name = name.split("__", 2)[-1]
                     yield {"event": "tool", "name": name, "id": block.id}
             # Older CLI builds may omit StreamEvent despite the SDK option.
             if message_text and not partial_since_assistant:

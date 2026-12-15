@@ -93,11 +93,30 @@ removed only its target and preserved the external Gateway. Both temporary
 Gateways were subsequently deleted. Regional inventory showed both generated
 workload identities had disappeared.
 
-The tests covered tool discovery, scope validation and resource lifecycle.
-Creating a dedicated role, retrieving business data and invoking deployed
-agents still require separate live validation. The HTTP passthrough probe
-below covers the earlier transport experiment. The console's **Test
-connection** action checks the phase-one static target.
+The HTTP passthrough probe below covers the earlier transport experiment.
+The console's **Test connection** action checks the phase-one static target.
+
+### Managed deployment and retrieval
+
+On 2026-12-15 in us-east-1, Launchpad created a dedicated IAM role, Gateway
+and target for `anycompany-hr` using an isolated ledger and project. The
+initial READY target briefly returned a JSON-RPC discovery error. A second
+read succeeded with the same configuration. The managed write path now
+retries that read with bounded backoff and keeps the binding closed on failure.
+
+The role-signed streaming tool returned all three expected overtime rates
+and four citations for the sample policy question. Separate deployments of
+Managed Harness, Strands HTTP ZIP and Claude Agent SDK container reached READY.
+All three Chat turns emitted the retrieval tool event, terminated with
+`done` and returned the three rates. IAM simulation reported zero direct
+Context read grants on all three agent roles. The test workspace omitted
+Registry publication and disabled optional trace delivery.
+
+A ticket-count query exposed a missing Glue managed connector grant. After
+resynchronizing the managed role, the same request returned a total and status
+breakdown with two citations and a structured query result. The DynamoDB
+grant covers only explicitly selected local tables and the named Glue
+connection. User-specific access still requires independent workforce tests.
 
 ## Discover tools
 

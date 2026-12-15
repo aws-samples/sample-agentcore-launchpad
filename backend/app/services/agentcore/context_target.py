@@ -197,6 +197,22 @@ def validate(ws, row, *, discover=False) -> dict:
     return {"status": target["status"], "role_arn": detail["roleArn"], "url": detail["gatewayUrl"]}
 
 
+def validate_after_write(ws, row) -> dict:
+    """A newly READY target can briefly reject the first MCP discovery request.
+
+    Retry only the read. A scope mismatch or an explicit denial must stop the
+    operation immediately, and an inconclusive result keeps the binding closed.
+    """
+    for delay in (1, 2, 4, 8):
+        try:
+            return validate(ws, row, discover=True)
+        except AppError as exc:
+            if exc.code != "aws_context.discovery_failed" or exc.detail != {"reason": "rpc_error"}:
+                raise
+            time.sleep(delay)
+    return validate(ws, row, discover=True)
+
+
 def role_name(key: str) -> str:
     return f"launchpad-ctx-{key}"
 
@@ -217,6 +233,39 @@ def owned_role(iam, key: str) -> dict | None:
         "Role ownership tag changed",
     )
     return role
+
+
+def _connector_grants(ws, sources):
+    connections = [s for s in sources if s["kind"] == "dynamodb"]
+    if not connections:
+        return []
+    catalog_arn = f"arn:{ws.partition}:glue:{ws.region}:{ws.account_id}:catalog"
+    return [
+        # Glue ManagedConnector has no resource type. Pin the Region, connection
+        # and actual table reads separately (AWS Context cross-account-grant guide).
+        {
+            "Effect": "Allow",
+            "Action": ["glue:ManagedConnector"],
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestedRegion": ws.region}},
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["glue:GetConnection"],
+            "Resource": [catalog_arn, *sorted({s["arn"] for s in connections})],
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "dynamodb:DescribeTable",
+                "dynamodb:Scan",
+                "dynamodb:Query",
+                "dynamodb:GetItem",
+                "dynamodb:PartiQLSelect",
+            ],
+            "Resource": sorted({t for s in connections for t in s["tables"]}),
+        },
+    ]
 
 
 def write_policy(ws, row, detail: dict, *, disabled=False) -> list[str]:
@@ -245,7 +294,7 @@ def write_policy(ws, row, detail: dict, *, disabled=False) -> list[str]:
     if disabled:
         statements = [{"Effect": "Deny", "Action": "*", "Resource": "*"}]
     else:
-        sources, skipped = aws_context.resolve_sources(ws, detail)
+        sources, skipped = aws_context.resolve_sources(ws, detail, gateway=True)
         grants = support.source_grants({"agent_context": {"sources": sources}})
         operations = set(row.settings["tools"])
         if operations.intersection({"AgenticRetrieveStream", "AgenticRetrieve"}):
@@ -260,6 +309,7 @@ def write_policy(ws, row, detail: dict, *, disabled=False) -> list[str]:
             },
             {"Effect": "Allow", "Action": ["context-mcp:InvokeMcp"], "Resource": "*"},
             *support.source_statements(grants),
+            *_connector_grants(ws, sources),
         ]
     iam.put_role_policy(
         RoleName=name,

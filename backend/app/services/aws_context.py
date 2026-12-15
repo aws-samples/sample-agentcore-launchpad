@@ -253,8 +253,30 @@ def _glue_source(
     }
 
 
+def _dynamo_tables(ctx: WorkspaceContext, arn: str, mapping: dict, conn: dict) -> list[str]:
+    """Only explicit local DynamoDB tables in both connection and mapping scope."""
+    glue = f"arn:{ctx.partition}:glue:{ctx.region}:{ctx.account_id}:connection/"
+    table = f"arn:{ctx.partition}:dynamodb:{ctx.region}:{ctx.account_id}:table/"
+    if not arn.startswith(glue) or not re.fullmatch(r"[A-Za-z0-9_.-]+", arn[len(glue):]):
+        return []
+    mapped = mapping.get("pathSegments") or []
+    tables = set()
+    for selector in (conn.get("scope") or {}).get("selectors") or []:
+        path = selector.get("path") or []
+        if len(path) != 2 or path[0].get("level") != "glueService" or (
+            path[0].get("id") != "DYNAMODB" or path[1].get("level") != "dynamoDbTable"
+        ):
+            continue
+        if mapped and mapped != path[:len(mapped)]:
+            continue
+        ident = path[1].get("id") or ""
+        if ident.startswith(table) and re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", ident[len(table):]):
+            tables.add(ident)
+    return sorted(tables)
+
+
 def resolve_sources(
-    ctx: WorkspaceContext, detail: dict[str, Any],
+    ctx: WorkspaceContext, detail: dict[str, Any], *, gateway: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """The data sources the Agent Context reads with the caller's credentials, so the
     bound agent's role must read them too (AWS Context reads a connection without a
@@ -280,6 +302,9 @@ def resolve_sources(
         if kind == "BEDROCK_KNOWLEDGE_BASE" and ":knowledge-base/" in arn:
             sources.append({"kind": "knowledge_base", "arn": arn})
         elif kind == "GLUE_DATA_CATALOG":
+            if gateway and (tables := _dynamo_tables(ctx, arn, mapping, conn)):
+                sources.append({"kind": "dynamodb", "arn": arn, "tables": tables})
+                continue
             segments = mapping.get("pathSegments") or [
                 seg for sel in (conn.get("scope") or {}).get("selectors") or []
                 for seg in sel.get("path") or []

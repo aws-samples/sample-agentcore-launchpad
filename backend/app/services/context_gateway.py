@@ -278,7 +278,8 @@ def manage(db: Session, ws: WorkspaceContext, cid: str, change: Change):
                 action == "enable" or not row.settings["disabled"],
                 "Enable the binding before updating it",
             )
-            if action in ("create", "sync") or (action == "enable" and row.owner_key):
+            provisioning = action in ("create", "sync") or (action == "enable" and row.owner_key)
+            if provisioning:
                 row.settings = {**row.settings, "verified": False}
                 db.commit()
                 skipped = aws.provision(db, ws, row, detail)
@@ -287,7 +288,11 @@ def manage(db: Session, ws: WorkspaceContext, cid: str, change: Change):
             if action == "validate":
                 row.settings = {**row.settings, "verified": False}
                 db.commit()
-            live = aws.validate(ws, row, discover=True)
+            live = (
+                aws.validate_after_write(ws, row)
+                if provisioning
+                else aws.validate(ws, row, discover=True)
+            )
             row.settings = {**row.settings, **live, "verified": True, "disabled": False}
         db.commit()
         output = summary(row, admin=True)

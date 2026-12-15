@@ -4814,6 +4814,11 @@ the last verification result in `agent_context_gateways`.
   and the resolved source resources described below. External role permissions
   remain the operator's responsibility. IAM and Lake Formation grants must
   support the actual retrieval. A successful catalog test verifies discovery.
+  For a DynamoDB connection through Glue, the managed role also gets
+  `glue:ManagedConnector` in the workspace Region, `glue:GetConnection` on
+  the catalog and named connector, and read operations on the explicitly
+  selected table ARNs in the same account and Region. A connection with a
+  data access role continues to use that role. Sync after a source change.
 - **Migration and suspension.** The detail page links existing agents to the
   redeploy wizard. Administrator validation counts direct bindings, residual
   IAM permissions and inconclusive IAM simulations across projects. Suspension
