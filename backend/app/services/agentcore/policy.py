@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 GATEWAY_FAILURES = {"FAILED", "UPDATE_UNSUCCESSFUL"}
 POLICY_FAILURES = {"CREATE_FAILED", "UPDATE_FAILED", "DELETE_FAILED"}
 POLICY_ENGINE_FAILURES = POLICY_FAILURES
@@ -196,7 +198,24 @@ def delete_gateway_rate_limit(
 
 
 def list_tags(client: Any, resource_arn: str) -> dict[str, str]:
-    return dict(client.list_tags_for_resource(resourceArn=resource_arn).get("tags") or {})
+    """Tags on a resource; ``{}`` when the service refuses to read tags for its ARN.
+
+    AWS-created Gateways such as ``<account>-default-v1`` lack the ``-<10 chars>`` id
+    suffix the tagging API validates, so ``ListTagsForResource`` answers
+    ``BadRequestException: Invalid input resource arn`` for them. Such a Gateway
+    carries no Launchpad tag by construction (it cannot be tagged either), so it reads
+    as unmanaged instead of failing the whole listing.
+    """
+    try:
+        response = client.list_tags_for_resource(resourceArn=resource_arn)
+    except ClientError as exc:
+        error = exc.response.get("Error", {})
+        if error.get("Code") == "BadRequestException" and "resource arn" in str(
+            error.get("Message", "")
+        ):
+            return {}
+        raise
+    return dict(response.get("tags") or {})
 
 
 def tag_managed(client: Any, resource_arn: str) -> None:

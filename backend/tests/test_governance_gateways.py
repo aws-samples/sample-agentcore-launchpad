@@ -339,3 +339,45 @@ def test_dangling_engine_reference_degrades_views_instead_of_raising():
         ws_ctx({"registry_id": ""}),
     )
     assert detail["policy_engine"]["missing"] is True
+
+
+def test_gateway_whose_arn_tags_cannot_be_read_lists_as_unmanaged():
+    """AWS-created Gateways (`<account>-default-v1`) reject ListTagsForResource."""
+    control = _control([_gateway("123-default-v1", "123-default-v1"), _gateway("gw-2", "beta")])
+
+    def list_tags_for_resource(resourceArn):
+        if resourceArn.endswith("/123-default-v1"):
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "BadRequestException",
+                        "Message": "Invalid input resource arn",
+                    }
+                },
+                "ListTagsForResource",
+            )
+        return {"tags": dict(policy.MANAGED_TAGS)}
+
+    control.list_tags_for_resource.side_effect = list_tags_for_resource
+    governance.invalidate_gateway_cache()
+    views = governance.list_gateway_views(
+        control, ws_ctx({"registry_id": ""}), refresh=True
+    )
+
+    by_id = {view["id"]: view for view in views}
+    assert by_id["123-default-v1"]["managed"] is False
+    assert by_id["gw-2"]["managed"] is True
+
+
+def test_list_tags_still_raises_other_client_errors():
+    control = MagicMock()
+    control.list_tags_for_resource.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "nope"}},
+        "ListTagsForResource",
+    )
+    try:
+        policy.list_tags(control, "arn:x")
+    except ClientError as exc:
+        assert exc.response["Error"]["Code"] == "AccessDeniedException"
+    else:
+        raise AssertionError("expected ClientError")
