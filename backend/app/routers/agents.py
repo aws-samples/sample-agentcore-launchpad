@@ -56,7 +56,6 @@ from app.services import (
     agent_source,
     agent_templates,
     agent_tools,
-    aws_context,
     byoc_uploads,
     context_layer,
     context_layer_gateway,
@@ -521,8 +520,9 @@ def start_create(
     _refuse_new_context_layer(spec, None)
     _validate_tool_auth(db, spec, ws)
     # an Agent Context exists ACTIVE here and the agent gets its own role (Q14, Q16)
-    spec = aws_context.bind_agent_context(
-        ws.context, spec, per_agent_roles=get_settings().per_agent_execution_roles)
+    from app.services import context_gateway
+    spec = context_gateway.bind(
+        db, ws.context, spec, per_agent_roles=get_settings().per_agent_execution_roles)
     spec = _resolve_agent_tools(db, spec, ws, None)
     spec = _gate_custom_tools(db, spec, ws, current_project())
     spec = _server_owned_mcp(spec, None)
@@ -1260,8 +1260,9 @@ def _start_redeploy(
     )
     _refuse_new_context_layer(spec, agent.spec or {})
     _validate_tool_auth(db, spec, ws)
-    spec = aws_context.bind_agent_context(
-        context_for_workspace(agent.workspace_id), spec,
+    from app.services import context_gateway
+    spec = context_gateway.bind(
+        db, context_for_workspace(agent.workspace_id), spec, previous=agent.spec,
         per_agent_roles=get_settings().per_agent_execution_roles)
     spec = _resolve_agent_tools(db, spec, ws, agent.id)
     spec = _gate_custom_tools(db, spec, ws, agent.project_id)

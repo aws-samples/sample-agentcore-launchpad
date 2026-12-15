@@ -297,6 +297,31 @@ def resolve_sources(
     return sources[:20], skipped[:20]
 
 
+def active_detail(ctx: WorkspaceContext, cid: str) -> dict[str, Any]:
+    try:
+        detail = _client(ctx).get_agent_context(agentContextId=cid)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            raise AppError(
+                "agent_context.not_found",
+                f"Agent Context '{cid}' does not exist in "
+                f"{ctx.account_id} / {ctx.region}",
+                {"agent_context_id": cid, "region": ctx.region},
+                status_code=422,
+            ) from exc
+        raise _error(exc, cid) from exc
+    except BotoCoreError as exc:
+        raise _error(exc, cid) from exc
+    status = detail.get("status")
+    if status != "ACTIVE":
+        raise AppError(
+            "agent_context.not_active",
+            f"Agent Context '{cid}' is {status}, not ACTIVE",
+            {"agent_context_id": cid, "status": status}, status_code=422,
+        )
+    return detail
+
+
 def bind_agent_context(ctx: WorkspaceContext, spec: Any, *, per_agent_roles: bool) -> Any:
     """The save-time check of a spec's Agent Context (design Q14, Q16), before any row
     or job: the agent must run on its own execution role (a shared role would open the
@@ -316,27 +341,7 @@ def bind_agent_context(ctx: WorkspaceContext, spec: Any, *, per_agent_roles: boo
             "the grant would let every agent read it",
             {"agent_context_id": ref.agent_context_id}, status_code=422,
         )
-    try:
-        detail = _client(ctx).get_agent_context(agentContextId=ref.agent_context_id)
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
-            raise AppError(
-                "agent_context.not_found",
-                f"Agent Context '{ref.agent_context_id}' does not exist in "
-                f"{ctx.account_id} / {ctx.region}",
-                {"agent_context_id": ref.agent_context_id, "region": ctx.region},
-                status_code=422,
-            ) from exc
-        raise _error(exc, ref.agent_context_id) from exc
-    except BotoCoreError as exc:
-        raise _error(exc, ref.agent_context_id) from exc
-    status = detail.get("status")
-    if status != "ACTIVE":
-        raise AppError(
-            "agent_context.not_active",
-            f"Agent Context '{ref.agent_context_id}' is {status}, not ACTIVE",
-            {"agent_context_id": ref.agent_context_id, "status": status}, status_code=422,
-        )
+    detail = active_detail(ctx, ref.agent_context_id)
     name = str(detail.get("name") or ref.name or "")[:256]
     sources, skipped = resolve_sources(ctx, detail)
     bound = type(ref).model_validate({

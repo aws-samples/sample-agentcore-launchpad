@@ -5,6 +5,7 @@
  * Contexts are created and curated in the AWS console.
  */
 import { getJson, postStream, sendJson } from "../api";
+import type { AgentContextTool } from "../api";
 
 const enc = encodeURIComponent;
 
@@ -14,6 +15,7 @@ export type AgentContextStatus = "CREATING" | "ACTIVE" | "UPDATING" | "DELETING"
 export const AGENT_CONTEXT_ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export interface AgentContextSummary {
+  gateway?: ContextGateway;
   id: string;
   arn: string | null;
   name: string;
@@ -53,6 +55,8 @@ export interface AgentContextConnection {
 
 /** An agent bound to the Agent Context; one the caller may not see has no id or name. */
 export interface AgentContextBoundAgent {
+  via?: "direct" | "gateway";
+  status?: string;
   id: string | null;
   name: string | null;
   method: string;
@@ -60,6 +64,8 @@ export interface AgentContextBoundAgent {
 }
 
 export interface AgentContextDetail extends AgentContextSummary {
+  gateway_projects?: { id: string; name: string }[];
+  binding_count?: number;
   mcp_server_url: string;
   region: string;
   entity_resolution: string | null;
@@ -145,10 +151,55 @@ export interface AgentContextErrorEvent {
   message: string;
 }
 
-export const listAgentContexts = () => getJson<AgentContextList>("/api/aws-context");
+export const listAgentContexts = (projectId?: string | null) =>
+  getJson<AgentContextList>("/api/aws-context", projectId);
+
+export function canAsk(row: AgentContextSummary) {
+  const gw = row.gateway;
+  return row.status === "ACTIVE" && (!gw ||
+    (!gw.disabled && !gw.require_user && gw.tools.includes("AgenticRetrieveStream")));
+}
 
 export const getAgentContext = (id: string) =>
   getJson<{ agent_context: AgentContextDetail }>(`/api/aws-context/${enc(id)}`);
+
+export interface ContextGateway {
+  existing_gateway?: boolean;
+  migration?: { direct: number; residual: number; unverified: number; clear: number };
+  revision: number;
+  gateway_id: string | null;
+  target_id: string | null;
+  owned: boolean;
+  disabled: boolean;
+  verified: boolean;
+  visibility: "admins" | "all" | "selected";
+  projects?: string[];
+  tools: AgentContextTool[];
+  require_user: boolean;
+  skipped?: string[];
+  role_arn?: string;
+  url?: string;
+}
+
+export interface ContextGatewayChange {
+  action: "create" | "link" | "sync" | "validate" | "enable" | "disable" | "access" | "delete" | "unlink";
+  revision: number;
+  tools?: AgentContextTool[];
+  visibility?: ContextGateway["visibility"];
+  projects?: string[];
+  require_user?: boolean;
+  gateway_id?: string;
+  target_id?: string;
+  confirm?: string;
+}
+
+export const updateContextGateway = (id: string, change: ContextGatewayChange) =>
+  sendJson<ContextGateway>(`/api/aws-context/${enc(id)}/gateway`, "POST", change);
+
+export const testContextGateway = (id: string, projectId: string | null) =>
+  sendJson<{ tools: AgentContextTool[]; gateway_id: string }>(
+    `/api/aws-context/${enc(id)}/gateway/test`, "POST", {}, projectId,
+  );
 
 export const agentContextPlayground = (id: string, body: AgentContextPlaygroundInput, signal?: AbortSignal) =>
   postStream(`/api/aws-context/${enc(id)}/playground`, body, signal);

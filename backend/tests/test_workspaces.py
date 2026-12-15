@@ -66,6 +66,7 @@ def _pre_p2_database(tmp_path):
         conn.execute(sa.text("DROP INDEX uq_resource_creators_workspace_kind_resource"))
         # and the one-layer-per-workspace index of the COA context layer
         conn.execute(sa.text("DROP INDEX uq_context_layers_workspace"))
+        conn.execute(sa.text("DROP INDEX uq_agent_context_gateway"))
         for table in WORKSPACE_SCOPED_TABLES:
             conn.execute(sa.text(f"DROP INDEX ix_{table}_workspace_id"))
             conn.execute(sa.text(f"ALTER TABLE {table} DROP COLUMN workspace_id"))

@@ -1,30 +1,56 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { agentContextAdvanced, agentContextToolsFor } from "../../../lib/agent-spec";
-import { listAgentContexts } from "../../../lib/api/awsContext";
+import { errorMessage } from "../../../lib/api";
+import { listAgentContexts, testContextGateway } from "../../../lib/api/awsContext";
 import { useLoad } from "../../hooks";
 import { Alert, Button, Card, Field, Select, Spin } from "../../ui";
 import type { SectionProps } from "./wizardKit";
+import { ContextTools } from "../awsContext/ContextGateway";
 
-/**
- * AWS Context in the agent wizard: bind one Agent Context of the workspace's account
- * and region. The agent reads it with its own execution role (ADR 0003), so there is
- * no per-member authorization. An agent still on the legacy COA context layer sees
- * that binding with a one-way switch to an Agent Context (design Q22).
- */
-export function AgentContextSection({ form, set }: Pick<SectionProps, "form" | "set">) {
+function CheckGateway({ id, projectId }: { id: string; projectId: string | null }) {
   const { t } = useTranslation();
-  const list = useLoad(() => listAgentContexts(), "wizard-agent-contexts");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  async function check() {
+    setBusy(true);
+    setResult(null);
+    try {
+      const info = await testContextGateway(id, projectId);
+      setResult({ ok: true, text: t("v2.awsContext.gateway.checked", { count: info.tools.length }) });
+    } catch (e) {
+      setResult({ ok: false, text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div>
+    <Button size="sm" onClick={() => void check()} disabled={busy} testId="context-wizard-test">
+      {t(busy ? "v2.awsContext.gateway.working" : "v2.awsContext.gateway.validate")}
+    </Button>
+    {result && <Alert tone={result.ok ? "success" : "error"}>{result.text}</Alert>}
+  </div>;
+}
+
+export function AgentContextSection({ form, set, projectId }: Pick<SectionProps, "form" | "set"> & { projectId: string | null }) {
+  const { t } = useTranslation();
+  const list = useLoad(() => listAgentContexts(projectId), "wizard-agent-contexts");
   const choice = form.agentContext ?? null;
   const legacy = form.contextLayer?.namespaceId ? form.contextLayer : null;
   const rows = list.data?.agent_contexts ?? [];
+  const gw = rows.find((row) => row.id === choice?.id)?.gateway;
+  const routed = choice?.via === "gateway" || (!!gw && choice?.via !== "direct");
+  const ready = !!gw?.verified && !gw.disabled && !gw.require_user && gw.visibility !== "admins";
+  const base = "v2.awsContext.gateway";
   const options = [
     { value: "", label: t("v2.awsContext.wizard.none") },
     ...rows.map((row) => ({
       value: row.id,
       label: `${row.name} · ${row.id}`,
-      disabled: row.status !== "ACTIVE" && row.id !== choice?.id,
+      disabled: row.id !== choice?.id && (row.status !== "ACTIVE" || !!(row.gateway &&
+        (!row.gateway.verified || row.gateway.require_user || row.gateway.disabled || row.gateway.visibility === "admins"))),
     })),
   ];
   if (choice && !rows.some((row) => row.id === choice.id)) {
@@ -34,7 +60,9 @@ export function AgentContextSection({ form, set }: Pick<SectionProps, "form" | "
   const pick = (id: string) => {
     if (!id) return set({ agentContext: null });
     const row = rows.find((r) => r.id === id);
-    set({ agentContext: { id, name: row?.name ?? choice?.name ?? "", tools: choice?.tools ?? agentContextToolsFor(false) } });
+    set({ agentContext: { id, name: row?.name ?? choice?.name ?? "",
+      via: row?.gateway ? "gateway" : undefined,
+      tools: row?.gateway ? [row.gateway.tools[0]] : agentContextToolsFor(false) } });
   };
 
   return (
@@ -71,8 +99,27 @@ export function AgentContextSection({ form, set }: Pick<SectionProps, "form" | "
               {t("v2.awsContext.wizard.empty")} <Link to="/v2/aws-context">{t("v2.awsContext.title")}</Link>
             </Alert>
           )}
-          {choice && (
+          {choice && <Field label={t(base + ".identity")} hint={t(base + ".userPending")}>
+            <Select value="agent" disabled onChange={() => undefined}
+              options={[{ value: "agent", label: t(base + ".agent") },
+                { value: "user", label: t(base + ".user"), disabled: true }]} />
+          </Field>}
+          {choice && list.data && routed && <>
+            {ready && gw ? <>
+              <Alert tone="success">{t(base + ".verified")} · {gw.gateway_id}</Alert>
+              <CheckGateway key={choice.id} id={choice.id} projectId={projectId} />
+              <ContextTools approved={gw.tools} selected={choice.tools.filter((tool) => gw.tools.includes(tool))}
+                onChange={(tools) => set({ agentContext: { ...choice, via: "gateway", tools } })} />
+              {choice.tools.some((tool) => !gw.tools.includes(tool)) && <Alert tone="warn" action={
+                <Button size="sm" onClick={() => pick(choice.id)}>{t(base + ".resetTools")}</Button>
+              }>{t(base + ".reselect")}</Alert>}
+            </> : <Alert tone="warn">{t(base + ".unavailable")}</Alert>}
+          </>}
+          {choice && list.data && !routed && (
             <>
+              {ready && gw && <Alert action={<Button size="sm" onClick={() =>
+                set({ agentContext: { ...choice, via: "gateway", tools: [gw.tools[0]] } })}>
+                {t(base + ".migrate")}</Button>}>{t(base + ".existing")}</Alert>}
               <Field label={t("v2.awsContext.wizard.tools")} hint={t("v2.awsContext.wizard.toolsHint")}>
                 <label className="v2-check">
                   <input

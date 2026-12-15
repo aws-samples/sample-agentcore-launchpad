@@ -595,6 +595,7 @@ export interface AgentContextChoice {
   id: string;
   name: string;
   tools: AgentContextTool[];
+  via?: "direct" | "gateway";
 }
 
 /** The AWS Context read tools, in the backend's order (`agent_context_support.READ_TOOLS`);
@@ -603,6 +604,7 @@ export const AGENT_CONTEXT_TOOLS: readonly AgentContextTool[] = [
   "AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql",
 ];
 export const DEFAULT_AGENT_CONTEXT_TOOLS: AgentContextTool[] = ["AgenticRetrieveStream"];
+export const CONTEXT_GATEWAY_TOOLS: readonly AgentContextTool[] = [...AGENT_CONTEXT_TOOLS, "AgenticRetrieve"];
 
 /** Where an Agent Context can be wired: a Harness, an HTTP Strands runtime, or a
  *  Claude Agent SDK container — mirrors `agent_context_support.SUPPORTED_METHODS`. */
@@ -612,7 +614,7 @@ export const agentContextSupported = (form: Pick<AgentForm, "method" | "protocol
 
 /** `tools` in the backend's order, deduplicated; never empty (the default stands in). */
 export function agentContextTools(tools: readonly string[] | null | undefined): AgentContextTool[] {
-  const picked = AGENT_CONTEXT_TOOLS.filter((t) => tools?.includes(t));
+  const picked = CONTEXT_GATEWAY_TOOLS.filter((t) => tools?.includes(t));
   return picked.length ? picked : [...DEFAULT_AGENT_CONTEXT_TOOLS];
 }
 
@@ -633,6 +635,7 @@ export function agentContextSpec(form: AgentForm): Pick<AgentSpecInput, "agent_c
   return {
     agent_context: {
       agent_context_id: choice.id.trim(),
+      ...(choice.via ? { via: choice.via } : {}),
       ...(choice.name.trim() ? { name: choice.name.trim() } : {}),
       tools: agentContextTools(choice.tools),
     },
@@ -909,6 +912,7 @@ export function formFromStoredSpec(
         id: spec.agent_context.agent_context_id,
         name: spec.agent_context.name ?? "",
         tools: agentContextTools(spec.agent_context.tools),
+        ...(spec.agent_context.via === "gateway" ? { via: "gateway" as const } : {}),
       }
     : null;
   // labels are the ids until the wizard's Delegation field has the agent list

@@ -93,6 +93,7 @@ WORKSPACE_SCOPED_TABLES = (
     "resource_shares",
     # the COA context layer and the Agent IDE's repos/turns (main)
     "context_layers",
+    "agent_context_gateways",
     "coding_repos",
     "coding_turns",
 )
@@ -911,6 +912,12 @@ def _migrate_context_layer_index(bind) -> None:
     honest. Runs after `_migrate_workspace_columns` because it spans `workspace_id`."""
     from sqlalchemy import inspect, text
 
+    if "agent_context_gateways" in inspect(bind).get_table_names():
+        with bind.begin() as conn:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_agent_context_gateway "
+                "ON agent_context_gateways (workspace_id, context_id)"
+            ))
     if "context_layers" not in inspect(bind).get_table_names():
         return
     with bind.begin() as conn:
@@ -1464,6 +1471,9 @@ def _migrate_workspace_columns(bind) -> None:
         ),
         # born with the column (the COA context layer); listed so the scoped-tables
         # drift test holds and the index is ensured
+        "agent_context_gateways": (
+            "ALTER TABLE agent_context_gateways ADD COLUMN workspace_id VARCHAR(32)"
+        ),
         "context_layers": "ALTER TABLE context_layers ADD COLUMN workspace_id VARCHAR(32)",
         # born with the column (the coding agent); listed so the scoped-tables drift
         # test holds and the index is ensured

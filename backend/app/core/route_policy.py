@@ -349,9 +349,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/knowledge-bases/{kb_id}/data-sources/{ds_id}/ingestion-jobs"): MEMBER,
     ("POST", "/api/knowledge-bases/{kb_id}/data-sources/{ds_id}/sync"): PERM_PROJECT_WRITE,
     ("POST", "/api/knowledge-bases/{kb_id}/query"): PERM_PROJECT_USE,  # retrieval playground
-    # ---- AWS Context: the workspace's Agent Contexts, read with the workspace's own
-    # credentials (ADR 0003) — every member sees them, like KBs and gateways; the
-    # playground runs a billed AgenticRetrieveStream, so it is project participation ----
+    # ---- AWS Context: administrator-managed routes and project-filtered use ----
+    ("POST", "/api/aws-context/{agent_context_id}/gateway"): ADMIN,
+    ("POST", "/api/aws-context/{agent_context_id}/gateway/test"): PERM_PROJECT_USE,
     ("GET", "/api/aws-context"): MEMBER,
     ("GET", "/api/aws-context/{agent_context_id}"): MEMBER,
     ("POST", "/api/aws-context/{agent_context_id}/schema"): PERM_PROJECT_USE,
@@ -2046,6 +2046,7 @@ _DATA_ROUTES = (
     # the managed COA gateway (an AgentCore Gateway + target + workload identity)
     ("PUT", "/api/context-layer/gateway"),
     ("POST", "/api/context-layer/gateway/refresh"),
+    ("POST", "/api/aws-context/{agent_context_id}/gateway"),
     ("DELETE", "/api/context-layer/gateway"),
     ("POST", "/api/memory/resources/{memory_id}/adopt"),
     ("POST", "/api/governance/guardrail"),

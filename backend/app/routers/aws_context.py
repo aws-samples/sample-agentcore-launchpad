@@ -1,13 +1,4 @@
-"""AWS Context (`/api/aws-context`): the workspace's Agent Contexts and a streaming
-playground. Thin HTTP shell over `services.aws_context`.
-
-Read-only by design (design Q7): Agent Contexts, their connections and curation are
-created and managed in the AWS console. Every call uses the workspace's own
-credentials in its own account and region (ADR 0003 — no member token is involved),
-so any member of the workspace sees every Agent Context there (Q18). The playground
-runs an AgenticRetrieveStream, which AWS bills, so it is billable against the
-caller's project budget (`core/billing_policy.py`).
-"""
+"""Workspace AWS Context discovery, governed Gateway targets and retrieval."""
 
 from typing import Annotated, Any, Literal
 
@@ -16,10 +7,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.billing_policy import CONTEXT_GATEWAY_ACTIONS, gate_action
 from app.core.db import get_db
-from app.models.ledger import Agent
+from app.core.project_scope import current_project
+from app.models.ledger import Agent, AgentContextGateway
+from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import agent_access, aws_context
+from app.services import context_gateway as gateways
+from app.services.agentcore import context_target
 from app.services.visibility import Viewer, require_viewer
 from app.templates import agent_context_support
 
@@ -47,10 +43,23 @@ class PlaygroundRequest(BaseModel):
 
 
 @router.get("")
-def list_agent_contexts(ws: WorkspaceScope = Depends(require_workspace)) -> dict[str, Any]:
-    """Every Agent Context in the workspace's account and region."""
+def list_agent_contexts(
+    request: Request,
+    db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    admin = require_identity(request).is_admin
+    policies = {row.context_id: row for row in db.query(AgentContextGateway)
+                .filter_by(workspace_id=ws.id)}
+    items = []
+    for item in aws_context.list_agent_contexts(ws.context):
+        row = policies.get(item["id"])
+        if admin or gateways.visible(row, current_project()):
+            if row:
+                item["gateway"] = gateways.summary(row)
+            items.append(item)
     return {
-        "agent_contexts": aws_context.list_agent_contexts(ws.context),
+        "agent_contexts": items,
         "account_id": ws.context.account_id,
         "region": ws.context.region,
         "mcp_endpoint": aws_context.mcp_endpoint(ws.context.region),
@@ -77,6 +86,8 @@ def bound_agents(
             "id": agent.id if visible else None,
             "name": agent.name if visible else None,
             "method": agent.method,
+            "via": (agent.spec.get("agent_context") or {}).get("via") or "direct",
+            "status": agent.status,
             "tools": agent_context_support.opened_tools(agent.spec or {}),
         })
     return out
@@ -84,15 +95,51 @@ def bound_agents(
 
 @router.get("/{agent_context_id}")
 def get_agent_context(
+    request: Request,
     agent_context_id: AgentContextId,
     db: Session = Depends(get_db),
     viewer: Viewer = Depends(require_viewer),
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     """One Agent Context with its connections resolved, and the agents bound to it."""
+    admin = require_identity(request).is_admin
+    row = gateways.lookup(db, ws.id, agent_context_id)
+    gateways.access(row, current_project(), admin=admin, read=True)
     detail = aws_context.get_agent_context(ws.context, agent_context_id)
+    if row:
+        detail["gateway"] = gateways.summary(row, admin=admin)
+    if admin:
+        detail["gateway_projects"] = gateways.projects(db, ws.id)
+        detail["binding_count"] = len(gateways.references(db, ws.id, agent_context_id))
     return {"agent_context": {**detail, "agents": bound_agents(
         db, viewer, ws.id, agent_context_id)}}
+
+
+@router.post("/{agent_context_id}/gateway")
+def manage_gateway(
+    agent_context_id: AgentContextId,
+    change: gateways.Change,
+    db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Explicit, administrator-only changes to this context's shared Gateway."""
+    gate_action(current_project(), change.action, CONTEXT_GATEWAY_ACTIONS)
+    return gateways.manage(db, ws.context, agent_context_id, change)
+
+
+@router.post("/{agent_context_id}/gateway/test")
+def test_connection(
+    agent_context_id: AgentContextId,
+    db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Discover the approved MCP catalog with workspace credentials, without retrieval."""
+    row = gateways.lookup(db, ws.id, agent_context_id)
+    gateways.access(row, current_project())
+    context_target.require(row and row.settings.get("verified"), "Validate the target first")
+    aws_context.active_detail(ws.context, agent_context_id)
+    context_target.validate(ws.context, row, discover=True)
+    return {"tools": row.settings["tools"], "gateway_id": row.gateway_id}
 
 
 class SchemaRequest(BaseModel):
@@ -105,9 +152,18 @@ class SchemaRequest(BaseModel):
 def browse_schema(
     agent_context_id: AgentContextId,
     req: SchemaRequest,
+    request: Request,
+    db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     """Discover connected tables and documents or expand one table's indexed columns."""
+    row = gateways.lookup(db, ws.id, agent_context_id)
+    gateways.access(row, current_project(), admin=require_identity(request).is_admin)
+    if row:
+        required = {"SearchAgentContext"}
+        if req.table_id and not req.storage_only:
+            required.add("TraverseAgentContext")
+        gateways.require_tools(row, required)
     return aws_context.browse_schema(
         ws.context, agent_context_id, req.connection_id, req.table_id,
         storage_only=req.storage_only,
@@ -119,10 +175,15 @@ def playground(
     agent_context_id: AgentContextId,
     req: PlaygroundRequest,
     request: Request,
+    db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> StreamingResponse:
     """Ask one question of an Agent Context (AgenticRetrieveStream); SSE events
     ``step`` / ``token`` / ``done`` / ``error`` (`services.aws_context`)."""
+    row = gateways.lookup(db, ws.id, agent_context_id)
+    gateways.access(row, current_project(), admin=require_identity(request).is_admin)
+    if row:
+        gateways.require_tools(row, {"AgenticRetrieveStream"})
     events = aws_context.stream(
         ws.context,
         agent_context_id=agent_context_id,

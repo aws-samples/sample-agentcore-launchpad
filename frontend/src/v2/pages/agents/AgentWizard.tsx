@@ -157,9 +157,12 @@ function keepNetwork(cur: AgentForm, next: AgentForm): AgentForm {
  *  switches it in the AWS Context card. */
 function editDraft(agent: AgentInfo, params: URLSearchParams): Draft {
   const { form, extras } = formFromStoredSpec(agent.method as AgentMethod, agent.name, agent.spec);
+  if (form.agentContext && !form.agentContext.via) form.agentContext.via = "direct";
   const agentContext = agentContextPrefill(params);
   if (agentContext && agentContextSupported(form) && !form.contextLayer) {
-    form.agentContext = { ...agentContext, tools: form.agentContext?.tools ?? agentContext.tools };
+    const via = params.get("context_via") === "gateway" ? "gateway" as const :
+      form.agentContext?.id === agentContext.id ? form.agentContext.via : undefined;
+    form.agentContext = { ...agentContext, via, tools: form.agentContext?.tools ?? agentContext.tools };
   }
   return { form, step: 1, extras };
 }
@@ -580,7 +583,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
     />
   );
   const agentContextCard = agentContextSupported(form) ? (
-    <AgentContextSection form={form} set={set} />
+    <AgentContextSection key={scope ?? ""} form={form} set={set} projectId={scope} />
   ) : null;
   const contextCard = sectionVisible(contextStatus.data, form) ? (
     <ContextLayerSection

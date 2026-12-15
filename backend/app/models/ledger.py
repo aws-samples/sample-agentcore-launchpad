@@ -95,6 +95,25 @@ class UserWorkspace(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class AgentContextGateway(Base):
+    """Workspace-wide Context governance. AWS owns target status and IAM."""
+
+    __tablename__ = "agent_context_gateways"
+    __table_args__ = (
+        Index("uq_agent_context_gateway", "workspace_id", "context_id", unique=True),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    context_id: Mapped[str] = mapped_column(String(180))
+    gateway_id: Mapped[str | None] = mapped_column(String(128))
+    target_id: Mapped[str | None] = mapped_column(String(128))
+    # Random ownership identifier reserved before creating any AWS resource.
+    owner_key: Mapped[str | None] = mapped_column(String(32))
+    settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    revision: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {"version_id_col": revision}
+
+
 class Agent(ProjectShared, Base):
     __tablename__ = "agents"
     # a new agent names its business project (services/agent_project); the stamp never
