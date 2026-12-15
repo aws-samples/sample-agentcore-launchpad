@@ -251,9 +251,56 @@ work lives on AWS (AgentCore recommendation jobs, refreshed from GetRecommendati
 it; report it as a bug.
 
 Run `env -u AWS_REGION -u AWS_DEFAULT_REGION -u LAUNCHPAD_REGION make verify`
-before restarting. The backend test bootstrap isolates both SQLite and YAML reads
-before importing the application; verification must not inherit this host's Region
-or Docker execution settings, and never requires changing production configuration.
+before restarting — on a dev box or CI before the PR merges (see the scripted update
+below for why not on prod). The backend test bootstrap isolates both SQLite and YAML
+reads before importing the application; verification must not inherit this host's
+Region or Docker execution settings, and never requires changing production
+configuration.
+
+### Scripted update (`update.sh`)
+
+The recipe above is wrapped in `/home/ubuntu/lp-deploy/update.sh` (kept on the dev box
+beside the older per-PR `update-<n>.sh` scripts, **not** in this repo; copy it to the
+same path on the prod box with `scp` when it changes). It is the generic in-place
+update for a delta with no `config/launchpad.yaml`, CDK or `vendor/` change; a delta
+that touches `vendor/` stops the script for review, and `infra/` still needs the manual
+`cdk deploy` above.
+
+```bash
+# on the prod box; detached so an ssh drop cannot kill it (the launching ssh may hang
+# until the script ends — harmless)
+setsid nohup bash /home/ubuntu/lp-deploy/update.sh <OLD_SHA> <TARGET_SHA> \
+  > /home/ubuntu/lp-deploy/update-<tag>.log 2>&1 < /dev/null &
+tail -f /home/ubuntu/lp-deploy/update-<tag>.log     # ends with EXIT=0 on success
+```
+
+`<OLD_SHA>` is the sha currently deployed (`git rev-parse HEAD` on the box) and
+`<TARGET_SHA>` a commit already merged to `origin/main`. In order, the script:
+
+1. prechecks: tracked tree clean, `HEAD` == `<OLD_SHA>`, no non-`ubuntu` files in
+   `backend/.venv`, both services active;
+2. takes the ledger backup (`scripts/ledger_backup.py`);
+3. fetches, requires `<TARGET_SHA>` to be reachable from `origin/main` and a
+   fast-forward of `HEAD`, then fast-forwards;
+4. runs `uv sync` / `npm ci` only if their manifests changed, then `npm run build`;
+5. runs the cheap check (`ruff check app` + `import app.main`);
+6. runs the in-flight probe — exit `0`/`2` continue, anything else stops;
+7. restarts both services, waits for `/api/health`, and requires the served
+   `version.sha` to equal `<TARGET_SHA>`; it prints a journal error count for the last
+   3 minutes, which also covers the pre-restart process, so read the journal from the
+   restart time (`journalctl -u launchpad-backend --since <restart time>`) instead of
+   trusting that number.
+
+Any failure **before** step 7 resets the checkout to `<OLD_SHA>`, rebuilds the frontend
+and leaves the services untouched. A failure at or after the restart does not roll
+back automatically: read the journal and the script's smoke output before deciding.
+
+**`make verify` is skipped on prod by default.** The prod box has 4 cores, where the
+parallel backend suite alone takes most of an hour (about a minute on an 8-core dev
+box), and the code was already verified before merge. The merged-to-`origin/main`
+guard in step 3 is what keeps unreviewed code out. Run the full gate on the box anyway
+with `VERIFY=1 bash /home/ubuntu/lp-deploy/update.sh <OLD_SHA> <TARGET_SHA>`; it runs
+before the in-flight probe and rolls back on failure like any other pre-restart step.
 
 ### Remote-box gotchas (they will bite a naive agent)
 
