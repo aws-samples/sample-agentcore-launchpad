@@ -187,7 +187,7 @@ def test_assemble_build_context(tmp_path: Path):
     assert not any(f.startswith(".claude/agents/") for f in files)
     dockerfile = (ctx / "Dockerfile").read_text()
     assert "linux/arm64" in dockerfile
-    assert "python:3.12-slim-bookworm" in dockerfile
+    assert "public.ecr.aws/docker/library/python:3.12-slim-bookworm" in dockerfile
     assert "ca-certificates git" not in dockerfile
     # apt is the only consumer of libgnutls30, whose Debian builds carry an
     # unfixed CRITICAL CVE the ECR scan gate blocks on: the image must drop both
@@ -570,6 +570,29 @@ def test_query_events_stream_text_without_repeating_final_message(
     assert session_context == [
         ("enter", "runtime-session-one"),
         ("exit", "runtime-session-one"),
+    ]
+
+
+def test_tool_events_preserve_gateway_operation_names(rendered_memory_module, monkeypatch):
+    module = rendered_memory_module
+    operation = "ac___context___AgenticRetrieveStream"
+
+    async def messages(*args):
+        yield module.AssistantMessage(
+            content=[
+                module.ToolUseBlock(id="1", name=f"mcp__aws_context__{operation}", input={}),
+                module.ToolUseBlock(id="2", name="ToolSearch", input={}),
+            ],
+            model="test-model",
+            uuid="message-1",
+        )
+
+    monkeypatch.setattr(module, "_query_messages", messages)
+    events = asyncio.run(
+        collect_async(module._query_events("hello", None, module.QueryOutcome(), "session"))
+    )
+    assert [event["name"] for event in events if event["event"] == "tool"] == [
+        operation, "ToolSearch",
     ]
 
 

@@ -301,9 +301,16 @@ class AgentContextRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_context_id: str = Field(min_length=1, max_length=180, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    via: Literal["direct", "gateway"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Reconstructed on save from the administrator's workspace binding.
+    gateway_id: str | None = Field(
+        default=None, pattern=r"^[a-z0-9-]+-[a-z0-9]{10}$", max_length=128,
+        exclude_if=lambda v: v is None,
+    )
     name: str = Field(default="", max_length=256)
     tools: list[Literal[
-        "AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql"
+        "AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql",
+        "AgenticRetrieve"
     ]] = Field(default_factory=lambda: [agent_context_support.DEFAULT_TOOL], min_length=1)
 
     # Server-owned (design: hybrid source grants), resolved at save from the Agent
@@ -316,7 +323,7 @@ class AgentContextRef(BaseModel):
     @field_validator("tools")
     @classmethod
     def _unique_in_order(cls, value: list[str]) -> list[str]:
-        return [name for name in agent_context_support.READ_TOOLS if name in set(value)]
+        return [name for name in agent_context_support.GATEWAY_TOOLS if name in set(value)]
 
 
 class ContextLayerRef(BaseModel):

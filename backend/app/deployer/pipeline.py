@@ -552,6 +552,9 @@ def _execute_deploy_job(job_id: str, *, resume: bool | None = None) -> None:
         # workspace manages and that is ACTIVE (issue #55) — checked here, before
         # any stage grants or binds it, so every path into a job (create,
         # re-publish, convert, recommendation accept, startup resume) is covered.
+        from app.services import context_gateway
+        context_gateway.guard_gateway_tools(db, ctx.workspace.id, agent.spec or {})
+        context_gateway.check_agent(db, agent, ctx.workspace)
         memory_ownership.require_spec_memory(db, ctx.workspace, agent.spec)
         if agent.system_key:
             # Every system-preset job — fresh or resumed, whatever stages already

@@ -34,9 +34,36 @@ _Avoid_: PUBLIC mount, public file system, internet mount
 
 **Agent Context**:
 An AWS Context resource that maps a business's data and documents (terms, metrics,
-rules and the relationships between them) for agents to retrieve from. An agent is
-bound to at most one, and reads it under the agent's own identity, not the end user's.
+rules and the relationships between them) for agents to retrieve from. An agent can
+bind to at most one.
 _Avoid_: Context layer (that is the legacy COA integration), knowledge base, namespace
+
+**Agent Context target**:
+A retrieval route through one Gateway to one **Agent Context** in one identity
+mode. Multiple agents can share that route.
+
+**Agent Context visibility**:
+The set of projects whose members can discover and bind an **Agent Context**.
+Reading source data also requires the appropriate access to that data.
+_Avoid_: Shared access (an identity choice)
+
+**Agent identity**:
+An access mode in which an agent reads an **Agent Context** on its own behalf.
+The permissions used for retrieval are the same for every person using that agent.
+
+**End-user identity**:
+An access mode in which an agent reads an **Agent Context** on behalf of the
+person asking the question. Each source uses that person's trusted identity to
+limit what it returns.
+
+**Shared access**:
+An access requirement that lets an agent creator choose either **Agent identity**
+or **End-user identity** for an **Agent Context**.
+_Avoid_: Public access
+
+**User identity required**:
+An access requirement that permits only **End-user identity** for an
+**Agent Context**, including questions asked in the Playground.
 
 **Context layer**:
 The legacy integration with a separately deployed Context Ontology Accelerator (COA),

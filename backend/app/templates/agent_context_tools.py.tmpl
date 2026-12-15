@@ -1,16 +1,6 @@
 # <launchpad-agent-context-mcp:v1>
-# The bound Agent Context (AWS Context), the way AWS's guide wires Strands: an MCP
-# client over `mcp_proxy_for_aws.client.aws_iam_streamablehttp_client`, which
-# SigV4-signs every request as `context-mcp` with this runtime's execution role. The
-# role is granted exactly the tools below on this one Agent Context.
-#
-# Baked identifiers only: the Agent Context id and the AWS Context tool names this
-# agent may call. The endpoint is the runtime's own region's
-# (`https://context-mcp.<region>.api.aws/mcp`).
-#
-# Fail-soft by construction, like the gateway blocks: nothing at module scope can
-# raise (one literal, function definitions, function-local imports), and every
-# failure leaves the turn without the AWS Context tools rather than failing the invoke.
+# The execution role signs for the bound Gateway or the direct Context endpoint.
+# A governed binding requires its selected catalog to load before the model runs.
 
 AGENT_CONTEXT = __LAUNCHPAD_AGENT_CONTEXT__
 
@@ -29,6 +19,15 @@ def _agent_ctx_stop(client) -> None:
 
 
 def agent_context_tools(stack) -> list:
+    tools = _load_agent_context_tools(stack)
+    if AGENT_CONTEXT.get("gateway_id") and (
+        {t.tool_name for t in tools} != set(AGENT_CONTEXT["tools"])
+    ):
+        raise RuntimeError("The bound AWS Context Gateway tools are unavailable")
+    return tools
+
+
+def _load_agent_context_tools(stack) -> list:
     """The Agent Context's opened AWS Context tools for this turn.
 
     The session stays open for the whole turn (teardown is registered on the caller's
@@ -39,7 +38,9 @@ def agent_context_tools(stack) -> list:
     if not region:
         _agent_ctx_log("no AWS_REGION in the runtime: the AWS Context tools are not loaded")
         return []
-    url = f"https://context-mcp.{region}.api.aws/mcp"
+    gateway = AGENT_CONTEXT.get("gateway_id")
+    url = (f"https://{gateway}.gateway.bedrock-agentcore.{region}.amazonaws.com/mcp"
+           if gateway else f"https://context-mcp.{region}.api.aws/mcp")
     try:
         from mcp_proxy_for_aws.client import aws_iam_streamablehttp_client
         from strands.tools.mcp import MCPClient
@@ -47,7 +48,7 @@ def agent_context_tools(stack) -> list:
         client = MCPClient(
             lambda: aws_iam_streamablehttp_client(
                 endpoint=url,
-                aws_service="context-mcp",
+                aws_service="bedrock-agentcore" if gateway else "context-mcp",
                 aws_region=region,
                 # agentic retrieval runs for minutes; AWS documents 120 s as the floor
                 timeout=30,

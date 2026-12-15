@@ -136,9 +136,10 @@ def chat_stream(
         assert_session_id_compatible(agent, session_id)
         # the project's monthly budget (projects §11.3): a used-up budget ends the
         # stream with an `error` event (project.budget_exhausted), before the model
+        from app.services.context_gateway import check_invoke
         from app.services.project_quotas import assert_agent_budget
-
         assert_agent_budget(agent)
+        check_invoke(agent)
         had_attachments = bool(attachments)
         if screen:
             prompt = guardrail.screen(

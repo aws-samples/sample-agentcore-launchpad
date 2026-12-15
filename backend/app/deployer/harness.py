@@ -334,12 +334,10 @@ def build_create_params(
             }
         )
     if spec.agent_context is not None:
-        # AWS Context's MCP server, SigV4-signed as context-mcp with the execution role
-        # (ADR 0003); the region is the workspace's — an Agent Context is never read
-        # across regions (design Q6)
+        # Both the direct MCP server and the scoped Gateway live in this workspace.
         if not region:
             raise ValueError("binding an Agent Context needs the workspace region")
-        tools.append(agent_context_support.harness_tool(region))
+        tools.append(agent_context_support.harness_tool(region, spec))
     if tools:
         params["tools"] = tools
     if spec.skills:

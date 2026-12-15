@@ -4784,16 +4784,47 @@ V3 uses its own shell and theme through the V2 hosting adapter. Both show the wo
 **Agent Contexts** (GLOSSARY.md). An Agent Context is an AWS Context resource built
 from connected databases (AWS Glue Data Catalog, Databricks, Snowflake) and documents
 (Bedrock knowledge bases): a context graph of entities, relationships and ontology
-mappings. AWS is the source of truth, and the ledger stores nothing. Agent Contexts,
-their connections and curation are created and maintained in the AWS console. The page
-only reads them.
+mappings. AWS owns the contexts, their connections and curation. Launchpad stores
+Gateway references, provisioning ownership, project access, approved tools and
+the last verification result in `agent_context_gateways`.
 
 - **Scope.** The page lists the Agent Contexts in the workspace's own account and
   region (`ListAgentContexts`). There is no cross-account access through a resource
   policy and no cross-region access. Every call uses the workspace's own credentials
-  (`WorkspaceContext.client("context")`). No member token is involved, so every
-  member sees every Agent Context there, like knowledge bases and gateways
-  (ADR 0003).
+  (`WorkspaceContext.client("context")`). The list, detail, schema, Playground
+  and agent save paths enforce project access on governed contexts.
+  Administrators can configure an unpublished context before opening it to
+  selected projects or all projects. Existing direct bindings remain available
+  until their owners explicitly migrate them.
+- **Gateway management** (`services/context_gateway.py`,
+  `services/agentcore/context_target.py`). Administrators can create a dedicated
+  IAM role and Gateway, add a target to an empty IAM Gateway or link a compatible
+  external target. Each Gateway hosts just one target named `ac`. Its static
+  tool definitions include only approved retrieval operations and constrain
+  `agentContextId` and `Region` to the selected values. Synchronization reads
+  the regional MCP catalog, updates the selected definitions, then checks
+  the live Gateway catalog. Deployment checks the linked target again.
+  See the [validation record](aws-context-gateway-validation.md).
+- **Gateway agent identity.** For a governed context, a new binding uses
+  `via="gateway"`. The server stamps `gateway_id`. Harness, generated Strands
+  HTTP ZIP and Claude SDK container clients sign the Gateway's MCP endpoint as
+  `bedrock-agentcore` and select `ac___context___<Operation>`. The agent role
+  gets `InvokeGateway` on this Gateway. The Gateway role signs as `context-mcp`.
+  Launchpad grants its own dedicated Gateway role read access to this context
+  and the resolved source resources described below. External role permissions
+  remain the operator's responsibility. IAM and Lake Formation grants must
+  support the actual retrieval. A successful catalog test verifies discovery.
+  For a DynamoDB connection through Glue, the managed role also gets
+  `glue:ManagedConnector` in the workspace Region, `glue:GetConnection` on
+  the catalog and named connector, and read operations on the explicitly
+  selected table ARNs in the same account and Region. A connection with a
+  data access role continues to use that role. Sync after a source change.
+- **Migration and suspension.** The detail page links existing agents to the
+  redeploy wizard. Administrator validation counts direct bindings, residual
+  IAM permissions and inconclusive IAM simulations across projects. Suspension
+  blocks Launchpad retrieval and installs a deny policy on a dedicated managed
+  role. Direct callers and external roles require separate AWS controls.
+  Requiring end-user identity blocks retrieval until TIP is available.
 - **Reads** (`services/aws_context.py`; all preview-API shapes stay in this module).
   The list returns summaries. The detail calls `GetAgentContext` and resolves each
   connection mapping with `GetConnection`: name, status, source ARN, path segments
@@ -4874,21 +4905,22 @@ only reads them.
   `GetConnection` and `AgenticRetrieveStream`. Template v6 adds `AwsContextGraphRead`
   for `SearchAgentContext` and `TraverseAgentContext` on that account's Agent Contexts.
   The schema and playground routes both require `project.use` and pass through the
-  project budget check. Agents never use this role. An agent reads its own
-  Agent Context with its execution role (ADR 0003).
+  project budget check. Governed contexts also require tool approval for these
+  operations. Agent retrieval uses the configured direct or Gateway path.
 - **Binding an agent** (`AgentSpec.agent_context = {agent_context_id, name, tools}`,
   `templates/agent_context_support.py`). Harness, HTTP `zip_runtime` and Claude Agent
   SDK `container` agents can bind one Agent Context; `studio`, `byoc`, A2A runtimes
   and `code` / `code_bundle` specs are refused (`agent_context.unsupported`). An
   agent reads business context from one source, so the field is exclusive with the
   legacy `context_layer`. The save path (create and redeploy,
-  `aws_context.bind_agent_context`) answers 422 in three cases:
+  `context_gateway.bind`) checks the following prerequisites:
   - the Agent Context is not ACTIVE in the workspace's account and region
     (`agent_context.not_found` / `.not_active`);
   - the workspace runs agents on one shared execution role (`agent_context.shared_role`);
   - otherwise it passes, and the save refreshes `name` from AWS.
 
-  The agent signs as `context-mcp` with its own execution role (ADR 0003). There is
+  **Direct bindings.** The agent signs as `context-mcp` with its own execution role
+  (ADR 0003). There is
   no member consent, so `/v1`, evaluation replays, canaries and Delegation all work
   as they do for any agent. Each method is wired the way AWS's
   [SDKs and frameworks guide](https://docs.aws.amazon.com/context/latest/userguide/sdks-and-frameworks.html)

@@ -11,6 +11,7 @@ import {
   type AgentContextDetail,
   type AgentContextSummary,
   agentContextPlayground,
+  canAsk,
   getAgentContext,
   listAgentContexts,
 } from "../../lib/api/awsContext";
@@ -35,7 +36,8 @@ import "./chat/chat.css";
 import { ModuleDemoButton } from "./videos/ModuleDemo";
 import { Inspector, type Selection } from "./awsContext/Inspector";
 import "./awsContext/playground.css";
-import { newAgentLink } from "./awsContext/attach";
+import { editAgentLink, newAgentLink } from "./awsContext/attach";
+import { GatewayPanel } from "./awsContext/ContextGateway";
 import {
   answerOf,
   applyEvent,
@@ -79,7 +81,7 @@ function AgentContextList({ go }: { go: Go }) {
   const { t } = useTranslation();
   const list = useLoad(() => listAgentContexts(), "aws-context-list");
   const rows = list.data?.agent_contexts ?? [];
-  const active = rows.find((row) => row.status === "ACTIVE");
+  const active = rows.find(canAsk);
   return (
     <>
       <PageHeader
@@ -128,7 +130,7 @@ function AgentContextList({ go }: { go: Go }) {
               title: "",
               className: "right",
               render: (row) => (
-                <Button size="sm" onClick={() => go({ view: "playground", id: row.id })} disabled={row.status !== "ACTIVE"}>
+                <Button size="sm" onClick={() => go({ view: "playground", id: row.id })} disabled={!canAsk(row)}>
                   {t("v2.awsContext.ask")}
                 </Button>
               ),
@@ -146,6 +148,9 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
   const { t } = useTranslation();
   const detail = useLoad(() => getAgentContext(id), `aws-context-${id}`);
   const ac: AgentContextDetail | null = detail.data?.agent_context ?? null;
+  const gateway = ac?.gateway;
+  const blocked = gateway?.disabled || gateway?.require_user;
+  const available = gateway?.verified && !blocked && gateway.visibility !== "admins";
   return (
     <>
       <FlowHeader
@@ -154,11 +159,11 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
         end={
           <>
             <ModuleDemoButton v3Only />
-            <Button onClick={() => go({ view: "playground", id })} disabled={!ac || ac.status !== "ACTIVE"} testId="aws-context-detail-ask">
+            <Button onClick={() => go({ view: "playground", id })} disabled={!ac || !canAsk(ac)} testId="aws-context-detail-ask">
               <MessagesSquare size={14} aria-hidden="true" />
               {t("v2.awsContext.ask")}
             </Button>
-            {ac && ac.status === "ACTIVE" && (
+            {ac && ac.status === "ACTIVE" && (!gateway || available) && (
               <Link className="v2-btn primary" to={newAgentLink({ id: ac.id, name: ac.name })} data-testid="aws-context-new-agent">
                 {t("v2.awsContext.detail.newAgent")}
               </Link>
@@ -190,6 +195,7 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
               ]}
             />
           </Card>
+          <GatewayPanel ac={ac} key={ac.id} reload={detail.reload} />
           <Card title={t("v2.awsContext.detail.connections")} sub={t("v2.awsContext.detail.connectionsSub")} flush testId="aws-context-connections">
             <Table<AgentContextConnection>
               rowKey={(row) => row.connection_id}
@@ -234,6 +240,14 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
                     : <span className="v2-muted">{t("v2.awsContext.detail.hiddenAgent")}</span>,
                 },
                 { key: "method", title: t("v2.awsContext.detail.method"), render: (row) => methodLabel(row.method) },
+                { key: "via", title: t("v2.awsContext.gateway.route"), render: (row) =>
+                  row.via === "gateway" ? <Tag>Gateway</Tag> : <span>
+                    {t("v2.awsContext.gateway.direct")}{" "}
+                    {available && row.id && <Link className="v2-link"
+                      to={editAgentLink(row.id, ac) + "&context_via=gateway"}>
+                      {t("v2.awsContext.gateway.migrate")}
+                    </Link>}
+                  </span> },
                 { key: "tools", title: t("v2.awsContext.wizard.tools"), render: (row) => <span className="mono">{row.tools.join(" · ")}</span> },
               ]}
             />
@@ -335,9 +349,9 @@ function Playground({ id, go }: { id: string | null; go: Go }) {
   };
 
   const rows = list.data?.agent_contexts ?? [];
-  const options = rows.map((row) => ({ value: row.id, label: `${row.name} · ${row.status}`, disabled: row.status !== "ACTIVE" }));
+  const options = rows.map((row) => ({ value: row.id, label: `${row.name} · ${row.status}`, disabled: !canAsk(row) }));
   const context = rows.find((row) => row.id === id);
-  const ready = context?.status === "ACTIVE";
+  const ready = context && canAsk(context);
   const group = context?.name === "anycompany-hr" ? "hr" : context?.name === "anyretail-demo" ? "retail"
     : context?.name === "agent-context-sample" ? "sample" : "general";
   const questions = imported.length ? imported : t(`${base}.${group}`, { returnObjects: true }) as string[];

@@ -589,6 +589,13 @@ def _agent_context_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[st
     AWS Context's MCP endpoint) is allowed by default; it is granted explicitly so an
     account that denies it by default still lets the bound agent through."""
     ident = agent_context_support.agent_context_id(spec)
+    if gid := agent_context_support.gateway_id(spec):
+        return [{
+            "Sid": "AgentContextGateway", "Effect": "Allow",
+            "Action": ["bedrock-agentcore:InvokeGateway"],
+            "Resource": [f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:"
+                         f"{ctx.account_id}:gateway/{gid}"],
+        }]
     actions = agent_context_support.iam_actions(spec)
     if not ident or not actions:
         return []

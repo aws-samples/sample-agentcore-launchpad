@@ -1,7 +1,9 @@
 """An agent's Agent Context (AWS Context; GLOSSARY.md) — the pure helpers every
 creation method shares.
 
-An agent bound to an Agent Context reaches AWS Context's MCP server
+Gateway bindings sign for a scoped MCP Gateway with the agent role. Its
+dedicated target signs the downstream request as context-mcp (ADR 0004).
+An agent bound directly to an Agent Context reaches AWS Context's MCP server
 (``https://context-mcp.<region>.api.aws/mcp``, SigV4 signing name ``context-mcp``)
 with its **own execution role** (ADR 0003), the way AWS's guide wires each framework
 (docs.aws.amazon.com/context/latest/userguide/sdks-and-frameworks.html):
@@ -38,6 +40,8 @@ MCP_SIGNING_SERVICE = "context-mcp"
 # agent that plans its own retrieval uses.
 DEFAULT_TOOL = "AgenticRetrieveStream"
 READ_TOOLS = ("AgenticRetrieveStream", "SearchAgentContext", "TraverseAgentContext", "ExecuteSql")
+GATEWAY_TOOLS = (*READ_TOOLS, "AgenticRetrieve")
+GATEWAY_TARGET = "ac"
 SUPPORTED_METHODS = ("harness", "zip_runtime", "container")
 # The pinned packages (design Q15): the in-process client stays on mcp < 2, which the
 # Strands images cap (mcp-proxy-for-aws 2.x needs mcp 2.x); the stdio CLI runs in its
@@ -85,12 +89,26 @@ def opened_tools(spec: Mapping[str, Any] | Any) -> list[str]:
     if ref is None:
         return []
     wanted = set(_field(ref, "tools", None) or [DEFAULT_TOOL])
-    return [name for name in READ_TOOLS if name in wanted]
+    return [name for name in GATEWAY_TOOLS if name in wanted]
+
+
+def gateway_id(spec: Mapping[str, Any] | Any) -> str:
+    ref = ref_of(spec)
+    if _field(ref, "via") != "gateway":
+        return ""
+    ident = _field(ref, "gateway_id")
+    if not ident:
+        raise ValueError("unresolved Agent Context Gateway")
+    return ident
+
+
+def _prefix(spec: Mapping[str, Any] | Any) -> str:
+    return f"{GATEWAY_TARGET}___" if _field(ref_of(spec), "via") == "gateway" else ""
 
 
 def mcp_tool_names(spec: Mapping[str, Any] | Any) -> list[str]:
     """The MCP server's names for the opened tools (``context___<Operation>``)."""
-    return [f"context___{name}" for name in opened_tools(spec)]
+    return [f"{_prefix(spec)}context___{name}" for name in opened_tools(spec)]
 
 
 def iam_actions(spec: Mapping[str, Any] | Any) -> list[str]:
@@ -183,7 +201,7 @@ def prompt_addendum(spec: Mapping[str, Any] | Any, method: str | None = None) ->
     tools = opened_tools(spec)
 
     def tool(op: str) -> str:
-        return f"`{prefix}context___{op}`"
+        return f"`{prefix}{_prefix(spec)}context___{op}`"
 
     label = f'"{name}" ' if name else ""
     lines = [
@@ -223,16 +241,19 @@ def prompt_addendum(spec: Mapping[str, Any] | Any, method: str | None = None) ->
 # ── Harness ──────────────────────────────────────────────────────────────────
 
 
-def harness_tool(region: str) -> dict[str, Any]:
+def harness_tool(region: str, spec: Any = None) -> dict[str, Any]:
     """The ``remote_mcp`` HarnessTool: SigV4 with the Harness execution role."""
+    gid = gateway_id(spec)
     return {
         "type": "remote_mcp",
         "name": SERVER_NAME,
         "config": {
             "remoteMcp": {
-                "url": mcp_endpoint(region),
+                "url": (f"https://{gid}.gateway.bedrock-agentcore.{region}.amazonaws.com/mcp"
+                        if gid else mcp_endpoint(region)),
                 "outboundAuth": {
-                    "awsIam": {"service": MCP_SIGNING_SERVICE, "region": region},
+                    "awsIam": {"service": "bedrock-agentcore" if gid else MCP_SIGNING_SERVICE,
+                               "region": region},
                 },
             }
         },
@@ -259,6 +280,8 @@ def render_strands_source(spec: Mapping[str, Any] | Any) -> str:
     if not ident:
         return ""
     baked = {"agent_context_id": ident, "tools": mcp_tool_names(spec)}
+    if gid := gateway_id(spec):
+        baked["gateway_id"] = gid
     source = STRANDS_TEMPLATE.read_text(encoding="utf-8").strip()
     return source.replace(_STRANDS_MARKER, repr(baked))
 
@@ -279,10 +302,12 @@ def render_claude_source(spec: Mapping[str, Any] | Any) -> str:
     they are passed in ``env``."""
     if not agent_context_id(spec):
         return ""
+    gid = gateway_id(spec)
+    endpoint = (f"https://{gid}.gateway.bedrock-agentcore.{{region}}.amazonaws.com/mcp"
+                if gid else "https://context-mcp.{region}.api.aws/mcp")
+    service = "bedrock-agentcore" if gid else MCP_SIGNING_SERVICE
     return f'''def _agent_context_mcp_servers() -> dict[str, Any]:
-    """The Agent Context's MCP server (AWS Context, SigV4 as context-mcp with the
-    runtime role) as AWS's guide wires the Claude Agent SDK: the mcp-proxy-for-aws
-    stdio proxy, pinned in the image."""
+    """Sign for the selected endpoint with the runtime role using the pinned proxy."""
     region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or ""
     if not region:
         return {{}}
@@ -293,8 +318,8 @@ def render_claude_source(spec: Mapping[str, Any] | Any) -> str:
             "type": "stdio",
             "command": {CLI_COMMAND!r},
             "args": [
-                f"https://context-mcp.{{region}}.api.aws/mcp",
-                "--service", {MCP_SIGNING_SERVICE!r}, "--region", region,
+                f"{endpoint}",
+                "--service", {service!r}, "--region", region,
                 "--read-timeout", {str(READ_TIMEOUT_S)!r},
                 "--tool-timeout", {str(TOOL_TIMEOUT_S)!r},
             ],

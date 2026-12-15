@@ -1495,8 +1495,8 @@ async function requestForm<T>(
  * for pages that still fetch by path. A non-2xx or non-JSON answer throws an
  * `ApiError` instead of being folded into an empty result.
  */
-export function getJson<T>(path: string): Promise<T> {
-  return request<T>(path);
+export function getJson<T>(path: string, projectId?: string | null): Promise<T> {
+  return request<T>(path, projectId ? { headers: pinnedProject(projectId) } : undefined);
 }
 
 /**
@@ -1508,10 +1508,11 @@ export async function sendJson<T>(
   path: string,
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   body?: unknown,
+  projectId?: string | null,
 ): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...pinnedProject(projectId) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (res.status === 204) return undefined as T;
@@ -4052,10 +4053,12 @@ function contextNsPath(id: string, rest = ""): string {
 /** `AgentSpec.context_layer`: one COA namespace (harness + HTTP zip_runtime). */
 /** The AWS Context Agent Context an agent reads with its own execution role
  *  (`AgentSpec.agent_context`; harness, HTTP zip_runtime, container). */
-export type AgentContextTool = "AgenticRetrieveStream" | "SearchAgentContext" | "TraverseAgentContext" | "ExecuteSql";
+export type AgentContextTool = "AgenticRetrieveStream" | "SearchAgentContext" | "TraverseAgentContext" | "ExecuteSql" | "AgenticRetrieve";
 
 export interface AgentContextRef {
   agent_context_id: string;
+  via?: "direct" | "gateway";
+  gateway_id?: string;
   /** denormalized display name (the save path refreshes it from AWS) */
   name?: string;
   /** the AWS Context read operations the agent may call (absent ⇒ AgenticRetrieveStream) */

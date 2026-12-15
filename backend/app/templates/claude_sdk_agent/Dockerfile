@@ -1,6 +1,7 @@
 # Claude Agent SDK runtime image — linux/arm64 (AgentCore Runtime requirement).
 # Slim on purpose: python base + node (for the claude CLI) + the SDK, no dev deps.
-FROM --platform=linux/arm64 python:3.12-slim-bookworm
+# Pull the Docker Official Image from ECR Public to avoid shared CodeBuild IP rate limits.
+FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.12-slim-bookworm
 
 # node 22 + claude CLI (the python claude-agent-sdk drives this binary)
 # Git is intentionally absent: generated agents do not expose Bash/Edit by

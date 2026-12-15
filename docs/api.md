@@ -1119,8 +1119,8 @@ naming the missing key.
 ## Console AWS Context API
 
 `/api/aws-context/*` reads the workspace's Agent Contexts (AWS Context) with the
-workspace's own credentials, in its own account and region (ADR 0003). The routes are
-read-only, and nothing is stored in the ledger. See
+workspace's own credentials, in its own account and region. Responses can include
+the project's visible Gateway settings and approval state. See
 [architecture.md](architecture.md#aws-context).
 
 | Method | Path | Policy | Result |
@@ -1129,17 +1129,37 @@ read-only, and nothing is stored in the ledger. See
 | `GET` | `/api/aws-context/{agent_context_id}` | member | `{agent_context: {…summary, mcp_server_url, region, entity_resolution, trace_analysis, workforce_sign_in, encryption, connections: [{connection_id, type, ontology_ids, path, name, status, source_arn, error}], agents: [{id, name, method, tools}]}}`. `agents` are the workspace's live agents bound to it; one the caller may not see has `id`/`name` null. `404 aws_context.not_found`, `403 aws_context.access_denied`, `502 aws_context.unavailable` |
 | `POST` | `/api/aws-context/{agent_context_id}/schema` | `project.use`, billable | Body `{connection_id, table_id?, storage_only?}` → `{items, limited}`. Use the mapped connection ID from the detail. Supply a table's returned `id` as `table_id` to fetch indexed columns. With `storage_only: true`, a table ID is required and the response is `{storage: {location, format} or null}` for the verified Glue table. The optional lookup requires `glue:GetTable`. Items carry `id`, `label`, `nodeType`, `snippet` and available schema metadata. Unknown mappings or tables return `404 aws_context.schema_not_found`. |
 | `POST` | `/api/aws-context/{agent_context_id}/playground` | `project.use`, billable | Body `{query (≤ 4000), history?: [{role: user\|assistant, content}], session_id?}` → SSE: `step {id, occurred_at, elapsed_ms, step, status, message, actions, warnings, failures}`, `token {text}`, `done {answer, citations, sources, source_count, total_ms, query_results, query_result_count}`, `error {code, message}`, and `: keep-alive` comments |
+| `POST` | `/api/aws-context/{agent_context_id}/gateway` | admin | Manage a target with an explicit action and expected revision. |
+| `POST` | `/api/aws-context/{agent_context_id}/gateway/test` | `project.use`, billable | Verify the active context and discover the Gateway catalog. Returns `{tools, gateway_id}`. |
 
 The data flow uses the total number of returned query results and up to 12 previews. Each carries `id`, `query`, `query_truncated`, `summary`, `truncated`, and a nullable `row_count` from the AWS summary footer. A single source ID can occur in multiple previews. Source entries optionally include `connectionIds`, `tableArn`, `ontology`, `queryResult` and `fragmentCount`.
 
-## Console Context Layer API (COA)
+Send `{action, revision}` with the current `gateway.revision` from detail
+or 0 for an initial setup. Stale revisions return 409. The actions are
+
+- `create` provisions a dedicated Gateway and role, or adds a target to an
+  empty Gateway named by `gateway_id`. `link` takes both `gateway_id` and
+  `target_id` and validates an external target. Both accept `tools`.
+- `sync` updates a managed target's approved tools. `validate` tests discovery
+  and returns `migration` counts for the workspace. These actions, creation,
+  linking and enabling use the project budget gate.
+- `access` accepts `visibility` (`admins`, `selected`, `all`), `projects` and
+  `require_user`. User identity mode currently blocks retrieval.
+- `disable` suspends access. `enable` validates the route before restoring it.
+- `unlink` releases an external target. `delete` requires the Context ID in
+  `confirm` and removes the owned target and any dedicated resources created
+  for it. Both refuse a target still referenced by an agent.
 
 An agent binds an Agent Context through `AgentSpec.agent_context` =
-`{agent_context_id, name?, tools?: [AgenticRetrieveStream | SearchAgentContext | TraverseAgentContext | ExecuteSql]}`
+`{agent_context_id, name?, via?, tools?: [AgenticRetrieveStream | SearchAgentContext | TraverseAgentContext | ExecuteSql | AgenticRetrieve]}`
 (harness, HTTP zip_runtime and container; `tools` defaults to `[AgenticRetrieveStream]`).
 `POST /api/agents` and `POST /api/agents/{id}/redeploy` answer `422
 agent_context.not_found | agent_context.not_active | agent_context.shared_role`, and
 the spec validator answers `agent_context.unsupported`.
+Use `via: "gateway"` to migrate a direct binding. New bindings to a governed
+context default to Gateway access. `AgenticRetrieve` is Gateway-only.
+
+## Console Context Layer API (COA)
 
 > Legacy: the console labels this module "COA Context (Legacy)". A create with
 > `context_layer`, or a re-publish adding one, answers `422 context_layer.legacy`.

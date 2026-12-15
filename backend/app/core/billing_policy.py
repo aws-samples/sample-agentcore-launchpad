@@ -77,6 +77,7 @@ class Free:
 
 
 FREE = Free()
+CONTEXT_GATEWAY_ACTIONS = frozenset({"create", "link", "sync", "validate", "enable"})
 
 # The prefixes whose every mutating route is classified (the guard test's scope).
 BILLABLE_PREFIXES = (
@@ -169,6 +170,9 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("POST", "/api/coding/repos/{repo_id}/interrupt"): FREE,
     ("POST", "/api/coding/repos/{repo_id}/turns"): Billable(SOURCE_CODING),
     # ---- AWS Context: the playground runs an AgenticRetrieveStream (AWS bills it) ----
+    ("POST", "/api/aws-context/{agent_context_id}/gateway"): Billable(
+        SOURCE_AWS_CONTEXT, actions=CONTEXT_GATEWAY_ACTIONS),
+    ("POST", "/api/aws-context/{agent_context_id}/gateway/test"): Billable(SOURCE_AWS_CONTEXT),
     ("POST", "/api/aws-context/{agent_context_id}/schema"): Billable(SOURCE_AWS_CONTEXT),
     ("POST", "/api/aws-context/{agent_context_id}/playground"): Billable(SOURCE_AWS_CONTEXT),
     # ---- the COA context layer: connecting, consent and the demo account are

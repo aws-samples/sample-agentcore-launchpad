@@ -766,7 +766,9 @@ function AgentDetail({ id }: { id: string }) {
                 label: t("v2.awsContext.wizard.tools"),
                 value: <span className="mono" data-testid="v2-agent-aws-context-tools">{(agentContextRef.tools ?? ["AgenticRetrieveStream"]).join(" · ")}</span>,
               },
-              { label: t("v2.awsContext.wizard.identity"), value: t("v2.awsContext.wizard.identityValue") },
+              { label: t("v2.awsContext.wizard.identity"), value: agentContextRef.gateway_id
+                ? t("v2.awsContext.gateway.agent") + " · " + agentContextRef.gateway_id
+                : t("v2.awsContext.wizard.identityValue") },
               {
                 label: t("v2.awsContext.wizard.sources"),
                 value: agentContextRef.sources?.length ? (

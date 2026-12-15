@@ -12,6 +12,7 @@ import { ApiError, errorMessage, localizedMessage, messageWithRaw } from "./api"
  * cannot say. The console shows the copy, then that message (SG-5b).
  */
 export const DETAIL_CODES: ReadonlySet<string> = new Set([
+  "aws_context.gateway_invalid",
   "agent.convert_failed",
   "agent.mount_failed",
   "assistant.preparation_invalid",

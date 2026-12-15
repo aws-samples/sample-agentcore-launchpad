@@ -511,6 +511,16 @@ describe("Agent Context binding", () => {
     expect(agentContextTools([])).toEqual(["AgenticRetrieveStream"]);
   });
 
+  it("preserves the Gateway selection while leaving the resource ID to the server", () => {
+    const stored = { name: "hr", method: "harness", system_prompt: "help",
+      agent_context: { agent_context_id: AC, name: "HR", via: "gateway",
+        gateway_id: "old-0123456789", tools: ["AgenticRetrieve"] } };
+    const { form: loaded } = formFromStoredSpec("harness", "hr", stored);
+    expect(agentContextSpec(loaded)).toEqual({ agent_context: {
+      agent_context_id: AC, name: "HR", via: "gateway", tools: ["AgenticRetrieve"],
+    } });
+  });
+
   it("reads a stored ref back into the form", () => {
     const stored = { name: "hr-agent", method: "harness", system_prompt: "help",
       agent_context: { agent_context_id: AC, name: "hr", tools: ["AgenticRetrieveStream", "ExecuteSql"] } };
