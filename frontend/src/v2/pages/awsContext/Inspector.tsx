@@ -3,16 +3,18 @@ import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "rea
 import { useTranslation } from "react-i18next";
 
 import { Markdown } from "../../../components/Markdown";
-import { type AgentContextDoneEvent, type AgentContextSource, type AgentContextStepEvent } from "../../../lib/api/awsContext";
+import { getAgentContext, type AgentContextDoneEvent, type AgentContextSource, type AgentContextStepEvent } from "../../../lib/api/awsContext";
+import { useLoad } from "../../hooks";
 import { fmtDuration } from "../../format";
 import { Connections } from "./Connections";
+import { DataFlow } from "./DataFlow";
 import "./graph.css";
 import { MAX_STEPS, passage, rankedSources, shortId, sourceKey, type PlaygroundTurn } from "./playgroundState";
 import { stepSignal } from "./views";
 
 const ContextGraph = lazy(() => import("./ContextGraph"));
 const base = "v2.awsContext.explore";
-export type Panel = "trace" | "evidence" | "citations" | "map";
+export type Panel = "trace" | "flow" | "evidence" | "citations" | "map";
 export type Selection = { panel: Panel; turnId: number; citation?: number; target?: string };
 
 
@@ -225,6 +227,8 @@ export function Inspector({ turn, selection, select, id, name, containerRef }: {
 }) {
   const { t } = useTranslation();
   const panel = selection.panel;
+  const { data, error } = useLoad(() => getAgentContext(id), id);
+  const context = data?.agent_context;
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -240,7 +244,7 @@ export function Inspector({ turn, selection, select, id, name, containerRef }: {
   }, [selection]);
   const show = (panel: Panel, citation?: number) => select({ turnId: selection.turnId, panel, citation });
   const result = turn?.result;
-  const tabs = { trace: turn?.steps.length, evidence: result?.source_count, citations: result?.citations.length, map: undefined };
+  const tabs = { trace: turn?.steps.length, flow: undefined, evidence: result?.source_count, citations: result?.citations.length, map: undefined };
   return (
     <div className="ac-inspector" ref={containerRef}>
       <div className="ac-bar">
@@ -257,7 +261,10 @@ export function Inspector({ turn, selection, select, id, name, containerRef }: {
           const el = e.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}>
-        {panel === "map" ? <Connections id={id} /> : turn && <>
+        {panel === "map" ? <Connections id={id} context={context} error={error} />
+          : panel === "flow" && turn ? <DataFlow turn={turn} name={name} context={context} error={error}
+            cite={(i) => show("citations", i)} evidence={(target) => select({ panel: "evidence", turnId: turn.id, target })} />
+          : turn && <>
           <div className="ac-question"><b>{t(`${base}.turn`, { n: turn.id })}</b>{turn.question}</div>
           {panel === "trace" ? <Trace turn={turn} name={name} show={(panel, target) => select({ turnId: turn.id, panel, target })} />
             : !result ? <p>{t(`${base}.${turn.phase === "stopped" ? "stopHint" : turn.phase === "error" ? "errorHint" : "pending"}`)}</p>

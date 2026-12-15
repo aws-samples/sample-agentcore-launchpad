@@ -381,3 +381,99 @@ def test_retrieved_edge_keeps_its_exact_endpoints():
     ]}, 1)
     edge = result["sources"][0]
     assert edge["fromId"] == "a → b" and edge["toId"] == "c"
+
+
+def test_flow_preserves_result_sets_before_source_dedup_and_bounds_previews(monkeypatch):
+    monkeypatch.setattr(aws_context, "RESULT_PREVIEW_LIMIT", 2)
+    source = {"nodeId": "table", "entityType": "NODE", "properties": {
+        "sourceQuery": {"stringValue": "SELECT count(*) FROM t"},
+        "secret": {"stringValue": "never forward"},
+    }}
+    doc = {"entityType": "DOCUMENT", "documentId": "d", "content": {"text": "part"}}
+    result = aws_context.done_data({"retrievedContext": [
+        doc, doc, {**source, "summary": "n\n42\n(1 rows)"},
+        {**source, "summary": "x" * 550 + "\n(98 rows)"}, source,
+    ]}, 10)
+    assert result["query_result_count"] == 3
+    assert result["source_count"] == 2
+    first, second = result["query_results"]
+    assert first["row_count"] == 1 and first["query"] == "SELECT count(*) FROM t"
+    assert second["row_count"] == 98 and second["truncated"]
+    assert len(second["summary"]) == aws_context.SNIPPET_MAX
+    assert "never forward" not in json.dumps(result)
+    assert result["sources"][0]["fragmentCount"] == 2
+    assert result["sources"][1]["queryResult"]
+
+
+def test_flow_uses_explicit_metadata_and_does_not_infer_queries_from_text():
+    table = _graph_node("orders", "AWS::CONTEXT::TABLE", tableArn="arn:table")
+    term = _graph_node("metric", "AWS::CONTEXT::ONTOLOGY_CLASS")
+    term["properties"]["aws:context:connection-arns"] = {"stringValue": "invalid"}
+    result = aws_context.done_data({"retrievedContext": [
+        table, term, {"entityType": "NODE", "nodeId": "other", "summary": "SELECT 1"},
+    ]}, 0)
+    assert result["query_results"] == []
+    assert result["sources"][0]["connectionIds"] == ["arn:conn/glue"]
+    assert result["sources"][0]["tableArn"] == "arn:table"
+    assert result["sources"][1]["ontology"]
+    assert "connectionIds" not in result["sources"][1]
+
+
+def test_storage_requires_a_verified_local_table_and_never_reads_objects(fake, monkeypatch):
+    ctx = ws_ctx()
+    calls = []
+    data = {"DatabaseName": "anyhr", "Name": "teams", "CatalogId": ctx.account_id,
+            "StorageDescriptor": {"Location": "s3://demo/tables/teams/", "secret": "redacted"},
+            "Parameters": {"classification": "parquet"}}
+
+    class Glue:
+        def get_table(self, **kwargs):
+            calls.append(kwargs)
+            return {"Table": data}
+
+    monkeypatch.setattr(type(ctx), "client", lambda self, service: Glue() if service == "glue"
+                        else pytest.fail(service))
+    arn = "arn:aws:glue:us-west-2:111122223333:table/anyhr/teams"
+    node = _graph_node("t", "AWS::CONTEXT::TABLE", tableName="teams", databaseName="anyhr",
+                       tableArn=arn)
+    fake["client"].search_agent_context = lambda **kw: {"items": [node]}
+
+    def lookup(table_id):
+        return aws_context.browse_schema(ctx, AC, "arn:conn/glue", table_id, storage_only=True)
+
+    with pytest.raises(AppError):
+        lookup("foreign")
+    with pytest.raises(AppError):
+        lookup(None)
+    node["properties"]["tableArn"]["stringValue"] = arn.replace(ctx.account_id, "444455556666")
+    assert lookup("t")["storage"] is None
+    assert not calls
+    node["properties"]["tableArn"]["stringValue"] = arn
+    assert lookup("t") == {"storage": {"location": "s3://demo/tables/teams/", "format": "parquet"}}
+    assert calls == [{"CatalogId": ctx.account_id, "DatabaseName": "anyhr", "Name": "teams"}]
+    data["StorageDescriptor"]["Location"] = "s3://demo/tables/teams/?token=private"
+    assert lookup("t")["storage"] is None
+
+
+@pytest.mark.parametrize("query_first", [True, False])
+def test_flow_dynamodb_query_and_table_can_share_an_id(query_first):
+    result = {"nodeId": "shared", "entityType": "NODE", "summary": "cnt\n2\n(1 rows)",
+              "properties": {"sourceQuery": {"stringValue": "SELECT count(*) FROM tickets"}}}
+    table = _graph_node("shared", "AWS::CONTEXT::TABLE", vendor="DYNAMODB")
+    payload = aws_context.done_data({
+        "retrievedContext": [result, table] if query_first else [table, result],
+    }, 0)
+    source, = payload["sources"]
+    assert source["queryResult"] and source["nodeType"] == "AWS::CONTEXT::TABLE"
+    assert source["vendor"] == "DYNAMODB"
+    assert payload["query_results"][0]["row_count"] == 1
+
+
+def test_flow_counts_only_retrieved_text_as_fragments():
+    doc = {"entityType": "DOCUMENT", "documentId": "a", "summary": "metadata"}
+    fragment = {**doc, "content": {"text": "body"}}
+    sources = aws_context.done_data({"retrievedContext": [
+        doc, fragment, {**doc, "documentId": "b"},
+    ]}, 0)["sources"]
+    assert sources[0]["fragmentCount"] == 1 and sources[0]["snippet"] == "body"
+    assert sources[1]["fragmentCount"] == 0

@@ -101,6 +101,11 @@ export interface AgentContextReference {
 }
 
 export interface AgentContextSource {
+  connectionIds?: string[];
+  tableArn?: string;
+  ontology?: boolean;
+  fragmentCount?: number;
+  queryResult?: boolean;
   vendor?: string;
   nodeType?: string;
   tableNodeId?: string;
@@ -116,7 +121,18 @@ export interface AgentContextSource {
   snippet: string;
 }
 
+export interface ContextQueryResult {
+  id: string;
+  query: string;
+  query_truncated: boolean;
+  summary: string;
+  truncated: boolean;
+  row_count: number | null;
+}
+
 export interface AgentContextDoneEvent {
+  query_results?: ContextQueryResult[];
+  query_result_count?: number;
   answer: string;
   citations: { start: number | null; end: number | null; references: AgentContextReference[] }[];
   sources: AgentContextSource[];
@@ -141,6 +157,13 @@ export interface ContextSchema {
   items: AgentContextSource[];
   limited: boolean;
 }
+
+export type TableStorage = { location: string; format: string };
+
+export const getContextTableStorage = (id: string, connectionId: string, tableId: string) =>
+  sendJson<{ storage: TableStorage | null }>(`/api/aws-context/${enc(id)}/schema`, "POST", {
+    connection_id: connectionId, table_id: tableId, storage_only: true,
+  });
 
 export const browseContextSchema = (id: string, connectionId: string, tableId?: string) =>
   sendJson<ContextSchema>(`/api/aws-context/${enc(id)}/schema`, "POST", {
