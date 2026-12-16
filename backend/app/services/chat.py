@@ -139,7 +139,7 @@ def chat_stream(
         from app.services.context_gateway import check_invoke
         from app.services.project_quotas import assert_agent_budget
         assert_agent_budget(agent)
-        check_invoke(agent)
+        check_invoke(agent, workspace)
         had_attachments = bool(attachments)
         if screen:
             prompt = guardrail.screen(

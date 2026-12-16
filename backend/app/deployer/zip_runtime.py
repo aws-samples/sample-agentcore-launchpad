@@ -35,7 +35,7 @@ from app.deployer.network import spec_vpc
 from app.deployer.pipeline import StageContext, StageResult, register_method
 from app.deployer.return_url import RETURN_URL_WARNING, register_return_url_stage
 from app.deployer.runtime_config import runtime_config_kwargs
-from app.models.ledger import Agent
+from app.models.ledger import Agent, Job
 from app.schemas.agent import AgentSpec
 from app.schemas.requirements import assert_safe_requirement_lines, reresolve_inputs, resolve_pins
 from app.schemas.strands_builder import STRANDS_TOOLS_REQUIREMENT
@@ -816,7 +816,12 @@ def _deploy_spec(spec: dict[str, Any], workspace: WorkspaceContext) -> AgentSpec
     no tool). One expansion feeds the template, the execution role, the environment
     and the return-URL allow-list; the stored spec (and its snapshots) keep only
     ``context_layer``."""
-    return context_layer_service.deploy_spec(spec, workspace.id)
+    resolved = context_layer_service.deploy_spec(spec, workspace.id)
+    if resolved.refund_workshop:
+        from app.services.refund_workshop import validate_binding
+
+        validate_binding(resolved, workspace)
+    return resolved
 
 
 def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
@@ -881,8 +886,23 @@ def _stage_package(ctx: StageContext, agent: Agent) -> StageResult:
 
 def _stage_provision(ctx: StageContext, agent: Agent, iam_client: Any = None) -> StageResult:
     spec = _deploy_spec(agent.spec, ctx.workspace)
+
+    def pin_role(role_id: str) -> None:
+        # Commit before marking provision successful. A restarted worker rebuilds
+        # its scratch dictionary and must still prove the exact same role.
+        from app.services.refund_workshop import require
+
+        with ctx.session() as db:
+            job = db.get(Job, ctx.job_id)
+            require(job and job.payload.get("agent_id") == agent.id
+                    and job.payload.get("deployment_id") == ctx.deployment_id
+                    and job.payload.get("workshop_role_id", role_id) == role_id)
+            job.payload = {**job.payload, "workshop_role_id": role_id}
+            db.commit()
+
     role_arn, detail = agent_iam.provision_execution_role(
-        agent, spec, get_settings(), ctx.workspace, ctx.log, iam=iam_client
+        agent, spec, get_settings(), ctx.workspace, ctx.log, iam=iam_client,
+        **({"pin_role": pin_role} if spec.refund_workshop else {}),
     )
     ctx.scratch["execution_role_arn"] = role_arn
     return StageResult(detail=detail)
@@ -899,6 +919,8 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
         # and snapshot the choice onto the row below — consumers (Chat, /v1,
         # the console badge) read the snapshot, never re-resolve.
         resolved_auth = inbound_auth_service.resolve_for_agent(row, db)
+        if row.spec.get("refund_workshop") and resolved_auth.mode != "iam":
+            raise ValueError("The refund workshop requires IAM inbound authentication")
         authorizer = inbound_auth_service.authorizer_configuration(resolved_auth)
         # the network rides every create AND update (design §12.6): a re-publish with
         # a changed profile moves the runtime, an unchanged one keeps it
@@ -919,12 +941,26 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
                                     workspace_id=row.workspace_id or ""), spec
             )
             environment.update(model_env)
+            role = ctx.scratch.get("execution_role_arn")
+            if spec.refund_workshop:
+                from app.services.refund_workshop import check_owner, require
+
+                check_owner(row, ctx.workspace)
+                job = db.get(Job, ctx.job_id)
+                require(not model_env and job and job.payload.get("agent_id") == row.id
+                        and job.payload.get("deployment_id") == ctx.deployment_id)
+                verified = agent_iam.verify_workshop_role(
+                    ctx.workspace.client("iam"), row, spec,
+                    agent_iam.role_context(ctx.workspace, row.project_id),
+                    job.payload.get("workshop_role_id"),
+                )
+                require(role is None or role == verified)
+                role = verified
             return {
                 "s3_bucket": ctx.scratch.get("s3_bucket")
                 or resources.get("artifacts_bucket", ""),
                 "s3_key": ctx.scratch.get("s3_key") or package_key(row),
-                "role_arn": ctx.scratch.get("execution_role_arn")
-                or resources.get("execution_role_arn", ""),
+                "role_arn": role or resources.get("execution_role_arn", ""),
                 "environment": environment,
                 # A2A runtimes must echo the protocol on update too —
                 # UpdateAgentRuntime resets an omitted protocolConfiguration
@@ -948,14 +984,17 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
             live = rt.get_runtime(client, runtime_id)
             spec = _deploy_spec(row.spec, ctx.workspace)
             update_kwargs = {
-                **_kwargs(),
+                **({} if spec.refund_workshop else _kwargs()),
                 **runtime_config_kwargs(spec, updating=True, live=live),
                 "filesystem_configurations": runtime_update_mounts(
                     client, runtime_id, spec, live_runtime=live, agent_id=row.id,
                     managed_paths=published_mount_paths(db, row.id), vpc=vpc, log=ctx.log),
             }
             updated = agent_iam.retry_iam_propagation(
-                lambda: rt.update_code_runtime(client, runtime_id=runtime_id, **update_kwargs),
+                lambda: rt.update_code_runtime(
+                    client, runtime_id=runtime_id,
+                    **({**_kwargs(), **update_kwargs} if spec.refund_workshop else update_kwargs),
+                ),
                 ctx.log,
             )
             row.version = str(updated.get("agentRuntimeVersion", row.version or "1"))

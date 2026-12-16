@@ -1244,6 +1244,10 @@ def transfer_agent(
             raise AppError("project.transfer_platform",
                            "a system preset belongs to the platform, not a project",
                            {"agent_id": agent_id}, status_code=409)
+        if (agent.spec or {}).get("refund_workshop"):
+            raise AppError("project.transfer_workshop",
+                           "A refund workshop agent must stay in its instructor project.",
+                           status_code=409)
         if to_project_id == source.id:
             raise AppError("project.transfer_same", "the agent is already in that project")
         target = db.get(Project, to_project_id)

@@ -22,7 +22,7 @@ const initialMode = (form: AgentForm): Mode => (form.networkProfileId || form.ne
  */
 export function NetworkSection({ form, set }: Omit<SectionProps, "cat" | "err">) {
   const { t } = useTranslation();
-  const { profiles, error } = useNetworkProfiles();
+  const { profiles, error } = useNetworkProfiles(form.refundProject);
   const [mode, setMode] = useState<Mode>(() => initialMode(form));
   // a profile set from outside (the wizard preselects the project's default once the
   // list lands) shows the VPC side, as a pick here would

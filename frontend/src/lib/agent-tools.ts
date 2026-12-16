@@ -101,6 +101,7 @@ interface ToolSpec {
   toolkits?: string[];
   strands_harness?: boolean;
   strands_tools?: string[];
+  refund_workshop?: boolean;
   skills?: string[];
   native_tools?: string[];
   allowed_tools?: string[] | null;
@@ -162,6 +163,7 @@ export function toolsModel(agent: Pick<AgentInfo, "method">, rawSpec: unknown): 
   const selected = spec.strands_tools ?? [];
   const harness = spec.strands_harness && spec.protocol !== "a2a";
   const template = !generated ? []
+    : spec.refund_workshop ? ["check_private_sample", "refund", "context___AgenticRetrieveStream"]
     : selected.length || harness || toolkitToolNames(kits).length ? selected : [...TEMPLATE_TOOLS];
   const mcpNames = new Set(mcp.map((server) => server.name));
   const allowed =

@@ -3257,6 +3257,38 @@ evaluated, what it was measured on, and how two runs line up case by case.
   - Its links to the scorecard, the run detail and the compare page all return to the
     conversation on Back (`returnState` in `pages/tasks/back.ts`).
 
+### Refund workshop
+
+The dedicated lab is disabled by default. The instructor supplies the server's
+`refund_workshop` settings in a private sandbox. Both the process and default
+workspace must be in dev, in the assigned account and Region, with the assigned
+artifacts bucket and an active, bound business project. Only shared-mode
+projects support the instructor Gateway. The isolated project boundary omits
+the required Gateway read permission. Each lab agent still requires a dedicated
+execution role. Its classroom grants exclude configuration bundles, so experiments
+and canaries are unavailable.
+
+The V2 card reads the teaching material from `GET /api/refund-workshop`. Keep
+the repository's `samples/refund-workshop/` inputs alongside the backend.
+Import accepts exactly the current exported JSON bytes, resets the Agent Context
+and keeps the destination project's local network selection. The learner
+must explicitly confirm Agent identity for the direct binding. All callers
+share the same retrieval permissions through the agent's execution role.
+The server checks
+the selected Context's connection, knowledge base, Gateway and target at save
+and deploy. A network profile goes through normal project checks, Gateway
+preflight and Runtime placement. Legacy inline networks are rejected. Ensure
+the profile can reach AWS Context, the Gateway control and data planes, S3
+and Bedrock before using the lab.
+
+The deploy job records IAM's RoleId before provision can succeed. Every Runtime
+create and update attempt re-reads the role, trust and grants, including on
+resume. A missing pin or drift stops the job. Republish after the instructor
+has verified the inventory. The agent cannot transfer projects. Text and
+streaming invokes recheck the local binding before dispatch even for a direct
+Context. Disabling the lab blocks these Launchpad calls. Operators must still
+retire the Runtime and roles to remove access outside Launchpad.
+
 ## The invoke chain
 
 The Chat playground (`/api/chat/{id}`) and the public API

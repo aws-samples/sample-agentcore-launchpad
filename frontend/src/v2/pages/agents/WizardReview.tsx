@@ -59,7 +59,7 @@ export function WizardReview({
 }) {
   const { t } = useTranslation();
   // the picked profile's name; a failed read shows its id
-  const profiles = useLoad(() => networkProfilesApi.list(), "v2-agent-review-network-profiles");
+  const profiles = useLoad(() => networkProfilesApi.list(false, form.refundProject), "v2-agent-review-network-profiles");
   const none = t("v2.agents.wizard.none");
   const list = (items: string[]) => (items.length ? items.join(", ") : none);
   const method = form.method;
@@ -297,6 +297,7 @@ export function WizardReview({
           label: t("v2.agents.wizard.tools"),
           value: list([
             ...base,
+            ...(form.refundWorkshop ? ["check_private_sample", "refund"] : []),
             ...(strands.strands_tools ?? []),
             ...(a2a ? [] : form.selectedGateway),
             ...(managedGatewayAttached(form) ? [t("v2.agents.wizard.managedGateway")] : []),

@@ -68,6 +68,8 @@ def _ineligible(row: Agent, reason: str, message: str) -> AppError:
 
 def eligibility(row: Agent) -> str | None:
     """Why ``row`` cannot be called as a tool (a reason code), or None."""
+    if (row.spec or {}).get("refund_workshop"):
+        return "workshop"
     if invoke_access.resource_kind(row) != "runtime":
         return "not_runtime"
     if row.status != "active" or not row.arn:
@@ -81,6 +83,7 @@ def eligibility(row: Agent) -> str | None:
 
 
 _MESSAGES = {
+    "workshop": "the workshop requires a project check on each Launchpad invocation",
     "not_runtime": "only AgentCore Runtime agents can be called (a managed Harness cannot yet)",
     "not_deployed": "it is not deployed",
     "protocol": "an MCP server is a tool server, not an agent — attach it as a tool instead",

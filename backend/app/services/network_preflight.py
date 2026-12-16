@@ -86,7 +86,7 @@ def features_of_spec(spec: dict[str, Any]) -> set[str]:
         memory.get("short_term", True) or memory.get("long_term") or memory.get("memory_id")
     ):
         features.add("memory")
-    if spec.get("tools") or spec.get("toolkits"):
+    if spec.get("tools") or spec.get("toolkits") or spec.get("refund_workshop"):
         features.add("gateway")
     if spec.get("inbound_auth") or spec.get("tools"):
         features.add("identity")

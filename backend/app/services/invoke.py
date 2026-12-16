@@ -966,7 +966,7 @@ def invoke_agent_text(
     from app.services.context_gateway import check_invoke
     from app.services.project_quotas import assert_agent_budget
     assert_agent_budget(agent)
-    check_invoke(agent)
+    check_invoke(agent, workspace)
     tool_approvals = _turn_approvals(tool_approvals, console_user)
     delegated_user = delegated_user_for(agent, delegated_user, console_user)
     screen = guardrail.guardrail_config(agent.spec)
@@ -1259,7 +1259,7 @@ def invoke_agent_events(
     Only a failure before the first event is probed: a quarantine refuses the turn
     up front, and a stream that already delivered text keeps its own error."""
     from app.services.context_gateway import check_invoke
-    check_invoke(agent)
+    check_invoke(agent, workspace)
     delivered = False
     try:
         for event in _invoke_agent_events(

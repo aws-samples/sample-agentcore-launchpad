@@ -1050,6 +1050,15 @@ def policy_document(
         "Resource": "*",
     })
 
+    if spec.refund_workshop:
+        from app.services.refund_workshop import narrow, require
+
+        require(not inbound_jwt and not system_preset)
+        return {
+            "Version": "2012-10-17",
+            "Statement": narrow(spec, ctx, statements, runtime_name_base(spec.name)),
+        }
+
     for build in EXTRA_STATEMENT_BUILDERS:
         statements.extend(build(spec, ctx) or [])
 
@@ -1131,6 +1140,42 @@ class ProjectBoundary:
         ]
 
 
+def verify_workshop_role(iam, agent: Agent, spec: AgentSpec, ctx: RoleContext,
+                         role_id: str | None) -> str:
+    """Read-only verification, shared by provision and every Runtime write attempt.
+
+    An IAM role name and ARN can be reused. Only the RoleId observed by provision
+    identifies that role. Reject incomplete inventory instead of guessing.
+    """
+    from app.services.refund_workshop import require
+
+    require(isinstance(role_id, str) and role_id.strip())
+    name = role_name_for(agent.name, agent.id)
+    policy = capability_policy_name(agent.name)
+    role = iam.get_role(RoleName=name)["Role"]
+    require(
+        role.get("RoleId") == role_id
+        and role.get("Arn") == f"arn:{ctx.partition}:iam::{ctx.account_id}:role/{name}"
+        and {"Key": MANAGED_TAG_KEY, "Value": agent.id} in role.get("Tags", [])
+        and {"Key": "launchpad:managed", "Value": "true"} in role.get("Tags", [])
+        and role.get("AssumeRolePolicyDocument") == trust_policy(ctx)
+        and "PermissionsBoundary" not in role
+    )
+    attached = iam.list_attached_role_policies(RoleName=name)
+    inline = iam.list_role_policies(RoleName=name)
+    require(
+        attached.get("IsTruncated") is False and not attached.get("Marker")
+        and attached.get("AttachedPolicies") == []
+        and inline.get("IsTruncated") is False and not inline.get("Marker")
+        and inline.get("PolicyNames") == [policy]
+    )
+    actual = iam.get_role_policy(RoleName=name, PolicyName=policy)
+    expected = policy_document(spec, ctx, system_preset=bool(agent.system_key),
+                               inbound_jwt=_resolves_to_jwt(agent))
+    require(actual.get("PolicyDocument") == expected)
+    return role["Arn"]
+
+
 def ensure_role(
     iam: Any,
     agent: Agent,
@@ -1139,6 +1184,7 @@ def ensure_role(
     log: Callable[[str], None] = lambda _m: None,
     runtime_arn: str | None = None,
     boundary: ProjectBoundary | None = None,
+    pin_role: Callable[[str], None] | None = None,
 ) -> str:
     """Create or reconcile the agent's role; return its ARN.
 
@@ -1153,6 +1199,12 @@ def ensure_role(
     """
     name = role_name_for(agent.name, agent.id)
     trust = json.dumps(trust_policy(ctx, runtime_arn))
+    if spec.refund_workshop:
+        from app.services.refund_workshop import require
+
+        require(boundary is None and pin_role is not None)
+        # Check the complete binding before the first write, including on resume.
+        policy_document(spec, ctx, inbound_jwt=_resolves_to_jwt(agent))
     tags = [
         {"Key": MANAGED_TAG_KEY, "Value": agent.id},
         {"Key": "launchpad:managed", "Value": "true"},
@@ -1169,12 +1221,17 @@ def ensure_role(
             Tags=tags,
             **extra,
         )
-        role_arn = created["Role"]["Arn"]
+        role = created["Role"]
+        role_arn = role["Arn"]
         log(f"created execution role {name}")
     except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
         if not _is_already_exists(exc):
             raise
-        role_arn = iam.get_role(RoleName=name)["Role"]["Arn"]
+        role = iam.get_role(RoleName=name)["Role"]
+        if spec.refund_workshop:
+            # Never repair or adopt a drifted teaching role by name.
+            verify_workshop_role(iam, agent, spec, ctx, role.get("RoleId"))
+        role_arn = role["Arn"]
         # Adopting: refresh the trust policy so a tightened condition still lands.
         iam.update_assume_role_policy(RoleName=name, PolicyDocument=trust)
         log(f"reusing existing execution role {name}")
@@ -1201,6 +1258,10 @@ def ensure_role(
             )
         ),
     )
+    if spec.refund_workshop:
+        verify_workshop_role(iam, agent, spec, ctx, role.get("RoleId"))
+        pin_role(role["RoleId"])
+        return role_arn
     _sync_fs_policy(iam, name, agent, spec, log, ctx.partition)
     return role_arn
 
@@ -1257,6 +1318,7 @@ def provision_execution_role(
     workspace: WorkspaceContext,
     log: Callable[[str], None] = lambda _m: None,
     iam: Any = None,
+    pin_role: Callable[[str], None] | None = None,
 ) -> tuple[str, str]:
     """The provision-stage entry point shared by all three deployers.
 
@@ -1265,7 +1327,14 @@ def provision_execution_role(
     `settings` carries the hub-global toggle; `workspace` carries the environment
     the role is created in.
     """
+    if spec.refund_workshop:
+        from app.core.project_scope import current_project
+        from app.services.refund_workshop import require
+
+        require(agent.project_id == current_project() and workspace.id == "default")
     if not settings.per_agent_execution_roles:
+        if spec.refund_workshop:
+            raise AppError("agent.workshop_role", "A dedicated role is required", status_code=422)
         _refuse_shared_role_if_isolated(getattr(agent, "project_id", None))
         arn = shared_role_arn(workspace)
         if not arn:
@@ -1285,7 +1354,10 @@ def provision_execution_role(
     if profiles := profile_arns(project_id, spec, workspace, log):
         ctx = replace(ctx, inference_profile_arns=tuple(profiles.values()))
     boundary = _project_boundary(agent, spec, workspace, iam, log)
-    arn = ensure_role(iam, agent, spec, ctx, log, boundary=boundary)
+    arn = ensure_role(
+        iam, agent, spec, ctx, log, boundary=boundary,
+        **({"pin_role": pin_role} if spec.refund_workshop else {}),
+    )
     name = role_name_for(agent.name, agent.id)
     # cost-tags §1.2: the role carries the agent's cost tags, set on every provision
     # (create and update); best-effort, never fails the deploy. Late import: cycle.

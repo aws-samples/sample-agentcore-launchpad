@@ -295,6 +295,9 @@ def experiment_capability(agent_row: Any) -> dict[str, Any]:
             "reason_code": "system-managed",
             "reason": "System-managed presets cannot be modified by an experiment.",
         }
+    if (spec or {}).get("refund_workshop"):
+        return {**base, "reason_code": "refund-workshop",
+                "reason": "The workshop execution role cannot read configuration bundles."}
     if (spec or {}).get("context_layer"):
         return {**base, **_CONTEXT_LAYER_REFUSAL}
     if agent_row.method == "byoc":
@@ -390,6 +393,9 @@ def canary_capability(agent_row: Any) -> dict[str, Any]:
                       "endpoints); a canary would route its production traffic around "
                       "the gate. Release it through the gate instead.",
         }
+    if (agent_row.spec or {}).get("refund_workshop"):
+        return {**base, "reason_code": "refund-workshop",
+                "reason": "Workshop agents cannot be canary targets."}
     if (agent_row.spec or {}).get("context_layer"):
         return {**base, **_CONTEXT_LAYER_REFUSAL}
     if agent_row.method == "harness":

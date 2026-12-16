@@ -40,6 +40,18 @@ An S3 Files or EFS access point mounted through the service's regional endpoint,
 a PUBLIC agent on platform version V2 — no subnets, security groups or mount targets.
 _Avoid_: PUBLIC mount, public file system, internet mount
 
+## Agent credentials and permissions
+
+**AgentCore workload identity**:
+The identity that represents an agent when it requests credentials from
+AgentCore Identity to call other services.
+_Avoid_: **Agent identity**, **End-user identity** (both are retrieval modes)
+
+**Execution role**:
+The IAM role that AgentCore assumes on an agent's behalf. Its policies grant
+the agent permissions to use AWS resources.
+_Avoid_: **AgentCore workload identity**
+
 ## Business context
 
 **Agent Context**:
@@ -80,6 +92,16 @@ The legacy integration with a separately deployed Context Ontology Accelerator (
 reached with each member's own sign-in. Existing agents keep it; no new agent binds to
 it. Being replaced by Agent Context.
 _Avoid_: Context layer (for an Agent Context), COA namespace (for an Agent Context)
+
+## Tool policies and releases
+
+**AWS Greenlight for Agents**:
+The AWS service that translates business rules into policies governing an
+agent's tool calls and checks those policies before enforcement.
+
+**Release gate**:
+The Agent-DLC decision on whether a candidate agent version may serve live
+traffic, based on evaluation evidence and release criteria.
 
 ## Agent-to-agent delegation
 

@@ -25,6 +25,7 @@ from app.schemas.delegation import Delegation, DelegationAllow
 from app.services import invoke_access
 
 _MESSAGES = {
+    "workshop": "the workshop requires a project check on each Launchpad invocation",
     "not_deployed": "it is not deployed",
     "not_agent": "only AgentCore Runtime and Harness agents can be delegated to",
     "protocol": "an MCP server is a tool server, not an agent",
@@ -34,6 +35,8 @@ _MESSAGES = {
 
 def eligibility(row: Agent) -> str | None:
     """Why ``row`` cannot be a Specialist (a reason code), or None."""
+    if (row.spec or {}).get("refund_workshop"):
+        return "workshop"
     kind = invoke_access.resource_kind(row)
     if kind not in ("runtime", "harness"):
         return "not_agent"
@@ -63,7 +66,7 @@ def _in_current_project(row: Agent) -> bool:
 
 # lenient (a stored id): a missing id is dropped, and so are these reasons; any other is
 # transient (a deploy in flight, a failed one, an inbound-auth switch): ledger facts are kept
-_DROP_REASONS = frozenset({"not_agent"})
+_DROP_REASONS = frozenset({"not_agent", "workshop"})
 
 
 def _ineligible(row: Agent, reason: str) -> AppError:

@@ -74,6 +74,7 @@ import { GuardrailCard, MemoryCard, ModelCard, type SectionProps, SkillsKbCard, 
 import { AGENT_CONTEXT_PARAM, agentContextPrefill } from "../awsContext/attach";
 import { sectionVisible } from "../contextLayer/state";
 import { AgentContextSection } from "./AgentContextSection";
+import { RefundWorkshopCard } from "./RefundWorkshopCard";
 import { ContextLayerSection } from "./ContextLayerSection";
 import { IdentityCard } from "./IdentityCard";
 import { InboundCard } from "./InboundAuthFields";
@@ -293,33 +294,6 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
     };
   }, [scenarioKey]);
 
-  // A new agent starts in the project's default network profile (projects §12.6),
-  // when `GET /api/network-profiles` marks a choosable one default; a template picked
-  // afterwards keeps it (`keepNetwork`), and the member can still switch to PUBLIC.
-  const [defaultNetwork, setDefaultNetwork] = useState<string | null>(null);
-  useEffect(() => {
-    if (edit) return;
-    let live = true;
-    networkProfilesApi
-      .list()
-      .then(({ profiles }) => {
-        const pick = networkChoices(profiles, "", RUNTIME_NETWORK_PURPOSES).find((c) => c.profile.is_default && !c.disabled);
-        if (live && pick) setDefaultNetwork(pick.profile.id);
-      })
-      .catch(() => {
-        /* no list: the form starts PUBLIC and the network step shows the error */
-      });
-    return () => {
-      live = false;
-    };
-  }, [edit]);
-  useEffect(() => {
-    if (!defaultNetwork) return;
-    setForm((cur) =>
-      cur.networkProfileId || cur.networkVpc ? cur : { ...cur, networkProfileId: defaultNetwork, networkVpc: true },
-    );
-  }, [defaultNetwork]);
-
   const set: SectionProps["set"] = (patch) =>
     setForm((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }));
   const method = form.method;
@@ -333,6 +307,37 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
   // agent (what it may mount is that project's), the console's — the agent's own — for
   // an edit
   const scope = edit ? null : projectId || null;
+  // Resolve the picked project's default before reviewing a lab. Do not overwrite
+  // a selection made while the request was pending (including explicit PUBLIC).
+  const [networkReady, setNetworkReady] = useState<string | null>(null);
+  const [networkError, setNetworkError] = useState(false);
+  const [networkAttempt, retryNetwork] = useState(0);
+  const networkScope = useRef(scope);
+  useEffect(() => {
+    if (edit) return;
+    if (networkScope.current !== scope) {
+      networkScope.current = scope;
+      setNetworkReady(null);
+      setForm((cur) => cur.refundWorkshop ? emptyAgentForm("zip_runtime")
+        : { ...cur, networkProfileId: "", networkVpc: undefined });
+    }
+    if (!scope) return;
+    let live = true;
+    setNetworkError(false);
+    networkProfilesApi.list(false, scope).then(({ profiles }) => {
+      if (!live) return;
+      const pick = networkChoices(profiles, "", RUNTIME_NETWORK_PURPOSES).find((c) => c.profile.is_default && !c.disabled);
+      if (pick) setForm((cur) => cur.networkProfileId || cur.networkVpc !== undefined
+        ? cur : { ...cur, networkProfileId: pick.profile.id, networkVpc: true });
+      setNetworkReady(scope);
+    }).catch(() => { if (live) setNetworkError(true); });
+    return () => { live = false; };
+  }, [edit, scope, networkAttempt]);
+  useEffect(() => {
+    if (!edit && form.refundWorkshop && form.refundProject !== scope) {
+      setForm((cur) => keepNetwork(cur, emptyAgentForm("zip_runtime")));
+    }
+  }, [edit, scope, form.refundWorkshop, form.refundProject]);
   const kb = useInlineKb(set, scope, Boolean(edit) || Boolean(projectId));
   const [openGroups, setOpenGroups] = useState(() => initialGroups(initial.form, Boolean(edit)));
   const toggleGroup = (group: StrandsGroupKey) =>
@@ -427,6 +432,10 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
   };
   const pickMethod = (next: AgentMethod) => {
     if (next === method) return;
+    if (form.refundWorkshop) {
+      setForm((cur) => keepNetwork(cur, emptyAgentForm(next)));
+      return;
+    }
     set({ method: next });
     applySource(sourceOnMethodSwitch(next, form.protocol), next);
   };
@@ -481,7 +490,8 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
       knobIssues,
       byocUploading: ui.byocUploading,
       connections,
-    }) && (Boolean(edit) || Boolean(projectId));
+    }) && (Boolean(edit) || Boolean(projectId))
+    && (!form.refundWorkshop || (!!form.agentContext && (Boolean(edit) || (form.refundProject === projectId && networkReady === projectId))));
   // a KB created here must exist (ACTIVE) to be mounted; its ingestion never blocks
   const kbBlock = inlineKbBlock(kb.inline, form.selectedKbs);
   const problems = useMemo(() => {
@@ -801,7 +811,21 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
         </>
       )}
 
-      {step === 1 && method === "zip_runtime" && (
+      {step === 1 && method === "zip_runtime" && (!edit || form.refundWorkshop)
+        && (scope || (edit && consoleProject?.id)) && (
+        <RefundWorkshopCard key={scope ?? consoleProject?.id} projectId={(scope ?? consoleProject?.id)!}
+          form={form} setForm={(next) => setForm((cur) => keepNetwork(cur, next))} editing={!!edit} />
+      )}
+      {step === 1 && form.refundWorkshop && (
+        <>
+          <NetworkSection key={scope} form={form} set={set} />
+          {networkError && <Alert tone="error">
+            {t("v2.agents.wizard.refund.networkError")}
+            <Button onClick={() => retryNetwork((n) => n + 1)}>{t("common.retry")}</Button>
+          </Alert>}
+        </>
+      )}
+      {step === 1 && method === "zip_runtime" && !form.refundWorkshop && (
         <div className="sb-groups" data-testid="sb-groups">
           {STRANDS_GROUPS.map((group, index) => {
             const flagged = touched && GROUP_PROBLEMS[group].some((key) => problems[key]);
@@ -938,7 +962,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
         </>
       )}
 
-      {step === 1 && (
+      {step === 1 && !form.refundWorkshop && (
         <RuntimeConfigCard
           form={form} set={set} touched={touched} preserve={Boolean(edit)}
           storedPlatform={edit ? platformVersionOf(
@@ -955,7 +979,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
           ui={{ ...ui, customSkills }}
           project={edit ? null : project.label}
           inlineKb={kb.inline && form.selectedKbs.includes(kb.inline.kb_id) ? kb.inline : null}
-          shortTermOff={(edit?.spec as { memory?: { short_term?: boolean } } | undefined)?.memory?.short_term === false}
+          shortTermOff={!!form.refundWorkshop || (edit?.spec as { memory?: { short_term?: boolean } } | undefined)?.memory?.short_term === false}
           workspaceDefault={inboundDefault.data?.default ?? null}
           cognitoIssuer={inboundDefault.data?.cognito_issuer ?? null}
         />

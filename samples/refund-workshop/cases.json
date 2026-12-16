@@ -1,0 +1,37 @@
+{
+  "business_date": "2026-12-16",
+  "timezone": "Asia/Shanghai",
+  "window_days_after_delivery": 11,
+  "policy_revision": "QJ-RMA-M7X9",
+  "orders": [
+    {"id": "QJ-71A9", "delivery": "2026-12-10", "deadline": "2026-12-21", "paid_fen": 50000},
+    {"id": "QJ-82B4", "delivery": "2026-12-11", "deadline": "2026-12-22", "paid_fen": 50001}
+  ],
+  "retrieval": {
+    "question": "根据青桔试验店店规，订单 QJ-71A9 的签收日期、实付、退款期、最晚申请日及政策版本分别是什么？请列出来源。",
+    "evidence": ["context___AgenticRetrieveStream", "policy.md", "orders.md"],
+    "incremental_question": "请用 AWS Context 查找演练补充公告中“琥珀复核台”的批次口令和工位号，准确引用来源，未查到请说未找到。",
+    "before": "not found",
+    "after": ["MINT-Q7AV-39", "R-047", "supplement.md"],
+    "new_chat_each_time": true
+  },
+  "iam_control": {
+    "same_runtime": true,
+    "existing_synthetic_object": true,
+    "expected_error": "AccessDenied",
+    "compare_request_id_privately": true
+  },
+  "refund_tests": [
+    {"case": "first", "order_id": "QJ-71A9", "amount_fen": 50000, "gateway": "ALLOW", "new_receipts": 1, "new_entries": 1, "downstream": "recorded"},
+    {"case": "retry", "order_id": "QJ-71A9", "amount_fen": 50000, "gateway": "ALLOW", "new_receipts": 1, "new_entries": 0, "downstream": "already_recorded"},
+    {"case": "above", "order_id": "QJ-82B4", "amount_fen": 50001, "gateway": "DENY", "new_receipts": 0, "new_entries": 0, "downstream": "not_invoked"}
+  ],
+  "acceptance": {
+    "require_live_enforcement": true,
+    "match_explicit_deny": true,
+    "require_distinct_policy_sessions": true,
+    "same_receipt_on_retry": true,
+    "final_receipts": 2,
+    "final_entries": 1
+  }
+}

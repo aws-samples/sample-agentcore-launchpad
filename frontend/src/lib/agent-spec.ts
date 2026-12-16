@@ -499,6 +499,9 @@ export interface AgentForm {
   /** zip_runtime (HTTP) platform toolkits */
   toolkits: Toolkit[];
   strandsHarness?: boolean;
+  refundWorkshop?: boolean;
+  refundProject?: string;
+  refundAgentIdentity?: boolean;
   selectedGateway: string[];
   selectedMcp: string[];
   selectedKbs: string[];
@@ -784,6 +787,7 @@ export interface StoredAgentSpec {
   tools?: StoredTool[];
   toolkits?: Toolkit[];
   strands_harness?: boolean;
+  refund_workshop?: boolean;
   skills?: string[];
   allowed_tools?: string[] | null;
   native_tools?: HarnessNativeTool[];
@@ -855,6 +859,8 @@ export function formFromStoredSpec(
     tools: tools.filter((x) => x.type === "builtin").map((x) => x.name),
     toolkits: (spec.toolkits ?? []).filter((k) => TOOLKITS.some((x) => x.name === k)),
     strandsHarness: spec.strands_harness ?? false,
+    refundWorkshop: spec.refund_workshop ?? false,
+    refundAgentIdentity: spec.refund_workshop ?? false,
     selectedGateway: gatewayTools.map((x) => x.name),
     // an mcp tool carrying auth is an Identity row, not a catalog pick
     selectedMcp: tools.filter((x) => x.type === "mcp" && !isAuthTool(x)).map((x) => x.name),
@@ -1190,6 +1196,15 @@ export const usesStrandsHarness = (form: AgentForm) =>
 
 export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): AgentSpecInput {
   const { method, maxTokens, maxIterations, timeoutSeconds, protocol, skills } = form;
+  if (form.refundWorkshop && method === "zip_runtime") {
+    return {
+      method, name: form.name, model_id: form.modelId, model_source: "bedrock",
+      protocol: "http", system_prompt: form.systemPrompt, tools: [], strands_harness: true,
+      refund_workshop: true, memory: { short_term: false, long_term: false },
+      filesystem: { session_storage: null, s3_files: [], efs: [] }, inbound_auth: { mode: "iam" },
+      ...agentContextSpec(form), ...networkSpec(form), ...runtimeConfigSpec(form),
+    };
+  }
   // the reasoning effort the ordinary harness form would send (null ⇒ omitted)
   const ordinaryEffort = effectiveEffort({
     model_id: form.modelId,

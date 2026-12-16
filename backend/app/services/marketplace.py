@@ -120,6 +120,9 @@ def publish(
     published_by: str | None,
 ) -> SharedTemplate:
     """Publish an active agent as a template. Re-publishing the same agent updates it."""
+    if (agent.spec or {}).get("refund_workshop"):
+        raise AppError("marketplace.workshop", "Export the unbound workshop recipe instead.",
+                       status_code=409)
     if agent.system_key:
         raise AppError(
             "marketplace.system_managed",
