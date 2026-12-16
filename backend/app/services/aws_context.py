@@ -322,6 +322,11 @@ def resolve_sources(
     return sources[:20], skipped[:20]
 
 
+def mapped_connection_ids(detail: dict[str, Any]) -> list[str]:
+    """Preserve missing and repeated mappings when verifying a single source."""
+    return [m.get("connectionId") or "" for m in detail.get("connectionMappings") or []]
+
+
 def active_detail(ctx: WorkspaceContext, cid: str) -> dict[str, Any]:
     try:
         detail = _client(ctx).get_agent_context(agentContextId=cid)

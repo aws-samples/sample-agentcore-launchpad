@@ -560,6 +560,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # ---- read-only consoles ----
     # the wizard's scenario-template gallery (T10): static data, no workspace
     ("GET", "/api/agent-templates"): MEMBER,
+    ("GET", "/api/refund-workshop"): PERM_PROJECT_USE,
     # the configured platform model defaults (model ids only) the console pre-selects
     ("GET", "/api/models/defaults"): MEMBER,
     # the admin Models page: platform-wide model choices (console > env > default)

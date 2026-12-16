@@ -334,6 +334,11 @@ def guard_gateway_tools(db, workspace_id, spec):
 
 
 def bind(db, ws, spec, *, per_agent_roles, previous=None):
+    if bool((previous or {}).get("refund_workshop")) != bool(spec.refund_workshop) and previous:
+        raise AppError(
+            "agent.workshop_mode", "Create a separate agent to change classroom mode.",
+            status_code=422,
+        )
     guard_gateway_tools(db, ws.id, spec.model_dump())
     ref = spec.agent_context
     if not ref:
@@ -343,7 +348,13 @@ def bind(db, ws, spec, *, per_agent_roles, previous=None):
     access(row, current_project())
     old = (previous or {}).get("agent_context") or {}
     legacy = old.get("agent_context_id") == cid and old.get("via") != "gateway"
+    if spec.refund_workshop and not legacy and ref.via != "direct":
+        raise AppError(
+            "agent.workshop_identity", "Confirm Agent identity for this workshop Context.",
+            status_code=422,
+        )
     if ref.via == "gateway" or (row and not legacy):
+        aws.require(not spec.refund_workshop, "The refund lab requires a direct Context binding")
         aws.require(ref.via != "direct", "New managed bindings require the Gateway")
         _route(row, ref.model_dump())
         aws.require(per_agent_roles, "A dedicated agent execution role is required")
@@ -360,9 +371,14 @@ def bind(db, ws, spec, *, per_agent_roles, previous=None):
         return spec.model_copy(update={"agent_context": clean})
     aws.require("AgenticRetrieve" not in ref.tools, "AgenticRetrieve requires a Gateway")
     clean = ref.model_copy(update={"gateway_id": None, "via": None})
-    return aws_context.bind_agent_context(
+    result = aws_context.bind_agent_context(
         ws, spec.model_copy(update={"agent_context": clean}), per_agent_roles=per_agent_roles
     )
+    if result.refund_workshop:
+        from app.services.refund_workshop import validate_binding
+
+        validate_binding(result, ws)
+    return result
 
 
 def _check_selectors(patterns, ref):
@@ -376,6 +392,10 @@ def _check_selectors(patterns, ref):
 
 def check_agent(db, agent, ws=None):
     spec = agent.spec or {}
+    if spec.get("refund_workshop"):
+        from app.services.refund_workshop import check_owner
+
+        check_owner(agent, ws)
     cid = support.agent_context_id(spec)
     if not cid:
         return
@@ -394,7 +414,9 @@ def check_agent(db, agent, ws=None):
             aws.validate(ws, row)
 
 
-def check_invoke(agent):
-    if support.agent_context_id(agent.spec or {}):
+def check_invoke(agent, workspace=None):
+    spec = agent.spec or {}
+    if spec.get("refund_workshop") or support.agent_context_id(spec):
         with SessionLocal() as db:
-            check_agent(db, agent)
+            # Keep ordinary Gateway invokes local. Deploy-time checks also read AWS.
+            check_agent(db, agent, workspace if spec.get("refund_workshop") else None)

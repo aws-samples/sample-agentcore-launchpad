@@ -1,0 +1,542 @@
+"""The opt-in Dev workflow never uses live AWS in this suite."""
+
+import json
+import types
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from app.core.db import SessionLocal
+from app.core.errors import AppError
+from app.core.project_scope import project_context
+from app.deployer import pipeline, zip_runtime
+from app.models.ledger import Agent, Job, Workspace
+from app.models.network import NetworkProfile
+from app.models.projects import Project, ProjectWorkspace
+from app.schemas.agent import AgentSpec
+from app.services import agent_iam, aws_context, invoke, network_preflight, projects
+from app.services import refund_workshop as lab
+from app.services.agentcore import client
+from app.services.workspace import WorkspaceContext, context_for_workspace
+from app.templates.strands_agent import render_main_py
+
+DATA = dict(
+    account_id="1" * 12,
+    region="us-west-2",
+    project_id="shop-a",
+    prefix="rw90-aaaaaaaaaaaa",
+    connection_id="conn-synthetic",
+    knowledge_base_id="K" * 10,
+    gateway_id="rw90-aaaaaaaaaaaa-refund-abcdefghij",
+    engine_id="test_engine_1",
+)
+CONFIG = lab.Lab(**DATA)
+SPEC = dict(
+    name=CONFIG.prefix + "-agent",
+    method="zip_runtime",
+    model_id=lab.recipe_template()["runtime"]["model_id"],
+    system_prompt="Consult the selected Context.",
+    strands_harness=True,
+    refund_workshop=True,
+    memory={"short_term": False, "long_term": False},
+    inbound_auth={"mode": "iam"},
+    filesystem={"session_storage": None, "s3_files": [], "efs": []},
+    agent_context={
+        "agent_context_id": "ac-synthetic",
+        "tools": ["AgenticRetrieveStream"],
+        "sources": [{"kind": "knowledge_base", "arn": CONFIG.kb}],
+    },
+)
+
+
+@pytest.fixture
+def lab_env(monkeypatch):
+    s = SimpleNamespace(
+        run_mode="dev",
+        per_agent_execution_roles=True,
+        refund_workshop=DATA,
+        account_id=CONFIG.account_id,
+        region=CONFIG.region,
+    )
+    monkeypatch.setattr(lab, "get_settings", lambda: s)
+    with SessionLocal() as db:
+        ws = db.get(Workspace, "default")
+        ws.resources = {"artifacts_bucket": CONFIG.bucket}
+        ws.account_id = CONFIG.account_id
+        ws.region = CONFIG.region
+        for pid in (CONFIG.project_id, "shop-b"):
+            db.add(Project(id=pid, name=pid))
+            db.add(ProjectWorkspace(project_id=pid, workspace_id="default"))
+        db.commit()
+    with project_context(CONFIG.project_id):
+        yield s
+
+
+def workspace():
+    return SimpleNamespace(
+        account_id=CONFIG.account_id,
+        region=CONFIG.region,
+        id="default",
+        resources={"artifacts_bucket": CONFIG.bucket},
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"method": "harness"},
+        {"network": {"subnets": ["subnet"], "security_groups": ["sg"]}},
+        {
+            "runtime_config": {
+                "platform_version": "V2",
+                "billing_model": "committed_baseline",
+                "minimum_memory_mib": 1024,
+            }
+        },
+        {"strands_harness": False},
+        {"protocol": "a2a"},
+        {"env": {"RW_REFUND_GATEWAY": "other"}},
+        {"requirements": ["other==1.0"]},
+        {"code": "print(1)"},
+        {"model_id": "different"},
+        {"model_source": "mantle"},
+        {"memory": {"short_term": True}},
+        {"filesystem": {"session_storage": {"mount_path": "/mnt/x"}}},
+        {"agent_context": None},
+        {"agent_context": {"agent_context_id": "ac-1", "via": "gateway"}},
+        {"agent_context": {"agent_context_id": "ac-1", "tools": ["ExecuteSql"]}},
+        {"tools": [{"type": "gateway", "name": "arbitrary"}]},
+        {"toolkits": ["hr_assistant"]},
+    ],
+)
+def test_classroom_refuses_additional_capabilities(values):
+    with pytest.raises(ValidationError):
+        AgentSpec(**(SPEC | values))
+
+
+def test_recipe_has_no_live_bindings(lab_env):
+    result = lab.classroom(workspace(), CONFIG.project_id)
+    assert result["enabled"]
+    raw = json.dumps(result["recipe"])
+    for value in [*DATA.values(), "ac-synthetic", "arn:aws:", "source_code", "client_secret"]:
+        assert value not in raw
+    assert "documents" in result["recipe"] and "cases" in result["recipe"]
+    assert not lab.classroom(workspace(), "default")["enabled"]
+    lab_env.run_mode = "prod"
+    assert not lab.classroom(workspace(), CONFIG.project_id)["enabled"]
+
+
+def test_only_scoped_grants_and_only_attached_kb(lab_env):
+    ctx = agent_iam.RoleContext(
+        account_id=CONFIG.account_id,
+        region=CONFIG.region,
+        artifacts_bucket=CONFIG.bucket,
+        ecr_repo_arn="",
+    )
+    spec = AgentSpec(**SPEC)
+    doc = agent_iam.policy_document(spec, ctx)
+    grants = {s["Sid"]: s for s in doc["Statement"]}
+    assert set(grants) == {
+        "BedrockModels",
+        "AgentContextRead",
+        "AgentContextMcp",
+        "AgentContextKb",
+        "WorkshopRefund",
+        "Telemetry",
+    }
+    assert grants["WorkshopRefund"]["Resource"] == [CONFIG.base + ":gateway/" + CONFIG.gateway_id]
+    assert grants["AgentContextKb"]["Resource"] == [CONFIG.kb]
+    assert (
+        grants["AgentContextMcp"]["Condition"]["StringEquals"]["aws:RequestedRegion"]
+        == CONFIG.region
+    )
+    assert all("rw90_aaaaaaaaaaaa_agent_" in r for r in grants["Telemetry"]["Resource"])
+    assert "s3:" not in json.dumps(doc) and "secretsmanager:" not in json.dumps(doc)
+    spec.agent_context.sources[0].arn = CONFIG.kb + "-foreign"
+    with pytest.raises(AppError):
+        agent_iam.policy_document(spec, ctx)
+
+
+def test_binding_refuses_drift(lab_env, monkeypatch):
+    ws = workspace()
+    context = {"connectionMappings": [{"connectionId": CONFIG.connection_id}]}
+    monkeypatch.setattr(aws_context, "active_detail", lambda *_: context)
+    monkeypatch.setattr(
+        aws_context,
+        "resolve_sources",
+        lambda *_: ([{"kind": "knowledge_base", "arn": CONFIG.kb}], []),
+    )
+    gw = dict(
+        status="READY",
+        authorizerType="AWS_IAM",
+        gatewayArn=CONFIG.base + ":gateway/" + CONFIG.gateway_id,
+        protocolType="MCP",
+        policyEngineConfiguration={"arn": CONFIG.base + ":policy-engine/" + CONFIG.engine_id},
+    )
+    schema = {
+        "properties": {"amount_fen": {"type": "integer"}, "order_id": {"type": "string"}},
+        "required": ["amount_fen", "order_id"],
+    }
+    fn = {
+        "lambdaArn": (
+            f"arn:aws:lambda:{CONFIG.region}:{CONFIG.account_id}:function:{CONFIG.prefix}-tool"
+        ),
+        "toolSchema": {"inlinePayload": [{"name": "refund", "inputSchema": schema}]},
+    }
+    targets = [{"targetId": "one"}]
+    ctl = SimpleNamespace(
+        get_gateway=lambda **kw: gw,
+        list_gateway_targets=lambda **kw: {"items": targets},
+        get_gateway_target=lambda **kw: {
+            "name": "shop",
+            "status": "READY",
+            "targetConfiguration": {"mcp": {"lambda": fn}},
+        },
+    )
+    monkeypatch.setattr(client, "control_client", lambda _: ctl)
+    spec = AgentSpec(**SPEC)
+    lab.validate_binding(spec, ws)
+    targets.append({"targetId": "two"})
+    with pytest.raises(AppError):
+        lab.validate_binding(spec, ws)
+    targets.pop()
+    schema["properties"]["amount_fen"]["type"] = "number"
+    with pytest.raises(AppError):
+        lab.validate_binding(spec, ws)
+    schema["properties"]["amount_fen"]["type"] = "integer"
+    context["connectionMappings"].append({"connectionId": "other"})
+    with pytest.raises(AppError):
+        lab.validate_binding(spec, ws)
+
+
+def test_disabled_by_default_and_wrong_environment(lab_env):
+    for account, region, project in [
+        ("2" * 12, CONFIG.region, CONFIG.project_id),
+        (CONFIG.account_id, "eu-west-1", CONFIG.project_id),
+        (CONFIG.account_id, CONFIG.region, "other"),
+    ]:
+        with pytest.raises(AppError):
+            lab.bound(AgentSpec(**SPEC), account, region, project)
+    ws = workspace()
+    env = lab.runtime_env(AgentSpec(**SPEC), ws.id, ws.resources)
+    assert env["RW_REFUND_GATEWAY"] == CONFIG.gateway_id
+    lab_env.refund_workshop = {}
+    with pytest.raises(AppError):
+        lab.runtime_env(AgentSpec(**SPEC), ws.id, ws.resources)
+
+
+def test_plain_runtime_is_unchanged():
+    plain = AgentSpec(**(SPEC | {"refund_workshop": False}))
+    assert "check_private_sample" not in render_main_py(plain)
+    assert "refund_workshop" not in plain.model_dump()
+
+
+def test_rendered_lab_factory_with_real_sdk(lab_env, monkeypatch):
+    pytest.importorskip("strands_harness")
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.delenv("LAUNCHPAD_MEMORY_ID", raising=False)
+    m = types.ModuleType("synthetic_agent")
+    m.__file__ = "main.py"
+    exec(render_main_py(AgentSpec(**SPEC)), m.__dict__)
+
+    @m.tool
+    def context___AgenticRetrieveStream(query: str) -> str:
+        """Synthetic retrieval."""
+        return query
+
+    agent = m.build_agent("tester", "test", extra_tools=[context___AgenticRetrieveStream])
+    assert set(agent.tool_names) == {
+        "refund",
+        "check_private_sample",
+        "context___AgenticRetrieveStream",
+    }
+
+
+@pytest.fixture
+def enrolled(lab_env):
+    with SessionLocal() as db:
+        agent = Agent(
+            name=SPEC["name"],
+            method="zip_runtime",
+            project_id=CONFIG.project_id,
+            workspace_id="default",
+            spec=AgentSpec(**SPEC).model_dump(),
+            status="active",
+        )
+        db.add(agent)
+        db.commit()
+        db.refresh(agent)
+        db.expunge(agent)
+        return agent
+
+
+def test_transfer_refuses_lab_even_without_context_governance(enrolled):
+    with SessionLocal() as db:
+        source = db.get(Project, CONFIG.project_id)
+        with pytest.raises(AppError, match="workshop"):
+            projects.transfer_agent(
+                db, SimpleNamespace(username="admin"), source, enrolled.id, "shop-b"
+            )
+        assert db.get(Agent, enrolled.id).project_id == CONFIG.project_id
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "same",
+        "ordinary",
+        "moved",
+        "caller",
+        "workspace",
+        "account",
+        "bucket",
+        "revoked",
+        "disabled",
+        "isolated",
+        "tier",
+        "missing_context",
+        "unbound",
+        "no_project",
+    ],
+)
+def test_direct_invocation_guard_precedes_both_dispatches(enrolled, lab_env, monkeypatch, case):
+    seen = []
+    monkeypatch.setattr(invoke, "_dispatch_invoke", lambda *a, **k: seen.append("text") or {})
+    monkeypatch.setattr(invoke, "_invoke_agent_events", lambda *a, **k: seen.append("sse") or [])
+    ws = context_for_workspace("default")
+    caller = CONFIG.project_id
+    if case == "moved":
+        enrolled.project_id = caller = "shop-b"
+    if case == "caller":
+        caller = "shop-b"
+    if case == "no_project":
+        caller = None
+    if case == "workspace":
+        ws = WorkspaceContext(ws.account_id, ws.region, ws.resources, id="other")
+    if case == "account":
+        ws = WorkspaceContext("2" * 12, ws.region, ws.resources)
+    if case == "bucket":
+        ws.resources.clear()
+    if case == "missing_context":
+        enrolled.spec.pop("agent_context")
+    if case in ("revoked", "ordinary"):
+        lab_env.refund_workshop = {}
+    if case == "ordinary":
+        enrolled.spec.pop("refund_workshop")
+    if case == "disabled":
+        lab_env.per_agent_execution_roles = False
+    with SessionLocal() as db:
+        if case == "tier":
+            db.get(Workspace, ws.id).tier = "staging"
+        if case == "isolated":
+            db.get(Project, caller).settings = {"isolation": {"mode": "isolated"}}
+        if case == "unbound":
+            db.delete(db.get(ProjectWorkspace, (caller, ws.id)))
+        db.commit()
+    if case in ("tier", "isolated", "unbound"):
+        assert not lab.classroom(ws, caller)["enabled"]
+    with project_context(caller):
+        for fn in (invoke.invoke_agent_text, invoke.invoke_agent_events):
+            if case in ("same", "ordinary"):
+                list(fn(enrolled, "test", workspace=ws))
+            else:
+                with pytest.raises(AppError):
+                    list(fn(enrolled, "test", workspace=ws))
+                assert seen == []
+    if case in ("same", "ordinary"):
+        assert seen == ["text", "sse"]
+
+
+def test_vpc_uses_profile_and_gateway_preflight(lab_env):
+    spec = AgentSpec(**SPEC, network={"profile_id": "np-shop"})
+    with SessionLocal() as db:
+        db.add(
+            NetworkProfile(
+                id="np-shop",
+                workspace_id="default",
+                name="shop",
+                subnet_ids=["a", "b"],
+                security_group_ids=["sg"],
+            )
+        )
+        db.commit()
+    assert zip_runtime.spec_vpc(spec, "default") == {
+        "subnets": ["a", "b"],
+        "security_groups": ["sg"],
+    }
+    assert "gateway" in network_preflight.features_of_spec(spec.model_dump())
+
+
+class RoleInventory:
+    def __init__(self):
+        self.role = {}
+        self.policies = {}
+        self.attached = []
+        self.truncated = False
+        self.reads = 0
+
+    def create_role(self, **kwargs):
+        self.role = {
+            "RoleId": "stable-id",
+            "Arn": f"arn:aws:iam::{CONFIG.account_id}:role/{kwargs['RoleName']}",
+            "Tags": kwargs["Tags"],
+            "AssumeRolePolicyDocument": json.loads(kwargs["AssumeRolePolicyDocument"]),
+        }
+        return {"Role": self.role}
+
+    def tag_role(self, **kwargs):
+        pass
+
+    def get_role(self, **kwargs):
+        self.reads += 1
+        return {"Role": self.role}
+
+    def list_attached_role_policies(self, **kwargs):
+        return {"AttachedPolicies": self.attached, "IsTruncated": self.truncated}
+
+    def list_role_policies(self, **kwargs):
+        return {"PolicyNames": list(self.policies), "IsTruncated": False}
+
+    def put_role_policy(self, **kwargs):
+        self.policies[kwargs["PolicyName"]] = json.loads(kwargs["PolicyDocument"])
+
+    def get_role_policy(self, **kwargs):
+        return {"PolicyDocument": self.policies[kwargs["PolicyName"]]}
+
+    def delete_role_policy(self, **kwargs):
+        self.policies.pop(kwargs["PolicyName"], None)
+
+
+@pytest.mark.parametrize("mode", ["create", "update"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ok",
+        "vpc",
+        "unavailable",
+        "replacement",
+        "trust",
+        "boundary",
+        "inline",
+        "extra",
+        "attached",
+        "ownership",
+        "truncated",
+        "missing_pin",
+        "wrong_arn",
+    ],
+)
+def test_deploy_rechecks_provisioned_role_after_restart(
+    enrolled,
+    lab_env,
+    monkeypatch,
+    mode,
+    case,
+):
+    ws = context_for_workspace("default")
+    iam = RoleInventory()
+    monkeypatch.setattr(WorkspaceContext, "client", lambda *a, **k: iam)
+    monkeypatch.setattr(zip_runtime, "get_settings", lambda: lab_env)
+    monkeypatch.setattr(zip_runtime, "control_client", lambda _: object())
+    monkeypatch.setattr(lab, "validate_binding", lambda *_: None)
+    monkeypatch.setattr(zip_runtime.rt, "get_runtime", lambda *_: {})
+    monkeypatch.setattr(zip_runtime, "runtime_update_mounts", lambda *a, **k: [])
+    with SessionLocal() as db:
+        row = db.get(Agent, enrolled.id)
+        if case == "vpc":
+            db.add(
+                NetworkProfile(
+                    id="np-shop",
+                    workspace_id="default",
+                    name="shop",
+                    subnet_ids=["a", "b"],
+                    security_group_ids=["sg"],
+                )
+            )
+            row.spec = {**row.spec, "network": {"profile_id": "np-shop"}}
+        if mode == "update":
+            row.resource_id = "existing"
+        dep, job = pipeline.create_deployment(db, row, mode=mode)
+        args = row.id, dep.id, job.id, ws
+        zip_runtime._stage_provision(pipeline.StageContext(*args), row)
+    if case == "missing_pin":
+        with SessionLocal() as db:
+            job = db.get(Job, args[2])
+            job.payload = {"agent_id": args[0], "deployment_id": args[1], "mode": mode}
+            db.commit()
+    if case == "unavailable":
+
+        def fail(**kw):
+            raise AppError("unavailable", "IAM unavailable")
+
+        monkeypatch.setattr(iam, "get_role", fail)
+    if case == "replacement":
+        iam.role["RoleId"] = "same-name-new-id"
+    if case == "wrong_arn":
+        iam.role["Arn"] += "-other"
+    if case == "trust":
+        iam.role["AssumeRolePolicyDocument"]["Statement"][0]["Principal"] = "*"
+    if case == "boundary":
+        iam.role["PermissionsBoundary"] = {"PermissionsBoundaryArn": "other"}
+    if case == "inline":
+        next(iter(iam.policies.values()))["Statement"][0]["Resource"] = "*"
+    if case == "extra":
+        iam.policies["extra"] = {}
+    if case == "attached":
+        iam.attached.append({"PolicyArn": "other"})
+    if case == "ownership":
+        iam.role["Tags"] = []
+    iam.truncated = case == "truncated"
+    calls = []
+
+    class Dispatched(Exception):
+        pass
+
+    def record(*args, **kw):
+        calls.append(kw)
+        raise Dispatched
+
+    monkeypatch.setattr(zip_runtime.rt, "create_code_runtime", record)
+    monkeypatch.setattr(zip_runtime.rt, "update_code_runtime", record)
+    ctx = pipeline.StageContext(*args, scratch={"mode": mode})
+    iam.reads = 0
+    if case in ("ok", "vpc"):
+        with pytest.raises(Dispatched):
+            zip_runtime._stage_deploy(ctx, enrolled)
+        assert iam.reads and calls[0]["role_arn"] == iam.role["Arn"]
+        actual = zip_runtime.rt._network_configuration(calls[0]["vpc"])
+        expected = {"networkMode": "PUBLIC"}
+        if case == "vpc":
+            expected = {
+                "networkMode": "VPC",
+                "networkModeConfig": {"subnets": ["a", "b"], "securityGroups": ["sg"]},
+            }
+        assert actual == expected
+    else:
+        with pytest.raises(AppError):
+            zip_runtime._stage_deploy(ctx, enrolled)
+        assert not calls
+
+
+def test_lab_has_no_alternate_rollout_or_template_path(enrolled):
+    from app.optimization.service import canary_capability, experiment_capability
+    from app.services import agent_tools, delegation, marketplace
+
+    for eligibility in (agent_tools.eligibility, delegation.eligibility):
+        assert eligibility(enrolled) == "workshop"
+
+    for capability in (experiment_capability, canary_capability):
+        decision = capability(enrolled)
+        assert not decision["eligible"] and decision["reason_code"] == "refund-workshop"
+    with SessionLocal() as db, pytest.raises(AppError, match="recipe"):
+        marketplace.publish(
+            db, enrolled, workspace_id="default", title="Test", summary="", published_by=None
+        )
+
+
+def test_new_direct_binding_requires_explicit_identity(lab_env):
+    from app.services import context_gateway
+
+    with SessionLocal() as db, pytest.raises(AppError, match="Agent identity"):
+        context_gateway.bind(db, workspace(), AgentSpec(**SPEC), per_agent_roles=True)

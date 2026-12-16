@@ -1146,6 +1146,7 @@ export interface AgentSpecInput extends StrandsSpecFields {
    */
   toolkits?: Toolkit[];
   strands_harness?: boolean;
+  refund_workshop?: boolean;
   skills?: string[];
   /**
    * Harness `allowedTools` expert override. Omitted/null derives the allowlist
@@ -5799,6 +5800,12 @@ export interface V2LogGroup {
   stored_bytes: number | null;
 }
 
+export type RefundWorkshop = { enabled: false } | {
+  enabled: true;
+  name: string;
+  recipe: { runtime: { model_id: string; system_prompt: string } };
+};
+
 export interface AgentTemplateInfo {
   key: string;
   label_key: string;
@@ -6788,6 +6795,9 @@ export const api = {
   listAgents: () => request<{ agents: AgentInfo[] }>("/api/agents"),
   /** T10: the wizard's scenario-template gallery (static, hub-global). */
   agentTemplates: () => request<{ templates: AgentTemplateInfo[] }>("/api/agent-templates"),
+  refundWorkshop: (project: string) => request<RefundWorkshop>(
+    "/api/refund-workshop", { headers: pinnedProject(project) },
+  ),
   /** T12: the workspace's PII guardrail preset. */
   guardrailPreset: () => request<GuardrailInfo>("/api/governance/guardrail"),
   provisionGuardrail: () =>

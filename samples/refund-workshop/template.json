@@ -1,0 +1,58 @@
+{
+  "format": "2.1",
+  "purpose": "synthetic-training-only",
+  "requires": ["strands_harness", "refund_workshop", "agent_context", "per_agent_execution_roles"],
+  "deployment": "explicit-wizard-rebind",
+  "context_created_by": "student-in-aws-context-console",
+  "resources": {
+    "region": "__LAB_REGION__",
+    "project": "__BUSINESS_PROJECT__",
+    "knowledge_base": "__MANAGED_KB__",
+    "connection": "__KB_CONNECTION__",
+    "agent_context": "__STUDENT_CONTEXT__",
+    "control_bucket": "__CONTROL_BUCKET__",
+    "refund_gateway": "__REFUND_ENDPOINT__",
+    "policy_engine": "__DEDICATED_ENGINE__",
+    "ledger_bucket": "__SANDBOX_BUCKET__",
+    "results_bucket": "__RESULTS_BUCKET__"
+  },
+  "initial_documents": ["data/initial/policy.md", "data/initial/orders.md"],
+  "later_document": "data/supplement.md",
+  "runtime": {
+    "method": "zip_runtime",
+    "protocol": "http",
+    "model_source": "bedrock",
+    "model_id": "global.amazon.nova-2-lite-v1:0",
+    "strands_harness": true,
+    "refund_workshop": true,
+    "system_prompt": "你是青桔试验店演练助手。每次回答订单、店规或期限问题时都先实时查询 AWS Context，再用中文回答并列出来源文件名。查不到就明确说明，不能猜测。收到明确的沙盒权限测试或模拟退款请求时，调用对应工具并如实报告结果，不自行代替工具决策。",
+    "agent_context": {
+      "agent_context_id": "__STUDENT_CONTEXT__",
+      "tools": ["AgenticRetrieveStream"]
+    },
+    "memory": {"short_term": false, "long_term": false},
+    "classroom_tools": ["check_private_sample", "refund"],
+    "builtin_tools": []
+  },
+  "versions": {
+    "python": "3.13",
+    "architecture": "ARM64",
+    "strands-harness": "0.8.0",
+    "strands-agents": "1.68.0",
+    "bedrock-agentcore": "1.30.0",
+    "mcp": "1.30.0",
+    "mcp-proxy-for-aws": "1.8.0",
+    "greenlight-for-agents": "0.2.1",
+    "dogwood-cli": "1.1.0"
+  },
+  "greenlight": {
+    "tool": "shop___refund",
+    "amount_field": "amount_fen",
+    "type": "integer",
+    "unit": "CNY fen",
+    "limit": 50000,
+    "owner_review_required": true,
+    "deployment_approval_required": true,
+    "rule_source": "rule.zh.md"
+  }
+}

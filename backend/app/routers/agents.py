@@ -596,6 +596,16 @@ def list_agent_templates() -> dict[str, Any]:
     return {"templates": agent_templates.catalogue()}
 
 
+@router.get("/refund-workshop")
+def refund_workshop_template(
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """The workshop recipe only. Live resource references stay on the server."""
+    from app.services.refund_workshop import classroom
+
+    return classroom(ws.context, current_project())
+
+
 @router.get("/agents/eligible-projects")
 def list_eligible_projects(
     request: Request,

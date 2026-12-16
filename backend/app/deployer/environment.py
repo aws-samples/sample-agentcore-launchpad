@@ -64,6 +64,10 @@ def runtime_environment(
     resources = project_gateway.effective_resources(
         dict(resources), current_project(), workspace_id or None)
     environment = dict(spec.env)
+    if spec.refund_workshop:
+        from app.services.refund_workshop import runtime_env
+
+        environment.update(runtime_env(spec, workspace_id, resources))
     # a spec-pinned memory overrides the project's / workspace's default memory
     memory_id = spec.memory.memory_id or project_memory.memory_resources(
         resources, workspace_id).get("memory_id")

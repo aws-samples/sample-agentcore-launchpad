@@ -1,0 +1,83 @@
+# Instructor-bound Dev lab tools. This trusted file is never imported from a learner.
+def _workshop_ref(value):
+    from hashlib import sha256
+
+    return sha256(str(value).encode()).hexdigest()[:16]
+
+
+@tool
+def check_private_sample() -> str:
+    """Check read access to the instructor's one synthetic control object. Return the outcome."""
+    import boto3
+    from botocore.exceptions import ClientError
+
+    try:
+        result = boto3.client("s3", region_name=os.environ["AWS_REGION"]).get_object(
+            Bucket=os.environ["RW_CONTROL_BUCKET"], Key="control/marker.txt"
+        )
+        result["Body"].close()
+        return "UNEXPECTED_ACCESS"
+    except ClientError as exc:
+        status = exc.response["Error"]["Code"]
+        request = exc.response["ResponseMetadata"]["RequestId"]
+        print(f"[lab-iam] status={status} request_ref={_workshop_ref(request)}", flush=True)
+        return f"{status} request_id={request}"
+
+
+@tool
+def refund(order_id: str, amount_fen: int) -> str:
+    """Request a simulated refund in integer fen through the isolated Gateway. Never retry."""
+    import json
+    import uuid
+
+    import boto3
+    from mcp_proxy_for_aws.client import aws_iam_streamablehttp_client
+    from strands.tools.mcp import MCPClient
+
+    if order_id not in ("QJ-71A9", "QJ-82B4") or type(amount_fen) is not int or amount_fen < 1:
+        return "NOT_ATTEMPTED: use an assigned synthetic order and positive integer fen"
+    region = os.environ["AWS_REGION"]
+    gateway_id = os.environ["RW_REFUND_GATEWAY"]
+    control = boto3.client("bedrock-agentcore-control", region_name=region)
+    endpoint = f"https://{gateway_id}.gateway.bedrock-agentcore.{region}.amazonaws.com/mcp"
+    gateway = control.get_gateway(gatewayIdentifier=gateway_id)
+    engine = gateway.get("policyEngineConfiguration") or {}
+    if (
+        gateway.get("gatewayUrl") != endpoint
+        or gateway.get("authorizerType") != "AWS_IAM"
+        or gateway.get("status") != "READY"
+        or engine.get("mode") != "ENFORCE"
+        or engine.get("arn") != os.environ["RW_ENGINE_ARN"]
+        or gateway.get("interceptorConfigurations")
+        or gateway.get("customTransformConfiguration")
+    ):
+        return "NOT_ATTEMPTED: instructor must verify the dedicated enforced Gateway"
+    session_id = str(uuid.uuid4())
+    ref = _workshop_ref(session_id)
+    print(f"[lab-refund] stage=request session_ref={ref}", flush=True)
+    client = MCPClient(lambda: aws_iam_streamablehttp_client(
+        endpoint=endpoint,
+        aws_service="bedrock-agentcore",
+        aws_region=region,
+        headers={"x-amzn-bedrock-agentcore-policy-session-id": session_id},
+    ))
+    # A failure is unclassified until the operator checks the Gateway decision.
+    try:
+        with client:
+            result = client.call_tool_sync(
+                tool_use_id=session_id,
+                name="shop___refund",
+                arguments={"order_id": order_id, "amount_fen": amount_fen},
+            )
+        if result.get("status") == "success":
+            payload = json.loads(result["content"][0]["text"])
+            if isinstance(payload, dict) and payload.get("status") in (
+                "recorded", "already_recorded", "invalid"
+            ):
+                receipt = _workshop_ref(payload.get("receipt", ""))
+                status = payload["status"]
+                print(f"[lab-refund] session_ref={ref} status={status} receipt_ref={receipt}", flush=True)
+                return f"{status} session_ref={ref} receipt_ref={receipt}"
+    except Exception as exc:
+        print(f"[lab-refund] session_ref={ref} error_type={type(exc).__name__}", flush=True)
+    return f"UNCONFIRMED session_ref={ref}. Check the Gateway decision and ledger. Do not retry."

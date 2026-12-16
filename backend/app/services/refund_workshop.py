@@ -1,0 +1,269 @@
+"""A single, instructor-bound refund lab. No binding comes from the portable recipe."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.core.config import REPO_ROOT, get_settings
+from app.core.errors import AppError
+from app.core.project_scope import current_project
+
+SAMPLE = REPO_ROOT / "samples" / "refund-workshop"
+
+
+def recipe_template() -> dict:
+    return json.loads((SAMPLE / "template.json").read_text(encoding="utf-8"))
+
+
+class Lab(BaseModel):
+    """Operator-owned values supplied to a dedicated local Dev instance."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    account_id: str = Field(pattern=r"^[0-9]{12}$")
+    region: str = Field(pattern=r"^us-west-2$")
+    project_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,31}$")
+    prefix: str = Field(pattern=r"^rw90-[0-9a-f]{12}$")
+    knowledge_base_id: str = Field(pattern=r"^[A-Z0-9]{10}$")
+    connection_id: str = Field(pattern=r"^[a-zA-Z0-9-]{3,128}$")
+    gateway_id: str = Field(pattern=r"^[a-z0-9-]+-[a-z0-9]{10}$", max_length=128)
+    engine_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{3,128}$")
+
+    @property
+    def bucket(self) -> str:
+        return self.prefix + "-data"
+
+    @property
+    def kb(self) -> str:
+        return (
+            f"arn:aws:bedrock:{self.region}:{self.account_id}:"
+            f"knowledge-base/{self.knowledge_base_id}"
+        )
+
+    @property
+    def base(self) -> str:
+        return f"arn:aws:bedrock-agentcore:{self.region}:{self.account_id}"
+
+
+def require(ok: object) -> None:
+    if not ok:
+        raise AppError(
+            "agent.workshop_mismatch",
+            "The instructor must verify the Dev project, source and isolated refund target.",
+            status_code=422,
+        )
+
+
+def configured(account: str, region: str, project: str | None) -> Lab | None:
+    settings = get_settings()
+    if not settings.refund_workshop or settings.run_mode != "dev":
+        return None
+    try:
+        lab = Lab.model_validate(settings.refund_workshop)
+    except ValidationError:
+        return None
+    if (
+        not settings.per_agent_execution_roles
+        or project in (None, "default")
+        or (account, region, project) != (lab.account_id, lab.region, lab.project_id)
+        or not lab.gateway_id.startswith(lab.prefix + "-refund-")
+    ):
+        return None
+    # The default workspace tier and project bindings are ledger-owned. A shared
+    # project in a dedicated sandbox is required because an isolated project's
+    # boundary does not grant this instructor Gateway.
+    from app.core.db import SessionLocal
+    from app.models.ledger import Workspace
+    from app.models.projects import Project, ProjectWorkspace
+    from app.services.project_isolation import is_isolated
+
+    with SessionLocal() as db:
+        ws = db.get(Workspace, "default")
+        owner = db.get(Project, project)
+        if (
+            not ws
+            or ws.tier != "dev"
+            or (ws.account_id, ws.region) != (account, region)
+            or (ws.resources or {}).get("artifacts_bucket") != lab.bucket
+            or not owner
+            or owner.status != "active"
+            or is_isolated(owner)
+            or not db.get(ProjectWorkspace, (project, ws.id))
+        ):
+            return None
+    return lab
+
+
+def classroom(ws, project: str | None) -> dict:
+    lab = configured(ws.account_id, ws.region, project)
+    if not lab or ws.id != "default" or ws.resources.get("artifacts_bucket") != lab.bucket:
+        return {"enabled": False}
+    return {"enabled": True, "name": lab.prefix + "-agent", "recipe": portable_recipe()}
+
+
+def portable_recipe() -> dict:
+    # Only the immutable teaching inputs cross the export boundary. No stored agent
+    # spec, raw source code, live IAM data, resource IDs or approval records.
+    recipe = recipe_template()
+    docs = [*recipe["initial_documents"], recipe["later_document"], "rule.zh.md"]
+    recipe["documents"] = {name: (SAMPLE / name).read_text(encoding="utf-8") for name in docs}
+    recipe["cases"] = json.loads((SAMPLE / "cases.json").read_text(encoding="utf-8"))
+    return recipe
+
+
+def check_shape(spec) -> None:
+    extra = set(spec.model_dump(exclude_defaults=True)) - {
+        "name",
+        "display_name",
+        "method",
+        "model_id",
+        "system_prompt",
+        "strands_harness",
+        "refund_workshop",
+        "agent_context",
+        "runtime_config",
+        "memory",
+        "filesystem",
+        "inbound_auth",
+        "network",
+    }
+    ref = spec.agent_context
+    runtime = spec.runtime_config
+    if spec.network is not None and not getattr(spec.network, "profile_id", None):
+        raise ValueError("Select a workspace network profile for the refund workshop")
+    if (
+        extra
+        or (
+            runtime is not None
+            and (
+                runtime.platform_version != "V2"
+                or runtime.billing_model != "consumption"
+                or runtime.cpu_architecture != "ARM64"
+            )
+        )
+        or not spec.strands_harness
+        or spec.method != "zip_runtime"
+        or spec.model_id != recipe_template()["runtime"]["model_id"]
+        or spec.model_source != "bedrock"
+        or spec.protocol != "http"
+        or not ref
+        or ref.gateway_id
+        or ref.via == "gateway"
+        or ref.tools != ["AgenticRetrieveStream"]
+        or spec.memory.short_term
+        or spec.memory.long_term
+        or spec.memory.memory_id
+        or spec.filesystem.session_storage
+        or spec.filesystem.outputs
+        or spec.filesystem.mounts
+        or spec.filesystem.efs
+        or spec.filesystem.s3_files
+        or (spec.inbound_auth and spec.inbound_auth.mode != "iam")
+    ):
+        raise ValueError("Choose the isolated HTTP Strands Harness recipe and one Agent Context")
+
+
+def bound(spec, account: str, region: str, project: str | None) -> Lab:
+    check_shape(spec)
+    lab = configured(account, region, project)
+    if lab is None:
+        raise AppError("agent.workshop_disabled", "Refund lab unavailable here", status_code=422)
+    ref = spec.agent_context
+    require(
+        spec.name == lab.prefix + "-agent"
+        and len(ref.sources) == 1
+        and not ref.skipped
+        and ref.sources[0].kind == "knowledge_base"
+        and ref.sources[0].arn == lab.kb
+        and not ref.sources[0].s3_locations
+    )
+    return lab
+
+
+def check_owner(agent, ws) -> None:
+    """Check the local binding even for direct Contexts without a governance row."""
+    from app.schemas.agent import AgentSpec
+    from app.services.workspace import context_for_workspace
+
+    require(agent.workspace_id == "default" and agent.project_id == current_project())
+    ws = ws or context_for_workspace(agent.workspace_id)
+    require(ws.id == agent.workspace_id)
+    try:
+        spec = AgentSpec.model_validate(agent.spec)
+    except ValidationError as exc:
+        raise AppError(
+            "agent.workshop_mismatch", "Invalid workshop binding", status_code=403
+        ) from exc
+    lab = bound(spec, ws.account_id, ws.region, agent.project_id)
+    require(
+        agent.name == spec.name
+        and agent.method == spec.method
+        and ws.resources.get("artifacts_bucket") == lab.bucket
+    )
+
+
+def validate_binding(spec, ws) -> None:
+    """Re-read the source and target at save and deploy time, including job resume."""
+    from app.services import aws_context
+    from app.services.agentcore import refund_gateway
+
+    lab = bound(spec, ws.account_id, ws.region, current_project())
+    require(ws.id == "default" and ws.resources.get("artifacts_bucket") == lab.bucket)
+    detail = aws_context.active_detail(ws, spec.agent_context.agent_context_id)
+    require(aws_context.mapped_connection_ids(detail) == [lab.connection_id])
+    sources, skipped = aws_context.resolve_sources(ws, detail)
+    require(sources == [{"kind": "knowledge_base", "arn": lab.kb}] and not skipped)
+    require(
+        refund_gateway.matches(
+            ws,
+            gateway_id=lab.gateway_id,
+            gateway_arn=lab.base + ":gateway/" + lab.gateway_id,
+            engine_arn=lab.base + ":policy-engine/" + lab.engine_id,
+            function_arn=f"arn:aws:lambda:{lab.region}:{lab.account_id}:function:{lab.prefix}-tool",
+        )
+    )
+
+
+def runtime_env(spec, workspace_id: str, resources: dict) -> dict[str, str]:
+    s = get_settings()
+    lab = bound(spec, s.account_id, s.region, current_project())
+    require(workspace_id == "default" and resources.get("artifacts_bucket") == lab.bucket)
+    return {
+        "RW_CONTROL_BUCKET": lab.bucket,
+        "RW_REFUND_GATEWAY": lab.gateway_id,
+        "RW_ENGINE_ARN": lab.base + ":policy-engine/" + lab.engine_id,
+    }
+
+
+def narrow(spec, ctx, statements: list[dict[str, Any]], runtime_name: str) -> list[dict]:
+    lab = bound(spec, ctx.account_id, ctx.region, current_project())
+    require(ctx.artifacts_bucket == lab.bucket and not ctx.inference_profile_arns)
+    expected = {
+        "BedrockModels",
+        "AgentContextRead",
+        "AgentContextMcp",
+        "AgentContextKb",
+        "Telemetry",
+    }
+    selected = [s for s in statements if s["Sid"] in expected]
+    require(len(selected) == len(expected) and {s["Sid"] for s in selected} == expected)
+    for s in selected:
+        if s["Sid"] == "Telemetry":
+            # Runtime IDs append a six-hex nonce and a service-generated suffix.
+            s["Resource"] = [
+                r.replace("/runtimes/*", f"/runtimes/{runtime_name}_??????-*")
+                for r in s["Resource"]
+            ]
+        if s["Sid"] == "AgentContextMcp":
+            s["Condition"] = {"StringEquals": {"aws:RequestedRegion": lab.region}}
+    selected.append(
+        {
+            "Sid": "WorkshopRefund",
+            "Effect": "Allow",
+            "Action": ["bedrock-agentcore:GetGateway", "bedrock-agentcore:InvokeGateway"],
+            "Resource": [lab.base + ":gateway/" + lab.gateway_id],
+        }
+    )
+    return selected

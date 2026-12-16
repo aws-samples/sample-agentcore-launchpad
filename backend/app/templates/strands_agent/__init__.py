@@ -78,10 +78,18 @@ def render_main_py(spec: AgentSpec) -> str:
     # SB-1 builder markers first: their lines vanish for a spec that sets none.
     # The COA turn gate renders only for a spec with the context layer attached,
     # so every older spec keeps rendering byte-identical code.
-    source = apply_turn_gate(
-        apply_builder((TEMPLATE_DIR / "main.py.tmpl").read_text(encoding="utf-8"), spec),
-        uses_turn_gate(spec),
-    )
+    source = (TEMPLATE_DIR / "main.py.tmpl").read_text(encoding="utf-8")
+    if spec.refund_workshop:
+        from app.services.refund_workshop import SAMPLE
+
+        tools = (SAMPLE / "runtime_tools.py.tmpl").read_text(encoding="utf-8")
+        source = source.replace("def build_agent(", tools + "\n\ndef build_agent(", 1)
+        source = source.replace(
+            "    tools += list(extra_tools or [])",
+            "    tools += list(extra_tools or [])\n    tools += [check_private_sample, refund]",
+            1,
+        )
+    source = apply_turn_gate(apply_builder(source, spec), uses_turn_gate(spec))
     # Feature lines next, before any spec text (the system prompt) is in the source.
     context_gateway = render_context_gateway_source(spec)
     source = _feature_line(

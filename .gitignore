@@ -15,6 +15,7 @@
 /data/
 /design/
 /samples/*
+!/samples/refund-workshop/
 !/samples/store-demo/
 !/samples/hr-policy-demo/
 !/samples/research-demo/

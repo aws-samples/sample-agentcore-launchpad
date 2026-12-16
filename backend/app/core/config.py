@@ -164,6 +164,8 @@ class Settings(BaseSettings):
     # Populated by bootstrap (phase 2+); empty until then.
     account_id: str = ""
     resources: dict[str, Any] = {}
+    # Optional, operator-owned bindings for a single Dev workshop project.
+    refund_workshop: dict[str, str] = {}
 
     # Each agent gets its own least-privilege execution role derived from its spec
     # (app/services/agent_iam.py) instead of every agent assuming one shared role.

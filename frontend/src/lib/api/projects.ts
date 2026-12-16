@@ -425,9 +425,10 @@ export const adminsApi = {
 };
 
 export const networkProfilesApi = {
-  list: (includeArchived = false) =>
+  list: (includeArchived = false, projectId?: string | null) =>
     getJson<{ profiles: NetworkProfile[] }>(
       `${networkProfilePath()}${queryString({ include_archived: includeArchived || undefined })}`,
+      projectId,
     ),
   create: (body: NetworkProfileBody) => sendJson<NetworkProfile>(networkProfilePath(), "POST", body),
   get: (profileId: string) => getJson<NetworkProfile>(networkProfilePath(profileId)),
