@@ -1,0 +1,554 @@
+"""Offline contract checks. The fake services validate every SDK request locally."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from botocore import xform_name
+from botocore.exceptions import ClientError
+from botocore.session import Session
+from botocore.validate import validate_parameters
+from cleanup import Cleanup
+from course import run
+from lab import OBJECTS, TOOL
+
+MODELS = {}
+ACCOUNT = "1" * 12
+SLOT = "abcdef012345"
+REGION = "us-west-2"
+PROJECT = "shop-a"
+
+
+def make(root: Path):
+    return Cleanup(ACCOUNT, REGION, PROJECT, SLOT, root)
+
+
+class Services:
+    """Declarative resource inventory and narrow behavior for this one fixture."""
+
+    def __init__(self, lab):
+        self.lab = lab
+        self.writes = []
+        self.data = {}
+        self.tags = {}
+        self.stacks = {}
+        self.objects = {}
+        self.calls = []
+        self.extra_target = False
+        self.in_use = False
+        self.shared_engine = False
+        self.has_policy = False
+        self.foreign_role = False
+        self.role_drift = False
+        self.shared_lambda = False
+        self.extra_delivery = False
+        self.models = Session()
+        self.gid = lab.prefix + "-refund-abc1234567"
+        self.eid = lab.engine_name + "-abcdefghij"
+        self.fn = lab.fn
+        self.arn = lab.core + ":gateway/" + self.gid
+        self.workspace = SimpleNamespace(client=self.client)
+        self.connect(lab)
+
+    def connect(self, lab):
+        lab.ws = self.workspace
+        for name, service in dict(
+            cf="cloudformation",
+            s3="s3",
+            kb="bedrock-agent",
+            ct="context",
+            ctl="bedrock-agentcore-control",
+            logs="logs",
+        ).items():
+            setattr(lab, name, self.client(service))
+
+    def client(self, name):
+        if name not in MODELS:
+            model = self.models.get_service_model(name)
+            MODELS[name] = {
+                xform_name(op): model.operation_model(op) for op in model.operation_names
+            }
+        return SimpleNamespace(**{method: self.operation(name, method) for method in MODELS[name]})
+
+    def operation(self, name, method):
+        def checked(**params):
+            op = MODELS[name][method]
+            validate_parameters(params, op.input_shape)
+            self.calls.append(method)
+            if method.startswith(("delete_", "put_", "start_", "create_")):
+                self.writes.append(method)
+            return self.act(method, params, op.name)
+
+        checked.__name__ = method
+        return checked
+
+    def act(self, method, p, op):
+        lab = self.lab
+
+        def absent():
+            raise ClientError(
+                {"Error": {"Code": "ResourceNotFoundException", "Message": "absent"}}, op
+            )
+
+        def one(key):
+            if key not in self.data:
+                absent()
+            return self.data[key]
+
+        if method == "describe_stacks":
+            if p["StackName"] not in self.stacks:
+                raise ClientError(
+                    {"Error": {"Code": "ValidationError", "Message": "Stack does not exist"}}, op
+                )
+            return {"Stacks": [self.stacks[p["StackName"]]]}
+        if method == "create_stack":
+            name = p["StackName"]
+            arn = f"arn:aws:cloudformation:{REGION}:{ACCOUNT}:stack/{name}/abc"
+            self.stacks[name] = dict(
+                StackId=arn,
+                Tags=p["Tags"],
+                StackStatus="CREATE_COMPLETE",
+                TemplateBody=p["TemplateBody"],
+            )
+            return self.stacks[name]
+        if method == "get_template":
+            return next(v for v in self.stacks.values() if v["StackId"] == p["StackName"])
+        if method == "delete_stack":
+            del self.stacks[p["StackName"].split("/")[1]]
+            return {}
+        if method == "get_bucket_tagging":
+            return {"TagSet": lab.taglist}
+        if method == "get_public_access_block":
+            return {"PublicAccessBlockConfiguration": {s: True for s in "ABCD"}}
+        if method == "head_object":
+            if p["Key"] not in self.objects:
+                absent()
+            return self.objects[p["Key"]]
+        if method == "put_object":
+            assert p["IfNoneMatch"] == "*" and p["Key"] not in self.objects
+            self.objects[p["Key"]] = p
+            return {}
+        if method == "list_tags_for_resource":
+            return {"tags": self.tags[p["resourceArn"]]}
+        if method == "create_knowledge_base":
+            arn = lab.bedrock + ":knowledge-base/ABC123DEF4"
+            self.tags[arn] = p["tags"]
+            self.data["knowledge_base"] = dict(
+                p, knowledgeBaseArn=arn, knowledgeBaseId="ABC123DEF4", status="ACTIVE"
+            )
+            return {"knowledgeBase": self.data["knowledge_base"]}
+        if method == "create_data_source":
+            self.data["data_source"] = dict(p, dataSourceId="DS12345678", status="AVAILABLE")
+            return {"dataSource": self.data["data_source"]}
+        if method == "start_ingestion_job":
+            self.data["ingestion_job"] = dict(
+                status="COMPLETE",
+                ingestionJobId="JOB1234567",
+                statistics={"numberOfDocumentsScanned": 2, "numberOfDocumentsFailed": 0},
+            )
+            return {"ingestionJob": one("ingestion_job")}
+        if method == "create_connection":
+            arn = f"arn:aws:context:{REGION}:{ACCOUNT}:connection/conn-" + "f" * 32
+            self.tags[arn] = p["tags"]
+            self.data["connection"] = dict(p, arn=arn, id="conn-" + "f" * 32, status="ACTIVE")
+            return one("connection")
+        if method == "create_policy_engine":
+            arn = lab.core + ":policy-engine/" + self.eid
+            self.tags[arn] = p["tags"]
+            self.data["policy_engine"] = dict(
+                p, policyEngineId=self.eid, policyEngineArn=arn, status="ACTIVE"
+            )
+            return one("policy_engine")
+        if method == "create_gateway":
+            self.tags[self.arn] = p["tags"]
+            assert p["policyEngineConfiguration"]["mode"] == "LOG_ONLY"
+            self.data["gateway"] = dict(p, gatewayId=self.gid, gatewayArn=self.arn, status="READY")
+            return one("gateway")
+        if method == "create_gateway_target":
+            self.data["gateway_target"] = dict(p, targetId="ABC1234567", status="READY")
+            return one("gateway_target")
+        if method in ("put_delivery_source", "put_delivery_destination", "create_delivery"):
+            key = method.split("_", 1)[1]
+            arn = f"arn:aws:logs:{REGION}:{ACCOUNT}:" + key.replace("_", "-") + ":sample"
+            self.data[key] = dict(p, arn=arn, resourceArns=[self.arn], id="ABC1234567")
+            return {
+                {
+                    "delivery_source": "deliverySource",
+                    "delivery_destination": "deliveryDestination",
+                    "delivery": "delivery",
+                }[key]: self.data[key]
+            }
+        if method == "describe_deliveries":
+            links = [self.data["delivery"]] if "delivery" in self.data else []
+            return {"deliveries": links * 2 if self.extra_delivery else links}
+        if method in ("get_role", "get_role_policy"):
+            expected = next(
+                obj["Properties"]
+                for stack in self.stacks.values()
+                for obj in json.loads(stack["TemplateBody"])["Resources"].values()
+                if obj["Type"] == "AWS::IAM::Role"
+                and obj["Properties"]["RoleName"] == p["RoleName"]
+            )
+            if method == "get_role_policy":
+                policy = expected["Policies"][0]["PolicyDocument"]
+                return {"PolicyDocument": {} if self.role_drift else policy}
+            trust = expected["AssumeRolePolicyDocument"]
+            for statement in trust["Statement"]:
+                if "Condition" in statement:
+                    statement["Condition"]["StringEquals"]["aws:SourceAccount"] = ACCOUNT
+            return {
+                "Role": {
+                    "AssumeRolePolicyDocument": trust,
+                    "Tags": ([] if self.foreign_role else lab.taglist),
+                    "Arn": f"arn:aws:iam::{ACCOUNT}:role/" + p["RoleName"],
+                }
+            }
+        if method == "list_functions":
+            return {"Functions": [{"FunctionArn": lab.fn, "Role": lab.iam + "tool"}]}
+        if method == "get_function_configuration":
+            return {
+                "FunctionArn": lab.fn,
+                "Role": lab.iam + "tool",
+                "Environment": {"Variables": {"SANDBOX_BUCKET": lab.prefix + "-evidence"}},
+            }
+        if method == "list_tags":
+            return {"Tags": lab.tags}
+        if method == "get_policy":
+            if self.shared_lambda:
+                return {"Policy": "foreign"}
+            absent()
+        if method == "list_aliases":
+            return {"Aliases": []}
+        if method == "list_event_source_mappings":
+            return {"EventSourceMappings": []}
+        if method == "list_role_policies":
+            return {"PolicyNames": ["lab-only"], "IsTruncated": False}
+        if method == "list_attached_role_policies":
+            return {"AttachedPolicies": [], "IsTruncated": False}
+        if method == "list_instance_profiles_for_role":
+            return {"InstanceProfiles": [], "IsTruncated": False}
+        if method == "list_agent_contexts":
+            return {"items": [{"id": "ac-" + "c" * 32}] if self.in_use else []}
+        if method == "get_agent_context":
+            return {"connectionMappings": [{"connectionId": lab.state["connection"]}]}
+        if method == "list_agent_runtimes":
+            return {"agentRuntimes": []}
+        if method == "list_policies":
+            return {"policies": [{}] if self.has_policy else []}
+        if method == "list_gateway_targets":
+            count = 2 if self.extra_target else 1
+            return {
+                "items": [one("gateway_target")] * count if "gateway_target" in self.data else []
+            }
+        if method == "list_ingestion_jobs":
+            return {"ingestionJobSummaries": [one("ingestion_job")]}
+        if method == "list_gateways" and self.shared_engine:
+            return {"items": [{"gatewayId": "other-gateway-abc1234567"}]}
+        if method.startswith("list_"):
+            key, field = {
+                "list_connections": ("connection", "items"),
+                "list_gateways": ("gateway", "items"),
+                "list_policy_engines": ("policy_engine", "policyEngines"),
+                "list_knowledge_bases": ("knowledge_base", "knowledgeBaseSummaries"),
+                "list_data_sources": ("data_source", "dataSourceSummaries"),
+            }[method]
+            return {field: [self.data[key]] if key in self.data else []}
+        if method.startswith("get_"):
+            key = method.removeprefix("get_")
+            alias = {
+                "knowledge_base": "knowledgeBase",
+                "data_source": "dataSource",
+                "ingestion_job": "ingestionJob",
+                "delivery_source": "deliverySource",
+                "delivery_destination": "deliveryDestination",
+                "delivery": "delivery",
+            }.get(key)
+            return {alias: one(key)} if alias else one(key)
+        if method.startswith("delete_"):
+            del self.data[method.removeprefix("delete_")]
+            return {}
+        raise AssertionError(method)
+
+
+@pytest.fixture
+def prepared(tmp_path):
+    lab = make(tmp_path)
+    lab.open(create=True)
+    services = Services(lab)
+    lab.preflight()
+    lab.prepare()
+    return lab, services
+
+
+@pytest.mark.parametrize("kind", ["prepare", "cleanup"])
+def test_default_is_offline(kind, tmp_path, monkeypatch):
+    monkeypatch.setattr(Cleanup, "connect", lambda self: pytest.fail("AWS requested"))
+    args = [
+        kind,
+        "--account",
+        ACCOUNT,
+        "--region",
+        REGION,
+        "--project",
+        PROJECT,
+        "--lab",
+        SLOT,
+        "--private-dir",
+        str(tmp_path),
+    ]
+    run(args)
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(ValueError):
+        run([*args, "--apply", "--confirm", "unexpected"])
+
+
+def test_idempotent_and_no_context_or_policy_writes(prepared):
+    lab, s = prepared
+    first = s.writes[:]
+    lab.prepare()
+    assert first == s.writes
+    assert not (
+        {
+            "create_agent_context",
+            "delete_agent_context",
+            "create_policy",
+            "update_policy",
+            "update_gateway",
+            "delete_policy",
+            "delete_log_group",
+            "delete_object",
+            "delete_bucket",
+        }
+        & set(s.writes)
+    )
+    assert set(x.split("/")[-1] for x in s.objects) == {*OBJECTS, "marker.txt"}
+    assert TOOL["inputSchema"]["properties"]["amount_fen"]["type"] == "integer"
+    for stack in s.stacks.values():
+        for entry in json.loads(stack["TemplateBody"])["Resources"].values():
+            if entry["Type"] in ("AWS::S3::Bucket", "AWS::Logs::LogGroup"):
+                assert entry["DeletionPolicy"] == entry["UpdateReplacePolicy"] == "Retain"
+    lab.cleanup()
+    cleaned = s.writes[:]
+    assert not s.stacks and len(s.objects) == 3
+    lab.cleanup()
+    assert cleaned == s.writes
+
+
+@pytest.mark.parametrize(
+    "hazard",
+    [
+        "extra_target",
+        "shared_engine",
+        "in_use",
+        "has_policy",
+        "foreign_role",
+        "role_drift",
+        "shared_lambda",
+        "extra_delivery",
+        "tags",
+        "template",
+        "tool",
+        "mode",
+        "active",
+    ],
+)
+def test_cleanup_refuses_before_deletion(prepared, hazard):
+    lab, s = prepared
+    count = len(s.writes)
+    if hazard == "tags":
+        s.tags[s.arn] = {"RefundLab": "other"}
+    elif hazard == "template":
+        s.stacks[lab.prefix + "-base"]["TemplateBody"] = "{}"
+    elif hazard == "tool":
+        s.data["gateway_target"]["targetConfiguration"]["mcp"]["lambda"]["lambdaArn"] = "other"
+    elif hazard == "mode":
+        s.data["gateway"]["policyEngineConfiguration"]["mode"] = "ENFORCE"
+    elif hazard == "active":
+        s.data["ingestion_job"]["status"] = "IN_PROGRESS"
+    else:
+        setattr(s, hazard, True)
+    with pytest.raises(ValueError):
+        lab.cleanup()
+    assert len(s.writes) == count
+
+
+def test_manifest_and_scope_guard(prepared):
+    lab, s = prepared
+    for account, region, project in [
+        ("2" * 12, REGION, PROJECT),
+        (ACCOUNT, "invalid", PROJECT),
+        (ACCOUNT, REGION, "other"),
+    ]:
+        with pytest.raises(ValueError):
+            Cleanup(account, region, project, SLOT, lab.directory).open()
+    original = lab.path.read_bytes()
+    lab.path.write_bytes(original.replace(b"shop-a", b"shop-b"))
+    with pytest.raises(ValueError):
+        make(lab.directory).open()
+    lab.path.unlink()
+    lab.path.symlink_to(lab.directory / "absent")
+    with pytest.raises(ValueError):
+        make(lab.directory).open(create=True)
+
+
+def test_resume_after_response_lost(prepared):
+    lab, services = prepared
+    lab.cleaning = True
+    lab.pending = "delivery"
+    lab.save()
+    services.data.pop("delivery")
+    resumed = make(lab.directory)
+    resumed.open()
+    services.connect(resumed)
+    original = resumed.path.read_bytes()
+    resumed.guard()
+    assert resumed.path.read_bytes() == original and resumed.pending == "delivery"
+    resumed.cleanup()
+    assert "delete_delivery" not in services.writes
+    assert resumed.retired == set(resumed.state)
+    with pytest.raises(ValueError):
+        make(lab.directory).open(create=True)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "mode",
+        "iam",
+        "implicit",
+        "tool_error",
+        "duplicate",
+        "ledger",
+        "foreign",
+        "version",
+        "late",
+        "ref",
+        "session",
+        "no_session",
+        "float",
+    ],
+)
+def test_evidence_rejects_false_positives(case):
+    from check_evidence import verify
+
+    doc = json.loads(Path(__file__).with_name("expected-evidence.json").read_bytes())
+    verify(doc)
+    a, b, c = doc["attempts"]
+    if case == "mode":
+        doc["mode"] = "LOG_ONLY"
+    if case == "iam":
+        c["outcome"] = "403"
+    if case == "implicit":
+        c["rule"] = "default"
+    if case == "tool_error":
+        a["tool_result"] = "error"
+    if case == "duplicate":
+        b["new_entries"] = 1
+    if case == "ledger":
+        doc["ledger"].append({"order_id": "QJ-82B4"})
+    if case == "foreign":
+        c["calls"].append("f" * 16)
+    if case == "version":
+        c["version"] = 2
+    if case == "late":
+        doc["log_window_closed"] = False
+    if case == "session":
+        b["session_ref"] = a["session_ref"]
+    if case == "no_session":
+        c.pop("session_ref")
+    if case == "ref":
+        c["trace_ref"] = a["trace_ref"]
+    if case == "float":
+        a["amount_fen"] = 50000.0
+    with pytest.raises(ValueError):
+        verify(doc)
+
+
+@pytest.mark.parametrize("when", ["resumed", "concurrent"])
+@pytest.mark.parametrize(
+    "hazard",
+    [
+        "role",
+        "function",
+        "alias",
+        "unknown",
+        "incomplete",
+        "tool_role",
+        "ingest_role",
+        "interceptor",
+        "unreadable",
+        "bad_page",
+        "other_role",
+    ],
+)
+def test_dependencies_rescanned_after_engine_removal(prepared, when, hazard, monkeypatch):
+    lab, services = prepared
+    original = services.act
+
+    def inventory(method, p, op):
+        if "policy_engine" not in services.data:
+            if method == "list_gateways":
+                if hazard == "unreadable":
+                    raise ValueError("Inventory unavailable")
+                if hazard == "bad_page":
+                    return {"items": [], "nextToken": "more"}
+                if not p.get("nextToken"):
+                    return {"items": [], "nextToken": "more"}
+                return {"items": [{"gatewayId": "other-abc1234567"}]}
+            if method == "get_gateway":
+                if hazard == "unknown":
+                    return {}
+                gateway = {"roleArn": lab.iam + "gateway" if hazard == "role" else "other"}
+                if hazard == "other_role":
+                    gateway["roleArn"] = lab.iam + "ingest"
+                if hazard == "interceptor":
+                    gateway["interceptorConfigurations"] = [
+                        {"interceptor": {"lambda": {"arn": lab.fn}}}
+                    ]
+                return gateway
+            if method == "list_gateway_targets":
+                if not p.get("nextToken"):
+                    return {"items": [], "nextToken": "targets"}
+                return {"items": [{"targetId": "ABC1234567"}]}
+            if method == "get_gateway_target":
+                fn = {"function": lab.fn, "alias": lab.fn + ":blue"}.get(hazard, "other")
+                config = {} if hazard == "incomplete" else {"mcp": {"lambda": {"lambdaArn": fn}}}
+                return {"targetConfiguration": config}
+            if method == "list_functions" and hazard == "tool_role":
+                return {"Functions": [{"FunctionArn": "other", "Role": lab.iam + "tool"}]}
+            if method == "list_connections" and hazard == "ingest_role":
+                return {"items": [{"id": "conn-" + "a" * 32}]}
+            if (
+                method == "get_connection"
+                and hazard == "ingest_role"
+                and (p["connectionId"] != lab.state["connection"])
+            ):
+                return {"ingestionConfig": {"roleArn": lab.iam + "ingest"}}
+        return original(method, p, op)
+
+    if when == "resumed":
+
+        def interrupt(**kw):
+            raise TimeoutError
+
+        monkeypatch.setattr(lab.ct, "delete_connection", interrupt)
+        with pytest.raises(TimeoutError):
+            lab.cleanup()
+        assert "engine" in lab.retired and "deps" not in lab.retired
+        lab = make(lab.directory)
+        lab.open()
+        services.connect(lab)
+    monkeypatch.setattr(services, "act", inventory)
+    if when == "resumed":
+        before = services.writes[:]
+        with pytest.raises(ValueError):
+            lab.guard()
+        assert services.writes == before
+    with pytest.raises(ValueError):
+        lab.cleanup()
+    assert "delete_stack" not in services.writes
+    monkeypatch.setattr(services, "act", original)
+    lab.cleanup()
+    lab.cleanup()
+    assert services.writes.count("delete_stack") == 2

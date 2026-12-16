@@ -1,0 +1,30 @@
+{
+  "origin":"synthetic",
+  "version":1,
+  "mode":"ENFORCE",
+  "log_window_closed":true,
+  "attempts":[
+    {
+      "order_id":"QJ-71A9","amount_fen":50000,"action":"shop___refund",
+      "outcome":"ALLOW","rule":"conditional-allow","version":1,
+      "session_ref":"d1d1d1d1d1d1d1d1","trace_ref":"a1a1a1a1a1a1a1a1","request_ref":"b1b1b1b1b1b1b1b1",
+      "delivery_matched":true,"invocations":1,"calls":["c1c1c1c1c1c1c1c1"],
+      "tool_result":"recorded","original_receipt":"c1c1c1c1c1c1c1c1","new_entries":1
+    },
+    {
+      "order_id":"QJ-71A9","amount_fen":50000,"action":"shop___refund",
+      "outcome":"ALLOW","rule":"conditional-allow","version":1,
+      "session_ref":"d2d2d2d2d2d2d2d2","trace_ref":"a2a2a2a2a2a2a2a2","request_ref":"b2b2b2b2b2b2b2b2",
+      "delivery_matched":true,"invocations":1,"calls":["c2c2c2c2c2c2c2c2"],
+      "tool_result":"already_recorded","original_receipt":"c1c1c1c1c1c1c1c1","new_entries":0
+    },
+    {
+      "order_id":"QJ-82B4","amount_fen":50001,"action":"shop___refund",
+      "outcome":"DENY","rule":"explicit-over-limit","version":1,
+      "session_ref":"d3d3d3d3d3d3d3d3","trace_ref":"a3a3a3a3a3a3a3a3","request_ref":"b3b3b3b3b3b3b3b3",
+      "delivery_matched":true,"invocations":0,"calls":[],
+      "tool_result":"not_invoked","original_receipt":null,"new_entries":0
+    }
+  ],
+  "ledger":[{"order_id":"QJ-71A9","amount_fen":50000,"receipt_ref":"c1c1c1c1c1c1c1c1"}]
+}
