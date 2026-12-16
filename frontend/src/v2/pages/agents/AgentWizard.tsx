@@ -436,7 +436,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
       // leaving the A2A pin re-offers the method default
       applySource(sourceForMethod(method));
     } else {
-      set((prev) => ({ protocol: "a2a", a2aSkills: prev.a2aSkills.length ? prev.a2aSkills : A2A_SKILL_SEEDS }));
+      set((prev) => ({ protocol: "a2a", strandsHarness: false, a2aSkills: prev.a2aSkills.length ? prev.a2aSkills : A2A_SKILL_SEEDS }));
       // the A2A template has no Mantle branch
       if (form.modelSource !== A2A_MODEL_SOURCE) applySource(A2A_MODEL_SOURCE);
     }
@@ -819,6 +819,14 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
                   <>
                     <BasicCard {...section} />
                     <ProtocolCard form={form} set={set} onProtocol={changeProtocol} />
+                    {form.protocol === "http" && !converted && (
+                      <label className="v2-check">
+                        <input type="checkbox" data-testid="strands-harness"
+                          checked={!!form.strandsHarness}
+                          onChange={(event) => set({ strandsHarness: event.target.checked })} />
+                        {t("v2.agents.wizard.method.strandsHarness")}
+                      </label>
+                    )}
                     {modelCard(
                       converted
                         ? { showSource: false, sourceNote: t("v2.agents.wizard.convertedModelLocked"), locked: true }

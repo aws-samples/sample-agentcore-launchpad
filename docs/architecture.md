@@ -1298,6 +1298,16 @@ renders byte-identical code (snapshot tests). The schema and its checks live in
 `backend/app/schemas/strands_builder.py`; the generated support code is
 `backend/app/templates/strands_agent/builder_support.py.tmpl`.
 
+**Strands Harness** is an explicit factory choice for a generated HTTP ZIP.
+The V2 wizard, stored spec and shared templates carry `strands_harness: true`.
+The packager adds `strands-harness==0.8.0` and the renderer switches the factory
+before inserting prompt variables. The factory passes the selected tools and
+disables its built-in tools, plugins, session and memory defaults. With no
+selection the tool list is empty. Turning the option off retains the ordinary
+Strands factory and its calculator and clock fallback. Changing to A2A clears
+the choice. A2A, Studio, user code, converted bundles and Managed Harness reject
+the opt-in at validation.
+
 | Capability | Spec field | What the generated agent does | Limits |
 |---|---|---|---|
 | Built-in tools | `strands_tools[]`, `strands_tool_config` | Imports the selected `strands-agents-tools` (pinned `0.8.3`, added to `requirements.txt`): `current_time`, `calculator`, `http_request`, `think`, `retrieve`, `image_reader`, `journal`. They replace the template's own `calculator` / `current_utc_time` | `http_request` needs `strands_tool_config.http_request.allowed_hosts` (hosts or `*.host`; empty refuses the tool). `retrieve` searches the agent's mounted knowledge bases only (a mounted KB is required). `journal` writes under the runtime's scratch directory. `shell`, `python_repl`, `file_write` and `use_aws` are not offered here — they are the sandboxed tools below |

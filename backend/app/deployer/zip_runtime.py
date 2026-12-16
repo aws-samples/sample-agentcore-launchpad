@@ -500,7 +500,7 @@ PROVIDER_EXTRA_REQUIREMENTS = {
 
 def platform_requirements(
     method: str, model_source: str, protocol: str = "http", strands_tools: bool = False,
-    model_provider: str | None = None, agent_context: bool = False,
+    model_provider: str | None = None, agent_context: bool = False, strands_harness: bool = False,
 ) -> list[str]:
     """Every requirement the package stage adds on top of `spec.requirements`.
 
@@ -527,6 +527,8 @@ def platform_requirements(
     client (``agent_context_support.STRANDS_REQUIREMENT``) joins the HTTP base set.
     """
     tools_extra = [STRANDS_TOOLS_REQUIREMENT] if strands_tools else []
+    if strands_harness:
+        tools_extra.append("strands-harness==0.8.0")
     if agent_context and protocol == "http" and method != "studio":
         tools_extra = [*tools_extra, agent_context_support.STRANDS_REQUIREMENT]
     if protocol == "a2a":
@@ -554,6 +556,7 @@ def _spec_platform_requirements(spec: AgentSpec) -> list[str]:
         strands_tools=bool(spec.strands_tools),
         model_provider=spec.model_provider.kind if spec.model_provider else None,
         agent_context=spec.agent_context is not None,
+        strands_harness=spec.strands_harness,
     )
 
 

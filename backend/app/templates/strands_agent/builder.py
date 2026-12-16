@@ -254,6 +254,14 @@ def _swap(source: str, old: str, new: str) -> str:
 
 def apply_builder(source: str, spec: AgentSpec, *, a2a: bool = False) -> str:
     """Resolve the builder markers of a raw template (before any other placeholder)."""
+    if spec.strands_harness:
+        # Swap entire template lines before inserting any prompt variables or examples.
+        factory = Path(__file__).with_name("harness.py.tmpl").read_text(encoding="utf-8")
+        source = _swap(source, "    return Agent(**kwargs)\n", factory)
+        tools = "list(TOOLKIT_TOOLS)"
+        if uses_builder(spec):
+            tools += " + list(STRANDS_TOOLS)"
+        source = _swap(source, HTTP_TOOLS_LINE, f"    tools = {tools}\n")
     if not uses_builder(spec):
         source = source.replace(SOURCE_MARKER, "").replace(BUILD_HOOK_MARKER, "")
         return source.replace(TURN_HOOK_MARKER, "")
@@ -273,5 +281,6 @@ def apply_builder(source: str, spec: AgentSpec, *, a2a: bool = False) -> str:
     if uses_sb2(spec):
         turn_hook += "    launchpad_turn_state(payload, session_id)\n"
     source = source.replace(TURN_HOOK_MARKER, turn_hook)
-    source = _swap(source, HTTP_TOOLS_LINE, HTTP_TOOLS_LINE_BUILDER)
+    if not spec.strands_harness:
+        source = _swap(source, HTTP_TOOLS_LINE, HTTP_TOOLS_LINE_BUILDER)
     return _swap(source, HTTP_COMPLETE_LINE, HTTP_COMPLETE_LINE_BUILDER)

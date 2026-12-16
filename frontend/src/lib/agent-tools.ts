@@ -99,6 +99,8 @@ interface ToolSpec {
   protocol?: string;
   tools?: SpecTool[];
   toolkits?: string[];
+  strands_harness?: boolean;
+  strands_tools?: string[];
   skills?: string[];
   native_tools?: string[];
   allowed_tools?: string[] | null;
@@ -157,7 +159,10 @@ export function toolsModel(agent: Pick<AgentInfo, "method">, rawSpec: unknown): 
   // a generated Strands runtime only: custom code (studio canvas, a converted
   // bundle) decides its own tools, and a toolkit replaces the template's pair
   const generated = method === "zip_runtime" && !spec.code && !spec.code_bundle;
-  const template = generated && !toolkitToolNames(kits).length ? [...TEMPLATE_TOOLS] : [];
+  const selected = spec.strands_tools ?? [];
+  const harness = spec.strands_harness && spec.protocol !== "a2a";
+  const template = !generated ? []
+    : selected.length || harness || toolkitToolNames(kits).length ? selected : [...TEMPLATE_TOOLS];
   const mcpNames = new Set(mcp.map((server) => server.name));
   const allowed =
     method === "harness" && Array.isArray(spec.allowed_tools)

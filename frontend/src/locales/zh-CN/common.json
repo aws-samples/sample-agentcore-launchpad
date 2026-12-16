@@ -6767,6 +6767,7 @@
           "harness": "托管 Harness",
           "harnessDesc": "声明式 Agent：模型、提示词、工具、Skill、知识库与记忆。无需编写代码和构建，约 30 秒上线。",
           "zip_runtime": "Strands",
+          "strandsHarness": "使用 Strands Harness，仅加载所选工具",
           "zip_runtimeDesc": "平台生成 Strands Agent（单 Agent 或 A2A 服务），打包为 zip 部署到 AgentCore Runtime。",
           "container": "其他 Agent SDK",
           "containerDesc": "使用自带 Agent 循环的 SDK（如 Claude Agent SDK），由 CodeBuild 构建为 ARM64 容器。",

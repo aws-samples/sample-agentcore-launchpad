@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   agentContextSupported,
   type AgentForm,
+  usesStrandsHarness,
   BYOC_BUILTINS,
   byocBuiltinLabelKey,
   byocEnv,
@@ -107,7 +108,8 @@ export function WizardReview({
   ] : [];
   const head = [
     { label: t("v2.agents.colName"), value: form.name },
-    { label: t("v2.agents.colMethod"), value: t(`v2.agents.wizard.method.${method}`) },
+    { label: t("v2.agents.colMethod"), value: usesStrandsHarness(form)
+      ? t("v2.agents.wizard.method.strandsHarness") : t(`v2.agents.wizard.method.${method}`) },
     ...runtimeItems,
   ];
 
@@ -283,10 +285,10 @@ export function WizardReview({
       ];
     } else if (method === "zip_runtime") {
       const a2a = form.protocol === "a2a";
-      const kit = toolkitToolNames(form.toolkits);
+      const kit = a2a ? [] : toolkitToolNames(form.toolkits);
       const strands = strandsReviewSpec(form);
       // picked Strands tools replace the template's calculator and current_utc_time
-      const base = kit.length ? kit : strands.strands_tools?.length ? [] : ["calculator", "current_utc_time"];
+      const base = kit.length ? kit : (usesStrandsHarness(form) || strands.strands_tools?.length) ? [] : ["calculator", "current_utc_time"];
       items = [
         ...head,
         { label: t("v2.agents.protocol"), value: t(`v2.agents.wizard.protocol.${form.protocol}`) },

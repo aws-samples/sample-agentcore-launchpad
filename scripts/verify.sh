@@ -22,6 +22,10 @@ if [ -d "$ROOT/backend" ]; then
   # `uv run pytest tests/foo.py::bar` stays serial.
   (cd "$ROOT/backend" && uv run pytest -q -n auto); result $? "pytest"
 
+  section "generated HTTP ZIP · Strands Harness SDK"
+  (cd "$ROOT/backend" && uv run --with strands-harness==0.8.0 pytest -q -k installed_harness tests/test_strands_harness.py)
+  result $? "Strands Harness SDK"
+
   if [ -d "$ROOT/backend/app/coding/image/test" ]; then
     section "coding runtime · node --test"
     # The zero-dependency Node server of the coding runtime image, driven by a fake

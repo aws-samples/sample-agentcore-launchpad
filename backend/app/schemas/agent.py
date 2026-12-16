@@ -963,6 +963,7 @@ class AgentSpec(BaseModel):
     # materialized into spec.code/code_bundle, because either of those flips
     # experiment_capability to "custom-source-unverified".
     toolkits: list[Toolkit] = Field(default_factory=list, max_length=2)
+    strands_harness: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
     skills: list[str] = Field(default_factory=list)
     # Native Harness capabilities are opt-in, independently of ToolConfig attachments.
     native_tools: list[Literal["shell", "file_operations"]] = Field(
@@ -1118,6 +1119,10 @@ class AgentSpec(BaseModel):
 
     @model_validator(mode="after")
     def _strands_builder_fields(self) -> "AgentSpec":
+        if self.strands_harness and (
+            self.method != "zip_runtime" or self.protocol != "http" or self.code or self.code_bundle
+        ):
+            raise ValueError("Strands Harness requires a generated HTTP ZIP runtime")
         check_builder_fields(self)
         return self
 

@@ -498,6 +498,7 @@ export interface AgentForm {
   tools: string[];
   /** zip_runtime (HTTP) platform toolkits */
   toolkits: Toolkit[];
+  strandsHarness?: boolean;
   selectedGateway: string[];
   selectedMcp: string[];
   selectedKbs: string[];
@@ -782,6 +783,7 @@ export interface StoredAgentSpec {
   system_prompt?: string;
   tools?: StoredTool[];
   toolkits?: Toolkit[];
+  strands_harness?: boolean;
   skills?: string[];
   allowed_tools?: string[] | null;
   native_tools?: HarnessNativeTool[];
@@ -852,6 +854,7 @@ export function formFromStoredSpec(
     timeoutSeconds: String(spec.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS),
     tools: tools.filter((x) => x.type === "builtin").map((x) => x.name),
     toolkits: (spec.toolkits ?? []).filter((k) => TOOLKITS.some((x) => x.name === k)),
+    strandsHarness: spec.strands_harness ?? false,
     selectedGateway: gatewayTools.map((x) => x.name),
     // an mcp tool carrying auth is an Identity row, not a catalog pick
     selectedMcp: tools.filter((x) => x.type === "mcp" && !isAuthTool(x)).map((x) => x.name),
@@ -1182,6 +1185,9 @@ export function buildByocSpec(form: AgentForm): AgentSpecInput {
   };
 }
 
+export const usesStrandsHarness = (form: AgentForm) =>
+  form.method === "zip_runtime" && form.protocol === "http" && !!form.strandsHarness;
+
 export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): AgentSpecInput {
   const { method, maxTokens, maxIterations, timeoutSeconds, protocol, skills } = form;
   // the reasoning effort the ordinary harness form would send (null ⇒ omitted)
@@ -1249,6 +1255,9 @@ export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): Agen
         }
       : {}),
     // zip_runtime only, and never together with A2A — the backend rejects both.
+    ...(usesStrandsHarness(form)
+      ? { strands_harness: true }
+      : {}),
     ...(method === "zip_runtime" && protocol === "http" && form.toolkits.length
       ? { toolkits: form.toolkits }
       : {}),

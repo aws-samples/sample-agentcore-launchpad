@@ -6767,6 +6767,7 @@
           "harness": "Managed Harness",
           "harnessDesc": "Declarative agent: model, prompt, tools, Skills, knowledge and memory. No code, no build — online in about 30 seconds.",
           "zip_runtime": "Strands",
+          "strandsHarness": "Use Strands Harness with only the tools you select",
           "zip_runtimeDesc": "The platform generates a Strands agent (single agent or A2A server), packages it as a zip and deploys it to AgentCore Runtime.",
           "container": "Other Agent SDK",
           "containerDesc": "Bring an agent SDK with its own loop (e.g. Claude Agent SDK); built by CodeBuild into an ARM64 container.",

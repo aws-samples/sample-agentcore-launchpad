@@ -1145,6 +1145,7 @@ export interface AgentSpecInput extends StrandsSpecFields {
    * only). Not a `tools` entry: a toolkit is source, not an external resource.
    */
   toolkits?: Toolkit[];
+  strands_harness?: boolean;
   skills?: string[];
   /**
    * Harness `allowedTools` expert override. Omitted/null derives the allowlist
