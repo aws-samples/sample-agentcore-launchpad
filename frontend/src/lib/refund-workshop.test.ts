@@ -41,7 +41,13 @@ describe("classroom export and rebind", () => {
 
   it("rejects same-length edits, duplicate keys and oversized files without parsing them", async () => {
     const original = recipeText(local);
-    for (const value of [original.replace("Use", "Run"), original.replace("{", '{"runtime":1,'), "a".repeat(70000)]) {
+    // A normal parser would keep the final key. Match the byte length as well
+    // so the duplicate must be rejected by the content comparison.
+    const runtime = JSON.stringify(local.recipe.runtime);
+    const duplicate = `{"runtime":1,"runtime":${runtime}}`.padEnd(original.length);
+    expect(JSON.parse(duplicate)).toEqual(local.recipe);
+    expect(fixture(duplicate).size).toBe(fixture(original).size);
+    for (const value of [original.replaceAll("Use", "Run"), duplicate, "a".repeat(70000)]) {
       expect(await matchesRecipe(fixture(value), local)).toBe(false);
     }
   });
