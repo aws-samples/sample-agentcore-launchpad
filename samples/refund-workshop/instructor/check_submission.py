@@ -121,15 +121,15 @@ with TemporaryDirectory() as tmp:
         response = portal.post(
             "/api/agents", headers=headers, json=payload | {"env": {"RW_REFUND_GATEWAY": "other"}}
         )
-        print("Untrusted environment rejected", response.status_code)
         assert response.status_code == 422 and not work
+        print("Untrusted environment rejected (422).")
         response = portal.post("/api/agents", headers=headers, json=payload)
         assert response.status_code == 422 and response.json()["code"] == "agent.workshop_identity"
         assert not work
         payload["agent_context"]["via"] = "direct"
         response = portal.post("/api/agents", headers=headers, json=payload)
-        print("Fresh enrollment", response.status_code, response.json().get("code"))
         assert response.status_code == 202 and len(work) == 1
+        print("Fresh enrollment accepted (202).")
         spec = AgentSpec(**response.json()["agent"]["spec"])
         assert spec.agent_context.sources[0].arn.endswith("D" * 10)
         with project_context(lab.project):
@@ -142,7 +142,14 @@ with TemporaryDirectory() as tmp:
                 ecr_repo_arn="",
             )
             grants = agent_iam.policy_document(spec, ctx)["Statement"]
-        print("Capability Sids", sorted(g["Sid"] for g in grants))
         assert len(grants) == 6
+        assert {grant["Sid"] for grant in grants} == {
+            "AgentContextKb",
+            "AgentContextMcp",
+            "AgentContextRead",
+            "BedrockModels",
+            "Telemetry",
+            "WorkshopRefund",
+        }
         compile(render_main_py(spec), "main.py", "exec")
         print("Rendered Python ZIP entrypoint. Background dispatch replaced with a local recorder.")
