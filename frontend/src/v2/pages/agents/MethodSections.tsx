@@ -10,6 +10,7 @@ import {
   BYOC_MODELS_MAX,
   BYOC_PYTHON_VERSIONS,
   type AgentForm,
+  usesStrandsHarness,
   type ByocBuiltin,
   byoMountsAllowed,
   DEFAULT_OUTPUTS_MOUNT,
@@ -341,7 +342,7 @@ export function StrandsToolsCard(props: SectionProps & { touched?: boolean }) {
   const { t } = useTranslation();
   const { form, set } = props;
   const a2a = form.protocol === "a2a";
-  const kitTools = toolkitToolNames(form.toolkits);
+  const kitTools = a2a ? [] : toolkitToolNames(form.toolkits);
   const toggleKit = (kit: (typeof TOOLKITS)[number]) => {
     const on = form.toolkits.includes(kit.name);
     set((prev) =>
@@ -353,11 +354,12 @@ export function StrandsToolsCard(props: SectionProps & { touched?: boolean }) {
   return (
     <Card title={t("v2.agents.wizard.tools")} sub={t("v2.agents.wizard.toolsSub")}>
       <div className="v2-form">
-        <Field label={t("v2.agents.wizard.templateTools")} hint={t("v2.agents.wizard.templateToolsHint")}>
+        <Field label={t("v2.agents.wizard.templateTools")} hint={t(usesStrandsHarness(form)
+          ? "v2.agents.wizard.method.strandsHarness" : "v2.agents.wizard.templateToolsHint")}>
           <div className="v2-row" data-testid="v2-agent-template-tools">
             {(kitTools.length || form.strands?.tools.length
               ? [...kitTools, ...(form.strands?.tools ?? [])]
-              : ["calculator", "current_utc_time"]
+              : usesStrandsHarness(form) ? [] : ["calculator", "current_utc_time"]
             ).map((name) => (
               <Tag key={name} tone={kitTools.length || form.strands?.tools.length ? "blue" : "gray"}>
                 <span className="mono">{name}</span>

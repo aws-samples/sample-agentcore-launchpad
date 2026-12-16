@@ -55,6 +55,7 @@ KEPT_KEYS = (
     "agent_sdk",
     "protocol",
     "toolkits",
+    "strands_harness",
     "native_tools",
     "memory",
     "guardrail",

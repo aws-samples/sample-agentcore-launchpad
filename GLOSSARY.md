@@ -18,6 +18,16 @@ only). Fixed when the runtime is created; an agent never changes it.
 _Avoid_: architecture (unqualified — it already names the architecture doc and the
 Architect assistant), arch, platform
 
+## Agent harnesses
+
+**Strands Harness**:
+A ready-made agent loop that developers include in their application. It
+coordinates model calls, tool use and conversation context.
+
+**Managed Harness**:
+An agent harness that Amazon Bedrock AgentCore runs and maintains from the
+agent creator's configuration.
+
 ## File system mounts
 
 **VPC mount**:

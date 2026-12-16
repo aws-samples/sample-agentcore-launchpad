@@ -7,6 +7,11 @@ type Method = AgentInfo["method"];
 const model = (method: Method, spec: Record<string, unknown>) => toolsModel({ method }, spec);
 const keys = (method: Method, spec: Record<string, unknown>) => model(method, spec).items.map((item) => item.key);
 
+it("omits the standard template tools for Strands Harness", () => {
+  expect(model("zip_runtime", { strands_harness: true }).template).toEqual([]);
+  expect(model("zip_runtime", {}).template).toEqual(["calculator", "current_utc_time"]);
+});
+
 // the §18.1 agents, one fixture per method
 const HARNESS = {
   tools: [{ type: "mcp", name: "aws_knowledge", config: { url: "https://knowledge-mcp.global.api.aws" } }],
@@ -173,4 +178,9 @@ describe("gateway policies", () => {
     // unknown gateway facts (no read access) warn about nothing
     expect(gatewayNotices(m, {}, {})).toEqual([]);
   });
+});
+
+it("shows the selected tools of a generated HTTP Harness", () => {
+  expect(keys("zip_runtime", { strands_harness: true, strands_tools: ["current_time"] }))
+    .toEqual(["template:current_time"]);
 });

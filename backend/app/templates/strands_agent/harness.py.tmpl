@@ -1,0 +1,15 @@
+    from importlib.metadata import version
+    from strands_harness import create_harness
+
+    # Resolve plain Bedrock IDs through the same SDK model as the standard ZIP.
+    if isinstance(kwargs["model"], str):
+        from strands.models import BedrockModel
+
+        kwargs["model"] = BedrockModel(model_id=kwargs["model"])
+    agent = create_harness(
+        builtin_tools=[], builtin_plugins=[], context_manager=None, session=False,
+        memory=False, skills=False, background_tasks=False, caching=False,
+        **kwargs,
+    )
+    print(f"[strands-harness] {version('strands-harness')} tools={agent.tool_names}", flush=True)
+    return agent

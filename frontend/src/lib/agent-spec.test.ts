@@ -25,6 +25,7 @@ import {
   nfsMountRoutes,
   republishSpec,
   storeCount,
+  usesStrandsHarness,
   withContextVia,
 } from "./agent-spec";
 import { formFromSharedTemplate } from "../v2/pages/agents/templateForms";
@@ -734,4 +735,18 @@ describe("Delegation in the form (GLOSSARY.md)", () => {
     expect(valid(on("zip_runtime"), CONNECTIONS)).toBe(true);
     expect(valid({ ...on("zip_runtime"), delegation: { allow } }, CONNECTIONS)).toBe(false);
   });
+});
+
+it("preserves the HTTP Harness selection across edits and shared templates, excluding A2A", () => {
+  const spec = { ...STORED, tools: [], strands_harness: true };
+  const template = { id: "t1", title: "Demo", summary: "", method: "zip_runtime", spec,
+    requirements: [], source_workspace_id: "ws-1", source_agent_name: "source", published_by: null,
+    uses: 0, own: false, created_at: null, updated_at: null };
+  for (const form of [load(spec), formFromSharedTemplate(template)]) {
+    expect(usesStrandsHarness(form)).toBe(true);
+    expect(buildAgentSpec(form, CATALOGS).strands_harness).toBe(true);
+    const a2a = { ...form, protocol: "a2a" as const };
+    expect(usesStrandsHarness(a2a)).toBe(false);
+    expect(buildAgentSpec(a2a, CATALOGS)).not.toHaveProperty("strands_harness");
+  }
 });
