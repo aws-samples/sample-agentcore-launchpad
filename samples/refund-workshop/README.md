@@ -1,0 +1,154 @@
+# Refund workshop
+
+Use this exercise to trace a simulated refund through a generated HTTP Strands
+Harness agent, an Agent Context created by the learner and an IAM-authorized
+Gateway. The store, orders and receipts are synthetic. No payment service is
+involved. The lesson data and rule are in Chinese. Use a fresh copy of
+`results.csv` for each attempt.
+
+## Start from source
+
+Use one clean checkout of Launchpad containing this directory and the refund
+workshop feature. Keep the frontend, backend and sample at the same revision.
+Leave `config/launchpad.yaml` absent. The workshop is off by default.
+From the repository root, install the locked dependencies with the repository's
+Node.js version and uv, then install Chromium for the local browser rehearsal.
+
+```sh
+(cd frontend && npm ci)
+cd backend
+uv sync --frozen
+uv run playwright install chromium
+```
+
+Run the remaining commands from `backend/`. Use a clean shell without AWS
+credentials or application overrides for the rehearsal. The Python scripts
+use a temporary ledger, synthetic service responses and two loopback sites.
+The browser stops at review. Ports 8031, 8032, 5211 and 5212 must be free.
+Keep all outputs outside the checkout.
+
+```sh
+sample=../samples/refund-workshop
+out=$(mktemp -d)
+uv run --offline --frozen python "$sample/check_template.py"
+uv run --offline --frozen pytest -q "$sample"
+uv run --offline --frozen python "$sample/instructor/check_submission.py"
+uv run --offline --frozen python "$sample/instructor/check_browser.py" "$out/rehearsal"
+uv run --offline --frozen python "$sample/export_template.py" --recipe "$out/refund-recipe.json"
+cmp "$out/refund-recipe.json" "$out/rehearsal/refund-recipe.json"
+```
+
+The reference `requirements.lock` describes the Python 3.13 ARM64 runtime
+dependency set. Launchpad builds its deployment package from the selected
+features. The offline checks validate the fixture, browser flow and service
+request shapes. Cloud permissions, network reachability and policy enforcement
+require a separate authorized sandbox exercise.
+
+## Get the learner recipe
+
+Distribute only the exported `refund-recipe.json`. The instructor can generate
+it with the command above. A learner with the assigned project can also choose
+**Agents → Create → Strands → Refund workshop → Use the lab setup → Export
+safe template** in V2. Both routes use the same teaching inputs. A ZIP from
+`export_template.py` without `--recipe` is for offline inspection only.
+
+**Moving from 2.0 to 2.1** — Keep the old package intact. The 2.1 importer
+checks the entire file against the current export and rejects 2.0 files,
+edited JSON, `template.json` and archives. Get a fresh 2.1 export from this
+checkout or its wizard. In the destination project choose **Import and
+rebind**, select that file, then select the new Agent Context. Repeat the
+instructor setup and owner approvals in each new environment. Do not copy
+resource IDs, code, private manifests, policy decisions or previous results.
+
+## Instructor setup
+
+Use a dedicated, non-production account in `us-west-2` for one learner.
+Use an authorized non-instance profile and a private directory outside the
+checkout with mode 0700. Set `LAB_ACCOUNT` to the expected account number,
+`LAB_PROJECT` to a new business project slug, `LAB_SLOT` to a unique string
+of 12 lowercase hexadecimal digits and `LAB_PRIVATE` to the directory path.
+Preserve the same values, checkout and directory for recovery and cleanup.
+The shell examples below use Bash.
+
+```sh
+scope=(--account "$LAB_ACCOUNT" --region us-west-2 --project "$LAB_PROJECT" \
+       --lab "$LAB_SLOT" --private-dir "$LAB_PRIVATE")
+uv run python "$sample/instructor/course.py" prepare "${scope[@]}"
+uv run python "$sample/instructor/serve.py" "${scope[@]}"
+```
+
+Both commands above print local previews. Read the generated stack definitions
+in `instructor/stacks.py` and review costs, permissions and regional quotas.
+For an authorized live session set `AWS_PROFILE` outside the repository. Add
+`--preflight` to the prepare command to read inventory. To create resources,
+run the same command with `--apply --confirm` followed by the exact confirmation
+string from its preview. This creates billable resources. The instructor
+provisions private buckets, roles, a managed knowledge base with the two
+initial documents, its data source, a connection, the mock Lambda, a dedicated
+Gateway in LOG_ONLY mode, an engine and log delivery. The script stops short
+of creating an Agent Context, writing policy rules or enabling enforcement.
+
+Provide a local `LAUNCHPAD_AUTH_PASSWORD` securely outside files and rerun the
+serve command with `--serve`. It binds the lab's private SQLite database and
+starts the API on loopback port 8011. In a second terminal run
+`LAUNCHPAD_API=http://127.0.0.1:8011 npm run dev -- --host 127.0.0.1 --port 5199 --strictPort`
+from `frontend/`. Keep both ports private. Use the default Dev workspace and
+the assigned shared-mode project. An isolated project's permissions boundary
+does not support this Gateway. Per-agent execution roles remain mandatory.
+
+## Learner exercise
+
+1. In the AWS Context console **create your own Agent Context** and select
+   the connection your instructor assigned. Wait for ACTIVE. Confirm that
+   `orders.md` and `policy.md` are indexed. Leave `supplement.md` out for now.
+   [AWS-01 · Context creation placeholder] [AWS-02 · Connection placeholder]
+2. In the V2 wizard select the business project, import the fresh recipe and
+   confirm **Agent identity** before choosing the active direct Context. All
+   callers share the agent's retrieval permissions. Review the network profile or PUBLIC
+   placement, IAM inbound auth, V2 ARM64 consumption billing and tool list.
+   A VPC needs routes to the model, AWS Context, S3 and the Gateway control and
+   data planes. Resolve preflight errors before deploying.
+3. Use the questions in `cases.json` in fresh chats. Check that the initial
+   answer cites both files and the supplement is absent. Add `data/supplement.md`
+   to the same knowledge base source, synchronize it and repeat in a new chat.
+   Use `check_private_sample` on the same Runtime and compare the denied read
+   with the instructor's private record of the pre-existing control object.
+4. Review `rule.zh.md` with the authorized policy owner. Generate rules for
+   the assigned Gateway in AWS Greenlight for Agents. The owner must review
+   the policy version and separately approve enforcement. Verify the engine,
+   both effective rules and ENFORCE mode before testing.
+   [AWS-03 · Policy review placeholder] [AWS-04 · Enforcement placeholder]
+5. Run the three cases in order. A 50,000 fen request should create a receipt
+   and one ledger entry. Repeating it should return the original receipt and
+   add no entry. The 50,001 fen request needs an explicit Gateway denial with
+   **no downstream call**. Calling the mock directly bypasses this rule.
+   An error or a missing receipt alone cannot prove a denial. Stop on any
+   unconfirmed result and ask the instructor to correlate the session,
+   decision, invocation and ledger after log delivery settles.
+
+The instructor can run `instructor/check_evidence.py` on a local sanitized
+record following `instructor/expected-evidence.json`. That example is synthetic.
+Use three distinct hashed session references and record the actual decision
+version. The checker tests consistency only. Keep logs, private identifiers,
+receipts and completed scorecards out of source control.
+
+## Recovery and cleanup
+
+The learner retires the lab agent, detaches the connection and removes their
+Context. The owner must retire enforcement and remove the rules separately.
+Keep the dedicated Gateway in LOG_ONLY mode. Stop the loopback services.
+Avoid concurrent changes while cleanup runs.
+
+```sh
+uv run python "$sample/instructor/course.py" cleanup "${scope[@]}"
+uv run python "$sample/instructor/course.py" cleanup "${scope[@]}" --preflight
+```
+
+Only the second command reads AWS. After verifying the inventory, append
+`--apply --confirm` and the cleanup preview's confirmation string to the first
+command to remove owned resources. If interrupted, repeat preflight with the
+same manifest, wait for pending changes to settle, then resume. A missing
+permission, unclear owner or new reference blocks deletion. Inspect the
+dependency and resolve it with its owner before retrying. Inventory checks
+cannot lock other AWS writers. Retained buckets, objects, logs and local
+evidence require a separate retention and cost review.

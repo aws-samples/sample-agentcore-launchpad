@@ -277,6 +277,7 @@ For terminal-attached development, use `make dev` and stop it with `Ctrl+C`.
 | Doc | |
 |---|---|
 | [docs/lab/README.md](docs/lab/README.md) | **Hands-on lab** — the full deploy → test → observe → evaluate → optimize → A/B → govern walkthrough against real AWS (Chinese) |
+| [Refund workshop](samples/refund-workshop/README.md) | Run the offline rehearsal or prepare a dedicated Dev project for the learner-created Agent Context and simulated refund exercise |
 | [docs/setup.md](docs/setup.md) | Environment setup, bootstrap, teardown ([中文](docs/setup.zh-CN.md)) |
 | [docs/architecture.md](docs/architecture.md) | Platform ↔ AgentCore mapping, pipeline, invoke chain ([中文](docs/architecture.zh-CN.md)) |
 | [docs/api.md](docs/api.md) | Public `/v1` API reference ([中文](docs/api.zh-CN.md)) |
