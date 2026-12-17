@@ -29,6 +29,9 @@ IDS = {
     "log_source",
 }
 OBJECTS = ("policy.md", "orders.md")
+# Settings GetDataSource reports for a managed S3 source although none was sent.
+SOURCE_MEDIA = {"imageExtractionConfiguration": {"imageExtractionStatus": "ENABLED"}}
+SOURCE_MAX_MB = 500
 TOOL = {
     "name": "refund",
     "description": "Simulate one store refund, in integer fen. No payment service.",
@@ -54,6 +57,50 @@ def sha(data):
 
 def encode(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+
+
+def unique(pairs):
+    need(len(pairs) == len(dict(pairs)), "Duplicate source parameter")
+    return dict(pairs)
+
+
+def source_scope(config):
+    """Reduce a data source configuration to the form this lab submits.
+
+    GetDataSource returns ``connectorParameters`` as a JSON string and adds
+    settings that were never sent. Only those settings, at the service's default
+    values, are dropped. The connector type, bucket, bucket owner account and
+    prefixes are kept as read, for an exact comparison with the request.
+    """
+    key = "managedKnowledgeBaseConnectorConfiguration"
+    need(isinstance(config, dict) and set(config) == {"type", key}, "Unexpected source shape")
+    managed = config[key]
+    need(
+        isinstance(managed, dict)
+        and "connectorParameters" in managed
+        and set(managed) <= {"connectorParameters", "mediaExtractionConfiguration"}
+        and managed.get("mediaExtractionConfiguration", SOURCE_MEDIA) == SOURCE_MEDIA,
+        "Unexpected source settings",
+    )
+    params = managed["connectorParameters"]
+    if isinstance(params, str):
+        try:
+            params = json.loads(params, object_pairs_hook=unique)
+        except ValueError:
+            raise ValueError("Unreadable source parameters") from None
+    need(isinstance(params, dict), "Unreadable source parameters")
+    params = dict(params)
+    need(params.pop("aclEnabled", False) is False, "Unexpected source access setting")
+    filters = params.get("filterConfiguration")
+    if isinstance(filters, dict):
+        filters = dict(filters)
+        size = filters.pop("maxFileSizeInMegaBytes", SOURCE_MAX_MB)
+        need(
+            type(size) in (int, str) and str(size) == str(SOURCE_MAX_MB),
+            "Unexpected source size limit",
+        )
+        params["filterConfiguration"] = filters
+    return {"type": config["type"], key: {"connectorParameters": params}}
 
 
 def pages(fn, key, **params):
@@ -313,9 +360,20 @@ class Lab:
             self.save(key, obj)
         return self.state[key]
 
-    def tagged(self, client, arn):
-        tags = client.list_tags_for_resource(resourceArn=arn)["tags"]
-        need(tags.get("RefundLab") == self.owner, "Resource ownership mismatch")
+    def tagged(self, client, arn, message="Resource ownership mismatch"):
+        tags = client.list_tags_for_resource(resourceArn=arn).get("tags")
+        need(isinstance(tags, dict) and tags.get("RefundLab") == self.owner, message)
+
+    def log_owned(self, kind, name, item, message):
+        """Check who owns a delivery source, delivery destination or delivery.
+
+        CloudWatch Logs returns these resources without their tags, so the tags are
+        read by ARN. The ARN read back must first be the one this account, region
+        and name imply, so the tags describe the resource that was read.
+        """
+        arn = f"arn:aws:logs:{self.region}:{self.account}:{kind}:{name}"
+        need(item.get("arn") == arn, message)
+        self.tagged(self.logs, arn, message)
 
     def own_bucket(self):
         checked = self.s3.get_bucket_tagging(Bucket=self.bucket, ExpectedBucketOwner=self.account)
@@ -443,12 +501,14 @@ class Lab:
         self.tagged(self.kb, arn)
 
     def check_source(self):
-        ds = self.kb.get_data_source(
-            knowledgeBaseId=self.state["kb"], dataSourceId=self.state["source"]
-        )["dataSource"]
+        args = {"knowledgeBaseId": self.state["kb"], "dataSourceId": self.state["source"]}
+        ds = self.kb.get_data_source(**args)["dataSource"]
         need(
-            ds["name"] == self.prefix + "-docs"
-            and ds["dataSourceConfiguration"] == self.source_params(),
+            ds["name"] == self.prefix + "-docs" and all(ds.get(k) == v for k, v in args.items()),
+            "Unexpected source identity",
+        )
+        need(
+            source_scope(ds["dataSourceConfiguration"]) == self.source_params(),
             "Unexpected source location",
         )
 
@@ -546,9 +606,10 @@ class Lab:
 
     def prepare_delivery(self, gw):
         src, dst = self.prefix + "-source", self.prefix + "-destination"
-        for key, get, put, name, fields in (
+        for key, kind, get, put, name, fields in (
             (
                 "log_source",
+                "delivery-source",
                 self.logs.get_delivery_source,
                 self.logs.put_delivery_source,
                 src,
@@ -556,6 +617,7 @@ class Lab:
             ),
             (
                 "destination",
+                "delivery-destination",
                 self.logs.get_delivery_destination,
                 self.logs.put_delivery_destination,
                 dst,
@@ -570,9 +632,10 @@ class Lab:
             response = missing(get, name=name)
             if not response:
                 need(key not in self.state, "Missing previous log route")
-                response = put(name=name, tags=self.tags, **fields)
+                put(name=name, tags=self.tags, **fields)
+                response = get(name=name)  # check what the service stored, not the echo
             item = response["deliverySource" if key == "log_source" else "deliveryDestination"]
-            need(item.get("tags", {}).get("RefundLab") == self.owner, "Foreign log route")
+            self.log_owned(kind, name, item, "Foreign log route")
             if key == "log_source":
                 need(
                     item["resourceArns"] == [gw["gatewayArn"]]
@@ -589,20 +652,21 @@ class Lab:
         routes = list(self.deliveries())
         if not routes:
             need("delivery" not in self.state, "Missing delivery")
-            entry = self.logs.create_delivery(
+            created = self.logs.create_delivery(
                 deliverySourceName=src,
                 deliveryDestinationArn=self.state["destination"],
                 tags=self.tags,
             )["delivery"]
+            entry = self.logs.get_delivery(id=created["id"])["delivery"]
         else:
             need(len(routes) == 1, "Shared delivery")
             entry = routes[0]
         need(
             entry["deliverySourceName"] == src
-            and entry["deliveryDestinationArn"] == self.state["destination"]
-            and entry.get("tags", {}).get("RefundLab") == self.owner,
+            and entry["deliveryDestinationArn"] == self.state["destination"],
             "Delivery drift",
         )
+        self.log_owned("delivery", entry["id"], entry, "Delivery drift")
         self.save("delivery", entry["id"])
 
     def deliveries(self):
