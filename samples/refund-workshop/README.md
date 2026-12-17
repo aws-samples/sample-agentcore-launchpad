@@ -6,6 +6,20 @@ Gateway. The store, orders and receipts are synthetic. No payment service is
 involved. The lesson data and rule are in Chinese. Use a fresh copy of
 `results.csv` for each attempt.
 
+## Workshop 2.1 guides
+
+The classroom guides for the 2.1 mainline edition are in Chinese. Start at
+[START.zh.md](START.zh.md). It links to the
+[learner handbook](guides/student-2.1-main.zh.html) and the
+[instructor guide](guides/instructor-2.1-main.zh.html). Both are
+self-contained HTML files without external scripts, fonts or images. GitHub
+shows their source, so check out or download the files and open them in a
+browser. The guides were revised after one end-to-end run in a fresh account
+and say which parts that run did not cover. They print file and Git tree
+hashes rather than a commit ID; START.zh.md shows how to check them in a
+checkout. Their four AWS console capture boxes, AWS-01 to AWS-04, are still to be recorded by the instructor. They are
+numbered separately from the placeholders in the learner exercise below.
+
 ## Start from source
 
 Use one clean checkout of Launchpad containing this directory and the refund
