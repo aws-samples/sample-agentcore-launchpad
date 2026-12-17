@@ -4,8 +4,8 @@
 
 | 用途 | 文件 |
 |---|---|
-| 学员手册 | [`guides/student-2.1-main.zh.html`](guides/student-2.1-main.zh.html)，三段学员操作，内嵌六张已脱敏的 Launchpad 图片和原 Dev 的完整网关实测附录 |
-| 讲师指南 | [`guides/instructor-2.1-main.zh.html`](guides/instructor-2.1-main.zh.html)，开课准备、带课、审阅和清理，另含四个补录取景框、验证记录（含新账号实测摘要）和同一份附录，只有文字 |
+| 学员手册 | [`guides/student-2.1-main.zh.html`](guides/student-2.1-main.zh.html)，三段学员操作，内嵌六张已脱敏的原 Dev Launchpad 图片、四个取景框里的九张脱敏截图和原 Dev 的完整网关实测附录 |
+| 讲师指南 | [`guides/instructor-2.1-main.zh.html`](guides/instructor-2.1-main.zh.html)，开课准备、带课、审阅和清理，另含四个取景框（九张脱敏截图）、验证记录（含新账号实测摘要）和同一份附录 |
 | 样例说明与离线检查 | [`README.md`](README.md)，英文 |
 | 课堂输入 | [`cases.json`](cases.json)、[`rule.zh.md`](rule.zh.md)、空白记分表 [`results.csv`](results.csv)、初始资料 [`data/initial/`](data/initial/) 和增量文件 [`data/supplement.md`](data/supplement.md) |
 | 向导导入 | `refund-recipe.json` 不入库。按 README 的命令从本目录导出，或在同版向导中导出，请保持原样。每次均需手动重绑 |
@@ -16,13 +16,13 @@
 
 ## 本修订
 
-两份手册按 2026 年 12 月 17 日在一个新账号上的端到端实测修订，与 12 月 16 日分发包中的同名文件不再逐字节相同。实测走的是替代路径：对话用一个独立测试 Runtime，退款经对话触发。学员自建 Agent Context、课堂向导部署出的 Agent 和连续 90 分钟计时仍未验证。讲师指南的验证记录列出了验证过的内容、路径、用时和未验证项。
+两份手册按 2026 年 12 月 17 日在一个新账号上的端到端实测修订，与 12 月 16 日分发包中的同名文件不再逐字节相同。实测走的是替代路径：对话用一个独立测试 Runtime，退款经对话触发。同日讲师在该账号代学员把第一段在 AWS Context Console 里做了一次，只问一次，截图脱敏后放进四个取景框，第一段的操作文字按截图里的界面改过。课堂向导选中 Context 后的部署、部署出的 Agent 和连续 90 分钟计时仍未验证。讲师指南的验证记录列出了验证过的内容、路径、用时和未验证项。
 
 手册提到的 `learner-kit.zip`、`instructor-kit.zip`、`MAIN.SHA256` 和分发包的校验清单由活动方另行分发，仓库不收录。
 
 ## 核对手册中的哈希
 
-手册在 PR #428 合并前定稿，合并提交号当时无法确定，所以手册不印提交号，改用下面这些在合并前就能确定的值。在含本修订的检出上，从仓库根目录运行：
+手册在 PR #431 合并前定稿，合并提交号当时无法确定，所以手册不印提交号，改用下面这些在合并前就能确定的值。在含本修订的检出上，从仓库根目录运行：
 
 ```bash
 git rev-parse HEAD:backend HEAD:frontend
@@ -42,19 +42,19 @@ sha256sum "$out/refund-recipe.json" "$out/refund-template.zip"
 | `backend/` 树 | `d98b8e04600abd2d3046a66d253d9f934dd5397d` |
 | `frontend/` 树 | `d978aa2cc38cdc5c9f02282149d7ab9f72793867` |
 | `refund-recipe.json` | `420360c0af7f3f5faa80bcfd0d1b7e3acb1a71264373588a1fd2802a2f41dec5` |
-| `refund-template.zip` | `1c034c16abffcf183149edd9e3002e0cd9e7da290b065ad0976a2129af5fc380` |
+| `refund-template.zip` | `60302141c8a7783226508761d0e5cde6e2365e2a6f589e88e0fac50f8158a124` |
 
-`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `0eba514b510f3d9bd25e2e09c539e4bb844773a0fa01cbe1d3bef21571df2f60`）列出 26 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
+`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `20b23468b69589529c11e31b432b5483ff4cd73cf0018d8dc12d2b156ccef155`）列出 26 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
 
-## 待补录的 AWS 控制台画面
+## AWS 控制台取景框
 
-以下四处仍待讲师在获准的新实验账号中补录。学员仍需在自己的实验账号中创建 Agent Context。两份手册各有四个对应的取景框，锚点为 `AWS-01` 至 `AWS-04`。
+两份手册各有四个取景框，锚点为 `AWS-01` 至 `AWS-04`，框内是讲师在获准的新实验账号代学员操作一次时的截图。顶栏已裁掉，账号、资源 ID、连接名和知识库标识用实色块盖住。学员仍需在自己的实验账号中创建 Agent Context。
 
-| 待补录 | 手册中的取景框 |
+| 编号 | 手册中的取景框 |
 |---|---|
-| [待补录 · AWS-01] 进入 AWS Context 并创建 Agent Context | AWS-01｜讲师待补录 · 进入创建 |
-| [待补录 · AWS-02] 选择讲师预置的数据源 | AWS-02｜讲师待补录 · 选择资料并完成绑定 |
-| [待补录 · AWS-03] 确认数据可查询 | AWS-03｜讲师待补录 · 核对就绪状态 |
-| [待补录 · AWS-04] 核对退款依据并切回 Launchpad | AWS-04｜讲师待补录 · 带引用问答与交接 |
+| AWS-01 | AWS-01｜讲师已补录 · 进入创建 |
+| AWS-02 | AWS-02｜讲师已补录 · 选择资料并完成绑定 |
+| AWS-03 | AWS-03｜讲师已补录 · 核对就绪状态 |
+| AWS-04 | AWS-04｜讲师已补录 · 带引用问答与交接 |
 
-补录后保留编号。后续如需其他 AWS 控制台画面，按相同方式增加编号和待补录标记。
+后续如需其他 AWS 控制台画面，按相同方式增加编号。
