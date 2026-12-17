@@ -24,6 +24,11 @@ def make(root: Path):
     return Cleanup(ACCOUNT, REGION, PROJECT, SLOT, root)
 
 
+def log_arn(kind, name):
+    """The ARN forms CloudWatch Logs gives a delivery source, destination and delivery."""
+    return f"arn:aws:logs:{REGION}:{ACCOUNT}:{kind}:{name}"
+
+
 def read_back(config):
     """A data source configuration as GetDataSource returns it on a real account.
 
@@ -55,6 +60,8 @@ class Services:
         self.stacks = {}
         self.objects = {}
         self.calls = []
+        self.tag_reads = []
+        self.denied = set()
         self.extra_target = False
         self.in_use = False
         self.shared_engine = False
@@ -150,7 +157,14 @@ class Services:
             self.objects[p["Key"]] = p
             return {}
         if method == "list_tags_for_resource":
-            return {"tags": self.tags[p["resourceArn"]]}
+            arn = p["resourceArn"]
+            self.tag_reads.append(arn)
+            if arn in self.denied:
+                raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, op)
+            if arn not in self.tags:
+                absent()
+            # None stands for a response that carries no tags member at all.
+            return {} if self.tags[arn] is None else {"tags": dict(self.tags[arn])}
         if method == "create_knowledge_base":
             arn = lab.bedrock + ":knowledge-base/ABC123DEF4"
             self.tags[arn] = p["tags"]
@@ -194,15 +208,34 @@ class Services:
             self.data["gateway_target"] = dict(p, targetId="ABC1234567", status="READY")
             return one("gateway_target")
         if method in ("put_delivery_source", "put_delivery_destination", "create_delivery"):
+            # CloudWatch Logs returns these resources without their tags, although the
+            # API model declares the member. Tags come from list_tags_for_resource only.
             key = method.split("_", 1)[1]
-            arn = f"arn:aws:logs:{REGION}:{ACCOUNT}:" + key.replace("_", "-") + ":sample"
-            self.data[key] = dict(p, arn=arn, resourceArns=[self.arn], id="ABC1234567")
+            if key == "delivery_source":
+                item = {
+                    "name": p["name"],
+                    "resourceArns": [p["resourceArn"]],
+                    "service": "bedrock-agentcore",
+                    "logType": p["logType"],
+                }
+            elif key == "delivery_destination":
+                item = {k: v for k, v in p.items() if k != "tags"}
+            else:
+                item = {
+                    "id": "ABC1234567",
+                    "deliverySourceName": p["deliverySourceName"],
+                    "deliveryDestinationArn": p["deliveryDestinationArn"],
+                    "deliveryDestinationType": "CWL",
+                }
+            item["arn"] = log_arn(key.replace("_", "-"), item.get("name") or item["id"])
+            self.tags[item["arn"]] = p.get("tags", {})
+            self.data[key] = item
             return {
                 {
                     "delivery_source": "deliverySource",
                     "delivery_destination": "deliveryDestination",
                     "delivery": "delivery",
-                }[key]: self.data[key]
+                }[key]: dict(item)
             }
         if method == "describe_deliveries":
             links = [self.data["delivery"]] if "delivery" in self.data else []
@@ -291,7 +324,9 @@ class Services:
             }.get(key)
             return {alias: one(key)} if alias else one(key)
         if method.startswith("delete_"):
-            del self.data[method.removeprefix("delete_")]
+            gone = self.data.pop(method.removeprefix("delete_"))
+            if method.startswith("delete_delivery"):
+                del self.tags[gone["arn"]]
             return {}
         raise AssertionError(method)
 
@@ -503,6 +538,145 @@ def test_source_read_back_rejects_another_identity(prepared, field):
     s.data["data_source"][field] = "OTHER12345"
     with pytest.raises(ValueError, match="identity"):
         lab.check_source()
+
+
+LOG_KINDS = ("delivery-source", "delivery-destination", "delivery")
+
+
+def log_arns(lab):
+    return {
+        "delivery-source": log_arn("delivery-source", lab.prefix + "-source"),
+        "delivery-destination": log_arn("delivery-destination", lab.prefix + "-destination"),
+        "delivery": log_arn("delivery", "ABC1234567"),
+    }
+
+
+def test_log_delivery_ownership_read_by_arn(prepared):
+    lab, s = prepared
+    arns = log_arns(lab)
+    # As on a real account: no read-back carries tags. They exist per ARN only.
+    for key in ("delivery_source", "delivery_destination", "delivery"):
+        assert "tags" not in s.data[key]
+    assert all(s.tags[arn] == lab.tags for arn in arns.values())
+    assert [lab.state[key] for key in ("log_source", "destination", "delivery")] == [
+        arns["delivery-source"],
+        arns["delivery-destination"],
+        "ABC1234567",
+    ]
+    assert set(arns.values()) <= set(s.tag_reads)
+    # Each write is followed by a read of what the service stored.
+    for write, read in [
+        ("put_delivery_source", "get_delivery_source"),
+        ("put_delivery_destination", "get_delivery_destination"),
+        ("create_delivery", "get_delivery"),
+    ]:
+        assert s.calls[s.calls.index(write) + 1] == read
+    writes = s.writes[:]
+    for step in (lab.prepare, lab.guard):
+        s.tag_reads.clear()
+        step()
+        assert writes == s.writes and set(arns.values()) <= set(s.tag_reads)
+    lab.cleanup()
+    assert not {"delivery_source", "delivery_destination", "delivery"} & set(s.data)
+
+
+@pytest.mark.parametrize("kind", LOG_KINDS)
+@pytest.mark.parametrize(
+    "problem", ["other-lab", "other-key", "untagged", "no-tags-member", "not-found", "denied"]
+)
+def test_log_delivery_refuses_unproven_ownership(prepared, kind, problem):
+    lab, s = prepared
+    arn = log_arns(lab)[kind]
+    if problem == "other-lab":
+        s.tags[arn] = {"RefundLab": "f" * 32}
+    elif problem == "other-key":
+        s.tags[arn] = {"Owner": lab.owner}
+    elif problem == "untagged":
+        s.tags[arn] = {}
+    elif problem == "no-tags-member":
+        s.tags[arn] = None
+    elif problem == "not-found":
+        del s.tags[arn]
+    else:
+        s.denied.add(arn)
+    error = ClientError if problem in ("not-found", "denied") else ValueError
+    writes = s.writes[:]
+    for step in (lab.prepare, lab.guard, lab.cleanup):
+        s.tag_reads.clear()
+        with pytest.raises(error):
+            step()
+        assert arn in s.tag_reads
+    assert writes == s.writes
+
+
+@pytest.mark.parametrize("kind", LOG_KINDS)
+def test_log_delivery_tags_must_belong_to_the_resource_read(prepared, kind):
+    lab, s = prepared
+    # The owner tag on another ARN says nothing about the resource that was read.
+    foreign = log_arn(kind, "another").replace(ACCOUNT, "2" * 12)
+    s.data[kind.replace("-", "_")]["arn"] = foreign
+    s.tags[foreign] = lab.tags
+    writes = s.writes[:]
+    for step in (lab.prepare, lab.guard, lab.cleanup):
+        with pytest.raises(ValueError):
+            step()
+    assert foreign not in s.tag_reads and writes == s.writes
+
+
+def seed_log_route(lab, s, kind, tags):
+    """A log route that exists before this lab's first prepare."""
+    logs, extra = s.client("logs"), {"tags": tags} if tags else {}
+    src, dst = lab.prefix + "-source", lab.prefix + "-destination"
+    if kind == "delivery-source":
+        logs.put_delivery_source(name=src, logType="APPLICATION_LOGS", resourceArn=s.arn, **extra)
+    elif kind == "delivery-destination":
+        logs.put_delivery_destination(
+            name=dst,
+            deliveryDestinationType="CWL",
+            deliveryDestinationConfiguration={"destinationResourceArn": lab.destination},
+            **extra,
+        )
+    else:
+        logs.create_delivery(
+            deliverySourceName=src,
+            deliveryDestinationArn=log_arn("delivery-destination", dst),
+            **extra,
+        )
+    s.writes.clear()
+
+
+@pytest.mark.parametrize("kind", LOG_KINDS)
+@pytest.mark.parametrize("tags", [{"RefundLab": "f" * 32}, {}], ids=["other-lab", "untagged"])
+def test_first_prepare_refuses_existing_foreign_log_route(tmp_path, kind, tags):
+    lab = make(tmp_path)
+    lab.open(create=True)
+    s = Services(lab)
+    seed_log_route(lab, s, kind, tags)
+    with pytest.raises(ValueError):
+        lab.prepare()
+    write = {
+        "delivery-source": "put_delivery_source",
+        "delivery-destination": "put_delivery_destination",
+        "delivery": "create_delivery",
+    }[kind]
+    assert write not in s.writes and "create_delivery" not in s.writes
+    assert {"delivery-source": "log_source", "delivery-destination": "destination"}.get(
+        kind, "delivery"
+    ) not in lab.state
+
+
+@pytest.mark.parametrize("kind", LOG_KINDS)
+def test_first_prepare_refuses_log_route_under_another_arn(tmp_path, kind):
+    lab = make(tmp_path)
+    lab.open(create=True)
+    s = Services(lab)
+    seed_log_route(lab, s, kind, {})
+    foreign = log_arn(kind, "another").replace(ACCOUNT, "2" * 12)
+    s.data[kind.replace("-", "_")]["arn"] = foreign
+    s.tags[foreign] = lab.tags
+    with pytest.raises(ValueError):
+        lab.prepare()
+    assert foreign not in s.tag_reads and "create_delivery" not in s.writes
 
 
 def test_manifest_and_scope_guard(prepared):
