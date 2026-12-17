@@ -14,9 +14,10 @@ The classroom guides for the 2.1 mainline edition are in Chinese. Start at
 [instructor guide](guides/instructor-2.1-main.zh.html). Both are
 self-contained HTML files without external scripts, fonts or images. GitHub
 shows their source, so check out or download the files and open them in a
-browser. The guides describe commit
-`2d061d949cbbe3a894822a695dc992ceb293e97b`. Their four AWS console capture
-boxes, AWS-01 to AWS-04, are still to be recorded by the instructor. They are
+browser. The guides were revised after one end-to-end run in a fresh account
+and say which parts that run did not cover. They print file and Git tree
+hashes rather than a commit ID; START.zh.md shows how to check them in a
+checkout. Their four AWS console capture boxes, AWS-01 to AWS-04, are still to be recorded by the instructor. They are
 numbered separately from the placeholders in the learner exercise below.
 
 ## Start from source

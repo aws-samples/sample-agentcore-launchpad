@@ -48,10 +48,10 @@ footer{border-top:1px solid var(--edge);display:flex;justify-content:space-betwe
 @media print{body{font-size:10.3pt;background:white;color:#102335}.wrap,.mast{display:block;max-width:none;padding:0}nav,.track,footer{display:none}header,.eyebrow,header p{background:none;color:#183849}header{padding:12pt 0;border-top:3pt solid #1f725e}article{border:0;margin:0;padding:0}article+article{break-before:page}article h2,article h3,article h4{break-after:avoid}figure,tr,blockquote,.capture{break-inside:avoid}figure img{max-height:137mm}table,.wide table{min-width:0;font-size:8.2pt;line-height:1.5}th,td{padding:5px;overflow-wrap:anywhere}.wide td code{white-space:normal}thead th,pre{color:#123047;background:white;border-bottom:1px solid #708897}.grid,pre{overflow:visible}code{white-space:normal}pre code{white-space:pre-wrap}}
 article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline-offset:3px;font-weight:600} article a[href^="https:"]::after{content:" ↗";font-size:.8em} @media print{article a[href^="https:"]::after{content:" " attr(href);display:block;overflow-wrap:anywhere;font-size:7pt}}</style></head>
 <body id="top"><header><div class="mast"><div><div class="eyebrow">LAUNCHPAD　 /　 2.1 主线版　 /　 讲师手册</div>
-<h1>一分之差，退款能否通过？</h1><p>青桔试验店　·　90 分钟实操　·　合成订单　·　仅限独立 Dev 实验</p></div>
+<h1>一分之差，退款能否通过？</h1><p>青桔试验店　·　90 分钟实操　·　合成订单　·　仅限获准的独立实验账号</p></div>
 <div class="track"><div><strong>30′</strong><small>查店规</small></div><div><strong>25′</strong><small>建智能体</small></div><div><strong>35′</strong><small>验限额</small></div></div></div></header>
 <div class="wrap"><nav aria-label="目录"><b>本册目录</b><a class="root" href="#instructor">讲师指导</a><a class="sub" href="#instructor-1">开课决策与分发</a><a class="sub" href="#instructor-2">从主线源码安装</a><a class="sub" href="#instructor-3">讲师预置与权限</a><a class="sub" href="#instructor-4">启动隔离课堂与验收四项修复</a><a class="sub" href="#instructor-5">按时间带课</a><a class="sub" href="#instructor-6">新账号的 Greenlight 审阅和证据</a><a class="sub" href="#instructor-7">课后退出、恢复和保留</a><a class="root" href="#capture">补录取景</a><a class="root" href="#validation">验证记录</a><a class="root" href="#refund-acceptance">完整验收附录</a></nav><main><article id="instructor"><section><h2 class="title">讲师手册｜从可信源码准备一人一套的课堂</h2>
-<p><strong>2.1 主线版 · 2026 年 12 月 16 日</strong>　课堂代码固定为 <code>2d061d949cbbe3a894822a695dc992ceb293e97b</code>。三个 PR 已合入 main。这是固定源码的教学配套，未制作正式发行版，也没有部署本版云环境。仅供获准的新 Dev 实验。以下云端步骤用于今后的独立课堂。原 Dev 的测试已完成，严禁用它重演或练习清理。</p>
+<p><strong>2.1 主线版 · 新账号实测修订 · 2026 年 12 月 17 日</strong>　课堂代码是合入本修订（PR #428）的 main 提交，含讲师脚本修复 #429 和 #430。本册在合并前定稿，不印提交号，按下文的树值和文件哈希核对。这是教学配套，未制作正式发行版。2026 年 12 月 17 日在一个新账号上做过一次端到端实测，课堂向导部署出的 Agent 和学员自建的 Agent Context 不在其中，详见验证记录。仅供获准的独立实验账号。原 Dev 和这次实测的环境都不要用来重演或练习清理。</p>
 <h3 id="instructor-1">开课决策与分发</h3>
 <ul>
 <li><strong>分给学员</strong>　只发 <code>learner-kit.zip</code> 和独立校验值。包内有可直接打开的学员 HTML、2.1 配方、两份初始资料的阅读副本、增量文件、规则、空白记分表和原 Dev 证据。学员不需要安装补丁或运行脚本。</li>
@@ -61,21 +61,22 @@ article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline
 <li><strong>保持隔离</strong>　默认 Dev 工作区内选择分配的非 default 业务项目，项目必须为 shared 模式。这只描述项目 IAM 模式，每名学员仍有独立账号和独立执行角色。isolated 模式边界缺少本实验的 Gateway 读取权限，不得为了跑课放宽其他项目权限。</li>
 </ul>
 <h3 id="instructor-2">从主线源码安装</h3>
-<p><a href="https://github.com/aws-samples/sample-agentcore-launchpad/tree/2d061d949cbbe3a894822a695dc992ceb293e97b" referrerpolicy="no-referrer" rel="noopener noreferrer">查看固定提交源码</a>　·　<a href="https://github.com/aws-samples/sample-agentcore-launchpad/archive/2d061d949cbbe3a894822a695dc992ceb293e97b.zip" referrerpolicy="no-referrer" rel="noopener noreferrer">下载该提交的完整源码 ZIP</a>　·　<a href="https://github.com/aws-samples/sample-agentcore-launchpad/blob/2d061d949cbbe3a894822a695dc992ceb293e97b/samples/refund-workshop/README.md" referrerpolicy="no-referrer" rel="noopener noreferrer">查看同版退款样例说明</a></p>
-<p><strong>无需安装旧补丁。</strong> 主线已包含 Strands Harness、课堂绑定及讲师脚本。只使用上述固定提交，避免跟随随时可能变化的 main 分支或依赖标签。教学材料可离线阅读，源码链接由讲师在获准联网时按需打开。仅安装本讲义的脚本与依赖锁无法启动完整产品。</p>
+<p><a href="https://github.com/aws-samples/sample-agentcore-launchpad/pull/428" referrerpolicy="no-referrer" rel="noopener noreferrer">查看本修订的 PR #428</a>　·　合并后在该页找到合入本修订的 main 提交，源码 ZIP 为 <code>https://github.com/aws-samples/sample-agentcore-launchpad/archive/&lt;该提交&gt;.zip</code></p>
+<p><strong>无需安装旧补丁。</strong> 主线已包含 Strands Harness、课堂绑定及讲师脚本。只使用合入本修订的那个 main 提交，不要跟随之后可能变化的 main 分支或依赖标签。教学材料可离线阅读，源码链接由讲师在获准联网时按需打开。仅安装本讲义的脚本与依赖锁无法启动完整产品。</p>
 <p>先通过独立渠道取得讲师包的 SHA-256 并核对。将 <code>KIT</code> 指向本次讲师包解压根目录的绝对路径。在受控机器上用 Bash 执行下列步骤。如果使用下载的源码 ZIP，先解压到新的空目录，将 <code>LAB_SRC</code> 设为解压后同时包含 <code>backend/</code>、<code>frontend/</code>、<code>samples/</code> 的目录，跳过第二个代码块，仍须完成第三个代码块的源码核验。</p>
 <pre><code class="language-bash">set -euo pipefail
 umask 077
 (cd "$KIT" &amp;&amp; sha256sum -c SHA256SUMS)
 </code></pre>
-<p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库。导出到空目录，核对完整树值。</p>
-<pre><code class="language-bash">MAIN_SHA=2d061d949cbbe3a894822a695dc992ceb293e97b
-git -C "$TRUSTED_LAUNCHPAD_REPO" cat-file -e "$MAIN_SHA^{commit}"
-test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$MAIN_SHA^{tree}")" = "27d2a7074c0fb6a7c263e836ba57339f06852149"
+<p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库，把 <code>LAB_REV</code> 设为 PR #428 页面显示的合并提交。先核对 <code>backend/</code> 和 <code>frontend/</code> 的树值，再导出到空目录。这两个树值在合并前已经确定。不符说明该提交的产品代码与本册核验的不同，停止安装。</p>
+<pre><code class="language-bash">LAB_REV=${LAB_REV:?LAB_REV}
+git -C "$TRUSTED_LAUNCHPAD_REPO" cat-file -e "$LAB_REV^{commit}"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "d98b8e04600abd2d3046a66d253d9f934dd5397d"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:frontend")" = "d978aa2cc38cdc5c9f02282149d7ab9f72793867"
 LAB_SRC=$(mktemp -d)
-git -C "$TRUSTED_LAUNCHPAD_REPO" archive "$MAIN_SHA" | tar -x -C "$LAB_SRC"
+git -C "$TRUSTED_LAUNCHPAD_REPO" archive "$LAB_REV" | tar -x -C "$LAB_SRC"
 </code></pre>
-<p><strong>两种方式均执行</strong>　校验 26 个样例文件以及前后端合计 4 个依赖文件。完整提交或任一文件不符就停止。使用没有遗留认证参数或应用覆盖的干净进程完成本地验证。</p>
+<p><strong>两种方式均执行</strong>　校验 26 个样例文件以及前后端合计 4 个依赖文件。任一文件不符就停止。<code>MAIN.SHA256</code> 本身的 SHA-256 为 <code>0eba514b510f3d9bd25e2e09c539e4bb844773a0fa01cbe1d3bef21571df2f60</code>。使用没有遗留认证参数或应用覆盖的干净进程完成本地验证。</p>
 <pre><code class="language-bash">cd "$LAB_SRC"
 test ! -e config/launchpad.yaml
 sha256sum -c "$KIT/MAIN.SHA256"
@@ -92,7 +93,7 @@ cmp "$out/refund-template.zip" "$KIT/refund-template.zip"
 uv run --offline --frozen python "$sample/instructor/check_submission.py"
 </code></pre>
 <p><strong>辨认主线脚本</strong>　<code>check_submission.py</code> 在临时 SQLite 中验证不可信环境与缺少身份确认的请求均被拒绝，合法提交被本地记录器接收。应看到固定的 <code>Untrusted environment rejected (422).</code>、<code>Fresh enrollment accepted (202).</code> 和入口渲染完成提示。脚本还检查恰好六项指定权限，不打印响应字段或权限清单。202 不能证明云端部署。</p>
-<p><strong>沿用条件</strong>　d88ac3d4 版的配方和离线模板与本版逐字节相同。只可沿用哈希相符的原样文件，讲师工具包和源码清单必须成套更新。切勿把两版脚本混装。学员照常确认身份、手动重绑，审批与账目均不迁移。</p>
+<p><strong>沿用条件</strong>　配方与 d88ac3d4 版、2d061d94 版逐字节相同。离线模板因样例的 <code>README.md</code> 和 <code>SHA256SUMS</code> 改动而不同，本版的 SHA-256 为 <code>1c034c16abffcf183149edd9e3002e0cd9e7da290b065ad0976a2129af5fc380</code>。只可沿用哈希相符的原样文件，讲师工具包和源码清单必须成套更新。2d061d94 版的讲师脚本在新账号上会在数据源回读和日志投递归属两处停住，已由 #429 和 #430 修复，切勿把两版脚本混装。学员照常确认身份、手动重绑，审批与账目均不迁移。</p>
 <p>本次离线验证使用 Node 22 和 uv，安装依照前后端锁定版本。第一个目录和后续私有清单目录都应放在可保留到清理结束的加密存储，必要时先把 <code>TMPDIR</code> 指向该位置。导出文件独占创建，重复导出另选空路径。<code>refund-template.zip</code> 是不加 <code>--recipe</code> 导出的离线审阅包，含 159 项锁定的运行时依赖、工具源码与用例。它无法直接导入向导。样例英文 README 中的取景提示沿用源码原样，中文课程的四个取景框统一见本讲义。</p>
 <h3 id="instructor-3">讲师预置与权限</h3>
 <p>在干净的 Bash 进程继续从 <code>backend/</code> 操作。私下提供预计账号 <code>LAB_ACCOUNT</code>、本次专用项目代号 <code>LAB_PROJECT</code>、唯一的 12 位小写十六进制 <code>LAB_SLOT</code>。项目代号为 2 至 32 位小写字母、数字或连字符，以字母开头，不能是 default。首次建立 <code>LAB_PRIVATE</code>，保留四项及源码路径用于恢复。已建实验不得重新生成实验代号或私有目录。</p>
@@ -120,7 +121,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tr>
 <tr>
 <td>讲师预置</td>
-<td>仅限本实验前缀和所有权标签的两座 CloudFormation 栈、私有存储、限定服务角色及定向 PassRole、KB 与摄取、连接、引擎、模拟 Lambda、网关目标及日志投递。按脚本逐项审查允许操作，避免账号级管理员授权</td>
+<td>仅限本实验前缀和所有权标签的两座 CloudFormation 栈、私有存储、限定服务角色及定向 PassRole、KB 与摄取、连接、引擎、模拟 Lambda、网关目标及日志投递。日志投递源、目的地和投递的回读不带标签，脚本用 <code>logs:ListTagsForResource</code> 核对归属，新建投递后还会调 <code>logs:GetDelivery</code>。按脚本逐项审查允许操作，避免账号级管理员授权</td>
 </tr>
 <tr>
 <td>学员与部署服务</td>
@@ -136,7 +137,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tr>
 <tr>
 <td>清理人</td>
-<td>需额外列举并读取相关连接、角色、Runtime、全部网关目标、函数各版本等引用，删除权限仅限确认归属的本次依赖。不能为清理授予审计资料删除权限</td>
+<td>需额外列举并读取相关连接、角色、Runtime、全部网关目标、函数各版本等引用，日志投递三类资源同样要 <code>logs:ListTagsForResource</code>。删除权限仅限确认归属的本次依赖。不能为清理授予审计资料删除权限</td>
 </tr>
 </tbody>
 </table></div>
@@ -154,6 +155,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <p>获准后通过安全渠道仅在进程环境提供本地 <code>LAUNCHPAD_AUTH_PASSWORD</code>。使用同一身份和原私有目录，在后端终端执行下行。脚本校验绑定后使用专属 SQLite、业务项目 Refund lab 和本库的项目归属，本地 API 只监听回环端口 8011。</p>
 <pre><code class="language-bash">"${serve[@]}" "${scope[@]}" --serve
 </code></pre>
+<p>后端启动后会自己写出 <code>config/launchpad.yaml</code>，下次启动时 <code>serve.py</code> 会以 “Use a clean workshop checkout” 停住。新账号实测每次重启都遇到。每次重启前先把这个文件移到源码目录之外保存，不要改动其他配置。</p>
 <p>第二终端从同一份源码的 <code>frontend/</code> 运行下行。保持两个端口仅本机可用。不要复用已有数据库、公开开发服务或在共享实例上争抢端口。</p>
 <pre><code class="language-bash">LAUNCHPAD_API=http://127.0.0.1:8011 npm run dev -- --host 127.0.0.1 --port 5199 --strictPort
 </code></pre>
@@ -191,15 +193,15 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <p>另核对导入拒绝非本版原样 JSON、清理在共享依赖或未知引用时停止。模型为 <code>global.amazon.nova-2-lite-v1:0</code>，HTTP ZIP 入口应采用 <code>strands_harness.create_harness</code>，工具只有 Context 检索、对照读取和模拟退款。核查实际部署日志与角色时应保留最小复核记录。</p>
 <h3 id="instructor-5">按时间带课</h3>
 <p><strong>00–30 分</strong>　每人从登录计时，观察学员本人创建、选择同一连接、等待 Active 并完成两来源问答，回到 Launchpad 按私有标识核对。签收次日起算，A 的期限为 12 月 21 日，B 为 12 月 22 日。只出现文件名时，把结构化引用单列待验。四个取景框为讲师自行补录准备，其余资料无 AWS 控制台画面。</p>
-<p><strong>30–55 分</strong>　部署时查工作负载身份、模型、专属 RoleId 与实际授权。保留一次上传前未命中和同一 Runtime 上传后新会话命中记录，核对 <code>MINT-Q7AV-39</code>、<code>R-047</code>、<code>supplement.md</code> 和检索事件。对照对象先查存在，再核对工具 <code>AccessDenied</code>。将工具请求 ID 在私下取 SHA-256 前 16 位，与主线版 <code>[lab-iam]</code> 的 <code>request_ref</code> 核对。对象不存在或模型口头拒绝均失败。</p>
+<p><strong>30–55 分</strong>　部署时查工作负载身份、模型、专属 RoleId 与实际授权。保留一次上传前未命中和同一 Runtime 上传后新会话命中记录，核对 <code>MINT-Q7AV-39</code>、<code>R-047</code>、<code>supplement.md</code> 和检索事件。对照对象先查存在，再核对工具 <code>AccessDenied</code>。将工具请求 ID 在私下取 SHA-256 前 16 位，与主线版 <code>[lab-iam]</code> 的 <code>request_ref</code> 核对。对象不存在或模型口头拒绝均失败。提醒学员每次提问都开新会话：课堂配方关闭了两种记忆，同一会话不保留上文。新账号实测在同一会话追问时，模型编造了订单信息，那次用的是同样不开记忆的替代测试 Runtime。</p>
 <p><strong>55–90 分</strong>　预留所有者审阅与日志等待。不要用审批文字、Verify 或普通 Cedar 规则替代真实拦截。若时间不足，保留真实进度，让学员先导出配方。不要为追赶进度省略复核或在原 Dev 环境补跑。</p>
 <h3 id="instructor-6">新账号的 Greenlight 审阅和证据</h3>
-<p>以 <code>rule.zh.md</code> 为唯一业务输入。确认官方插件项目仅连接本实验、初始策略为空、唯一工具 <code>shop___refund</code>，<code>order_id</code> 为字符串，<code>amount_fen</code> 为整数。核对所有网关关联和目标，无额外处理器，模拟函数与课程源码相符，账本私有，应用日志和下游日志可用。保留显式 <code>&gt; 50000</code> 禁止与 <code>&lt;= 50000</code> 条件允许两条。核对 Analyze 的冗余提示及两项 Verify 结论。记录实际审阅摘要、版本、责任人和范围，全部留在本次私有环境。</p>
+<p>以 <code>rule.zh.md</code> 为唯一业务输入。确认官方插件项目仅连接本实验、初始策略为空、唯一工具 <code>shop___refund</code>，<code>order_id</code> 为字符串，<code>amount_fen</code> 为整数。核对所有网关关联和目标，无额外处理器，模拟函数与课程源码相符，账本私有，应用日志和下游日志可用。保留显式 <code>&gt; 50000</code> 禁止与 <code>&lt;= 50000</code> 条件允许两条。核对 Analyze 的冗余提示及两项 Verify 结论。一个验证属性最多 1 项“可放行”检查，且至少要有 1 项“永不放行”检查，两项结论应写在同一个属性里。新账号实测拆成两个属性时被 Verify 以 <code>bad_input</code> 拒绝，合并为一个属性的 3 项检查后全部通过。记录实际审阅摘要、版本、责任人和范围，全部留在本次私有环境。</p>
 <ol>
 <li>所有者对精确提案作 <strong>Approve</strong> 后回读保存版本。若内容变化，重新审阅。</li>
-<li>核对策略级 <strong>Enforce</strong> 的新计划仅新增两条活动策略，独立批准后回读。此时引擎可能仍为 LOG_ONLY。</li>
-<li>再查所有关联。只有专属引擎、预览仅切模式、所有者另行同意 <strong>Switch to enforce</strong> 才能启用。切换会影响该引擎关联的全部请求。检查实际网关 READY、引擎 ACTIVE 和 ENFORCE、准确的两条 ACTIVE 策略、决策日志与测试范围。</li>
-<li><strong>测试另需授权。</strong> 先查收据和账本都为空，停止其他流量。用获准的 IAM 签名 MCP 客户端直连同一专用 Gateway，禁自动重试和重定向。每次只发一次 <code>tools/call</code>，工具名 <code>shop___refund</code>，使用新的独立策略会话。课堂 Agent 的 <code>refund</code> 包装器会检查入口和引擎，模型仍可能再次调工具，不能以此保证恰好三次。</li>
+<li>核对策略级 <strong>Enforce</strong> 的新计划仅新增两条活动策略，独立批准后回读。此时引擎可能仍为 LOG_ONLY。插件在部署方式上的推荐项可能是 Log only，新账号实测就是如此，学员会看到与本册不同的推荐。本课仍选 Enforce。</li>
+<li>再查所有关联。只有专属引擎、预览仅切模式、所有者另行同意 <strong>Switch to enforce</strong> 才能启用。切换会影响该引擎关联的全部请求。检查实际网关 READY、引擎 ACTIVE 和 ENFORCE、准确的两条 ACTIVE 策略、决策日志与测试范围。之后插件会问是否做访问分析，它会在账号里创建 Network Access Analyzer 的范围。本课没有这一步，新账号实测也没有执行。</li>
+<li><strong>测试另需授权。</strong> 先查收据和账本都为空，停止其他流量。用获准的 IAM 签名 MCP 客户端直连同一专用 Gateway，禁自动重试和重定向。每次只发一次 <code>tools/call</code>，工具名 <code>shop___refund</code>，使用新的独立策略会话。课堂 Agent 的 <code>refund</code> 包装器会检查入口和引擎，模型仍可能再次调工具，不能以此保证恰好三次。新账号实测在替代测试 Runtime 上经对话触发三个用例，超额请求在对话里只返回 <code>UNCONFIRMED</code>，学员分不清是策略拒绝还是调用出错，必须由讲师查网关应用日志。这条路径上也看不到 JSON-RPC 错误码。</li>
 </ol>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -227,7 +229,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tr>
 </tbody>
 </table></div>
-<p>关联每次请求的策略会话、跟踪标识、请求、工具、参数、版本、实际决定该结果的策略和时间窗。比对 Lambda 启止、报告与调用指标，检查 <code>calls/</code> 下每次执行的收据和 <code>ledger/</code> 下按订单写入的条件账目。模拟函数先写调用收据再校验，重试条件写入失败时读回首次回执。只看返回值或 HTTP 200 会误判。第三次要同时看到协议拒绝和对应规则，排除默认拒绝、IAM、过滤及模型未发请求。依据实际事件内容等日志投递稳定，遇到不明确的响应只读回查。附录的 153 秒仅为过去一次复核间隔。</p>
+<p>关联每次请求的策略会话、跟踪标识、请求、工具、参数、版本、实际决定该结果的策略和时间窗。比对 Lambda 启止、报告与调用指标，检查 <code>calls/</code> 下每次执行的收据和 <code>ledger/</code> 下按订单写入的条件账目。模拟函数先写调用收据再校验，重试条件写入失败时读回首次回执。只看返回值或 HTTP 200 会误判。第三次要同时看到协议拒绝和对应规则，排除默认拒绝、IAM、过滤及模型未发请求。依据实际事件内容等日志投递稳定，遇到不明确的响应只读回查。附录的 153 秒仅为过去一次复核间隔。新账号实测每次请求后 45 到 50 秒，网关日志、Lambda 日志和 S3 对象都已可读，171 秒时复核结果没有变化。</p>
 <p>在私有目录按 <code>instructor/expected-evidence.json</code> 的结构另建脱敏记录，真实核对后填 <code>origin=operator-review</code>、真实版本、实际日志窗口和命中结果。分别对每项原始会话、跟踪、请求和调用收据标识取 SHA-256 前 16 个小写十六进制字符，保持唯一。两次原回执与唯一账本回执应一致。附录只展示 12 位，不可补齐冒充新记录。下行只校验一致性，不认证来源。不要分发填好的文件。</p>
 <pre><code class="language-bash">uv run --offline --frozen python "$sample/instructor/check_evidence.py" "$LAB_PRIVATE/operator-review.json"
 </code></pre>
@@ -240,8 +242,9 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <pre><code class="language-bash">"${labcmd[@]}" cleanup "${scope[@]}" --apply --confirm "$CLEANUP_CONFIRM"
 </code></pre>
 <p>清理要识别其他连接的摄取角色和 KB 引用、其他网关角色、策略引擎、目标与拦截器使用的 Lambda（含别名和版本），并分页核查所有函数版本是否共享执行角色。即使引擎已删，删除相关栈前仍会复查引用。权限不足、共享或未知引用、标签漂移、清单不匹配均应停止。检查不能锁住其他云端写入者。响应丢失时保留 pending 状态，等资源稳定，用原参数和原清单重做只读预检，复核后再按原清理流程恢复。清理开始后不可重新 prepare。</p>
+<p>Greenlight 应用部署时会自动创建一个 CloudWatch 仪表板，名称是 <code>PolicyBuilder-</code> 加网关名。它不在讲师清单里，名字也不以实验前缀开头，<code>cleanup</code> 不会删它。所有者回退 Greenlight 部署后，确认它是否还在，再单独删除。</p>
 <p>最后逐项回读归属资源和保留项，登记负责人、期限和成本。桶、对象、日志、账本与本地证据可能继续保留收费，须由所有者另行审查，禁止删审计记录。不能把脚本退出码当作费用清零。</p>
-</section><footer><span>青桔试验店　/　2.1 主线版　/　2d061d94</span><a href="#top">返回目录 ↑</a></footer></article><article id="capture"><section><h2 class="title">讲师自行补录｜AWS Context</h2>
+</section><footer><span>青桔试验店　/　2.1 主线版　/　新账号实测修订</span><a href="#top">返回目录 ↑</a></footer></article><article id="capture"><section><h2 class="title">讲师自行补录｜AWS Context</h2>
 <p>仅保留以下四个取景说明。学员在自己的实验账号手动操作。录制由讲师在获准环境中自行完成，跳过登录和个人标识。请按现场界面核实文案。</p>
 <aside class="capture" id="AWS-01">
 <p><strong>AWS-01｜讲师待补录 · 进入创建</strong></p>
@@ -271,9 +274,139 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <p><strong>取景</strong>　保留问题、来源文件名、日期、检索条数和两边一致的自定义名称。</p>
 <p><strong>脱敏</strong>　遮住路径、账号、完整资源 ID、用户、会话信息和请求头。录到此处即停。</p>
 </aside>
-</section><footer><span>青桔试验店　/　2.1 主线版　/　2d061d94</span><a href="#top">返回目录 ↑</a></footer></article><article id="validation"><section><h2 class="title">验证记录｜2.1 主线版</h2>
-<p><strong>核验日　2026 年 12 月 16 日（UTC）</strong>　范围限本地 Git 对象库、一次性源码副本、原 Dev 已脱敏证据与离线构建。未连接 AWS、获取凭证、操作浏览器、调用退款工具、清理资源或改写仓库。没有对上一版包做迁移或覆盖。</p>
-<h3 id="validation-1">版本与证据来源</h3>
+</section><footer><span>青桔试验店　/　2.1 主线版　/　新账号实测修订</span><a href="#top">返回目录 ↑</a></footer></article><article id="validation"><section><h2 class="title">验证记录｜2.1 主线版</h2>
+<p><strong>修订日　2026 年 12 月 17 日（UTC）</strong>　本记录先列新账号端到端实测摘要和本修订的离线复核，再原样保留 12 月 16 日在 <code>2d061d94</code> 上的离线核验和原 Dev 实测。</p>
+<h3 id="validation-1">新账号端到端实测｜2026 年 12 月 17 日</h3>
+<p>在一个新的非生产账号（us-west-2）上，用讲师脚本重建环境后端到端走了一遍。课堂基线是 <code>2d061d94</code>。操作者是自动化程序，没有人的阅读和点击时间，所以下列用时只说明系统等待有多长。账号、资源名和原始标识只保存在私有证据中，不在本册出现。</p>
+<p><strong>替代路径</strong>　对话链路用的是一个独立测试 Runtime。它用主线 Strands Harness 的原生知识库工具 <code>kb_search</code> 直接查同一个知识库，不是课堂向导部署出的 Agent，也不经 Agent Context 的 <code>context___AgenticRetrieveStream</code>。对话经 Launchpad 的对话接口发出。退款用例由对话触发，没有使用本册要求的讲师 IAM 签名 MCP 客户端直连网关。</p>
+<div class="grid" tabindex="0"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+<th>路径</th>
+<th>关键用时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>讲师环境重建</td>
+<td>两座栈、知识库和数据源、初始摄取（扫描 2、失败 0）、引擎、连接、网关和目标、日志投递全部建成。脚本在数据源回读和日志投递归属两处停住，靠临时绕过跑完，这两处缺陷之后由 #429 和 #430 修复并合入</td>
+<td>讲师 <code>prepare --apply</code></td>
+<td>从第一次创建到写出绑定文件 6 分 57 秒，其中纯等待 205 秒（两座栈 54 秒，初始摄取 151 秒），两次停住和绕过约 2.5 分钟</td>
+</tr>
+<tr>
+<td>知识库问答</td>
+<td>签收日期、实付、退款期、最晚申请日、政策版本五项全部正确，回答列出订单和店规两处来源</td>
+<td>测试 Runtime，新会话</td>
+<td>8.0 秒</td>
+</tr>
+<tr>
+<td>增量资料</td>
+<td>上传前新会话回答未找到。经 Launchpad 上传 <code>supplement.md</code> 并同步后，摄取扫描 3、新索引 1、失败 0，新会话查到 <code>MINT-Q7AV-39</code> 和 <code>R-047</code>，来源是 <code>supplement.md</code> 并带原文引句</td>
+<td>测试 Runtime，新会话。在退款用例之后补做，顺序与本册不同</td>
+<td>上传前提问 14.9 秒。上传 0.3 秒，同步 121.4 秒，复问 10.8 秒</td>
+</tr>
+<tr>
+<td>权限对照</td>
+<td><code>check_private_sample</code> 读取对照对象被 S3 拒绝（AccessDenied），请求摘要与 Runtime 日志一致。策略模拟 13 项符合预期</td>
+<td>测试 Runtime 的角色，不是课堂向导自动生成的角色</td>
+<td>23.6 秒</td>
+</tr>
+<tr>
+<td>Greenlight</td>
+<td>以 <code>rule.zh.md</code> 为唯一输入生成两条策略。Analyze 判显式拒绝冗余，保留后重跑 Verify，3 项检查全部通过。Approve 存为第 1 版。策略级 Enforce 后两条 ACTIVE、引擎仍 LOG_ONLY。Switch to enforce 后为 ENFORCE。每步都用独立 AWS API 回读，结果一致</td>
+<td>官方插件 0.2.1，在终端回答</td>
+<td>来源确认到提案 4 分 35 秒。Approve 到切换完成 2 分 34 秒，其中应用两条策略 25.7 秒，切引擎 5.5 秒</td>
+</tr>
+<tr>
+<td>三个退款用例</td>
+<td>首次 ALLOW、recorded。原单重试 ALLOW、already_recorded，返回首次回执。多一分 DENY，由显式超额策略拒绝，没有 Lambda 执行。最终 2 份调用收据、1 笔账目，三次策略会话互不相同，<code>check_evidence.py</code> 通过</td>
+<td>测试 Runtime，每个用例一个新会话，经对话触发，每次只调用一次工具</td>
+<td>每次对话 7.7 到 11.1 秒。每次请求后等 45 到 50 秒日志可读。三个用例连同对齐约 4 分 17 秒</td>
+</tr>
+<tr>
+<td>配方与向导</td>
+<td><code>export_template.py --recipe</code> 导出与课包逐字节相同。向导导入通过校验，勾选身份后停在选择 Agent Context，因为账号里没有 Context</td>
+<td>CLI，无头浏览器只读走查</td>
+<td>导出 1 秒，走查 10 秒</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>替代路径上的观察</strong>　以下现象只在测试 Runtime 上见到，不能当作课堂 Agent 的行为。</p>
+<ul>
+<li>Launchpad 对导入的 Runtime 走缓冲模式，回答一次到齐，对话里没有工具事件。直连该 Runtime 时有增量输出和 <code>kb_search</code> 工具事件。</li>
+<li>来源只以模型写在正文里的链接和引句出现，Launchpad 和 Runtime 的事件流里都没有结构化引用。</li>
+<li>同一会话第二轮追问时，模型编造了订单信息。测试 Runtime 没有配置记忆，课堂配方同样关闭两种记忆。</li>
+<li>超额请求在对话里只返回 <code>UNCONFIRMED</code>，Runtime 日志只有请求一行，显式拒绝要从网关应用日志看。</li>
+</ul>
+<p><strong>已写进本册的实测要点</strong>　开新会话的原因，见学员手册 44–50 分和讲师手册“按时间带课”。对话里的 <code>UNCONFIRMED</code>，见学员手册 75–85 分和讲师手册 Greenlight 第 4 步。插件推荐 Log only 和验证属性的检查数限制，见两册的 Greenlight 部分。访问分析提问，见讲师手册 Greenlight 第 3 步。日志等待 45 到 50 秒，见讲师手册 Greenlight 部分。<code>config/launchpad.yaml</code> 的重启问题，见讲师手册“启动隔离课堂”。日志投递所需的权限，见讲师手册权限表。Greenlight 自动建的仪表板，见讲师手册“课后退出”。</p>
+<p><strong>仍未验证</strong></p>
+<ul>
+<li>学员在 Console 自建 Agent Context 并绑定连接，以及 Console 里的 Chat with context 和 Details。AWS-01 至 AWS-04 四个取景框仍待补录。</li>
+<li>课堂向导选中 Context 后的部署和部署出的 Agent，包括 <code>context___AgenticRetrieveStream</code> 检索、工作负载身份页和自动生成角色的最小权限。</li>
+<li>连续 90 分钟学员计时。实测到的学员路径各步合计约 15 分钟，只是系统等待，第一段和部署不在其中。</li>
+<li>讲师 <code>cleanup</code> 的实际执行。</li>
+<li>修复后的 <code>prepare</code> 新建路径。#429 和 #430 的修复在同一账号上只做过只读验证：修复前的脚本停住，修复后通过。</li>
+<li>IAM 签名客户端直连网关时第三次请求的 JSON-RPC <code>-32002</code>。对话路径上看不到协议错误码。</li>
+</ul>
+<h3 id="validation-2">本修订的版本与离线复核｜2026 年 12 月 17 日</h3>
+<p>课堂代码是合入 PR #428 的 main 提交。合并前无法得知它的提交号，本册改用合并前就能确定的值锚定：<code>backend/</code> 树 <code>d98b8e04600abd2d3046a66d253d9f934dd5397d</code>，<code>frontend/</code> 树 <code>d978aa2cc38cdc5c9f02282149d7ab9f72793867</code>，以及 <code>MAIN.SHA256</code> 列出的 30 个文件。<code>MAIN.SHA256</code> 包含样例的 <code>README.md</code> 和 <code>SHA256SUMS</code>，这两个文件先定稿，再计算依赖它们的模板和清单哈希。两册 HTML 不在 <code>MAIN.SHA256</code> 内，所以不形成循环。</p>
+<div class="grid" tabindex="0"><table>
+<thead>
+<tr>
+<th>合并</th>
+<th>main 上的合并提交</th>
+<th>核对的第二父提交</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>#429 · 数据源回读比较</td>
+<td><code>72233bb5fcf30b3d0860f6b9539be58ac1873243</code></td>
+<td><code>65d45d46d7a84b833599154eab8e0efca4e496d6</code></td>
+</tr>
+<tr>
+<td>#430 · 日志投递标签</td>
+<td><code>a7d90714f5700f5cb13b93d58e585bc313b3557c</code></td>
+<td><code>a0467db5f9fcdcdd52e5727a845ec2184ef1e7ba</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>相对 <code>2d061d94</code>，全仓库的文件差异只有：讲师脚本 <code>instructor/lab.py</code>、<code>instructor/cleanup.py</code> 及其测试 <code>instructor/test_instructor.py</code>（#429、#430），样例 <code>README.md</code> 和 <code>SHA256SUMS</code>，以及本修订加入的 <code>START.zh.md</code> 和两册 HTML（#428）。配方不变。</p>
+<div class="grid" tabindex="0"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>本修订的 SHA-256</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>refund-recipe.json</code></td>
+<td><code>420360c0af7f3f5faa80bcfd0d1b7e3acb1a71264373588a1fd2802a2f41dec5</code>，未变</td>
+</tr>
+<tr>
+<td><code>refund-template.zip</code></td>
+<td><code>1c034c16abffcf183149edd9e3002e0cd9e7da290b065ad0976a2129af5fc380</code></td>
+</tr>
+<tr>
+<td><code>MAIN.SHA256</code></td>
+<td><code>0eba514b510f3d9bd25e2e09c539e4bb844773a0fa01cbe1d3bef21571df2f60</code></td>
+</tr>
+<tr>
+<td><code>refund-acceptance.zh.md</code></td>
+<td><code>692742cbdde1fa6ce31fea4ed365449e9c0041af1226b8a9c7139d464adac6e4</code>，未变</td>
+</tr>
+<tr>
+<td><code>merge-evidence.md</code></td>
+<td><code>12ffba14a94efc10a1466df6e3448de94cffcdde0db02926c821807349976fa8</code>，未变，只记录 #425 至 #427</td>
+</tr>
+</tbody>
+</table></div>
+<p>离线复核在无凭证的环境中进行：样例全部 116 项测试通过，其中讲师脚本与重绑 105 项。课堂与 Strands Harness 77 项通过，有 4 个依赖警告。前端导入测试 12 项通过。<code>check_template.py</code>、<code>check_submission.py</code> 和 <code>check_evidence.py</code> 的固定输出不变。下文 12 月 16 日的记录按原样保留，其中的哈希和测试数对应 <code>2d061d94</code>。</p>
+<h3 id="validation-3">2d061d94 的版本与证据来源｜2026 年 12 月 16 日</h3>
+<p><strong>原核验日　2026 年 12 月 16 日（UTC）</strong>　范围限本地 Git 对象库、一次性源码副本、原 Dev 已脱敏证据与离线构建。未连接 AWS、获取凭证、操作浏览器、调用退款工具、清理资源或改写仓库。没有对上一版包做迁移或覆盖。</p>
 <p><strong>2.1 主线版</strong>　三个 PR 已依次合并。本记录固定在 #427 合并后的 main 提交，未发布标签或产品版本。本轮核查使用本地 Git 对象和已提供的合并证据，未查询远端分支的即时状态。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -313,7 +446,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <thead>
 <tr>
 <th>文件</th>
-<th>SHA-256</th>
+<th>2d061d94 版的 SHA-256</th>
 </tr>
 </thead>
 <tbody>
@@ -340,7 +473,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tbody>
 </table></div>
 <p><code>MAIN.SHA256</code> 可核对 26 个原始样例文件和前后端各两份依赖声明与锁。实际 Runtime 锁针对 Python 3.13 ARM64，核心版本为 strands-harness 0.8.0、strands-agents 1.68.0、bedrock-agentcore 1.30.0、MCP 1.30.0。配方记录 Greenlight for Agents 0.2.1 和 dogwood-cli 1.1.0，未在本轮安装或运行插件。</p>
-<h3 id="validation-3">2.1 本地验证</h3>
+<h3 id="validation-5">2d061d94 的本地验证｜2026 年 12 月 16 日</h3>
 <div class="grid" tabindex="0"><table>
 <thead>
 <tr>
@@ -400,7 +533,7 @@ uv run --offline --frozen python "$sample/instructor/check_evidence.py" "$sample
 cd ../frontend
 ./node_modules/.bin/vitest run --environment node src/lib/refund-workshop.test.ts
 </code></pre>
-<h3 id="validation-5">原 Dev 的服务实测</h3>
+<h3 id="validation-7">原 Dev 的服务实测</h3>
 <p>此表汇总原先基于 <code>9b16c8ac</code> 加本地变更的单步记录及后续官方 Greenlight 实验。不能把这些时长相加当作课堂总耗时。六张脱敏图仅来自早先 Launchpad，未使用旧向导和迁移界面。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -414,7 +547,7 @@ cd ../frontend
 <tr>
 <td>讲师准备</td>
 <td>两份初始资料的索引任务耗时 122 秒，人工观察至完成约 127 秒</td>
-<td>新账号可用配额、冷启动和预置总时长</td>
+<td>新账号可用配额和冷启动。预置总时长见上文的新账号实测</td>
 </tr>
 <tr>
 <td>Context</td>
@@ -439,18 +572,18 @@ cd ../frontend
 <tr>
 <td>Greenlight 第 1 版</td>
 <td>官方插件先保存已批准版本，后部署两条 ACTIVE，再独立切换至 ENFORCE。禁重试的 IAM 签名 MCP 直连专用网关，两个 ALLOW、一个显式 DENY。三次 HTTP 均为 200，超额为 JSON-RPC <code>-32002</code>。两份调用收据、一笔模拟账，重复请求返回原回执</td>
-<td>未验证从 Agent 对话发起的退款、全新 2.1 云端重建或整场 90 分钟连续计时</td>
+<td>经对话触发的退款和新账号重建已在上文的新账号实测中走通，走的是替代测试 Runtime。整场 90 分钟连续计时仍未验证</td>
 </tr>
 </tbody>
 </table></div>
 <p>原 Dev 最后复核时仍为 ENFORCE，未同步改写其他部署配置。既有账目及临时资源尚无清理完成证据，包括私有存储、KB 和源、连接、Context、Runtime、网关、引擎、函数、角色及日志。保留和使用均可能产生费用。未刷新云端状态，请勿据此重复发起请求、重部署或清理。原 Dev 的完整脱敏证据作为独立附录原样收录。</p>
-<h3 id="validation-6">交付物复核</h3>
+<h3 id="validation-8">交付物复核</h3>
 <ul>
-<li>三份 HTML 均可从本地直接打开。总册与学员版内嵌六张已脱敏的 Launchpad PNG，讲师版只使用文字。三份均收录四个可见取景框、完整验收附录和站内目录，不加载外部脚本、字体或图片。检查范围为静态结构、内容、图像字节和内部锚点，不含浏览器视觉走查。讲师与总册中的 GitHub 源码链接固定到以上提交，仅按本地 Git 对象、目标文件与链接格式核对，未发起 HTTP 请求。</li>
+<li>三份 HTML 均可从本地直接打开。总册与学员版内嵌六张已脱敏的 Launchpad PNG，讲师版只使用文字。三份均收录四个可见取景框、完整验收附录和站内目录，不加载外部脚本、字体或图片。检查范围为静态结构、内容、图像字节和内部锚点，不含浏览器视觉走查。本修订的讲师册与总册只有一个外部链接，指向 PR #428 页面，未发起 HTTP 请求。</li>
 <li>整包、讲师包、学员包和模板包逐层核对 ZIP 成员路径、重复项、校验清单和内容，分别解压后核对 30 项主线源码清单、模板检查结果与重新导出的字节。模板包保持主线导出原样，文本扫描覆盖 URL、凭证形态、环境标识和私有路径，图片仅限六个核准文件的精确哈希。公开依赖源、回环示例、占位符、静态程序字段名和合成数据可保留。</li>
 <li>从独立渠道取得根目录 <code>SHA256SUMS</code> 或整包 SHA-256，先核对下载，再在单独目录解开并分别执行 <code>sha256sum -c SHA256SUMS</code>。同包内的哈希可发现损坏，不能独立证明发布者身份。</li>
 </ul>
-</section><footer><span>青桔试验店　/　2.1 主线版　/　2d061d94</span><a href="#top">返回目录 ↑</a></footer></article><article id="refund-acceptance"><section><h2 class="title">模拟退款验收附录｜Greenlight 第 1 版</h2>
+</section><footer><span>青桔试验店　/　2.1 主线版　/　新账号实测修订</span><a href="#top">返回目录 ↑</a></footer></article><article id="refund-acceptance"><section><h2 class="title">模拟退款验收附录｜Greenlight 第 1 版</h2>
 <p><strong>2026 年 12 月 16 日 · 独立 Dev 实验 · 全部时间为 UTC</strong></p>
 <p><strong>结论　网关到模拟账本的三个用例全部通过。</strong> 恰好 500 元的请求获准执行，原单重试沿用首次回执。超过限额 1 分的请求命中显式拒绝规则，没有进入下游。总计 3 次工具请求、2 次放行、1 次拒绝、2 份调用收据、1 笔模拟账目。全程没有真实支付。</p>
 <h3 id="refund-acceptance-1">1　验证范围与授权</h3>
@@ -593,4 +726,4 @@ cd ../frontend
 <h3 id="refund-acceptance-5">5　对 Workshop 的结论</h3>
 <p>第三段的<strong>策略强制执行、500 元边界、同单幂等与超额无下游执行</strong>已在原独立 Dev 环境获得真实服务证据。核查结束时引擎仍为 ENFORCE，策略仍为两条 ACTIVE。切换只改变在线网关的引擎模式，未同步改写其他部署配置。以后若用旧配置重新部署，需要再次回读该模式。</p>
 <p>本附录不证明整场 90 分钟的连续学员用时、从新账号安装到重建、由模型发起的三次端到端退款或本轮之外的日志延迟。测试账目及资源未清理，保留期间可能产生费用。原手册与已发版本包保持不变。</p>
-</section><footer><span>青桔试验店　/　2.1 主线版　/　2d061d94</span><a href="#top">返回目录 ↑</a></footer></article></main></div></body></html>
+</section><footer><span>青桔试验店　/　2.1 主线版　/　新账号实测修订</span><a href="#top">返回目录 ↑</a></footer></article></main></div></body></html>
