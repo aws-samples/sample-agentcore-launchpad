@@ -268,25 +268,24 @@ class Cleanup(Lab):
             for link in links:
                 need(
                     link["deliverySourceName"] == self.prefix + "-source"
-                    and link["deliveryDestinationArn"] == self.state["destination"]
-                    and link["tags"]["RefundLab"] == self.owner,
+                    and link["deliveryDestinationArn"] == self.state["destination"],
                     "Foreign delivery",
                 )
-        for key, suffix, get, field in [
-            ("log_source", "-source", self.logs.get_delivery_source, "deliverySource"),
+                self.log_owned("delivery", link["id"], link, "Foreign delivery")
+        for key, kind, get, field in [
+            ("log_source", "delivery-source", self.logs.get_delivery_source, "deliverySource"),
             (
                 "destination",
-                "-destination",
+                "delivery-destination",
                 self.logs.get_delivery_destination,
                 "deliveryDestination",
             ),
         ]:
             if self.active(key):
-                item = get(name=self.prefix + suffix)[field]
-                need(
-                    item["arn"] == self.state[key] and item["tags"]["RefundLab"] == self.owner,
-                    "Unowned log delivery resource",
-                )
+                name = self.prefix + "-" + kind.removeprefix("delivery-")
+                item = get(name=name)[field]
+                need(item["arn"] == self.state[key], "Unowned log delivery resource")
+                self.log_owned(kind, name, item, "Unowned log delivery resource")
         self.detached()
 
     def actions(self):
