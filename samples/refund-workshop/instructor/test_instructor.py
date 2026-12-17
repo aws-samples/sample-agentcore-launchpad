@@ -24,6 +24,26 @@ def make(root: Path):
     return Cleanup(ACCOUNT, REGION, PROJECT, SLOT, root)
 
 
+def read_back(config):
+    """A data source configuration as GetDataSource returns it on a real account.
+
+    The parameters come back as a JSON string, with settings that were never sent.
+    """
+    key = "managedKnowledgeBaseConnectorConfiguration"
+    params = json.loads(json.dumps(config[key]["connectorParameters"]))
+    params["aclEnabled"] = False
+    params["filterConfiguration"]["maxFileSizeInMegaBytes"] = "500"
+    return {
+        "type": config["type"],
+        key: {
+            "mediaExtractionConfiguration": {
+                "imageExtractionConfiguration": {"imageExtractionStatus": "ENABLED"}
+            },
+            "connectorParameters": json.dumps(params, separators=(",", ":")),
+        },
+    }
+
+
 class Services:
     """Declarative resource inventory and narrow behavior for this one fixture."""
 
@@ -139,7 +159,12 @@ class Services:
             )
             return {"knowledgeBase": self.data["knowledge_base"]}
         if method == "create_data_source":
-            self.data["data_source"] = dict(p, dataSourceId="DS12345678", status="AVAILABLE")
+            self.data["data_source"] = dict(
+                p,
+                dataSourceId="DS12345678",
+                status="AVAILABLE",
+                dataSourceConfiguration=read_back(p["dataSourceConfiguration"]),
+            )
             return {"dataSource": self.data["data_source"]}
         if method == "start_ingestion_job":
             self.data["ingestion_job"] = dict(
@@ -371,6 +396,113 @@ def test_cleanup_refuses_before_deletion(prepared, hazard):
     with pytest.raises(ValueError):
         lab.cleanup()
     assert len(s.writes) == count
+
+
+def test_source_read_back_forms_accepted(prepared):
+    lab, s = prepared
+    source = s.data["data_source"]
+    key = "managedKnowledgeBaseConnectorConfiguration"
+    # prepare() already passed on the string form with the unsent settings.
+    assert isinstance(source["dataSourceConfiguration"][key]["connectorParameters"], str)
+    lab.check_source()
+    params = json.loads(source["dataSourceConfiguration"][key]["connectorParameters"])
+    params["filterConfiguration"]["maxFileSizeInMegaBytes"] = 500
+    source["dataSourceConfiguration"][key]["connectorParameters"] = json.dumps(params)
+    lab.check_source()
+    source["dataSourceConfiguration"] = lab.source_params()
+    lab.check_source()
+    writes = s.writes[:]
+    lab.prepare()
+    assert writes == s.writes
+
+
+def altered(path, value):
+    def change(config):
+        key = "managedKnowledgeBaseConnectorConfiguration"
+        params = json.loads(config[key]["connectorParameters"])
+        node = params
+        for name in path[:-1]:
+            node = node[name]
+        node[path[-1]] = value
+        config[key]["connectorParameters"] = json.dumps(params)
+
+    return change
+
+
+def managed(name, value):
+    def change(config):
+        config["managedKnowledgeBaseConnectorConfiguration"][name] = value
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            altered(["connectionConfiguration", "bucketOwnerAccountId"], "2" * 12),
+            id="wrong-owner",
+        ),
+        pytest.param(
+            altered(["connectionConfiguration", "bucketName"], "another-data"), id="wrong-bucket"
+        ),
+        pytest.param(
+            altered(["filterConfiguration", "inclusionPrefixes"], ["kb/OTHER12345/"]),
+            id="wrong-prefix",
+        ),
+        pytest.param(
+            altered(["filterConfiguration", "inclusionPrefixes"], ["kb/"]), id="wider-prefix"
+        ),
+        pytest.param(
+            altered(["filterConfiguration", "inclusionPrefixes"], ["kb/ABC123DEF4/", "control/"]),
+            id="extra-prefix",
+        ),
+        pytest.param(altered(["filterConfiguration", "inclusionPrefixes"], []), id="no-prefix"),
+        pytest.param(altered(["connectionConfiguration", "roleArn"], "foreign"), id="extra-field"),
+        pytest.param(altered(["type"], "SHAREPOINT"), id="wrong-connector"),
+        pytest.param(altered(["aclEnabled"], True), id="acl-enabled"),
+        pytest.param(
+            altered(["filterConfiguration", "maxFileSizeInMegaBytes"], "50"), id="other-size"
+        ),
+        pytest.param(altered(["exclusion"], "unknown"), id="unknown-parameter"),
+        pytest.param(
+            managed(
+                "mediaExtractionConfiguration",
+                {"imageExtractionConfiguration": {"imageExtractionStatus": "DISABLED"}},
+            ),
+            id="other-media",
+        ),
+        pytest.param(managed("unexpected", {}), id="unknown-setting"),
+        pytest.param(managed("connectorParameters", "{not json"), id="unreadable"),
+        pytest.param(
+            managed(
+                "connectorParameters",
+                '{"type":"S3","type":"S3","version":"1","connectionConfiguration":{}}',
+            ),
+            id="duplicate-parameter",
+        ),
+        pytest.param(managed("connectorParameters", "[]"), id="not-an-object"),
+    ],
+)
+def test_source_read_back_rejects_another_scope(prepared, change):
+    lab, s = prepared
+    change(s.data["data_source"]["dataSourceConfiguration"])
+    writes = s.writes[:]
+    with pytest.raises(ValueError):
+        lab.check_source()
+    with pytest.raises(ValueError):
+        lab.prepare()
+    with pytest.raises(ValueError):
+        lab.cleanup()
+    assert writes == s.writes
+
+
+@pytest.mark.parametrize("field", ["name", "dataSourceId", "knowledgeBaseId"])
+def test_source_read_back_rejects_another_identity(prepared, field):
+    lab, s = prepared
+    s.data["data_source"][field] = "OTHER12345"
+    with pytest.raises(ValueError, match="identity"):
+        lab.check_source()
 
 
 def test_manifest_and_scope_guard(prepared):

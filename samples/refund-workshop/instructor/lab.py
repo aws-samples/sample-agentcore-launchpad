@@ -29,6 +29,9 @@ IDS = {
     "log_source",
 }
 OBJECTS = ("policy.md", "orders.md")
+# Settings GetDataSource reports for a managed S3 source although none was sent.
+SOURCE_MEDIA = {"imageExtractionConfiguration": {"imageExtractionStatus": "ENABLED"}}
+SOURCE_MAX_MB = 500
 TOOL = {
     "name": "refund",
     "description": "Simulate one store refund, in integer fen. No payment service.",
@@ -54,6 +57,50 @@ def sha(data):
 
 def encode(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+
+
+def unique(pairs):
+    need(len(pairs) == len(dict(pairs)), "Duplicate source parameter")
+    return dict(pairs)
+
+
+def source_scope(config):
+    """Reduce a data source configuration to the form this lab submits.
+
+    GetDataSource returns ``connectorParameters`` as a JSON string and adds
+    settings that were never sent. Only those settings, at the service's default
+    values, are dropped. The connector type, bucket, bucket owner account and
+    prefixes are kept as read, for an exact comparison with the request.
+    """
+    key = "managedKnowledgeBaseConnectorConfiguration"
+    need(isinstance(config, dict) and set(config) == {"type", key}, "Unexpected source shape")
+    managed = config[key]
+    need(
+        isinstance(managed, dict)
+        and "connectorParameters" in managed
+        and set(managed) <= {"connectorParameters", "mediaExtractionConfiguration"}
+        and managed.get("mediaExtractionConfiguration", SOURCE_MEDIA) == SOURCE_MEDIA,
+        "Unexpected source settings",
+    )
+    params = managed["connectorParameters"]
+    if isinstance(params, str):
+        try:
+            params = json.loads(params, object_pairs_hook=unique)
+        except ValueError:
+            raise ValueError("Unreadable source parameters") from None
+    need(isinstance(params, dict), "Unreadable source parameters")
+    params = dict(params)
+    need(params.pop("aclEnabled", False) is False, "Unexpected source access setting")
+    filters = params.get("filterConfiguration")
+    if isinstance(filters, dict):
+        filters = dict(filters)
+        size = filters.pop("maxFileSizeInMegaBytes", SOURCE_MAX_MB)
+        need(
+            type(size) in (int, str) and str(size) == str(SOURCE_MAX_MB),
+            "Unexpected source size limit",
+        )
+        params["filterConfiguration"] = filters
+    return {"type": config["type"], key: {"connectorParameters": params}}
 
 
 def pages(fn, key, **params):
@@ -443,12 +490,14 @@ class Lab:
         self.tagged(self.kb, arn)
 
     def check_source(self):
-        ds = self.kb.get_data_source(
-            knowledgeBaseId=self.state["kb"], dataSourceId=self.state["source"]
-        )["dataSource"]
+        args = {"knowledgeBaseId": self.state["kb"], "dataSourceId": self.state["source"]}
+        ds = self.kb.get_data_source(**args)["dataSource"]
         need(
-            ds["name"] == self.prefix + "-docs"
-            and ds["dataSourceConfiguration"] == self.source_params(),
+            ds["name"] == self.prefix + "-docs" and all(ds.get(k) == v for k, v in args.items()),
+            "Unexpected source identity",
+        )
+        need(
+            source_scope(ds["dataSourceConfiguration"]) == self.source_params(),
             "Unexpected source location",
         )
 
