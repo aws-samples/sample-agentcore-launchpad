@@ -76,7 +76,10 @@ resource IDs, code, private manifests, policy decisions or previous results.
 
 ## Instructor setup
 
-Use a dedicated, non-production account in `us-west-2` for one learner.
+Use a dedicated, non-production account for one learner, in `us-east-1` or
+`us-west-2`; the lab supports only these two Regions. Set `LAB_REGION` to the
+Region of the event and print it on the learner's resource card. Every lab
+resource is created and checked in that one Region.
 Use an authorized non-instance profile and a private directory outside the
 checkout with mode 0700. Set `LAB_ACCOUNT` to the expected account number,
 `LAB_PROJECT` to a new business project slug, `LAB_SLOT` to a unique string
@@ -85,7 +88,7 @@ Preserve the same values, checkout and directory for recovery and cleanup.
 The shell examples below use Bash.
 
 ```sh
-scope=(--account "$LAB_ACCOUNT" --region us-west-2 --project "$LAB_PROJECT" \
+scope=(--account "$LAB_ACCOUNT" --region "$LAB_REGION" --project "$LAB_PROJECT" \
        --lab "$LAB_SLOT" --private-dir "$LAB_PRIVATE")
 uv run python "$sample/instructor/course.py" prepare "${scope[@]}"
 uv run python "$sample/instructor/serve.py" "${scope[@]}"

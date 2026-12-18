@@ -164,3 +164,20 @@ def test_template_fails_closed_and_sends_unique_sessions(monkeypatch, mode, caps
     else:
         assert not calls and not sessions
         assert all("NOT_ATTEMPTED" in result for result in results)
+
+
+def test_export_is_region_free_for_both_lab_regions(tmp_path: Path):
+    """One export serves a lab in either supported Region; the binding supplies it."""
+    import re
+
+    archive = tmp_path / "bundle.zip"
+    export_template(archive)
+    names = r"\b(?:us|eu|ap|ca|sa|me|af|il|mx)-[a-z]+-[0-9]\b"
+    with ZipFile(archive) as bundle:
+        texts = {name: bundle.read(name).decode() for name in bundle.namelist()}
+    template = json.loads(texts["template.json"])
+    assert template["resources"]["region"] == "__LAB_REGION__"
+    for name, text in texts.items():
+        if name not in ("README.md", "SHA256SUMS"):
+            assert not re.findall(names, text), name
+    assert set(re.findall(names, texts["README.md"])) == {"us-east-1", "us-west-2"}

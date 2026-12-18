@@ -16,8 +16,16 @@ from lab import OBJECTS, TOOL
 MODELS = {}
 ACCOUNT = "1" * 12
 SLOT = "abcdef012345"
+# The lab supports exactly these Regions; every test below runs once in each.
+REGIONS = ("us-east-1", "us-west-2")
 REGION = "us-west-2"
 PROJECT = "shop-a"
+
+
+@pytest.fixture(autouse=True, params=REGIONS)
+def region(request, monkeypatch):
+    monkeypatch.setitem(globals(), "REGION", request.param)
+    return request.param
 
 
 def make(root: Path):
@@ -858,3 +866,81 @@ def test_dependencies_rescanned_after_engine_removal(prepared, when, hazard, mon
     lab.cleanup()
     lab.cleanup()
     assert services.writes.count("delete_stack") == 2
+
+
+@pytest.mark.parametrize(
+    "other", ["us-east-2", "us-west-1", "eu-west-1", "US-WEST-2", "us-east-1 ", "", None]
+)
+def test_lab_refuses_unsupported_regions(tmp_path, other):
+    with pytest.raises(ValueError, match="us-east-1 or us-west-2"):
+        Cleanup(ACCOUNT, other, PROJECT, SLOT, tmp_path)
+
+
+REGION_NAMES = r"\b(?:us|eu|ap|ca|sa|me|af|il|mx)-[a-z]+-[0-9]\b"
+
+
+def test_prepared_lab_names_only_its_region(prepared, region):
+    import re
+
+    lab, s = prepared
+    other = next(r for r in REGIONS if r != region)
+    assert lab.core == f"arn:aws:bedrock-agentcore:{region}:{ACCOUNT}"
+    assert lab.bedrock == f"arn:aws:bedrock:{region}:{ACCOUNT}"
+    assert lab.fn == f"arn:aws:lambda:{region}:{ACCOUNT}:function:{lab.prefix}-tool"
+    bindings = json.loads((lab.directory / (lab.prefix + ".bindings.json")).read_bytes())
+    assert bindings["region"] == bindings["refund_workshop"]["region"] == region
+    templates = [stack["TemplateBody"] for stack in s.stacks.values()]
+    written = "\n".join([*templates, json.dumps(bindings), lab.path.read_text()])
+    assert set(re.findall(REGION_NAMES, written)) == {region}
+    assert other not in written
+    # Service principals carry no Region, so the same stacks work in both.
+    principals = {
+        p
+        for body in templates
+        for obj in json.loads(body)["Resources"].values()
+        if obj["Type"] == "AWS::IAM::Role"
+        for st in obj["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+        for p in [st["Principal"]["Service"]]
+    }
+    assert principals == {
+        "bedrock.amazonaws.com",
+        "lambda.amazonaws.com",
+        "bedrock-agentcore.amazonaws.com",
+    }
+    gateway = s.data["gateway"]
+    assert gateway["policyEngineConfiguration"]["arn"].startswith(lab.core + ":policy-engine/")
+    assert s.data["gateway_target"]["targetConfiguration"]["mcp"]["lambda"]["lambdaArn"] == lab.fn
+    location = s.data["connection"]["dataSource"]["location"]["arn"]
+    assert location == lab.bedrock + ":knowledge-base/" + lab.state["kb"]
+    assert s.data["delivery_source"]["resourceArns"] == [s.arn]
+
+
+@pytest.mark.parametrize("resource", ["kb", "connection", "gateway", "target", "engine"])
+def test_read_back_from_the_other_region_is_refused(prepared, region, resource):
+    lab, s = prepared
+    other = next(r for r in REGIONS if r != region)
+
+    def move(item, key):
+        item[key] = item[key].replace(f":{region}:", f":{other}:")
+
+    if resource == "kb":
+        move(s.data["knowledge_base"], "knowledgeBaseArn")
+        check = lab.check_kb
+    elif resource == "connection":
+        move(s.data["connection"]["dataSource"]["location"], "arn")
+        check = lab.check_connection
+    elif resource == "gateway":
+        move(s.data["gateway"], "gatewayArn")
+        check = lab.check_gateway
+    elif resource == "target":
+        move(s.data["gateway_target"]["targetConfiguration"]["mcp"]["lambda"], "lambdaArn")
+        check = lab.check_target
+    else:
+        move(s.data["gateway"]["policyEngineConfiguration"], "arn")
+        check = lab.check_gateway
+    writes = s.writes[:]
+    with pytest.raises(ValueError):
+        check()
+    with pytest.raises(ValueError):
+        lab.prepare()
+    assert writes == s.writes

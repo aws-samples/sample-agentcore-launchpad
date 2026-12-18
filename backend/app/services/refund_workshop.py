@@ -12,6 +12,8 @@ from app.core.errors import AppError
 from app.core.project_scope import current_project
 
 SAMPLE = REPO_ROOT / "samples" / "refund-workshop"
+# The Regions the lab supports. The binding names exactly one; every ARN derives from it.
+REGIONS = ("us-east-1", "us-west-2")
 
 
 def recipe_template() -> dict:
@@ -23,7 +25,7 @@ class Lab(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     account_id: str = Field(pattern=r"^[0-9]{12}$")
-    region: str = Field(pattern=r"^us-west-2$")
+    region: str = Field(pattern="^(?:" + "|".join(REGIONS) + ")$")
     project_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,31}$")
     prefix: str = Field(pattern=r"^rw90-[0-9a-f]{12}$")
     knowledge_base_id: str = Field(pattern=r"^[A-Z0-9]{10}$")

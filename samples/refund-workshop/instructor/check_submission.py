@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -27,9 +28,11 @@ if "LAUNCHPAD_AUTH_PASSWORD" in os.environ:
     raise SystemExit("Use an isolated test shell without a local password")
 
 suffix = "d"
+# The synthetic lab Region. Pass us-east-1 to check that Region; us-west-2 is the default.
+region = sys.argv[1] if len(sys.argv) > 1 else "us-west-2"
 with TemporaryDirectory() as tmp:
     folder = Path(tmp)
-    lab = Lab("4" * 12, "us-west-2", "shop-d", suffix * 12, folder)
+    lab = Lab("4" * 12, region, "shop-d", suffix * 12, folder)
     lab.state = {
         "kb": "D" * 10,
         "connection": "conn-d",
@@ -131,7 +134,7 @@ with TemporaryDirectory() as tmp:
         assert response.status_code == 202 and len(work) == 1
         print("Fresh enrollment accepted (202).")
         spec = AgentSpec(**response.json()["agent"]["spec"])
-        assert spec.agent_context.sources[0].arn.endswith("D" * 10)
+        assert spec.agent_context.sources[0].arn == lab.bedrock + ":knowledge-base/" + "D" * 10
         with project_context(lab.project):
             env = runtime_environment(spec, config["resources"], workspace_id="default")
             assert env["RW_REFUND_GATEWAY"] == lab.state["gateway"]
@@ -151,5 +154,7 @@ with TemporaryDirectory() as tmp:
             "Telemetry",
             "WorkshopRefund",
         }
+        other = {"us-east-1": "us-west-2", "us-west-2": "us-east-1"}[region]
+        assert region in json.dumps(grants) and other not in json.dumps(grants)
         compile(render_main_py(spec), "main.py", "exec")
         print("Rendered Python ZIP entrypoint. Background dispatch replaced with a local recorder.")
