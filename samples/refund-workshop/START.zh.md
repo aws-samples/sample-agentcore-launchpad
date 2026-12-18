@@ -11,8 +11,20 @@
 | 向导导入 | `refund-recipe.json` 不入库。按 README 的命令从本目录导出，或在同版向导中导出，请保持原样。每次均需手动重绑 |
 | 离线审阅 | `refund-template.zip` 不入库。按 README 用 `export_template.py` 导出，不可直接导入 |
 | 讲师脚本 | [`instructor/`](instructor/)，默认只做本地预览 |
+| 签名 MCP 客户端 | [`refund_client.py`](refund_client.py)，第三段直连专用 Gateway 的三次退款请求用它发出，每次运行只发一次 `tools/call`。离线测试为 [`test_refund_client.py`](test_refund_client.py) |
 
-讲师需另备完整 Launchpad 主线源码、安装依赖、个人实验环境、官方插件和禁重试测试客户端。仓库未附登录资料、插件项目或审批状态。讲师脚本已含 #429 和 #430 的修复，无需旧补丁。这是教学材料，未发布产品版本。
+讲师需另备完整 Launchpad 主线源码、安装依赖、个人实验环境和官方插件。禁重试的签名 MCP 客户端已随样例提供。仓库未附登录资料、插件项目或审批状态。讲师脚本已含 #429 和 #430 的修复，无需旧补丁。这是教学材料，未发布产品版本。
+
+## 签名 MCP 客户端
+
+`refund_client.py` 需要 Python 3.10 或更高版本和 `botocore`，用 `python3 -m pip install botocore` 安装。也可以在 `backend/` 用 `uv run python ../samples/refund-workshop/refund_client.py ...` 运行，后端的锁定环境已含 botocore。客户端只用默认 AWS 凭证链签名（SigV4，服务名 `bedrock-agentcore`），不读取、打印或保存凭证和签名。运行者需要对该 Gateway 的 `bedrock-agentcore:InvokeGateway` 权限。把下面的 `<网关 ID>` 和 `<区域>` 换成资源卡上的值：
+
+```bash
+python3 refund_client.py --gateway-id <网关 ID> --region <区域> --list-tools
+python3 refund_client.py --gateway-id <网关 ID> --region <区域> --case first
+```
+
+第一行只发 `initialize` 和 `tools/list`，不调用工具。`--case` 取 `first`、`retry` 或 `above`，对应 `cases.json` 的三个退款用例。每次运行新建一个 MCP 会话和一个新的策略会话，只发一次 `tools/call`，不重试、不跟随重定向。退出码 0 为放行，3 为网关拒绝（JSON-RPC `-32002`），4 为其他错误或未发出，5 为结果不明。结果不明时只读核对，不要再发同一用例。
 
 ## 本修订
 
