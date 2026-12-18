@@ -533,3 +533,30 @@ def test_steward_prompt_keeps_the_users_questions_and_pages_in_the_chat():
     # pages and file:// links stay out of the chat; Cedar is shown before Approve
     assert "`file://` links" in prompt and "I can't open the page" in prompt
     assert "Before the Approve question, show the full Cedar text" in prompt
+
+
+CONFIRM = (f"sh scripts/run project.asks confirm --account='{ACCOUNT}' --profile='p' "
+           f"--region='{REGION}' --project-dir <project> --sources 'your requirements' ")
+
+
+def test_onboarding_confirm_takes_its_target_label(steward):
+    # seen in a test event: onboarding's confirm shows the target in words
+    command = parse(steward, CONFIRM + f'--target "AgentCore Gateway {PREFIX}-refund '
+                    f'(policy engine rw90_123456789012_engine, log only)"')
+    assert f"AgentCore Gateway {PREFIX}-refund (policy engine" in " ".join(command.argv)
+
+
+@pytest.mark.parametrize("command,reason", [
+    # an ARN inside the label is still checked
+    (CONFIRM + '--target "AgentCore Gateway other (arn:aws:bedrock-agentcore:'
+     f'{REGION}:{ACCOUNT}:gateway/other-abcdefghij)"', "out_of_scope"),
+    # --target is a label only for project.asks confirm
+    ("sh scripts/run agentcore.gateways get --target other-gw-abcdefghij", "out_of_scope"),
+    # --account is the scope's account
+    (CONFIRM.replace(ACCOUNT, "999999999999") + f'--target "AgentCore Gateway {PREFIX}-refund"',
+     "out_of_scope"),
+])
+def test_onboarding_confirm_label_and_account_are_still_checked(steward, command, reason):
+    with pytest.raises(commands.CommandError) as err:
+        parse(steward, command)
+    assert err.value.reason == reason

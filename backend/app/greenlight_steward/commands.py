@@ -108,6 +108,10 @@ _SCOPED_FLAG = re.compile(r"^--(?:gateway|engine|policy-engine|target|runtime|bu
 _MODE_FLAGS = frozenset({"--target-mode", "--policy-engine-mode"})
 _MODES = frozenset({"log_only", "log-only", "enforce"})
 _SIMULATION_ENGINES = frozenset({"greenlight"})
+# (module, flag) pairs whose value is a display label, not a resource name: onboarding's
+# confirm shows `--target "AgentCore Gateway <name> (policy engine <name>, log only)"`.
+# Any ARN or Region inside a label is still checked like every other argument.
+_LABEL_FLAGS = frozenset({("project.asks", "--target")})
 
 
 class CommandError(ValueError):
@@ -250,7 +254,12 @@ def parse(
                 raise CommandError("out_of_scope", f"--region must be {scope.region}")
             argv += ["--region", scope.region]
         else:
-            if value is not None and flag in _MODE_FLAGS:
+            if value is not None and flag == "--account":
+                if value != scope.account:
+                    raise CommandError("out_of_scope", f"--account must be {scope.account}")
+            elif value is not None and (module, flag) in _LABEL_FLAGS:
+                pass
+            elif value is not None and flag in _MODE_FLAGS:
                 if value.lower() not in _MODES:
                     raise CommandError("bad_command", f"{flag} {value} is not a mode")
             elif value is not None and flag == "--engine":
