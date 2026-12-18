@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.core.config import REPO_ROOT, get_settings
 from app.core.errors import AppError
 from app.core.project_scope import current_project
+from app.models.projects import PROJECT_ID_PATTERN
 
 SAMPLE = REPO_ROOT / "samples" / "refund-workshop"
 
@@ -19,7 +20,12 @@ def recipe_template() -> dict:
 
 
 class Lab(BaseModel):
-    """Operator-owned values supplied to a dedicated local Dev instance."""
+    """Operator-owned values for one lab project.
+
+    A dedicated local Dev instance needs the first eight fields. A shared
+    production console also needs ``department_id``: it names the department the
+    lab project must belong to, and its absence keeps a Dev binding closed there.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     account_id: str = Field(pattern=r"^[0-9]{12}$")
@@ -30,9 +36,15 @@ class Lab(BaseModel):
     connection_id: str = Field(pattern=r"^[a-zA-Z0-9-]{3,128}$")
     gateway_id: str = Field(pattern=r"^[a-z0-9-]+-[a-z0-9]{10}$", max_length=128)
     engine_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{3,128}$")
+    # Omitted from dumps when unset: the Dev launcher re-serialises this binding
+    # into ``Settings.refund_workshop``, a mapping of strings.
+    department_id: str | None = Field(
+        default=None, pattern=PROJECT_ID_PATTERN, exclude_if=lambda v: v is None
+    )
 
     @property
     def bucket(self) -> str:
+        """The instructor's data bucket (KB files, control marker), never a package."""
         return self.prefix + "-data"
 
     @property
@@ -56,14 +68,38 @@ def require(ok: object) -> None:
         )
 
 
+def shared_console() -> bool:
+    """A production console that other labs share, behind its own login.
+
+    A Dev console is the instructor's dedicated one: its artifacts bucket is the
+    lab's data bucket. A shared console keeps its own artifacts bucket.
+    """
+    return get_settings().run_mode == "prod"
+
+
+def artifacts_ok(lab: Lab, artifacts: object) -> bool:
+    """Where packages go: the workspace artifacts bucket, which a Dev console
+    must have set to the lab's own data bucket."""
+    if not isinstance(artifacts, str) or not artifacts:
+        return False
+    return shared_console() or artifacts == lab.bucket
+
+
 def configured(account: str, region: str, project: str | None) -> Lab | None:
     settings = get_settings()
-    if not settings.refund_workshop or settings.run_mode != "dev":
+    if not settings.refund_workshop:
         return None
     try:
         lab = Lab.model_validate(settings.refund_workshop)
     except ValidationError:
         return None
+    if settings.run_mode == "prod":
+        from app.routers.auth import enabled as login_enabled
+
+        # A shared console opens the lab only for a complete binding and only
+        # behind its console login. An open console never serves it.
+        if not lab.department_id or not login_enabled(settings):
+            return None
     if (
         not settings.per_agent_execution_roles
         or project in (None, "default")
@@ -86,9 +122,10 @@ def configured(account: str, region: str, project: str | None) -> Lab | None:
             not ws
             or ws.tier != "dev"
             or (ws.account_id, ws.region) != (account, region)
-            or (ws.resources or {}).get("artifacts_bucket") != lab.bucket
+            or not artifacts_ok(lab, (ws.resources or {}).get("artifacts_bucket"))
             or not owner
             or owner.status != "active"
+            or bool(lab.department_id and owner.department_id != lab.department_id)
             or is_isolated(owner)
             or not db.get(ProjectWorkspace, (project, ws.id))
         ):
@@ -98,7 +135,8 @@ def configured(account: str, region: str, project: str | None) -> Lab | None:
 
 def classroom(ws, project: str | None) -> dict:
     lab = configured(ws.account_id, ws.region, project)
-    if not lab or ws.id != "default" or ws.resources.get("artifacts_bucket") != lab.bucket:
+    artifacts = ws.resources.get("artifacts_bucket")
+    if not lab or ws.id != "default" or not artifacts_ok(lab, artifacts):
         return {"enabled": False}
     return {"enabled": True, "name": lab.prefix + "-agent", "recipe": portable_recipe()}
 
@@ -200,7 +238,7 @@ def check_owner(agent, ws) -> None:
     require(
         agent.name == spec.name
         and agent.method == spec.method
-        and ws.resources.get("artifacts_bucket") == lab.bucket
+        and artifacts_ok(lab, ws.resources.get("artifacts_bucket"))
     )
 
 
@@ -210,7 +248,11 @@ def validate_binding(spec, ws) -> None:
     from app.services.agentcore import refund_gateway
 
     lab = bound(spec, ws.account_id, ws.region, current_project())
-    require(ws.id == "default" and ws.resources.get("artifacts_bucket") == lab.bucket)
+    require(ws.id == "default" and artifacts_ok(lab, ws.resources.get("artifacts_bucket")))
+    if shared_console():
+        # A Dev console's launcher checks this before it serves. A shared console
+        # has no launcher, so check here at save and deploy, read-only.
+        require(owns_data_bucket(ws, lab))
     detail = aws_context.active_detail(ws, spec.agent_context.agent_context_id)
     require(aws_context.mapped_connection_ids(detail) == [lab.connection_id])
     sources, skipped = aws_context.resolve_sources(ws, detail)
@@ -226,10 +268,29 @@ def validate_binding(spec, ws) -> None:
     )
 
 
+def owns_data_bucket(ws, lab: Lab) -> bool:
+    """The instructor's ``lab.py own_bucket`` check, read-only: the data bucket
+    is in this account, carries a ``RefundLab`` ownership tag and blocks all
+    public access. The tag value is the instructor's private owner token, so
+    only its presence is checked here."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    s3 = ws.client("s3")
+    args = {"Bucket": lab.bucket, "ExpectedBucketOwner": lab.account_id}
+    try:
+        tags = s3.get_bucket_tagging(**args).get("TagSet") or []
+        block = s3.get_public_access_block(**args).get("PublicAccessBlockConfiguration") or {}
+    except (BotoCoreError, ClientError):
+        return False
+    return any(t.get("Key") == "RefundLab" and t.get("Value") for t in tags) and (
+        sum(bool(v) for v in block.values()) == 4
+    )
+
+
 def runtime_env(spec, workspace_id: str, resources: dict) -> dict[str, str]:
     s = get_settings()
     lab = bound(spec, s.account_id, s.region, current_project())
-    require(workspace_id == "default" and resources.get("artifacts_bucket") == lab.bucket)
+    require(workspace_id == "default" and artifacts_ok(lab, resources.get("artifacts_bucket")))
     return {
         "RW_CONTROL_BUCKET": lab.bucket,
         "RW_REFUND_GATEWAY": lab.gateway_id,
@@ -239,7 +300,7 @@ def runtime_env(spec, workspace_id: str, resources: dict) -> dict[str, str]:
 
 def narrow(spec, ctx, statements: list[dict[str, Any]], runtime_name: str) -> list[dict]:
     lab = bound(spec, ctx.account_id, ctx.region, current_project())
-    require(ctx.artifacts_bucket == lab.bucket and not ctx.inference_profile_arns)
+    require(artifacts_ok(lab, ctx.artifacts_bucket) and not ctx.inference_profile_arns)
     expected = {
         "BedrockModels",
         "AgentContextRead",
