@@ -368,6 +368,10 @@ def test_vpc_uses_profile_and_gateway_preflight(lab_env):
     assert "gateway" in network_preflight.features_of_spec(spec.model_dump())
 
 
+def _boundary(arn):
+    return {"PermissionsBoundaryType": "PermissionsBoundaryPolicy", "PermissionsBoundaryArn": arn}
+
+
 class RoleInventory:
     def __init__(self):
         self.role = {}
@@ -383,7 +387,12 @@ class RoleInventory:
             "Tags": kwargs["Tags"],
             "AssumeRolePolicyDocument": json.loads(kwargs["AssumeRolePolicyDocument"]),
         }
+        if "PermissionsBoundary" in kwargs:
+            self.role["PermissionsBoundary"] = _boundary(kwargs["PermissionsBoundary"])
         return {"Role": self.role}
+
+    def put_role_permissions_boundary(self, **kwargs):
+        self.role["PermissionsBoundary"] = _boundary(kwargs["PermissionsBoundary"])
 
     def tag_role(self, **kwargs):
         pass
@@ -542,6 +551,193 @@ def test_new_direct_binding_requires_explicit_identity(lab_env):
         context_gateway.bind(db, workspace(), AgentSpec(**SPEC), per_agent_roles=True)
 
 
+BOUNDARY = f"arn:aws:iam::{CONFIG.account_id}:policy/launchpad-permissions-boundary"
+
+
+class RecordingInventory(RoleInventory):
+    """Records every IAM write; `existing` makes CreateRole report EntityAlreadyExists."""
+
+    def __init__(self, existing=None):
+        super().__init__()
+        self.writes = []
+        self.existing = existing
+
+    def create_role(self, **kwargs):
+        self.writes.append(("create_role", kwargs))
+        if self.existing is not None:
+            raise RuntimeError("EntityAlreadyExists: role exists")
+        return super().create_role(**kwargs)
+
+    def update_assume_role_policy(self, **kwargs):
+        self.writes.append(("update_assume_role_policy", kwargs))
+        self.role["AssumeRolePolicyDocument"] = json.loads(kwargs["PolicyDocument"])
+
+    def put_role_permissions_boundary(self, **kwargs):
+        self.writes.append(("put_role_permissions_boundary", kwargs))
+        super().put_role_permissions_boundary(**kwargs)
+
+    def put_role_policy(self, **kwargs):
+        self.writes.append(("put_role_policy", kwargs))
+        super().put_role_policy(**kwargs)
+
+
+def _ctx():
+    return agent_iam.RoleContext(
+        account_id=CONFIG.account_id,
+        region=CONFIG.region,
+        artifacts_bucket=CONFIG.bucket,
+        ecr_repo_arn="",
+    )
+
+
+def _existing(iam, agent, spec, boundary=None):
+    """A role a previous, interrupted provision left complete (same RoleId)."""
+    name = agent_iam.role_name_for(agent.name, agent.id)
+    iam.role = {
+        "RoleId": "stable-id",
+        "Arn": f"arn:aws:iam::{CONFIG.account_id}:role/{name}",
+        "Tags": [
+            {"Key": agent_iam.MANAGED_TAG_KEY, "Value": agent.id},
+            {"Key": "launchpad:managed", "Value": "true"},
+        ],
+        "AssumeRolePolicyDocument": agent_iam.trust_policy(_ctx()),
+    }
+    if boundary:
+        iam.role["PermissionsBoundary"] = _boundary(boundary)
+    iam.policies[agent_iam.capability_policy_name(agent.name)] = agent_iam.policy_document(
+        spec, _ctx()
+    )
+    iam.existing = True
+
+
+def _provision(iam, agent):
+    pins = []
+    arn = agent_iam.ensure_role(
+        iam, agent, AgentSpec(**SPEC), _ctx(), pin_role=pins.append
+    )
+    return arn, pins
+
+
+def _names(iam):
+    return [name for name, _ in iam.writes]
+
+
+def test_unset_boundary_creates_and_verifies_a_role_without_one(enrolled):
+    iam = RecordingInventory()
+    arn, pins = _provision(iam, enrolled)
+    assert pins == ["stable-id"] and arn == iam.role["Arn"]
+    assert "PermissionsBoundary" not in iam.writes[0][1]
+    assert "put_role_permissions_boundary" not in _names(iam)
+    spec = AgentSpec(**SPEC)
+    assert agent_iam.verify_workshop_role(iam, enrolled, spec, _ctx(), "stable-id") == arn
+    iam.role["PermissionsBoundary"] = _boundary(BOUNDARY)
+    with pytest.raises(AppError):
+        agent_iam.verify_workshop_role(iam, enrolled, spec, _ctx(), "stable-id")
+
+
+def test_unset_boundary_refuses_an_existing_role_with_one(enrolled):
+    iam = RecordingInventory()
+    _existing(iam, enrolled, AgentSpec(**SPEC), boundary=BOUNDARY)
+    with pytest.raises(AppError):
+        _provision(iam, enrolled)
+    assert _names(iam) == ["create_role"]
+
+
+@pytest.mark.parametrize(
+    "arn",
+    [BOUNDARY, "arn:aws:iam::aws:policy/PowerUserAccess",
+     f"arn:aws:iam::{CONFIG.account_id}:policy/team/a/launchpad-permissions-boundary"],
+)
+def test_boundary_is_set_on_a_new_role(enrolled, lab_env, arn):
+    lab_env.refund_workshop = DATA | {"agent_role_boundary_arn": arn}
+    iam = RecordingInventory()
+    _, pins = _provision(iam, enrolled)
+    assert iam.writes[0][1]["PermissionsBoundary"] == arn
+    assert pins == ["stable-id"]
+    assert "put_role_permissions_boundary" not in _names(iam)
+
+
+def test_boundary_is_added_to_an_existing_role_without_one(enrolled, lab_env):
+    lab_env.refund_workshop = DATA | {"agent_role_boundary_arn": BOUNDARY}
+    iam = RecordingInventory()
+    _existing(iam, enrolled, AgentSpec(**SPEC))
+    _, pins = _provision(iam, enrolled)
+    put = [kw for name, kw in iam.writes if name == "put_role_permissions_boundary"]
+    assert put == [{"RoleName": agent_iam.role_name_for(enrolled.name, enrolled.id),
+                    "PermissionsBoundary": BOUNDARY}]
+    assert pins == ["stable-id"]
+
+
+def test_boundary_already_present_is_kept(enrolled, lab_env):
+    lab_env.refund_workshop = DATA | {"agent_role_boundary_arn": BOUNDARY}
+    iam = RecordingInventory()
+    _existing(iam, enrolled, AgentSpec(**SPEC), boundary=BOUNDARY)
+    _, pins = _provision(iam, enrolled)
+    assert "put_role_permissions_boundary" not in _names(iam)
+    assert pins == ["stable-id"]
+
+
+def test_existing_role_with_a_different_boundary_is_refused(enrolled, lab_env):
+    lab_env.refund_workshop = DATA | {"agent_role_boundary_arn": BOUNDARY}
+    iam = RecordingInventory()
+    other = f"arn:aws:iam::{CONFIG.account_id}:policy/other-boundary"
+    _existing(iam, enrolled, AgentSpec(**SPEC), boundary=other)
+    with pytest.raises(AppError):
+        _provision(iam, enrolled)
+    assert _names(iam) == ["create_role"]
+    assert iam.role["PermissionsBoundary"]["PermissionsBoundaryArn"] == other
+
+
+def test_verify_accepts_only_the_configured_boundary(enrolled, lab_env):
+    lab_env.refund_workshop = DATA | {"agent_role_boundary_arn": BOUNDARY}
+    iam = RecordingInventory()
+    spec = AgentSpec(**SPEC)
+    _existing(iam, enrolled, spec, boundary=BOUNDARY)
+    assert agent_iam.verify_workshop_role(iam, enrolled, spec, _ctx(), "stable-id")
+    for actual in (None, f"arn:aws:iam::{CONFIG.account_id}:policy/other", "aws"):
+        if actual is None:
+            iam.role.pop("PermissionsBoundary")
+        else:
+            iam.role["PermissionsBoundary"] = _boundary(actual)
+        with pytest.raises(AppError):
+            agent_iam.verify_workshop_role(iam, enrolled, spec, _ctx(), "stable-id")
+    assert iam.writes == []
+
+
+@pytest.mark.parametrize(
+    "arn",
+    [
+        "launchpad-permissions-boundary",
+        f"arn:aws-cn:iam::{CONFIG.account_id}:policy/launchpad-permissions-boundary",
+        f"arn:aws:iam::{'2' * 12}:policy/launchpad-permissions-boundary",
+        f"arn:aws:iam::{CONFIG.account_id}:role/launchpad-permissions-boundary",
+        f"arn:aws:s3:::{CONFIG.account_id}:policy/launchpad-permissions-boundary",
+        f"arn:aws:iam:us-west-2:{CONFIG.account_id}:policy/launchpad-permissions-boundary",
+        f"arn:aws:iam::{CONFIG.account_id}:policy/",
+        f"arn:aws:iam::{CONFIG.account_id}:policy/a//b",
+        f"arn:aws:iam::{CONFIG.account_id}:policy/bad name",
+        f"arn:aws:iam::{CONFIG.account_id}:policy/launchpad-permissions-boundary\n",
+        f" {BOUNDARY}",
+    ],
+)
+def test_invalid_boundary_fails_before_any_write(enrolled, lab_env, arn):
+    lab_env.refund_workshop = DATA | {"agent_role_boundary_arn": arn}
+    iam = RecordingInventory()
+    with pytest.raises(AppError) as raised:
+        _provision(iam, enrolled)
+    assert "agent_role_boundary_arn" in raised.value.message
+    assert iam.writes == []
+    # also refused at save and deploy time, which call `bound` before any Runtime write
+    with pytest.raises(AppError) as raised:
+        lab.bound(AgentSpec(**SPEC), CONFIG.account_id, CONFIG.region, CONFIG.project_id)
+    assert "agent_role_boundary_arn" in raised.value.message
+
+
+def test_boundary_is_an_optional_string_binding():
+    assert lab.Lab(**DATA).agent_role_boundary_arn == ""
+    assert lab.Lab(**DATA, agent_role_boundary_arn=BOUNDARY).agent_role_boundary_arn == BOUNDARY
+    # the instructor's serve.py passes the dumped binding to a `dict[str, str]` setting
+    assert all(isinstance(v, str) for v in json.loads(lab.Lab(**DATA).model_dump_json()).values())
 # The lab runs in exactly these two Regions. Every ARN the binding builds or checks
 # names the lab's own Region, so a source or target from the other one never passes.
 REGIONS = ("us-east-1", "us-west-2")

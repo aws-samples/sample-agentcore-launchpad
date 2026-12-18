@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -32,6 +33,10 @@ class Lab(BaseModel):
     connection_id: str = Field(pattern=r"^[a-zA-Z0-9-]{3,128}$")
     gateway_id: str = Field(pattern=r"^[a-z0-9-]+-[a-z0-9]{10}$", max_length=128)
     engine_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{3,128}$")
+    # Optional IAM managed policy set as the permissions boundary of the lab's per-agent
+    # execution role; "" keeps the role boundary-free. Checked by `role_boundary`, so a
+    # malformed value is reported rather than silently disabling the lab.
+    agent_role_boundary_arn: str = Field(default="", max_length=2048)
 
     @property
     def bucket(self) -> str:
@@ -56,6 +61,42 @@ def require(ok: object) -> None:
             "The instructor must verify the Dev project, source and isolated refund target.",
             status_code=422,
         )
+
+
+# An IAM managed policy ARN: no region, a 12-digit account or `aws` (AWS managed), an
+# optional `/path/` of printable ASCII segments, and a policy name.
+_POLICY_ARN = re.compile(
+    r"arn:(?P<partition>aws[a-z-]*):iam::(?P<account>[0-9]{12}|aws):policy/"
+    r"(?:[\x21-\x2e\x30-\x7e]+/)*[A-Za-z0-9+=,.@_-]{1,128}"
+)
+
+
+def role_boundary(lab: Lab, partition: str, account: str) -> str:
+    """The configured boundary ARN for the per-agent role, or "" when none is set."""
+    arn = lab.agent_role_boundary_arn
+    if not arn:
+        return ""
+    match = _POLICY_ARN.fullmatch(arn)
+    if (
+        not match
+        or match["partition"] != partition
+        or account != lab.account_id
+        or match["account"] not in (account, "aws")
+    ):
+        # the lab's binding-mismatch code (and its console copy); the message names the key
+        raise AppError(
+            "agent.workshop_mismatch",
+            "refund_workshop.agent_role_boundary_arn must be an IAM managed policy ARN "
+            "in this account or an AWS managed policy",
+            status_code=422,
+        )
+    return arn
+
+
+def agent_role_boundary(spec, ctx) -> str:
+    """The boundary the lab's execution role must carry ("" = none), for this context."""
+    lab = bound(spec, ctx.account_id, ctx.region, current_project())
+    return role_boundary(lab, ctx.partition, ctx.account_id)
 
 
 def configured(account: str, region: str, project: str | None) -> Lab | None:
@@ -172,6 +213,8 @@ def bound(spec, account: str, region: str, project: str | None) -> Lab:
     lab = configured(account, region, project)
     if lab is None:
         raise AppError("agent.workshop_disabled", "Refund lab unavailable here", status_code=422)
+    # The lab's own ARNs are all in the `aws` partition (see `Lab.kb`).
+    role_boundary(lab, "aws", account)
     ref = spec.agent_context
     require(
         spec.name == lab.prefix + "-agent"
