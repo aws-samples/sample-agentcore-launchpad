@@ -768,6 +768,7 @@
       "updateAvailable": "UPDATE AVAILABLE",
       "installedVersion": "installed v{{v}}",
       "tools": "allowed tools",
+      "toolsNone": "none",
       "model": "model",
       "kb": "{{n}} knowledge base(s) mounted",
       "kbNone": "no knowledge base mounted (methodology index only)",

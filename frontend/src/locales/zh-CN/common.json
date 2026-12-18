@@ -768,6 +768,7 @@
       "updateAvailable": "有可用更新",
       "installedVersion": "已安装 v{{v}}",
       "tools": "允许的工具",
+      "toolsNone": "无",
       "model": "模型",
       "kb": "已挂载 {{n}} 个知识库",
       "kbNone": "未挂载知识库（仅使用方法论索引）",
