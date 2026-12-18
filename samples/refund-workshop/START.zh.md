@@ -56,9 +56,9 @@ sha256sum "$out/refund-recipe.json" "$out/refund-template.zip"
 | `backend/` 树 | `c0f5acca38b097c0e3f50a984a9e764aebd33c03` |
 | `frontend/` 树 | `15a8252116aeca71b0bb560ebf4423161cb995cc` |
 | `refund-recipe.json` | `420360c0af7f3f5faa80bcfd0d1b7e3acb1a71264373588a1fd2802a2f41dec5` |
-| `refund-template.zip` | `33936ad863f69ecb1eb03bae8cdaebdaa5a21bab427f7adc65c2868de3ab2cee` |
+| `refund-template.zip` | `bd0996a1e9d018862a88a9b372967aea7671ab23ebbd44c27eda83a78e90ca0b` |
 
-`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `21200563c57d3d4c642d6338070ec9a020f0519db4120fe5dd3344c5548a56b2`）列出 30 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
+`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `45e262e330a86f43af777df0de9eaae774cecb9bce574373ec31062d9f14427c`）列出 30 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
 
 ## AWS 控制台取景框
 
