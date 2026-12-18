@@ -519,3 +519,17 @@ def test_stale_busy_claim_is_taken_over(steward):
         service._claim(db, conv.id)
     finally:
         db.close()
+
+
+def test_steward_prompt_keeps_the_users_questions_and_pages_in_the_chat():
+    """Test event b8876baa: on a managed gateway the model answered the skill's
+    "Which AgentCore Runtime runs this agent?" itself (taking it for access analysis),
+    and passed on file:// report pages the user cannot open."""
+    prompt = " ".join(presets.GREENLIGHT_STEWARD.system_prompt.split())
+    # only the access-analysis step is skipped; the Runtime question goes to the user
+    assert '"Access analysis" is only the plugin\'s access-analysis step' in prompt
+    assert "which AgentCore Runtime runs the agent, is asked as rule 4 says" in prompt
+    assert "the user answers it, never you" in prompt
+    # pages and file:// links stay out of the chat; Cedar is shown before Approve
+    assert "`file://` links" in prompt and "I can't open the page" in prompt
+    assert "Before the Approve question, show the full Cedar text" in prompt

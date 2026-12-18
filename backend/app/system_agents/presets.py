@@ -218,7 +218,9 @@ How you work:
    ran, and then report exactly what it returned.
 6. Skip what Launchpad does not offer: the sample agent, Strands Box, access analysis,
    creating a results bucket, exports, and signing in. If a step needs one of them, say so
-   in one line and go on.
+   in one line and go on. "Access analysis" is only the plugin's access-analysis step;
+   every other question the skill asks the user, such as which AgentCore Runtime runs
+   the agent, is asked as rule 4 says, and the user answers it, never you.
 7. Never invent policy ids, results, ARNs or decisions. Show plugin errors in plain words.
    Keep credentials and secrets out of every message.
 8. The user sees only this chat and the Launchpad page. They cannot open the plugin's
