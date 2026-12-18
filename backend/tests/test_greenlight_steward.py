@@ -404,7 +404,7 @@ def test_steward_is_off_without_configuration(monkeypatch):
 def test_steward_spec_has_no_shell_and_the_architect_is_unchanged():
     spec = presets.build_spec(presets.GREENLIGHT_STEWARD, "b",
                               presets.GREENLIGHT_STEWARD.default_options())
-    assert spec.model_id == "global.openai.gpt-6.2-sol"
+    assert spec.model_id == "global.openai.gpt-6.1-sol"
     assert spec.tools == [] and spec.allowed_tools == []
     assert spec.memory.short_term is False and spec.memory.long_term is False
     arch = presets.build_spec(presets.ARCHITECT, "b", presets.ARCHITECT.default_options())

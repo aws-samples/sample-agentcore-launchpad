@@ -43,6 +43,11 @@ AWS_KNOWLEDGE_MCP_URL = "https://knowledge-mcp.global.api.aws"
 AWS_KNOWLEDGE_TOOL_NAME = "aws_knowledge"
 ARCHITECT_KEY = "aws-agent-solution-architect"
 GREENLIGHT_STEWARD_KEY = "greenlight-steward"
+# GPT-6.1 Sol's global cross-Region inference profile: its Marketplace product
+# (prod-qco655ut2vn54) is the one the workshop's SubscribeLabModelsOnly lists, so a
+# bounded role can subscribe on first use. Overridable as
+# settings.greenlight_steward.model_id.
+GREENLIGHT_STEWARD_MODEL_ID = "global.openai.gpt-6.1-sol"
 
 
 @dataclass(frozen=True)
@@ -231,7 +236,7 @@ GREENLIGHT_STEWARD = SystemPreset(
     system_prompt=GREENLIGHT_STEWARD_SYSTEM_PROMPT,
     # nothing at create: the three inline functions are sent per invoke (service.py)
     allowed_tools=(),
-    model_id="global.openai.gpt-6.2-sol",
+    model_id=GREENLIGHT_STEWARD_MODEL_ID,
     max_tokens=32768,
     reasoning_effort="medium",
     max_iterations=100,

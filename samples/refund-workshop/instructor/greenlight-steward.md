@@ -5,6 +5,15 @@ so the learner needs no coding assistant of their own. The learner stays the pol
 owner: the model proposes, and Approve, Enforce and Switch to enforce run only when
 the learner confirms each one in the console.
 
+Status: the lab's default is still option 1 (learners run the plugin on their own
+computer). The steward becomes the default only after it passes a test event.
+
+The learner's page is `/v2/greenlight` inside the Refund lab project. Confirming a
+change needs `perm:project.write` (the other steward routes need `perm:project.use`);
+in the workshop the learner signs in as the console's `admin`, who holds every
+permission. The owner-of-the-conversation and one-time-code checks apply to everyone,
+the admin included.
+
 Code: `backend/app/greenlight_steward/`, preset `greenlight-steward` in
 `backend/app/system_agents/presets.py`, tests `backend/tests/test_greenlight_steward.py`.
 
@@ -12,7 +21,7 @@ Code: `backend/app/greenlight_steward/`, preset `greenlight-steward` in
 
 | Part | Where | Identity |
 |---|---|---|
-| The model loop (GPT-6.2 Sol, `global.openai.gpt-6.2-sol`, Converse) | AgentCore Harness `greenlight-steward` | the preset's own execution role: model invoke, read of its versioned skill prefix, telemetry. No Greenlight, IAM, CloudWatch-dashboard or AgentCore-control permission. In the workshop it carries `launchpad-permissions-boundary` (the instance's `sitecustomize` guard adds it to every CreateRole) |
+| The model loop (GPT-6.1 Sol, `global.openai.gpt-6.1-sol`, Converse; `model_id` overrides it) | AgentCore Harness `greenlight-steward` | the preset's own execution role: model invoke, read of its versioned skill prefix, telemetry. No Greenlight, IAM, CloudWatch-dashboard or AgentCore-control permission. In the workshop it carries `launchpad-permissions-boundary` (the instance's `sitecustomize` guard adds it to every CreateRole) |
 | Reading the plugin's `SKILL.md` and `references/*.md` | Launchpad backend (inline function `greenlight_read`) | none (local files) |
 | Every Greenlight action (`sh scripts/run …`) | Launchpad backend, as a subprocess in the plugin folder (inline function `greenlight_run`) | the console's own identity: in the workshop the instance role `WSParticipantRole` (session name = instance id) — the same role the learner holds, through the profile `launchpad-greenlight` whose `credential_process` is `app.greenlight_steward.credentials` |
 | Approve, Enforce, Switch to enforce, Rollback, Remove, Accept | Launchpad backend, only after `POST /api/greenlight-steward/changes/{id}/confirm` with the change's one-time code, by the conversation's owner | the same console identity; the ledger row `greenlight_changes` records who confirmed, when, the exact command and what it returned |
@@ -42,42 +51,41 @@ statement already allows `s3:PutObject`, `GetObject`, `GetObjectVersion` and
 `ListBucket` on `launchpad-*`, and the bucket is versioned, SSE-S3 and TLS-only. No
 lifecycle rule expires these objects; the event's account is reclaimed afterwards.
 
-## Enabling it
+## Preinstall contract (workshop instance)
 
-1. The refund lab binding (`LAUNCHPAD_REFUND_WORKSHOP`) is configured and serves.
-2. Fetch the plugin at bootstrap or AMI build time, outside this repository, and
-   verify its hash. Never commit it: its licence is `LicenseRef-AWS-Intellectual-Property`.
-   Public source used so far: `https://downloads.aws.com/aws-greenlight/plugins/LTS/`
-   (0.2.1). Whether a workshop may redistribute or pre-install it is an open question
-   for the owner.
-3. Build the dogwood CLI 1.1.0 (`cargo +1.97.1 install --locked --root
-   ~/policy-builder-deps dogwood-cli@1.1.0`; about 135 s with 4 jobs). It has no
-   prebuilt binary.
-4. Set, for the backend process:
+What the workshop-side preinstall must provide before the backend starts. The plugin
+and dogwood are installed on the instance only; never commit either into this
+repository.
 
-   ```
-   LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"/opt/greenlight/skills/agent-policies","dogwood":"/home/ubuntu/policy-builder-deps/bin/dogwood"}'
-   ```
+| Item | Contract |
+|---|---|
+| Service user | The backend runs as `ubuntu` (`launchpad-backend.service`: `User=ubuntu`, `EnvironmentFile=/etc/launchpad-auth.env`, `HOME=/home/ubuntu`). Every plugin action runs as that user, with `HOME=/home/ubuntu`. |
+| Plugin folder | The extracted release's `skills/agent-policies` folder at an absolute path, e.g. `/opt/greenlight/greenlight-for-agents/0.2.1/skills/agent-policies`. It must contain `SKILL.md`, `references/*.md`, `scripts/run`, `scripts/pyproject.toml` and `scripts/uv.lock` (the backend refuses a folder without `SKILL.md` and `scripts/run`). Owner `root:root`, directories `0755`, files `0644`: `ubuntu` only reads it, and the plugin writes nothing into it. Verify the release zip's sha256 before extracting. |
+| uv | On `ubuntu`'s PATH as `/usr/local/bin/uv` (the template's `UV_INSTALL_DIR=/usr/local/bin` install already does this). The plugin's actions run through `uv run --project scripts --frozen`, so uv must support `uv python find --project` and `--frozen`; any current uv does. |
+| Python | 3.11 or later that uv can find; Ubuntu 24.04's `python3` (3.12) is enough. |
+| Plugin dependencies | Prewarm once, as `ubuntu`, so the first learner turn does not download them: `sudo -iu ubuntu sh -c 'cd <plugin folder> && sh scripts/run project.config show --project-dir "$(mktemp -d)"'`. It installs the locked packages (boto3, pypdf) into `/home/ubuntu/.cache/uv` (or `UV_CACHE_DIR` when the unit sets it) and makes no AWS call; it prints `{"path": ..., "saved": false}`. |
+| dogwood CLI | `dogwood-cli` 1.1.0, built with `cargo +1.97.1 install --locked --root <root> dogwood-cli@1.1.0` (no prebuilt binary; about 135 s with 4 jobs). Executable by `ubuntu`, and `<path> --version` must print 1.1.x within 10 s. Put it at `/home/ubuntu/policy-builder-deps/bin/dogwood` (the plugin finds it there by itself), or anywhere and name it in `dogwood` below. Rust itself is not needed at run time. |
+| AWS CLI | Not needed by the steward: the plugin uses it only to sign in (`aws login`), which the steward refuses. The instance's AWS CLI v2 can stay as it is. |
+| Backend env | One line appended to `/etc/launchpad-auth.env` (mode `0600`), after `LAUNCHPAD_REFUND_WORKSHOP`, in the same quoting: `LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"/opt/greenlight/greenlight-for-agents/0.2.1/skills/agent-policies","dogwood":"/home/ubuntu/policy-builder-deps/bin/dogwood"}'`. Optional keys: `uv` (full path; else `uv` on PATH) and `model_id` (else GPT-6.1 Sol). Then `systemctl restart launchpad-backend`. |
+| Not to set | No AWS credentials, profiles or `AWS_*` variables for the plugin: the backend writes its own private AWS config per lab under `<repo>/data/greenlight-steward/` (owned by `ubuntu`, `0700`/`0600`) and signs through the console's own identity. |
 
-   Optional keys: `uv` (full path; else `uv` on PATH) and `model_id` (else
-   `global.openai.gpt-6.2-sol`).
-5. An administrator installs the preset from System presets (it is listed only when
-   steps 1-4 hold).
+After the restart, `GET /api/greenlight-steward` with `X-Project: refund-lab` answers
+`{"enabled": true, "installed": false, ...}`; the learner (signed in as `admin`) then
+installs the preset from System presets.
 
 ## Before an event
 
-- The account must be subscribed to GPT-6.2 Sol (Marketplace product
-  `prod-vznp63pbdpexe`). Neither `launchpad-permissions-boundary` nor the participant
-  policy's `SubscribeLabModelsOnly` lists it, so a bounded role cannot subscribe on
-  first use. Either the account is subscribed ahead of the event, or `model_id` points
-  at a listed model (GPT-6.1 Sol, `prod-qco655ut2vn54`).
+- The preset's default model is GPT-6.1 Sol (`global.openai.gpt-6.1-sol`, Marketplace
+  product `prod-qco655ut2vn54`), which `SubscribeLabModelsOnly` in both the boundary and
+  the participant policy already lists. Another `model_id` needs its product in those
+  lists or a subscription made ahead of the event.
 - The account needs Greenlight preview access (only allowlisted accounts may call it).
 
 ## Not verified without an event
 
 - That `CreateHarness` accepts a preset with `allowedTools: []` and a skill bundle,
   and that the invoke-time inline functions are honoured on it.
-- That GPT-6.2 Sol drives the plugin's multi-step protocol well enough.
+- That GPT-6.1 Sol drives the plugin's multi-step protocol well enough.
 - That Greenlight's FAS write into the artifacts bucket is accepted.
 - `access-analyzer:CheckNoNewAccess` (the participant lacks it) and whether any step the
   steward runs needs it; `ManageAdminPolicy` if a policy is not gateway-scoped.

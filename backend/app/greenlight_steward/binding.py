@@ -17,11 +17,10 @@ from app.core.config import DATA_DIR, get_settings
 from app.core.errors import AppError
 from app.services import refund_workshop
 from app.services.refund_workshop import Lab
+from app.system_agents.presets import GREENLIGHT_STEWARD_MODEL_ID
 
-# GPT-6.2 Sol's global cross-Region inference profile (Bedrock model card
-# model-card-openai-gpt-6-2-sol, read 2026-12-18): Converse on bedrock-runtime in
-# us-east-1 and us-west-2; the bare id is inference-profile-only on bedrock-runtime.
-DEFAULT_MODEL_ID = "global.openai.gpt-6.2-sol"
+# The preset's catalogue default (GPT-6.1 Sol); ``StewardConfig.model_id`` overrides it.
+DEFAULT_MODEL_ID = GREENLIGHT_STEWARD_MODEL_ID
 # The one AWS profile the plugin signs with (it signs only with a named profile). It
 # exists only in the config file ``runner`` writes for its own subprocesses.
 PROFILE = "launchpad-greenlight"

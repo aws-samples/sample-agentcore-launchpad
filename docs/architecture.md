@@ -7191,7 +7191,8 @@ tells the coding agent the BYOC contract.
 `settings.greenlight_steward` names an operator-fetched AWS Greenlight for Agents
 plugin on top of a configured refund lab binding (`refund_workshop`); otherwise
 `/api/system-agents` lists only the architect, and `is_reserved_name` is unchanged.
-It is a managed Harness on `global.openai.gpt-6.2-sol` with no tools at create
+It is a managed Harness on `global.openai.gpt-6.1-sol` (overridable as
+`settings.greenlight_steward.model_id`) with no tools at create
 (`allowedTools: []`, no AWS Knowledge MCP, memory disabled), so its execution role
 holds model invoke, its versioned skill prefix and telemetry only.
 
