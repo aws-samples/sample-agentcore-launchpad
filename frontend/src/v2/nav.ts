@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   Bot,
   BrainCircuit,
   ChartColumn,
@@ -132,6 +133,9 @@ export const V2_NAV: V2NavGroup[] = [
       { to: "/v2/observability", labelKey: "nav.observability", icon: Gauge, v2: true, business: true, hintKey: "glossary.observability" },
       { to: "/v2/memory", labelKey: "nav.memory", icon: Layers, v2: true, hintKey: "glossary.memory" },
       { to: "/v2/governance", labelKey: "nav.governance", icon: ShieldCheck, v2: true, hintKey: "glossary.cedarPolicy" },
+      // AWS Greenlight for Agents: plain-language rules → Cedar policies on a managed
+      // gateway, each Approve / Enforce confirmed by the user (docs/greenlight.md)
+      { to: "/v2/greenlight", labelKey: "v2.nav.greenlight", icon: BadgeCheck, v2: true, isNew: true },
       { to: "/v2/my-connections", labelKey: "nav.myConnections", icon: Link2, v2: true },
       // T28/T29: spend attribution and the thresholds the platform watches
       { to: "/v2/costs", labelKey: "v2.nav.costs", icon: Wallet, v2: true, admin: true },

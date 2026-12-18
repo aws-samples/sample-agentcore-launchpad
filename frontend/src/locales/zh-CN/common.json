@@ -6565,7 +6565,8 @@
       "fleet": "多环境总览",
       "issues": "问题箱",
       "intents": "意图视图",
-      "standards": "判据"
+      "standards": "判据",
+      "greenlight": "Greenlight"
     },
     "notFound": {
       "title": "页面不存在",
@@ -18251,6 +18252,16 @@
       "rungRun": "运行",
       "rungVersion": "Agent 版本",
       "rungChange": "相对上一次"
+    },
+    "greenlight": {
+      "eyebrow": "Agent 运行 · Greenlight",
+      "pickTitle": "选择一个网关",
+      "reason": {
+        "preview": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
+        "turnRunning": "本会话中还有一轮正在进行。",
+        "writeMessage": "请先输入消息。",
+        "typeCode": "请先输入该变更的确认码。"
+      }
     }
   },
   "models": {

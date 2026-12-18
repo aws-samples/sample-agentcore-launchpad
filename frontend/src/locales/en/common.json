@@ -6565,7 +6565,8 @@
       "fleet": "Fleet",
       "issues": "Issue box",
       "intents": "Intent view",
-      "standards": "Standards"
+      "standards": "Standards",
+      "greenlight": "Greenlight"
     },
     "notFound": {
       "title": "Page not found",
@@ -18251,6 +18252,16 @@
       "rungRun": "Run",
       "rungVersion": "Agent version",
       "rungChange": "Change vs previous"
+    },
+    "greenlight": {
+      "eyebrow": "Agent run · Greenlight",
+      "pickTitle": "Choose a gateway",
+      "reason": {
+        "preview": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
+        "turnRunning": "A turn is still running in this conversation.",
+        "writeMessage": "Write a message first.",
+        "typeCode": "Type the change's code first."
+      }
     }
   },
   "models": {
