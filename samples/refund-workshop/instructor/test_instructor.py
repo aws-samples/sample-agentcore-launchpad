@@ -72,6 +72,8 @@ class Services:
         self.denied = set()
         self.extra_target = False
         self.in_use = False
+        # The form GetAgentContext reads a mapped connection back in: its full ARN.
+        self.mapped = None
         self.shared_engine = False
         self.has_policy = False
         self.foreign_role = False
@@ -297,7 +299,8 @@ class Services:
         if method == "list_agent_contexts":
             return {"items": [{"id": "ac-" + "c" * 32}] if self.in_use else []}
         if method == "get_agent_context":
-            return {"connectionMappings": [{"connectionId": lab.state["connection"]}]}
+            mapped = self.mapped or lab.state["connection"]
+            return {"connectionMappings": [{"connectionId": mapped}]}
         if method == "list_agent_runtimes":
             return {"agentRuntimes": []}
         if method == "list_policies":
@@ -404,11 +407,34 @@ def test_idempotent_and_no_context_or_policy_writes(prepared):
 
 
 @pytest.mark.parametrize(
+    "mapped",
+    [
+        "arn:aws:context:{other}:{account}:connection/{id}",
+        "arn:aws:context:{region}:" + "2" * 12 + ":connection/{id}",
+        "arn:aws:context:{region}:{account}:connection/conn-other",
+        "conn-other",
+    ],
+)
+def test_cleanup_ignores_a_student_context_on_another_connection(prepared, mapped):
+    lab, s = prepared
+    s.in_use = True
+    s.mapped = mapped.format(
+        other=next(r for r in REGIONS if r != REGION),
+        region=REGION,
+        account=ACCOUNT,
+        id=lab.state["connection"],
+    )
+    lab.cleanup()
+    assert "connection" not in s.data
+
+
+@pytest.mark.parametrize(
     "hazard",
     [
         "extra_target",
         "shared_engine",
         "in_use",
+        "in_use_arn",
         "has_policy",
         "foreign_role",
         "role_drift",
@@ -434,6 +460,9 @@ def test_cleanup_refuses_before_deletion(prepared, hazard):
         s.data["gateway"]["policyEngineConfiguration"]["mode"] = "ENFORCE"
     elif hazard == "active":
         s.data["ingestion_job"]["status"] = "IN_PROGRESS"
+    elif hazard == "in_use_arn":
+        s.in_use = True
+        s.mapped = s.data["connection"]["arn"]
     else:
         setattr(s, hazard, True)
     with pytest.raises(ValueError):

@@ -16,10 +16,16 @@ class Cleanup(Lab):
             if key != self.state.get("kb"):
                 other = self.kb.get_knowledge_base(knowledgeBaseId=key)["knowledgeBase"]
                 need(other["roleArn"] != self.iam + "reader", "Shared knowledge base role")
+        # GetAgentContext reads a mapping back as the connection ARN, whatever form
+        # created it; match both forms of this lab's connection exactly.
+        ours = set()
+        if self.state.get("connection"):
+            cid = self.state["connection"]
+            ours = {cid, f"arn:aws:context:{self.region}:{self.account}:connection/{cid}"}
         for item in pages(self.ct.list_agent_contexts, "items"):
             context = self.ct.get_agent_context(agentContextId=item["id"])
             refs = {m["connectionId"] for m in context["connectionMappings"]}
-            need(self.state.get("connection") not in refs, "Student Context still attached")
+            need(not ours & refs, "Student Context still attached")
         for item in pages(self.ct.list_connections, "items"):
             if self.active("connection") and item["id"] == self.state["connection"]:
                 continue  # verified separately by check_connection

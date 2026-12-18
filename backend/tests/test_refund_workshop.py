@@ -882,3 +882,167 @@ def test_regional_binding_refuses_arns_from_the_other_region(regional, monkeypat
     else:
         with pytest.raises(AppError):
             lab.validate_binding(regional_spec(regional), ws)
+
+
+def _lab_reads(monkeypatch, config, mappings):
+    """Every read-back `validate_binding` makes matches the lab, except the mappings."""
+    monkeypatch.setattr(aws_context, "active_detail", lambda *_: {"connectionMappings": mappings})
+    monkeypatch.setattr(
+        aws_context,
+        "resolve_sources",
+        lambda *_: ([{"kind": "knowledge_base", "arn": config.kb}], []),
+    )
+    schema = {
+        "properties": {"amount_fen": {"type": "integer"}, "order_id": {"type": "string"}},
+        "required": ["amount_fen", "order_id"],
+    }
+    fn = {
+        "lambdaArn": (
+            f"arn:aws:lambda:{config.region}:{config.account_id}:function:{config.prefix}-tool"
+        ),
+        "toolSchema": {"inlinePayload": [{"name": "refund", "inputSchema": schema}]},
+    }
+    ctl = SimpleNamespace(
+        get_gateway=lambda **kw: dict(
+            status="READY",
+            authorizerType="AWS_IAM",
+            gatewayArn=config.base + ":gateway/" + config.gateway_id,
+            protocolType="MCP",
+            policyEngineConfiguration={"arn": config.base + ":policy-engine/" + config.engine_id},
+        ),
+        list_gateway_targets=lambda **kw: {"items": [{"targetId": "one"}]},
+        get_gateway_target=lambda **kw: {
+            "name": "shop",
+            "status": "READY",
+            "targetConfiguration": {"mcp": {"lambda": fn}},
+        },
+    )
+    monkeypatch.setattr(client, "control_client", lambda _: ctl)
+    return WorkspaceContext(
+        config.account_id, config.region, {"artifacts_bucket": config.bucket}, id="default"
+    )
+
+
+def _connection_arn(config, **parts):
+    """The ARN AWS Context reads back for a mapped connection, with `parts` replaced."""
+    p = {
+        "partition": "aws",
+        "service": "context",
+        "region": config.region,
+        "account": config.account_id,
+        "kind": "connection",
+        "id": config.connection_id,
+    } | parts
+    return f"arn:{p['partition']}:{p['service']}:{p['region']}:{p['account']}:{p['kind']}/{p['id']}"
+
+
+# GetAgentContext reads `connectionMappings[].connectionId` back as the full connection
+# ARN even when the mapping was created with the bare ID; both name the lab's connection.
+@pytest.mark.parametrize("form", ["id", "arn"])
+def test_binding_accepts_the_lab_connection_as_id_or_arn(regional, monkeypatch, form):
+    value = regional.connection_id if form == "id" else _connection_arn(regional)
+    ws = _lab_reads(monkeypatch, regional, [{"connectionId": value}])
+    lab.validate_binding(regional_spec(regional), ws)
+    assert lab.connection_id(regional, value) == regional.connection_id
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        {"account": "2" * 12},
+        {"region": "other"},
+        {"region": ""},
+        {"partition": "aws-cn"},
+        {"partition": "aws-us-gov"},
+        {"service": "bedrock-agentcore"},
+        {"service": "contexts"},
+        {"kind": "agent-context"},
+        {"kind": "connections"},
+        {"id": "conn-other"},
+        {"id": "conn-synthetic/extra"},
+        {"id": "conn_synthetic"},
+        {"id": "cn"},
+        {"id": ""},
+        {"id": "x" * 129},
+    ],
+    ids=lambda p: "-".join(f"{k}={v[:16]}" for k, v in p.items()),
+)
+def test_binding_refuses_a_connection_arn_that_is_not_the_lab_one(regional, monkeypatch, parts):
+    if parts.get("region") == "other":
+        parts = {"region": other_region(regional.region)}
+    value = _connection_arn(regional, **parts)
+    ws = _lab_reads(monkeypatch, regional, [{"connectionId": value}])
+    with pytest.raises(AppError) as mismatch:
+        lab.validate_binding(regional_spec(regional), ws)
+    assert mismatch.value.code == "agent.workshop_mismatch"
+    assert lab.connection_id(regional, value) != regional.connection_id
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "conn-other",
+        "conn-synthetic ",
+        " conn-synthetic",
+        "CONN-SYNTHETIC",
+        "conn_synthetic",
+        "x/conn-synthetic",
+        "connection/conn-synthetic",
+        "",
+        None,
+        123,
+        "{arn} ",
+        "{arn}/",
+        "{arn}\n",
+        "x{arn}",
+        "{arn}:extra",
+        "arn:aws:context:{region}:{account}::connection/conn-synthetic",
+        "arn:aws:context:{region}:{account}:connection:conn-synthetic",
+        "arn:aws:context:{region}:{account}:connection/x/conn-synthetic",
+        "arn:aws:context:{region}::connection/conn-synthetic",
+        "arn:aws:context:{region}:{account}0:connection/conn-synthetic",
+        "arn:aws:context:{region}:{account}:connection/",
+    ],
+)
+def test_binding_refuses_other_connection_values(regional, monkeypatch, value):
+    if isinstance(value, str):
+        value = value.format(
+            arn=_connection_arn(regional), region=regional.region, account=regional.account_id
+        )
+    ws = _lab_reads(monkeypatch, regional, [{"connectionId": value}])
+    with pytest.raises(AppError):
+        lab.validate_binding(regional_spec(regional), ws)
+
+
+@pytest.mark.parametrize(
+    "mappings",
+    [
+        [],
+        [{}],
+        [{"connectionId": None}],
+        ["id", "id"],
+        ["id", "arn"],
+        ["arn", "arn"],
+        ["arn", "other"],
+        ["other", "arn"],
+    ],
+    ids=lambda m: "+".join(x if isinstance(x, str) else "mapping" for x in m) or "none",
+)
+def test_binding_requires_exactly_the_one_lab_connection(regional, monkeypatch, mappings):
+    forms = {
+        "id": regional.connection_id,
+        "arn": _connection_arn(regional),
+        "other": _connection_arn(regional, id="conn-other"),
+    }
+    mappings = [{"connectionId": forms[m]} if isinstance(m, str) else m for m in mappings]
+    ws = _lab_reads(monkeypatch, regional, mappings)
+    with pytest.raises(AppError):
+        lab.validate_binding(regional_spec(regional), ws)
+
+
+@pytest.mark.parametrize(
+    "value", ["arn:aws:context:us-west-2:" + "1" * 12 + ":connection/conn-synthetic", "conn/x", ""]
+)
+def test_lab_connection_binding_still_takes_only_a_bare_id(value):
+    with pytest.raises(ValidationError):
+        lab.Lab(**(DATA | {"connection_id": value}))
