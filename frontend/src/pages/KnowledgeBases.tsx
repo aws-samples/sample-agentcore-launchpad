@@ -7,6 +7,7 @@ import { Btn, Chip, LoadError, Panel, StaleLink, useStaleParam, ViewHead } from 
 import type { ChipTone } from "../components";
 import { errorMessage, getJson } from "../lib/api";
 import { attachedAgentCount, type KnowledgeBaseSummary } from "../lib/knowledgeBases";
+import { useWorkspace } from "../workspace/workspace-context";
 import { CreateView } from "./knowledge/CreateView";
 import { DetailView } from "./knowledge/DetailView";
 
@@ -42,6 +43,9 @@ export function KbStatusChip({ status }: { status: string }) {
 
 export function KnowledgeBases() {
   const { t } = useTranslation();
+  // the header names the region every request on this page targets; never a
+  // hard-coded one (a us-east-1 workspace used to read "us-west-2")
+  const region = useWorkspace().current?.region || t("knowledge.metaRegionUnknown");
   const [searchParams, setSearchParams] = useSearchParams();
   const view = searchParams.get("view");
   const [items, setItems] = useState<KnowledgeBaseSummary[] | null>(null);
@@ -108,7 +112,7 @@ export function KnowledgeBases() {
       <ViewHead
         kicker={t("knowledge.kicker")}
         title={t("knowledge.title")}
-        meta={t("knowledge.meta")}
+        meta={t("knowledge.meta", { region })}
       />
       {staleKb.staleId !== null && (
         <StaleLink

@@ -1166,7 +1166,8 @@
   "knowledge": {
     "kicker": "// 知识接地层",
     "title": "知识库",
-    "meta": "AMAZON BEDROCK · 全托管 RAG · us-west-2",
+    "meta": "AMAZON BEDROCK · 全托管 RAG · {{region}}",
+    "metaRegionUnknown": "当前工作区区域",
     "status": {
       "creating": "创建中",
       "active": "可用",
