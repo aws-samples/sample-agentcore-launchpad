@@ -13110,7 +13110,7 @@
       "composerNote": "The steward only proposes. Approve, Enforce and Switch to enforce wait for your confirmation on the right.",
       "send": "Send",
       "sending": "Answering…",
-      "changesTitle": "Changes waiting for you",
+      "changesTitle": "Changes",
       "changesSub": "Each runs only after you type its code and confirm",
       "noChanges": "No change proposed yet.",
       "kind": {

@@ -19,3 +19,4 @@
 .v2 .v2-greenlight-change .confirm .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .v2 .v2-greenlight-change .confirm .row .v2-input { width: 120px; text-transform: uppercase; }
 .v2 .v2-greenlight-change .confirm .hint { font-size: 12px; }
+.v2 [data-testid="greenlight-facts"] .mono { word-break: break-all; }

@@ -78,6 +78,7 @@ export function GreenlightFactsCard({ status }: { status: Extract<GreenlightStat
   return (
     <Card title={t("v2.greenlight.factsTitle")} sub={t("v2.greenlight.factsSub")} testId="greenlight-facts">
       <Descriptions
+        one
         items={[
           { label: t("v2.greenlight.facts.model"), value: <span className="mono">{status.model_id}</span> },
           { label: t("v2.greenlight.facts.region"), value: <span className="mono">{f.region}</span> },

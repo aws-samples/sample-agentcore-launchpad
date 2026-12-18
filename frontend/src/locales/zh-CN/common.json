@@ -13110,7 +13110,7 @@
       "composerNote": "助手只提出方案。Approve、Enforce 和 Switch to enforce 要等你在右侧确认。",
       "send": "发送",
       "sending": "回答中…",
-      "changesTitle": "等你确认的变更",
+      "changesTitle": "变更",
       "changesSub": "每个变更都要输入确认码并确认后才执行",
       "noChanges": "还没有提出变更。",
       "kind": {
