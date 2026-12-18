@@ -7185,6 +7185,28 @@ code). A root `Dockerfile` selects
 `container_source`, otherwise `code_zip` (`main.py`). The repo's `AGENTS.md`
 tells the coding agent the BYOC contract.
 
+## Refund lab: the Greenlight steward preset
+
+`greenlight-steward` is a second system preset, offered only when
+`settings.greenlight_steward` names an operator-fetched AWS Greenlight for Agents
+plugin on top of a configured refund lab binding (`refund_workshop`); otherwise
+`/api/system-agents` lists only the architect, and `is_reserved_name` is unchanged.
+It is a managed Harness on `global.openai.gpt-6.2-sol` with no tools at create
+(`allowedTools: []`, no AWS Knowledge MCP, memory disabled), so its execution role
+holds model invoke, its versioned skill prefix and telemetry only.
+
+`/api/greenlight-steward` (404 outside the lab project) runs the learner's turns with
+three `inline_function` overrides (`greenlight_read`, `greenlight_run`,
+`greenlight_request_change`), answered by the backend on the same Harness session:
+plugin instruction files; checked `sh scripts/run` actions executed in the plugin
+folder under the console's own identity (a private profile whose `credential_process`
+is the client funnel, `aws_clients.credential_process_output`); and, for
+`project.approval approve` and `agentcore.deploy apply|accept`, a pending
+`greenlight_changes` row that runs only when its owner confirms it with a one-time
+code the model never sees. Results go to the artifacts bucket under
+`greenlight/<lab prefix>/`. Operator steps, identities and what an event must verify:
+`samples/refund-workshop/instructor/greenlight-steward.md`.
+
 ## The SQLite ledger and job/event model
 
 **Uploaded task inputs.** A task's `files` map remains backward-compatible with inline text and
