@@ -114,9 +114,8 @@ the assigned shared-mode project. An isolated project's permissions boundary
 does not support this Gateway. Per-agent execution roles remain mandatory.
 This is the dedicated Dev console shape. The lab can also open on an existing
 shared production console (`LAUNCHPAD_RUN_MODE=prod`, normal login) without
-`serve.py` or the loopback ports; see
-[instructor/shared-console.md](instructor/shared-console.md). That shape has
-offline tests only and has not been run live.
+`serve.py` or the loopback ports; see `instructor/shared-console.md`. That
+shape has offline tests only and has not been run live.
 
 Learners check every lab step themselves with read-only AWS CLI calls from a
 terminal with AWS CLI v2 and their own credentials; the instructor does not
