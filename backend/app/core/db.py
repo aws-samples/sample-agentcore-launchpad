@@ -42,6 +42,9 @@ WORKSPACE_SCOPED_TABLES = (
     "assistant_conversations",
     "assistant_messages",
     "assistant_proposals",
+    # the refund lab's Greenlight steward (models/greenlight.py)
+    "greenlight_conversations",
+    "greenlight_changes",
     "agent_name_claims",
     "system_skill_records",
     "managed_memories",
@@ -114,6 +117,7 @@ PROJECT_STRICT_TABLES = (
     "assistant_proposals", "assistant_evaluation_plans", "evaluation_asset_operations",
     "criteria", "criterion_results", "annotations", "skill_lab_jobs",
     "mcp_tool_reviews", "mcp_servers", "lambda_tool_targets", "external_mcp_targets",
+    "greenlight_conversations", "greenlight_changes",
 )
 PROJECT_SHARED_TABLES = (
     # a system preset's deployments and spec snapshots belong to no project, like it
@@ -127,6 +131,7 @@ PROJECT_SHARED_TABLES = (
 _PROJECT_BACKFILL_DIRECT = (
     "agents", "jobs", "managed_memories", "api_keys", "resource_creators", "eval_datasets",
     "eval_pipelines", "skill_lab_tasksets", "assistant_conversations",
+    "greenlight_conversations",
 )
 # (table, parent column, parent table) — parents always listed before children
 _PROJECT_BACKFILL_DERIVED = (
@@ -167,6 +172,7 @@ _PROJECT_BACKFILL_DERIVED = (
     ("skill_lab_jobs", "taskset_id", "skill_lab_tasksets"),
     ("mcp_tool_reviews", "agent_id", "agents"),
     ("mcp_servers", "agent_id", "agents"),
+    ("greenlight_changes", "conversation_id", "greenlight_conversations"),
 )
 PROJECTS_MIGRATION_MARKER = "migration.projects_v1"
 # The one-time username -> users.id backfill of the SoD columns (design §8.3-7).
@@ -1395,6 +1401,12 @@ def _migrate_workspace_columns(bind) -> None:
         "assistant_evaluation_plans": (
             "ALTER TABLE assistant_evaluation_plans ADD COLUMN workspace_id VARCHAR(32)"
         ),
+        "greenlight_conversations": (
+            "ALTER TABLE greenlight_conversations ADD COLUMN workspace_id VARCHAR(32)"
+        ),
+        "greenlight_changes": (
+            "ALTER TABLE greenlight_changes ADD COLUMN workspace_id VARCHAR(32)"
+        ),
         "evaluation_asset_operations": (
             "ALTER TABLE evaluation_asset_operations ADD COLUMN workspace_id VARCHAR(32)"
         ),
@@ -1704,6 +1716,10 @@ def _migrate_project_columns(bind) -> None:
         "assistant_evaluation_plans": (
             "ALTER TABLE assistant_evaluation_plans ADD COLUMN project_id VARCHAR(32)"
         ),
+        "greenlight_conversations": (
+            "ALTER TABLE greenlight_conversations ADD COLUMN project_id VARCHAR(32)"
+        ),
+        "greenlight_changes": "ALTER TABLE greenlight_changes ADD COLUMN project_id VARCHAR(32)",
         "evaluation_asset_operations": (
             "ALTER TABLE evaluation_asset_operations ADD COLUMN project_id VARCHAR(32)"
         ),
