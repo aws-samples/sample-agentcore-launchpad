@@ -149,6 +149,38 @@ Use three distinct hashed session references and record the actual decision
 version. The checker tests consistency only. Keep logs, private identifiers,
 receipts and completed scorecards out of source control.
 
+## Signed MCP client
+
+`refund_client.py` sends one case from `cases.json` straight to the dedicated
+Gateway. The learner kit ships it next to `refund-recipe.json`, whose `cases`
+it reads there. It needs Python 3.10 or later and `botocore`
+(`python3 -m pip install botocore`, or run it with `uv run` from `backend/`,
+whose locked environment already includes botocore). It signs with SigV4 for
+the `bedrock-agentcore` service using the default AWS credential chain and
+never prints, logs or stores credentials or the signature. Learners run it
+with their own credentials in part three. The caller needs
+`bedrock-agentcore:InvokeGateway` scoped to that Gateway's ARN. Set `REGION`
+to the lab Region, `us-east-1` or `us-west-2`, and `GATEWAY_ID` to the
+dedicated Gateway.
+
+```sh
+python3 refund_client.py --gateway-id "$GATEWAY_ID" --region "$REGION" --list-tools
+python3 refund_client.py --gateway-id "$GATEWAY_ID" --region "$REGION" --case first
+```
+
+`--list-tools` sends only `initialize` and `tools/list` and never calls a tool.
+`--case first`, `retry` or `above` opens one new MCP session with a new policy
+session ID and sends exactly one `tools/call` to `shop___refund`. The client
+does not retry or follow redirects. It prints `key=value` lines: UTC times,
+endpoint host, tool, arguments, policy session ID with its 16-character
+`session_ref`, MCP session ID, HTTP status, the Gateway's request ID with its
+`request_ref`, the JSON-RPC result or error and `outcome`. The request ID is the
+`request_id` of the Gateway's application log events, which also carry the
+`trace_id`. Exit codes: 0 allowed, 3 denied by the Gateway (JSON-RPC `-32002`),
+4 other error or not sent, 5 unknown. On 5 the call may have reached the tool:
+check the evidence read-only and never send the case again.
+`test_refund_client.py` covers the client offline.
+
 ## Recovery and cleanup
 
 The learner retires the lab agent, detaches the connection and removes their

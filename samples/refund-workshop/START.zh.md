@@ -11,20 +11,32 @@
 | 向导导入 | `refund-recipe.json` 不入库。按 README 的命令从本目录导出，或在同版向导中导出，请保持原样。每次均需手动重绑 |
 | 离线审阅 | `refund-template.zip` 不入库。按 README 用 `export_template.py` 导出，不可直接导入 |
 | 讲师脚本 | [`instructor/`](instructor/)，默认只做本地预览 |
+| 签名 MCP 客户端 | [`refund_client.py`](refund_client.py)，第三段直连专用 Gateway 的三次退款请求用它发出，每次运行只发一次 `tools/call`。离线测试为 [`test_refund_client.py`](test_refund_client.py) |
 
-讲师需另备完整 Launchpad 主线源码、安装依赖、个人实验环境、官方插件和禁重试测试客户端。仓库未附登录资料、插件项目或审批状态。讲师脚本已含 #429 和 #430 的修复，无需旧补丁。这是教学材料，未发布产品版本。
+讲师需另备完整 Launchpad 主线源码、安装依赖、个人实验环境和官方插件。禁重试的签名 MCP 客户端已随样例提供。仓库未附登录资料、插件项目或审批状态。讲师脚本已含 #429 和 #430 的修复，无需旧补丁。这是教学材料，未发布产品版本。
+
+## 签名 MCP 客户端
+
+`refund_client.py` 需要 Python 3.10 或更高版本和 `botocore`，用 `python3 -m pip install botocore` 安装。也可以在 `backend/` 用 `uv run python ../samples/refund-workshop/refund_client.py ...` 运行，后端的锁定环境已含 botocore。客户端只用默认 AWS 凭证链签名（SigV4，服务名 `bedrock-agentcore`），不读取、打印或保存凭证和签名。学员在第三段用自己的凭证运行它，需要对本人专用 Gateway 的 `bedrock-agentcore:InvokeGateway` 权限，资源限定为该网关的 ARN。把下面的 `<网关 ID>` 和 `<区域>` 换成资源卡上的专用 Gateway 和实验区域（`us-east-1` 或 `us-west-2`）：
+
+```bash
+python3 refund_client.py --gateway-id <网关 ID> --region <区域> --list-tools
+python3 refund_client.py --gateway-id <网关 ID> --region <区域> --case first
+```
+
+第一行只发 `initialize` 和 `tools/list`，不调用工具。`--case` 取 `first`、`retry` 或 `above`，对应 `cases.json` 的三个退款用例。每次运行新建一个 MCP 会话和一个新的策略会话，只发一次 `tools/call`，不重试、不跟随重定向。退出码 0 为放行，3 为网关拒绝（JSON-RPC `-32002`），4 为其他错误或未发出，5 为结果不明。结果不明时只读核对，不要再发同一用例。
 
 ## 本修订
 
 两份手册按 2026 年 12 月 17 日在一个新账号上的端到端实测修订，与 12 月 16 日分发包中的同名文件不再逐字节相同。实测走的是替代路径：对话用一个独立测试 Runtime，退款经对话触发。同日讲师在该账号代学员把第一段在 AWS Context Console 里做了一次，只问一次，截图脱敏后放进四个取景框，第一段的操作文字按截图里的界面改过。课堂向导选中 Context 后的部署、部署出的 Agent 和连续 90 分钟计时仍未验证。讲师指南的验证记录列出了验证过的内容、路径、用时和未验证项。
 
-本修订（PR #432）让实验在 us-east-1 和 us-west-2 两个区域都能运行，只改了手册中与区域有关的文字和下面的核对值。手册截图来自 us-west-2，在 us-east-1 中界面和操作相同。
+PR #432 让实验在 us-east-1 和 us-west-2 两个区域都能运行，只改了手册中与区域有关的文字和核对值。手册截图来自 us-west-2，在 us-east-1 中界面和操作相同。本修订（PR #433）加入学员运行的签名 MCP 客户端，只改了两册中与客户端有关的段落、学员包内容和下面的核对值。同一版本还合入了共享生产控制台 #435 和知识库页面区域文案 #436，讲师指南的验证记录写了它们改动的内容。
 
 手册提到的 `learner-kit.zip`、`instructor-kit.zip`、`MAIN.SHA256` 和分发包的校验清单由活动方另行分发，仓库不收录。
 
 ## 核对手册中的哈希
 
-手册在 PR #432 合并前定稿，合并提交号当时无法确定，所以手册不印提交号，改用下面这些在合并前就能确定的值。在含本修订的检出上，从仓库根目录运行：
+手册在 PR #433 合并前定稿，合并提交号当时无法确定，所以手册不印提交号，改用下面这些在合并前就能确定的值。在含本修订的检出上，从仓库根目录运行：
 
 ```bash
 git rev-parse HEAD:backend HEAD:frontend
@@ -41,12 +53,12 @@ sha256sum "$out/refund-recipe.json" "$out/refund-template.zip"
 
 | 对象 | 值 |
 |---|---|
-| `backend/` 树 | `48f323a70791c25d39477291b984f1129b9477ad` |
-| `frontend/` 树 | `d978aa2cc38cdc5c9f02282149d7ab9f72793867` |
+| `backend/` 树 | `c0f5acca38b097c0e3f50a984a9e764aebd33c03` |
+| `frontend/` 树 | `15a8252116aeca71b0bb560ebf4423161cb995cc` |
 | `refund-recipe.json` | `420360c0af7f3f5faa80bcfd0d1b7e3acb1a71264373588a1fd2802a2f41dec5` |
-| `refund-template.zip` | `54c263b41abaea980a630a9f14d873755baa9b528d85f2b4f12f6710fdb4da07` |
+| `refund-template.zip` | `e186bd1a3500367851b4a2d587533e19927267f82bc5bd5980b7e6758d2fa6d6` |
 
-`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `addd893f0cd11e666bed965d076fe04f0b56329065ffe0f1ff701e24e56102a0`）列出 27 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
+`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `e7377e0e29bdb70b8da99c844bcafaa680322676fa76aae0885593752c9cf3d9`）列出 30 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
 
 ## AWS 控制台取景框
 

@@ -238,7 +238,7 @@ article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline
 </ol>
 <p><strong>停下的条件</strong>　没有审批、资源共享、计划变化、模式不符、基线不空、日志无法关联或客户端不能控制次数。记下阻塞点，转去阅读附录并练习导出。演示记录不能填进个人实测栏。</p>
 <h4>75–85 分　只做三个模拟请求</h4>
-<p>两笔订单均未拆封，业务日固定为 2026 年 12 月 16 日，按北京时间都在申请期内。与讲师先核对私有账本、调用收据和日志基线。由获准的操作者使用讲师准备的 IAM 签名 MCP 客户端，每行一次 <code>tools/call</code>，禁用自动重试与重定向，三行分别使用新的策略会话。每次等证据对齐再进行下一行。不要同时在对话中请求退款，也不要直接调用下游函数。</p>
+<p>两笔订单均未拆封，业务日固定为 2026 年 12 月 16 日，按北京时间都在申请期内。与讲师先核对私有账本、调用收据和日志基线。由你本人用学员包根目录的 IAM 签名 MCP 客户端 <code>refund_client.py</code> 发出三行请求，凭证只用你自己的。每行运行一次，客户端只发一次 <code>tools/call</code>，不自动重试、不跟随重定向，每次新建 MCP 会话和策略会话。每次等证据对齐再进行下一行。不要同时在对话中请求退款，也不要直接调用下游函数。</p>
 <div class="grid wide" tabindex="0"><table>
 <thead>
 <tr>
@@ -273,6 +273,56 @@ article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline
 </tr>
 </tbody>
 </table></div>
+<p><strong>运行客户端</strong>　需要 Python 3.10 或更高版本和 <code>botocore</code>，先运行 <code>python3 -m pip install botocore</code>。在学员包根目录运行，客户端从同目录的 <code>refund-recipe.json</code> 读取上表的参数。<code>&lt;网关 ID&gt;</code> 和 <code>&lt;区域&gt;</code> 取自资源卡，区域为 <code>us-east-1</code> 或 <code>us-west-2</code>。先只读预检一次，它只发 <code>initialize</code> 和 <code>tools/list</code>，<code>tools=</code> 应只列出 <code>shop___refund</code>，<code>outcome=LISTED</code>。再按顺序每行运行一次，每次都等证据对齐再运行下一行。</p>
+<pre><code class="language-bash">python3 refund_client.py --gateway-id &lt;网关 ID&gt; --region &lt;区域&gt; --list-tools
+python3 refund_client.py --gateway-id &lt;网关 ID&gt; --region &lt;区域&gt; --case first
+python3 refund_client.py --gateway-id &lt;网关 ID&gt; --region &lt;区域&gt; --case retry
+python3 refund_client.py --gateway-id &lt;网关 ID&gt; --region &lt;区域&gt; --case above
+</code></pre>
+<p>客户端每行输出一项 <code>键=值</code>，不输出凭证、签名或授权头。退出码 0 为放行，3 为网关拒绝，4 为其他错误或请求未发出，5 为结果不明。</p>
+<div class="grid" tabindex="0"><table>
+<thead>
+<tr>
+<th>输出项</th>
+<th>对应的证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>case</code>、<code>tool</code>、<code>arguments</code>、<code>endpoint_host</code></td>
+<td>顺序、工具 <code>shop___refund</code>、order_id 和 amount_fen、本人专用 Gateway</td>
+</tr>
+<tr>
+<td><code>outcome</code>、<code>tool_status</code></td>
+<td>决策和下游：前两行应为 <code>ALLOWED</code> 加 <code>recorded</code>、<code>already_recorded</code>，第三行为 <code>DENIED</code></td>
+</tr>
+<tr>
+<td><code>jsonrpc_error_code</code>、<code>jsonrpc_error_message</code></td>
+<td>第三行的协议拒绝，应为 <code>-32002</code></td>
+</tr>
+<tr>
+<td><code>tools_call_http_status</code></td>
+<td>HTTP 状态</td>
+</tr>
+<tr>
+<td><code>tools_call_utc</code>、<code>tools_call_elapsed_ms</code></td>
+<td>请求开始时间和请求耗时，用来圈定日志时间窗</td>
+</tr>
+<tr>
+<td><code>policy_session_id</code>、<code>session_ref</code></td>
+<td>策略会话。三行的值应各不相同</td>
+</tr>
+<tr>
+<td><code>request_id</code>、<code>request_ref</code></td>
+<td>网关请求 ID，即网关应用日志里的 <code>request_id</code>。跟踪标识 <code>trace_id</code> 在同一条日志里</td>
+</tr>
+<tr>
+<td><code>receipt_ref</code>、<code>jsonrpc_result</code></td>
+<td>工具返回的账本回执。第二行应与第一行相同，即首次账本回执。每次执行新写的调用收据不在客户端输出里，要到账本桶的调用记录核对</td>
+</tr>
+</tbody>
+</table></div>
+<p>记分表只记 <code>_ref</code> 结尾的 16 位值和结论，原始会话 ID、请求 ID 和回执留在个人环境。退出码 5 或输出 <code>outcome=UNKNOWN</code> 时，请求可能已到达工具，不要再次运行这一行。</p>
 <p><strong>怎样判分</strong>　原 Dev 的三次 HTTP 都是 200，第三次 JSON-RPC 返回 <code>-32002</code>。必须把工具调用、策略会话、请求、实际命中策略及版本、下游日志和账本对齐。两份调用收据证明执行了两次，第二次返回第一次的账本回执，只记一笔。超额请求必须命中显式拒绝且无下游、无收据、无账目。IAM 403、模型口头拒绝、工具不可见、默认拒绝都不能替代。对话里看到的退款结果也不能判分。新账号实测经对话触发时，超额请求在对话里只返回 <code>UNCONFIRMED</code>，看不出是策略拒绝还是调用出错，要由讲师查网关应用日志。响应不明时只读核对，等待日志送达，禁止补发第四次。</p>
 <h4>85–90 分　导出，交回记录</h4>
 <p>回到 <strong>智能体 → 新建 Agent → Strands → 退款实验</strong>，选对项目，点<strong>使用课堂配置 → 导出脱敏模板</strong>。也可在已选中课堂配置的卡片直接导出。保存原样的 <code>refund-recipe.json</code>。它含固定教材、版本、资源占位符、规则与预期用例，不包含你的绑定、网络、审批或实测。对照学员包的 SHA-256 清单核实。提交脱敏的耗时和核对结果，私有记录按讲师要求保管。</p>
