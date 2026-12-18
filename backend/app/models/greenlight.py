@@ -1,0 +1,60 @@
+"""Ledger rows of the refund lab's Greenlight steward (``app.greenlight_steward``).
+
+* ``greenlight_conversations`` — one learner's conversation with the steward preset:
+  the Harness session it continues, and a bounded transcript for the console.
+* ``greenlight_changes`` — every change the model asked the learner to confirm
+  (Approve, Enforce, Switch to enforce, Rollback, Remove, Accept): the exact checked
+  command, what the model said it does, a one-time code, and who confirmed or rejected
+  it, when, and what the plugin returned. A change runs at most once, and only after
+  its owner confirms it with its code.
+"""
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, DateTime, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.core.project_scope import ProjectOwned
+from app.models.ledger import _id, _now
+
+
+class GreenlightConversation(ProjectOwned, Base):
+    __tablename__ = "greenlight_conversations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    owner: Mapped[str] = mapped_column(String(64))
+    # assistant.principal.principal_of: ``user:<id>`` / ``config-admin`` / ...
+    owner_principal: Mapped[str] = mapped_column(String(96), index=True)
+    harness_session_id: Mapped[str] = mapped_column(String(100))
+    # [{role: user|assistant|launchpad, text, at}] — display only; the Harness session
+    # carries the model's context
+    transcript: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    busy: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class GreenlightChange(ProjectOwned, Base):
+    __tablename__ = "greenlight_changes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    conversation_id: Mapped[str] = mapped_column(String(32), index=True)
+    owner_principal: Mapped[str] = mapped_column(String(96))
+    kind: Mapped[str] = mapped_column(String(32))
+    argv: Mapped[list[str]] = mapped_column(JSON)
+    stdin: Mapped[str | None] = mapped_column(Text, default=None)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    code: Mapped[str] = mapped_column(String(16))
+    # pending → running → executed | failed; pending → rejected | expired | superseded
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    decided_by: Mapped[str | None] = mapped_column(String(64), default=None)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    exit_code: Mapped[int | None] = mapped_column(default=None)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    # whether the next turn already told the model how the change ended
+    reported: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

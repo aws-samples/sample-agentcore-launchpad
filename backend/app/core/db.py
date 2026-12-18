@@ -226,6 +226,7 @@ def init_db(bind=None) -> None:
     from app.models import announcement as _announcement_models  # noqa: F401
     from app.models import assistant as _assistant_models  # noqa: F401
     from app.models import dlc as _dlc_models  # noqa: F401 — Agent-DLC tables
+    from app.models import greenlight as _greenlight_models  # noqa: F401 — refund lab steward
     from app.models import lambda_tools as _lambda_tool_models  # noqa: F401 — projects §15.8
     from app.models import mcp_review as _mcp_review_models  # noqa: F401 — projects §15.6
     from app.models import network as _network_models  # noqa: F401 — projects §12

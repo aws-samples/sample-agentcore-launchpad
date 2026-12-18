@@ -134,6 +134,9 @@ def install_system_agent(
 
     require_admin(request)  # belt and braces with ROUTE_POLICY
     preset = _preset(preset_key)
+    if not catalogue.is_available(preset):
+        # a workshop preset installs only where its workshop is configured
+        raise NotFoundError("system_agent.unknown", f"no system preset named '{preset_key}'")
     stored = service.find_installed(db, ws.id, preset)
     edit = req.edit()
     if edit is not None:

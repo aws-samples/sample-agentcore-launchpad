@@ -42,6 +42,7 @@ SYSTEM_SKILLS_PREFIX = "system-skills"
 AWS_KNOWLEDGE_MCP_URL = "https://knowledge-mcp.global.api.aws"
 AWS_KNOWLEDGE_TOOL_NAME = "aws_knowledge"
 ARCHITECT_KEY = "aws-agent-solution-architect"
+GREENLIGHT_STEWARD_KEY = "greenlight-steward"
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,9 @@ class SystemPreset:
     # claim TTL is derived from the stored value (``assistant.service.claim_ttl_s``).
     timeout_seconds: int = 1500
     skill_dir: str = ""  # directory name under SKILLS_ROOT
+    # Whether the Harness mounts the public AWS Knowledge MCP server (the architect's
+    # one tool). A preset without it is created with no tool at all.
+    knowledge_tool: bool = True
 
     def default_options(self) -> "InstallOptions":
         """What a first install with an empty body gets. The architect's model is
@@ -82,6 +86,11 @@ class SystemPreset:
         model_id = self.model_id
         if self.key == ARCHITECT_KEY:
             model_id = get_settings().architect_model_id.strip() or self.model_id
+        elif self.key == GREENLIGHT_STEWARD_KEY:
+            from app.greenlight_steward import binding as steward_binding
+
+            cfg = steward_binding.config()
+            model_id = (cfg.model_id if cfg else "") or self.model_id
         return InstallOptions(
             model_id=model_id,
             model_source=self.model_source,
@@ -172,6 +181,64 @@ ARCHITECT = SystemPreset(
 
 PRESETS: dict[str, SystemPreset] = {ARCHITECT.key: ARCHITECT}
 
+GREENLIGHT_STEWARD_SYSTEM_PROMPT = """\
+# AWS Greenlight steward (refund lab)
+
+You run AWS Greenlight for Agents for one learner, who is the policy owner of their own
+refund gateway. You propose; the learner decides.
+
+How you work:
+1. Reply in the language of the learner's most recent message. AWS, Greenlight and Cedar
+   terms may stay in English.
+2. Your first action in a conversation is `greenlight_read` of `SKILL.md`; then read each
+   reference it names when it names it, whole (follow `offset` until `complete`). Follow
+   the skill's stages: onboard, propose (Analyze / Verify), decide, approve, enforce,
+   switch the engine to enforce.
+3. Where the skill says to run `sh scripts/run …`, call `greenlight_run` with that exact
+   command. Write `<project>` for `--project-dir`. You have no shell, no AWS CLI and no
+   dogwood CLI; `sh scripts/tool …` is not available. Launchpad fixes the profile, the
+   Region, the project folder, the gateway, its policy engine and the results bucket: the
+   first message of the conversation lists them. Use exactly those, never ask the learner
+   for them, and never offer another account, Region, gateway, profile or bucket.
+4. Where the skill says to use the question tool, write its `askText` (or the question it
+   builds) as your message, exactly, and end your turn. The learner's next message is the
+   answer; record it as the skill says.
+5. Approve (`project.approval approve`) and every `agentcore.deploy apply` or `accept`
+   never go through `greenlight_run`. When the learner has chosen one in the skill's own
+   question, call `greenlight_request_change` with the command, its kind (`approve`,
+   `enforce`, `switch_to_enforce`, `rollback`, `remove` or `accept`) and a short summary,
+   tell the learner they confirm or reject it in the console, and end your turn. Never say
+   a change happened until a `[Launchpad]` note at the start of a later message says it
+   ran, and then report exactly what it returned.
+6. Skip what the lab does not offer: the sample agent, Strands Box, access analysis,
+   creating a results bucket, exports, and signing in. If a step needs one of them, say so
+   in one line and go on.
+7. Never invent policy ids, results, ARNs or decisions. Show plugin errors in plain words.
+   Keep credentials and secrets out of every message.
+"""
+
+GREENLIGHT_STEWARD = SystemPreset(
+    key=GREENLIGHT_STEWARD_KEY,
+    name="greenlight-steward",
+    label="AWS Greenlight steward (refund lab)",
+    description=(
+        "Refund-lab preset Harness that runs AWS Greenlight for Agents for the learner. "
+        "No shell or file tools: the Launchpad backend runs each Greenlight action under "
+        "the console's identity, scoped to the lab's gateway, and runs Approve, Enforce "
+        "and Switch to enforce only after the learner confirms them in the console."
+    ),
+    skill_version="0.1.0",
+    system_prompt=GREENLIGHT_STEWARD_SYSTEM_PROMPT,
+    # nothing at create: the three inline functions are sent per invoke (service.py)
+    allowed_tools=(),
+    model_id="global.openai.gpt-6.2-sol",
+    max_tokens=32768,
+    reasoning_effort="medium",
+    max_iterations=100,
+    timeout_seconds=1500,
+    knowledge_tool=False,
+)
+
 # Earlier builds' catalogue default for ``timeout_seconds``. A stored preset spec that
 # still carries it is taken as "never changed by an administrator" and moved to the
 # current default once (``system_agents.timeout_migration``); any other stored value
@@ -191,11 +258,35 @@ RESERVED_AGENT_NAMES: frozenset[str] = frozenset(p.name for p in PRESETS.values(
 
 
 def get_preset(key: str) -> SystemPreset | None:
+    """Any preset by key, available or not: an installed row stays maintainable (and
+    uninstallable) after its workshop configuration is gone."""
+    if key == GREENLIGHT_STEWARD_KEY:
+        return GREENLIGHT_STEWARD
     return PRESETS.get(key)
 
 
+def is_available(preset: SystemPreset) -> bool:
+    """Whether this console offers the preset for install. The architect always; the
+    Greenlight steward only with a refund lab binding and the operator's plugin install
+    (``settings.greenlight_steward``), so a console without them is unchanged."""
+    if preset.key != GREENLIGHT_STEWARD_KEY:
+        return True
+    from app.greenlight_steward import binding as steward_binding
+
+    return steward_binding.enabled()
+
+
+def listed_presets() -> list[SystemPreset]:
+    presets = list(PRESETS.values())
+    if is_available(GREENLIGHT_STEWARD):
+        presets.append(GREENLIGHT_STEWARD)
+    return presets
+
+
 def is_reserved_name(name: str) -> bool:
-    return name in RESERVED_AGENT_NAMES
+    return name in RESERVED_AGENT_NAMES or (
+        name == GREENLIGHT_STEWARD.name and is_available(GREENLIGHT_STEWARD)
+    )
 
 
 # The spec members an administrator may set through the maintenance route. Everything
@@ -305,7 +396,9 @@ def build_spec(
                 name=AWS_KNOWLEDGE_TOOL_NAME,
                 config={"url": AWS_KNOWLEDGE_MCP_URL, "auth": "none"},
             )
-        ],
+        ]
+        if preset.knowledge_tool
+        else [],
         skills=[preset.skill_uri(bucket, digest)],
         allowed_tools=list(preset.allowed_tools),
         memory={"short_term": False, "long_term": False, "memory_id": None},
