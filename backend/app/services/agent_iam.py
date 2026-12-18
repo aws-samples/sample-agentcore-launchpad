@@ -1141,15 +1141,21 @@ class ProjectBoundary:
 
 
 def verify_workshop_role(iam, agent: Agent, spec: AgentSpec, ctx: RoleContext,
-                         role_id: str | None) -> str:
+                         role_id: str | None, *, adopting: bool = False) -> str:
     """Read-only verification, shared by provision and every Runtime write attempt.
 
     An IAM role name and ARN can be reused. Only the RoleId observed by provision
     identifies that role. Reject incomplete inventory instead of guessing.
+
+    The role carries exactly the lab's `agent_role_boundary_arn`, or no boundary when
+    that is unset. `adopting` (provision's check before it reconciles an existing role)
+    also accepts a missing boundary, which provision then adds; a different one is
+    never replaced.
     """
-    from app.services.refund_workshop import require
+    from app.services.refund_workshop import agent_role_boundary, require
 
     require(isinstance(role_id, str) and role_id.strip())
+    expected_boundary = agent_role_boundary(spec, ctx)
     name = role_name_for(agent.name, agent.id)
     policy = capability_policy_name(agent.name)
     role = iam.get_role(RoleName=name)["Role"]
@@ -1159,8 +1165,15 @@ def verify_workshop_role(iam, agent: Agent, spec: AgentSpec, ctx: RoleContext,
         and {"Key": MANAGED_TAG_KEY, "Value": agent.id} in role.get("Tags", [])
         and {"Key": "launchpad:managed", "Value": "true"} in role.get("Tags", [])
         and role.get("AssumeRolePolicyDocument") == trust_policy(ctx)
-        and "PermissionsBoundary" not in role
     )
+    if not expected_boundary:
+        require("PermissionsBoundary" not in role)
+    elif not (adopting and "PermissionsBoundary" not in role):
+        actual_boundary = role.get("PermissionsBoundary")
+        require(
+            isinstance(actual_boundary, dict)
+            and actual_boundary.get("PermissionsBoundaryArn") == expected_boundary
+        )
     attached = iam.list_attached_role_policies(RoleName=name)
     inline = iam.list_role_policies(RoleName=name)
     require(
@@ -1199,17 +1212,22 @@ def ensure_role(
     """
     name = role_name_for(agent.name, agent.id)
     trust = json.dumps(trust_policy(ctx, runtime_arn))
+    extra: dict[str, Any] = {}
+    workshop_boundary = ""
     if spec.refund_workshop:
-        from app.services.refund_workshop import require
+        from app.services.refund_workshop import agent_role_boundary, require
 
         require(boundary is None and pin_role is not None)
         # Check the complete binding before the first write, including on resume.
         policy_document(spec, ctx, inbound_jwt=_resolves_to_jwt(agent))
+        # the lab's fixed boundary (`refund_workshop.agent_role_boundary_arn`), if set
+        workshop_boundary = agent_role_boundary(spec, ctx)
+        if workshop_boundary:
+            extra["PermissionsBoundary"] = workshop_boundary
     tags = [
         {"Key": MANAGED_TAG_KEY, "Value": agent.id},
         {"Key": "launchpad:managed", "Value": "true"},
     ]
-    extra: dict[str, Any] = {}
     if boundary is not None:
         tags += boundary.tags()
         extra["PermissionsBoundary"] = boundary.policy_arn
@@ -1229,8 +1247,15 @@ def ensure_role(
             raise
         role = iam.get_role(RoleName=name)["Role"]
         if spec.refund_workshop:
-            # Never repair or adopt a drifted teaching role by name.
-            verify_workshop_role(iam, agent, spec, ctx, role.get("RoleId"))
+            # Never repair or adopt a drifted teaching role by name. The one repair is
+            # adding the configured boundary to a role that has none (e.g. one made
+            # before the boundary was configured); a different boundary is refused.
+            verify_workshop_role(iam, agent, spec, ctx, role.get("RoleId"), adopting=True)
+            if workshop_boundary and "PermissionsBoundary" not in role:
+                iam.put_role_permissions_boundary(
+                    RoleName=name, PermissionsBoundary=workshop_boundary
+                )
+                log(f"permissions boundary {workshop_boundary.rsplit('/', 1)[-1]} on {name}")
         role_arn = role["Arn"]
         # Adopting: refresh the trust policy so a tightened condition still lands.
         iam.update_assume_role_policy(RoleName=name, PolicyDocument=trust)
