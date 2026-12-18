@@ -810,7 +810,7 @@
           "description": "平台托管的顾问型 Harness，把 AI Agent 业务需求转化为评估优先、生产级的 AWS 方案设计。通过公共 AWS Knowledge MCP 服务器核验 AWS 事实，并从带版本的 S3 技能包加载方法论。"
         },
         "greenlight-steward": {
-          "description": "退款实验专用的预置 Harness，替学员运行 AWS Greenlight for Agents。没有 shell 和文件工具：每个 Greenlight 动作都由 Launchpad 后端以控制台身份、在实验网关范围内执行；Approve、Enforce 和 Switch to enforce 只在学员于控制台确认后执行。"
+          "description": "预置 Harness，为一个纳管网关（或退款实验的网关）运行 AWS Greenlight for Agents。没有 shell 和文件工具：每个 Greenlight 动作都由 Launchpad 后端以控制台身份、在该网关范围内执行；Approve、Enforce 和 Switch to enforce 只在用户确认后执行。"
         }
       },
       "retryUninstall": "重试卸载",
@@ -10655,7 +10655,9 @@
           "needPath": "数据路径"
         },
         "http403Hint": "请求已获授权，但网关返回了 403——通常是护栏阻断了结果；带有效果信息的策略 span 可能仍在写入中，请几分钟后刷新。"
-      }
+      },
+      "greenlight": "Greenlight",
+      "greenlightHint": "为此网关打开 AWS Greenlight for Agents"
     },
     "assistant": {
       "clear": "清除",
@@ -13096,8 +13098,8 @@
     },
     "greenlight": {
       "title": "Greenlight 助手",
-      "desc": "退款实验 · 你是策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
-      "disabled": "Greenlight 助手只在退款实验（Refund lab）项目中提供，且需要运维人员先安装 AWS Greenlight for Agents 插件。请切换到 Refund lab 项目，或按实验讲义的方案一操作。",
+      "desc": "你是策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
+      "disabled": "此控制台未开启 Greenlight：运维人员尚未安装 AWS Greenlight for Agents 插件。退款实验请按讲义的方案一操作。",
       "notInstalled": "请管理员先在“系统预置”中安装 Greenlight 助手。",
       "openPresets": "打开系统预置",
       "threadTitle": "对话",
@@ -13149,7 +13151,7 @@
       "confirmHint": "30 分钟内有效，只能用一次。助手看不到这个确认码。",
       "runningNote": "正在以控制台自己的身份执行，完成后此卡片会更新。",
       "resultLabel": "结果（退出码 {{code}}）",
-      "factsTitle": "本实验的固定值",
+      "factsTitle": "本范围的固定值",
       "factsSub": "助手只能操作这些资源",
       "facts": {
         "model": "模型",
@@ -13157,7 +13159,20 @@
         "gateway": "网关",
         "engine": "策略引擎",
         "dashboard": "仪表板",
-        "results": "结果桶"
+        "results": "结果桶",
+        "scope": "范围"
+      },
+      "descGateway": "网关 {{gateway}} · 你是它的策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
+      "pickGateway": "请从网关治理页面的某个网关打开 Greenlight：先纳管网关、关联策略引擎，再选择 Greenlight。",
+      "openGovernance": "打开网关治理",
+      "preview": {
+        "region": "AWS Greenlight for Agents（预览版）在 {{region}} 不可用，只在 {{regions}} 提供。",
+        "notListed": "账号 {{account}} 不在此控制台的 Greenlight 预览白名单中。",
+        "denied": "Greenlight 拒绝了账号 {{account}}：只有加入白名单的账号才能调用预览版。请联系运维人员申请访问。"
+      },
+      "scopeKind": {
+        "refund_lab": "退款实验",
+        "gateway": "纳管网关"
       }
     }
   },

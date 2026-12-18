@@ -1,7 +1,8 @@
 /**
- * Typed client of the refund lab's Greenlight steward (`/api/greenlight-steward`,
- * backend `app/greenlight_steward`). Every call pins the project the page shows: the
- * steward only answers inside the configured refund lab project.
+ * Typed client of AWS Greenlight for Agents in Launchpad (`/api/greenlight-steward`,
+ * backend `app/greenlight_steward`). A conversation has one scope: a gateway the
+ * workspace manages with a policy engine attached (opened from the governance page),
+ * or the refund lab in its lab project. Every call pins the project the page shows.
  *
  * The steward proposes; a change (Approve, Enforce, Switch to enforce, …) runs only
  * when its owner confirms it with its one-time code (`confirm`).
@@ -10,6 +11,7 @@ import { ApiError, AUTH_UNAUTHORIZED_EVENT, getJson, sendJson } from "../api";
 import { PROJECT_HEADER } from "../workspace-header";
 
 export interface GreenlightFacts {
+  scope: "refund_lab" | "gateway";
   profile: string;
   region: string;
   account: string;
@@ -22,9 +24,38 @@ export interface GreenlightFacts {
   project_dir: string;
 }
 
+/** Whether this account and Region can use the Greenlight preview (no AWS call). */
+export interface GreenlightPreview {
+  region: string;
+  regions: string[];
+  region_supported: boolean;
+  account: string;
+  /** the operator's allowlist: null when the operator did not state one */
+  account_allowlisted: boolean | null;
+  /** `denied` once a Greenlight call was refused for this account */
+  access: "unknown" | "ok" | "denied";
+  usable: boolean;
+}
+
+/** One scope a conversation may act on (`GET …/gateways/{id}`, or the refund lab). */
+export interface GreenlightScopeInfo {
+  model_id: string;
+  facts: GreenlightFacts;
+  preview: GreenlightPreview;
+}
+
 export type GreenlightStatus =
   | { enabled: false }
-  | { enabled: true; installed: boolean; model_id: string; facts: GreenlightFacts };
+  | {
+      enabled: true;
+      installed: boolean;
+      model_id: string;
+      preview: GreenlightPreview;
+      /** the refund lab's scope, in its lab project only */
+      refund_lab: GreenlightScopeInfo | null;
+    };
+
+export type GreenlightScopeRequest = { kind: "refund_lab" } | { kind: "gateway"; gateway_id: string };
 
 export type GreenlightChangeKind =
   | "approve" | "enforce" | "switch_to_enforce" | "rollback" | "remove" | "accept";
@@ -59,6 +90,7 @@ export interface GreenlightTranscriptRow {
 
 export interface GreenlightConversation {
   id: string;
+  scope: { kind: "refund_lab" | "gateway"; gateway_id: string | null };
   owner: string;
   busy: boolean;
   transcript: GreenlightTranscriptRow[];
@@ -72,8 +104,10 @@ const change = (id: string) => `${base}/changes/${encodeURIComponent(id)}`;
 
 export const greenlightApi = {
   status: (project: string | null) => getJson<GreenlightStatus>(base, project),
-  createConversation: (project: string | null) =>
-    sendJson<GreenlightConversation>(`${base}/conversations`, "POST", undefined, project),
+  gateway: (gatewayId: string, project: string | null) =>
+    getJson<GreenlightScopeInfo>(`${base}/gateways/${encodeURIComponent(gatewayId)}`, project),
+  createConversation: (scope: GreenlightScopeRequest, project: string | null) =>
+    sendJson<GreenlightConversation>(`${base}/conversations`, "POST", { scope }, project),
   conversation: (id: string, project: string | null) =>
     getJson<GreenlightConversation>(conversation(id), project),
   change: (id: string, project: string | null) => getJson<GreenlightChange>(change(id), project),

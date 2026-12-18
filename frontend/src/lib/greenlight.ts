@@ -11,6 +11,10 @@ import type {
 
 export const GREENLIGHT_CHANGE_POLL_MS = 3000;
 
+/** The Greenlight page for one managed gateway (the governance page links here). */
+export const greenlightPath = (gatewayId: string) =>
+  `/v2/greenlight?gateway=${encodeURIComponent(gatewayId)}`;
+
 export interface GreenlightLiveRow {
   role: "user" | "assistant" | "launchpad" | "tool" | "error";
   text: string;

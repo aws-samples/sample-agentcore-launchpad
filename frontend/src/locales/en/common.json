@@ -810,7 +810,7 @@
           "description": "Platform-managed advisory Harness that turns an AI-agent business requirement into an evaluation-first, production-grade AWS design. Verifies AWS facts through the public AWS Knowledge MCP server and loads its methodology from a versioned S3 skill bundle."
         },
         "greenlight-steward": {
-          "description": "Refund-lab preset Harness that runs AWS Greenlight for Agents for the learner. No shell or file tools: the Launchpad backend runs each Greenlight action under the console's identity, scoped to the lab's gateway, and runs Approve, Enforce and Switch to enforce only after the learner confirms them in the console."
+          "description": "Preset Harness that runs AWS Greenlight for Agents for one managed gateway (or the refund lab's). No shell or file tools: the Launchpad backend runs each Greenlight action under the console's identity, scoped to that gateway, and runs Approve, Enforce and Switch to enforce only after the user confirms them."
         }
       },
       "retryUninstall": "RETRY UNINSTALL",
@@ -10655,7 +10655,9 @@
           "needPath": "a data path"
         },
         "http403Hint": "The request was allowed but the Gateway answered 403 — typically a guardrail blocked the result; the policy span with the effect may still be on its way. Refresh in a few minutes."
-      }
+      },
+      "greenlight": "Greenlight",
+      "greenlightHint": "Open AWS Greenlight for Agents for this gateway"
     },
     "assistant": {
       "clear": "Clear",
@@ -13096,8 +13098,8 @@
     },
     "greenlight": {
       "title": "Greenlight steward",
-      "desc": "Refund lab · you are the policy owner: the steward runs AWS Greenlight for Agents and proposes; nothing changes on your gateway until you confirm it here.",
-      "disabled": "The Greenlight steward is available only in the Refund lab project, once the operator has installed the AWS Greenlight for Agents plugin. Switch to the Refund lab project, or follow the lab guide's option 1.",
+      "desc": "You are the policy owner: the steward runs AWS Greenlight for Agents and proposes; nothing changes on the gateway until you confirm it here.",
+      "disabled": "Greenlight is off on this console: the operator has not installed the AWS Greenlight for Agents plugin. In the refund lab, follow the lab guide's option 1.",
       "notInstalled": "An administrator installs the Greenlight steward preset first (System presets).",
       "openPresets": "Open System presets",
       "threadTitle": "Conversation",
@@ -13149,7 +13151,7 @@
       "confirmHint": "Valid for 30 minutes and once. The steward never sees this code.",
       "runningNote": "Running on the console under its own identity. This card updates when it finishes.",
       "resultLabel": "Result (exit code {{code}})",
-      "factsTitle": "This lab's fixed values",
+      "factsTitle": "This scope's fixed values",
       "factsSub": "The steward may act only on these",
       "facts": {
         "model": "Model",
@@ -13157,7 +13159,20 @@
         "gateway": "Gateway",
         "engine": "Policy engine",
         "dashboard": "Dashboard",
-        "results": "Results bucket"
+        "results": "Results bucket",
+        "scope": "Scope"
+      },
+      "descGateway": "Gateway {{gateway}} · you own its policies: the steward runs AWS Greenlight for Agents and proposes; nothing changes on the gateway until you confirm it here.",
+      "pickGateway": "Open Greenlight from a gateway on the governance page: Manage the gateway, attach a policy engine, then choose Greenlight.",
+      "openGovernance": "Open gateway governance",
+      "preview": {
+        "region": "AWS Greenlight for Agents (preview) is not available in {{region}}. It runs in {{regions}}.",
+        "notListed": "Account {{account}} is not on this console's Greenlight preview allowlist.",
+        "denied": "Greenlight refused account {{account}}: only allowlisted accounts may call the preview. Ask the operator to request access."
+      },
+      "scopeKind": {
+        "refund_lab": "Refund lab",
+        "gateway": "Managed gateway"
       }
     }
   },

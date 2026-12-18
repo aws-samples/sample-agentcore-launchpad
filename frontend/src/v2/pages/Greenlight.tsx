@@ -8,6 +8,9 @@ import {
   openGreenlightTurn,
   type GreenlightChange,
   type GreenlightConversation,
+  type GreenlightPreview,
+  type GreenlightScopeInfo,
+  type GreenlightScopeRequest,
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
 import { sseEvents } from "../../lib/assistant";
@@ -30,19 +33,26 @@ import "./assistant/assistant.css";
 import "./greenlight/greenlight.css";
 
 /**
- * Greenlight 助手 — the refund lab learner's page (project-scoped, `/v2/greenlight`).
- * The learner talks to the `greenlight-steward` preset; every change it proposes shows
- * here with its exact command, the model's explanation and a one-time code, and runs
- * only when the learner confirms it. `?conversation=<id>` reopens a conversation.
+ * Greenlight — AWS Greenlight for Agents for one gateway (`/v2/greenlight`).
+ * `?gateway=<id>` opens it for a gateway the workspace manages with a policy engine
+ * attached (the governance page links here); without it, the refund lab's scope in its
+ * lab project. Every change the steward proposes shows here with its exact command,
+ * the model's explanation and a one-time code, and runs only when the user confirms
+ * it. `?conversation=<id>` reopens a conversation.
  */
 export function V2Greenlight() {
   const { t } = useTranslation();
   const { current } = useProject();
   const project = current?.id ?? null;
+  const [params] = useSearchParams();
+  const gatewayId = params.get("gateway");
   const status = useLoad(() => greenlightApi.status(project), `greenlight:${project}`);
   return (
     <div data-testid="v2-greenlight">
-      <PageHeader title={t("v2.greenlight.title")} desc={t("v2.greenlight.desc")} />
+      <PageHeader
+        title={t("v2.greenlight.title")}
+        desc={gatewayId ? t("v2.greenlight.descGateway", { gateway: gatewayId }) : t("v2.greenlight.desc")}
+      />
       {status.loading && !status.data ? (
         <Spin />
       ) : status.error ? (
@@ -50,14 +60,22 @@ export function V2Greenlight() {
           {status.error}
         </Alert>
       ) : status.data ? (
-        <GreenlightGate status={status.data} project={project} />
+        <GreenlightGate status={status.data} project={project} gatewayId={gatewayId} />
       ) : null}
     </div>
   );
 }
 
 /** What the page shows before a conversation can start. */
-export function GreenlightGate({ status, project }: { status: GreenlightStatus; project: string | null }) {
+export function GreenlightGate({
+  status,
+  project,
+  gatewayId,
+}: {
+  status: GreenlightStatus;
+  project: string | null;
+  gatewayId?: string | null;
+}) {
   const { t } = useTranslation();
   if (!status.enabled) {
     return <Alert tone="info"><span data-testid="greenlight-disabled">{t("v2.greenlight.disabled")}</span></Alert>;
@@ -69,18 +87,79 @@ export function GreenlightGate({ status, project }: { status: GreenlightStatus; 
       </Alert>
     );
   }
-  return <GreenlightWorkspace status={status} project={project} />;
+  if (gatewayId) return <GatewayScope gatewayId={gatewayId} project={project} />;
+  if (status.refund_lab) {
+    return <GreenlightScoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} />;
+  }
+  return (
+    <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>
+      <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.pickGateway")}</span>
+    </Alert>
+  );
 }
 
-export function GreenlightFactsCard({ status }: { status: Extract<GreenlightStatus, { enabled: true }> }) {
+function GatewayScope({ gatewayId, project }: { gatewayId: string; project: string | null }) {
   const { t } = useTranslation();
-  const f = status.facts;
+  const scope = useLoad(() => greenlightApi.gateway(gatewayId, project), `greenlight-gw:${project}:${gatewayId}`);
+  if (scope.loading && !scope.data) return <Spin />;
+  if (scope.error || !scope.data) {
+    return (
+      <Alert
+        tone="warn"
+        action={<a className="v2-link" href={`/v2/governance?view=gateway&gateway=${encodeURIComponent(gatewayId)}`}>
+          {t("v2.greenlight.openGovernance")}
+        </a>}
+      >
+        <span data-testid="greenlight-scope-error">{scope.error}</span>
+      </Alert>
+    );
+  }
+  return <GreenlightScoped scope={scope.data} request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />;
+}
+
+/** Why the preview cannot be used here — said before any call fails. */
+export function PreviewNotice({ preview }: { preview: GreenlightPreview }) {
+  const { t } = useTranslation();
+  if (preview.usable) return null;
+  const reason = !preview.region_supported
+    ? t("v2.greenlight.preview.region", { region: preview.region, regions: preview.regions.join(", ") })
+    : preview.account_allowlisted === false
+      ? t("v2.greenlight.preview.notListed", { account: preview.account })
+      : t("v2.greenlight.preview.denied", { account: preview.account });
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <Alert tone="warn"><span data-testid="greenlight-preview-unavailable">{reason}</span></Alert>
+    </div>
+  );
+}
+
+function GreenlightScoped({
+  scope,
+  request,
+  project,
+}: {
+  scope: GreenlightScopeInfo;
+  request: GreenlightScopeRequest;
+  project: string | null;
+}) {
+  return (
+    <>
+      <PreviewNotice preview={scope.preview} />
+      <GreenlightWorkspace scope={scope} request={request} project={project} />
+    </>
+  );
+}
+
+export function GreenlightFactsCard({ scope }: { scope: GreenlightScopeInfo }) {
+  const { t } = useTranslation();
+  const f = scope.facts;
   return (
     <Card title={t("v2.greenlight.factsTitle")} sub={t("v2.greenlight.factsSub")} testId="greenlight-facts">
       <Descriptions
         one
         items={[
-          { label: t("v2.greenlight.facts.model"), value: <span className="mono">{status.model_id}</span> },
+          { label: t("v2.greenlight.facts.scope"), value: t(`v2.greenlight.scopeKind.${f.scope}`) },
+          { label: t("v2.greenlight.facts.model"), value: <span className="mono">{scope.model_id}</span> },
           { label: t("v2.greenlight.facts.region"), value: <span className="mono">{f.region}</span> },
           { label: t("v2.greenlight.facts.gateway"), value: <span className="mono">{f.gateway_id}</span> },
           { label: t("v2.greenlight.facts.engine"), value: <span className="mono">{f.policy_engine_arn}</span> },
@@ -96,10 +175,12 @@ export function GreenlightFactsCard({ status }: { status: Extract<GreenlightStat
 }
 
 function GreenlightWorkspace({
-  status,
+  scope,
+  request,
   project,
 }: {
-  status: Extract<GreenlightStatus, { enabled: true }>;
+  scope: GreenlightScopeInfo;
+  request: GreenlightScopeRequest;
   project: string | null;
 }) {
   const { t } = useTranslation();
@@ -153,7 +234,7 @@ function GreenlightWorkspace({
 
   const start = async () => {
     try {
-      const conv = await greenlightApi.createConversation(project);
+      const conv = await greenlightApi.createConversation(request, project);
       setParams((cur) => {
         const next = new URLSearchParams(cur);
         next.set("conversation", conv.id);
@@ -211,7 +292,11 @@ function GreenlightWorkspace({
       <div>
         <Card
           title={t("v2.greenlight.threadTitle")}
-          end={<Button size="sm" onClick={start} testId="greenlight-new">{t("v2.greenlight.newConversation")}</Button>}
+          end={
+            <Button size="sm" disabled={!scope.preview.usable} onClick={start} testId="greenlight-new">
+              {t("v2.greenlight.newConversation")}
+            </Button>
+          }
           testId="greenlight-thread-card"
         >
           {error && <div style={{ marginBottom: 12 }}><Alert tone="error">{error}</Alert></div>}
@@ -224,7 +309,7 @@ function GreenlightWorkspace({
               rows={rows}
               busy={busy}
               input={input}
-              disabled={conversation.busy && !busy}
+              disabled={(conversation.busy && !busy) || !scope.preview.usable}
               onInput={setInput}
               onSend={() => void send()}
             />
@@ -241,7 +326,7 @@ function GreenlightWorkspace({
             onReject={(c) => void decide(c, "reject")}
           />
         </Card>
-        <GreenlightFactsCard status={status} />
+        <GreenlightFactsCard scope={scope} />
       </div>
     </div>
   );

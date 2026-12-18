@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
 import type { GreenlightChange } from "../../../lib/api/greenlight";
-import { GreenlightChanges, GreenlightFactsCard, GreenlightGate } from "../Greenlight";
+import type { GreenlightPreview } from "../../../lib/api/greenlight";
+import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
 import { GreenlightThread } from "./Thread";
 
@@ -19,7 +20,12 @@ const card = (c: GreenlightChange, busy: "confirm" | "reject" | null = null, err
   renderToStaticMarkup(
     <ChangeCard change={c} busy={busy} error={error} onConfirm={() => undefined} onReject={() => undefined} />,
   );
+const PREVIEW: GreenlightPreview = {
+  region: "us-east-1", regions: ["us-east-1"], region_supported: true, account: "123456789012",
+  account_allowlisted: null, access: "unknown", usable: true,
+};
 const FACTS = {
+  scope: "refund_lab" as const,
   profile: "launchpad-greenlight", region: "us-east-1", account: "123456789012",
   gateway_id: "rw90-123456789012-refund-abcdefghij",
   gateway_arn: "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/rw90-123456789012-refund-abcdefghij",
@@ -78,23 +84,43 @@ describe("V2 Greenlight steward page", () => {
     expect(html).toContain('data-testid="greenlight-no-changes"');
   });
 
-  it("outside the lab, and before the preset is installed, says what is missing", () => {
-    const off = renderToStaticMarkup(
-      <GreenlightGate status={{ enabled: false }} project="proj-test" />,
-    );
+  it("off, not installed, and with no scope, says what is missing", () => {
+    const off = renderToStaticMarkup(<GreenlightGate status={{ enabled: false }} project="proj-test" />);
     expect(off).toContain('data-testid="greenlight-disabled"');
-    expect(off).toContain("Refund lab project");
+    expect(off).toContain("plugin");
+    const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null };
     const notInstalled = renderToStaticMarkup(
-      <GreenlightGate status={{ enabled: true, installed: false, model_id: "m", facts: FACTS }} project="refund-lab" />,
+      <GreenlightGate status={{ ...base, installed: false }} project="refund-lab" />,
     );
     expect(notInstalled).toContain('data-testid="greenlight-not-installed"');
     expect(notInstalled).toContain('href="/agents/new"');
+    const noScope = renderToStaticMarkup(<GreenlightGate status={{ ...base, installed: true }} project="p" />);
+    expect(noScope).toContain('data-testid="greenlight-pick-gateway"');
+    expect(noScope).toContain('href="/v2/governance"');
   });
 
-  it("the facts card names the lab's fixed resources", () => {
-    const html = renderToStaticMarkup(
-      <GreenlightFactsCard status={{ enabled: true, installed: true, model_id: "global.openai.gpt-6.1-sol", facts: FACTS }} />,
+  it("says why the preview cannot be used before any call fails", () => {
+    expect(renderToStaticMarkup(<PreviewNotice preview={PREVIEW} />)).toBe("");
+    const region = renderToStaticMarkup(
+      <PreviewNotice preview={{ ...PREVIEW, region: "us-west-2", region_supported: false, usable: false }} />,
     );
+    expect(region).toContain("us-west-2");
+    expect(region).toContain("us-east-1");
+    const listed = renderToStaticMarkup(
+      <PreviewNotice preview={{ ...PREVIEW, account_allowlisted: false, usable: false }} />,
+    );
+    expect(listed).toContain("allowlist");
+    const denied = renderToStaticMarkup(
+      <PreviewNotice preview={{ ...PREVIEW, access: "denied", usable: false }} />,
+    );
+    expect(denied).toContain("refused");
+  });
+
+  it("the facts card names the scope's fixed resources", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightFactsCard scope={{ model_id: "global.openai.gpt-6.1-sol", facts: { ...FACTS, scope: "gateway" }, preview: PREVIEW }} />,
+    );
+    expect(html).toContain("Managed gateway");
     expect(html).toContain("global.openai.gpt-6.1-sol");
     expect(html).toContain("PolicyBuilder-rw90-123456789012-refund-abcdefghij");
     expect(html).toContain("s3://launchpad-artifacts-123456789012-us-east-1/greenlight/rw90-123456789012/");
@@ -133,5 +159,22 @@ describe("V2 Greenlight steward page", () => {
     } finally {
       await i18n.changeLanguage("en");
     }
+  });
+});
+
+describe("governance entry into Greenlight", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("shows nothing while Greenlight is off, and needs a managed gateway with an engine", async () => {
+    const { GreenlightEntryButton } = await import("./GreenlightEntry");
+    const { greenlightPath } = await import("../../../lib/greenlight");
+    expect(renderToStaticMarkup(<GreenlightEntryButton enabled={false} ready onOpen={() => undefined} />)).toBe("");
+    const ready = renderToStaticMarkup(<GreenlightEntryButton enabled ready onOpen={() => undefined} />);
+    expect(ready).toMatch(/<button(?![^>]*disabled)[^>]*data-testid="v2-governance-greenlight"/);
+    const notReady = renderToStaticMarkup(<GreenlightEntryButton enabled ready={false} onOpen={() => undefined} />);
+    expect(notReady).toMatch(/<button[^>]*disabled=""[^>]*data-testid="v2-governance-greenlight"/);
+    expect(greenlightPath("gw 1")).toBe("/v2/greenlight?gateway=gw%201");
   });
 });
