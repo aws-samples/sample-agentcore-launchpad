@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { Markdown } from "../../components/Markdown";
+import { useFollowBottom } from "../../lib/useFollowBottom";
 import {
   greenlightApi,
   type GreenlightChange,
@@ -188,9 +189,12 @@ export function V3GreenlightThread({
   onSend: () => void;
 }) {
   const { t } = useTranslation();
+  const last = rows[rows.length - 1];
+  const thread = useFollowBottom<HTMLDivElement>(`${rows.length}:${last?.text.length ?? 0}`);
   return (
     <div className="v3-greenlight-thread">
-      <div className="v3-greenlight-messages" data-testid="v3-greenlight-thread">
+      <div className="v3-greenlight-messages" data-testid="v3-greenlight-thread"
+        ref={thread.ref} onScroll={thread.onScroll}>
         {rows.length === 0 && <p className="v3-greenlight-hint">{t("v2.greenlight.emptyThread")}</p>}
         {rows.map((row, i) =>
           row.role === "user" ? (

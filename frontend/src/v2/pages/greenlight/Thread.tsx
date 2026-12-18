@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { Markdown } from "../../../components";
 import type { GreenlightLiveRow } from "../../../lib/greenlight";
+import { useFollowBottom } from "../../../lib/useFollowBottom";
 import { Alert, Button, Tag } from "../../ui";
 
 const COMPOSER_ID = "greenlight-composer";
@@ -24,9 +25,12 @@ export function GreenlightThread({
 }) {
   const { t } = useTranslation();
   const sendDisabled = disabled || busy || !input.trim();
+  const last = rows[rows.length - 1];
+  const thread = useFollowBottom<HTMLDivElement>(`${rows.length}:${last?.text.length ?? 0}`);
   return (
     <div>
-      <div className="v2-assistant-thread v2-greenlight-thread" data-testid="greenlight-thread">
+      <div className="v2-assistant-thread v2-greenlight-thread" data-testid="greenlight-thread"
+        ref={thread.ref} onScroll={thread.onScroll}>
         {rows.length === 0 && (
           <div className="v2-muted" style={{ padding: "24px 0" }} data-testid="greenlight-empty">
             {t("v2.greenlight.emptyThread")}
