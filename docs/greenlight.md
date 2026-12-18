@@ -84,7 +84,12 @@ bare AWS CLI and dogwood) are refused (`app/greenlight_steward/commands.py`).
    LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"/opt/greenlight/greenlight-for-agents/0.2.1/skills/agent-policies","dogwood":"/opt/policy-builder-deps/bin/dogwood"}'
    ```
 
-5. Restart the backend. An administrator installs **AWS Greenlight steward** from System
+5. **Model access.** The preset's execution role has no `aws-marketplace` permission, so
+   it cannot complete the account's Marketplace subscription to its model on first use.
+   Subscribe the account first, for example with one `aws bedrock-runtime converse` call
+   to the model as an identity that may subscribe; until then every turn fails with
+   "not authorized to perform the required AWS Marketplace actions".
+6. Restart the backend. An administrator installs **AWS Greenlight steward** from System
    presets. It is listed only once step 4 holds.
 
 Do not give the plugin AWS credentials, profiles or `AWS_*` variables. The backend

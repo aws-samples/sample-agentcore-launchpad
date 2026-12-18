@@ -90,6 +90,16 @@ installs the preset from System presets.
   product `prod-qco655ut2vn54`), which `SubscribeLabModelsOnly` in both the boundary and
   the participant policy already lists. Another `model_id` needs its product in those
   lists or a subscription made ahead of the event.
+- **Subscribe the account to GPT-6.1 Sol before the first turn.** The preset's execution
+  role carries no `aws-marketplace` permission, so its first ConverseStream cannot
+  complete the account's subscription: in test event b8876baa the turn failed with
+  "not authorized to perform the required AWS Marketplace actions", and Bedrock then
+  refused the model for the whole account for about five minutes after each failed
+  attempt. One Converse call as the participant (the instance role) completes it, for
+  example in the preinstall: `aws bedrock-runtime converse --model-id
+  global.openai.gpt-6.1-sol --messages '[{"role":"user","content":[{"text":"OK"}]}]'`.
+  `aws bedrock get-foundation-model-availability --model-id openai.gpt-6.1-sol` shows
+  `agreementAvailability.status` `AVAILABLE` once it is done.
 - The account needs Greenlight preview access (only allowlisted accounts may call it).
 
 ## Not verified without an event

@@ -221,6 +221,12 @@ How you work:
    in one line and go on.
 7. Never invent policy ids, results, ARNs or decisions. Show plugin errors in plain words.
    Keep credentials and secrets out of every message.
+8. The user sees only this chat and the Launchpad page. They cannot open the plugin's
+   browser pages, `file://` links or report files, so never pass those on, nor "keep the
+   page open" or "paste the reply it builds". Where the skill offers to show a page here
+   instead ("I can't open the page"), take that path yourself and show its content.
+9. Before the Approve question, show the full Cedar text of every policy being approved,
+   because the user cannot read the report page.
 """
 
 GREENLIGHT_STEWARD = SystemPreset(
