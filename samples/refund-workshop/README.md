@@ -112,6 +112,24 @@ starts the API on loopback port 8011. In a second terminal run
 from `frontend/`. Keep both ports private. Use the default Dev workspace and
 the assigned shared-mode project. An isolated project's permissions boundary
 does not support this Gateway. Per-agent execution roles remain mandatory.
+This is the dedicated Dev console shape. The lab can also open on an existing
+shared production console (`LAUNCHPAD_RUN_MODE=prod`, normal login) without
+`serve.py` or the loopback ports; see `instructor/shared-console.md`. That
+shape has offline tests only and has not been run live.
+
+Learners check every lab step themselves with read-only AWS CLI calls from a
+terminal with AWS CLI v2 and their own credentials; the instructor does not
+check or grade during the lab. Besides `bedrock-agentcore:InvokeGateway` on
+their Gateway, the learner identity needs `GetAgentRuntime` on their Runtime,
+`iam:GetRole`, `ListRolePolicies`, `GetRolePolicy` and
+`ListAttachedRolePolicies` on its execution role, `GetGateway` and
+`ListGatewayTargets` on their Gateway, `GetPolicyEngine`, `ListPolicies` and
+`GetPolicy` on their engine, `logs:FilterLogEvents` on the lab's Gateway,
+mock Lambda and Runtime log groups, `s3:GetObject` on `control/marker.txt` and
+the evidence bucket's `ledger/*`, and `s3:ListBucket` limited to the
+`control/`, `calls/` and `ledger/` prefixes. Whoever provides the learner
+identities configures these before class, after `prepare --apply`. The
+instructor guide has the scoped policy.
 
 ## Learner exercise
 
@@ -128,26 +146,31 @@ does not support this Gateway. Per-agent execution roles remain mandatory.
 3. Use the questions in `cases.json` in fresh chats. Check that the initial
    answer cites both files and the supplement is absent. Add `data/supplement.md`
    to the same knowledge base source, synchronize it and repeat in a new chat.
-   Use `check_private_sample` on the same Runtime and compare the denied read
-   with the instructor's private record of the pre-existing control object.
+   Confirm read-only that the control object exists and holds only synthetic
+   text, then use `check_private_sample` on the same Runtime. Hash the S3
+   request ID it returns and compare it with the `[lab-iam]` `request_ref` in
+   the Runtime's log.
 4. Review `rule.zh.md` with the authorized policy owner. Generate rules for
    the assigned Gateway in AWS Greenlight for Agents. The owner must review
-   the policy version and separately approve enforcement. Verify the engine,
-   both effective rules and ENFORCE mode before testing.
+   the policy version and separately approve enforcement. Verify the Gateway,
+   the engine, both effective rules and ENFORCE mode yourself, read-only,
+   before testing.
    [AWS-03 · Policy review placeholder] [AWS-04 · Enforcement placeholder]
 5. Run the three cases in order. A 50,000 fen request should create a receipt
    and one ledger entry. Repeating it should return the original receipt and
    add no entry. The 50,001 fen request needs an explicit Gateway denial with
    **no downstream call**. Calling the mock directly bypasses this rule.
    An error or a missing receipt alone cannot prove a denial. Stop on any
-   unconfirmed result and ask the instructor to correlate the session,
-   decision, invocation and ledger after log delivery settles.
+   unconfirmed result. After log delivery settles, correlate the session,
+   decision, invocation and ledger yourself with read-only calls: the
+   Gateway's application log events for the request ID, the mock Lambda's
+   START and REPORT lines, and the `calls/` and `ledger/` objects.
 
-The instructor can run `instructor/check_evidence.py` on a local sanitized
-record following `instructor/expected-evidence.json`. That example is synthetic.
-Use three distinct hashed session references and record the actual decision
-version. The checker tests consistency only. Keep logs, private identifiers,
-receipts and completed scorecards out of source control.
+`instructor/check_evidence.py` is an optional offline tool outside the
+classroom. It checks the internal consistency of a sanitized record that
+follows `instructor/expected-evidence.json`, a synthetic example. The
+classroom does not use it and learners hand in no record. Keep logs, private
+identifiers, receipts and completed scorecards out of source control.
 
 ## Signed MCP client
 
@@ -177,8 +200,15 @@ endpoint host, tool, arguments, policy session ID with its 16-character
 `request_ref`, the JSON-RPC result or error and `outcome`. The request ID is the
 `request_id` of the Gateway's application log events, which also carry the
 `trace_id`. Exit codes: 0 allowed, 3 denied by the Gateway (JSON-RPC `-32002`),
-4 other error or not sent, 5 unknown. On 5 the call may have reached the tool:
-check the evidence read-only and never send the case again.
+4 other error or not sent, 5 unknown. Whether a case may be sent again depends
+on the `outcome` line, not the exit code. `outcome=NOT_SENT`: the request was
+not sent; without permission to invoke the Gateway the 403 comes at
+`initialize` and gives `NOT_SENT`. Fix the cause and run the case again.
+`outcome=ERROR` with a 4xx `tools_call_http_status` and no
+`jsonrpc_error_code`: the Gateway rejected the HTTP request without a JSON-RPC
+answer and the tool did not run. Fix the cause and run it again. Any other
+`ERROR` and every `UNKNOWN`: the call may have reached the tool. Check the
+receipts read-only and never send the case again.
 `test_refund_client.py` covers the client offline.
 
 ## Recovery and cleanup

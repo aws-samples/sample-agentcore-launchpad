@@ -24,19 +24,19 @@ python3 refund_client.py --gateway-id <网关 ID> --region <区域> --list-tools
 python3 refund_client.py --gateway-id <网关 ID> --region <区域> --case first
 ```
 
-第一行只发 `initialize` 和 `tools/list`，不调用工具。`--case` 取 `first`、`retry` 或 `above`，对应 `cases.json` 的三个退款用例。每次运行新建一个 MCP 会话和一个新的策略会话，只发一次 `tools/call`，不重试、不跟随重定向。退出码 0 为放行，3 为网关拒绝（JSON-RPC `-32002`），4 为其他错误或未发出，5 为结果不明。结果不明时只读核对，不要再发同一用例。
+第一行只发 `initialize` 和 `tools/list`，不调用工具。`--case` 取 `first`、`retry` 或 `above`，对应 `cases.json` 的三个退款用例。每次运行新建一个 MCP 会话和一个新的策略会话，只发一次 `tools/call`，不重试、不跟随重定向。退出码 0 为放行，3 为网关拒绝（JSON-RPC `-32002`），4 为其他错误或未发出，5 为结果不明。能否重跑看输出的 `outcome` 行，不看退出码。`outcome=NOT_SENT` 表示请求没有发出，没有调用网关的权限时 403 出现在 `initialize`，也是 `NOT_SENT`，修正后可以重跑。`outcome=ERROR` 且 `tools_call_http_status` 为 4xx、没有 `jsonrpc_error_code` 时，网关在 HTTP 层拒绝，工具没有执行，修正后可以重跑。其他 `ERROR` 和所有 `UNKNOWN` 可能已到达工具，先只读核对调用收据，不要再发同一用例。
 
 ## 本修订
 
 两份手册按 2026 年 12 月 17 日在一个新账号上的端到端实测修订，与 12 月 16 日分发包中的同名文件不再逐字节相同。实测走的是替代路径：对话用一个独立测试 Runtime，退款经对话触发。同日讲师在该账号代学员把第一段在 AWS Context Console 里做了一次，只问一次，截图脱敏后放进四个取景框，第一段的操作文字按截图里的界面改过。课堂向导选中 Context 后的部署、部署出的 Agent 和连续 90 分钟计时仍未验证。讲师指南的验证记录列出了验证过的内容、路径、用时和未验证项。
 
-PR #432 让实验在 us-east-1 和 us-west-2 两个区域都能运行，只改了手册中与区域有关的文字和核对值。手册截图来自 us-west-2，在 us-east-1 中界面和操作相同。本修订（PR #433）加入学员运行的签名 MCP 客户端，只改了两册中与客户端有关的段落、学员包内容和下面的核对值。同一版本还合入了共享生产控制台 #435 和知识库页面区域文案 #436，讲师指南的验证记录写了它们改动的内容。
+PR #432 让实验在 us-east-1 和 us-west-2 两个区域都能运行，只改了手册中与区域有关的文字和核对值。手册截图来自 us-west-2，在 us-east-1 中界面和操作相同。PR #433 加入学员运行的签名 MCP 客户端。同一版本还合入了共享生产控制台 #435 和知识库页面区域文案 #436，讲师指南的验证记录写了它们改动的内容。本修订（PR #437）把实验中由讲师做的核对和判分改为学员用自己的只读权限自查，并对照证据表判分，讲师课中只答疑和排查。讲师指南列出学员需要的只读权限和一份占位策略，另补了客户端的重跑规则和共享生产控制台的开课形态。本修订改了两册、样例 `README.md` 和 `SHA256SUMS`，产品代码、讲师脚本、客户端和课堂输入不变。
 
 手册提到的 `learner-kit.zip`、`instructor-kit.zip`、`MAIN.SHA256` 和分发包的校验清单由活动方另行分发，仓库不收录。
 
 ## 核对手册中的哈希
 
-手册在 PR #433 合并前定稿，合并提交号当时无法确定，所以手册不印提交号，改用下面这些在合并前就能确定的值。在含本修订的检出上，从仓库根目录运行：
+手册在 PR #437 合并前定稿，合并提交号当时无法确定，所以手册不印提交号，改用下面这些在合并前就能确定的值。在含本修订的检出上，从仓库根目录运行：
 
 ```bash
 git rev-parse HEAD:backend HEAD:frontend
@@ -56,9 +56,9 @@ sha256sum "$out/refund-recipe.json" "$out/refund-template.zip"
 | `backend/` 树 | `c0f5acca38b097c0e3f50a984a9e764aebd33c03` |
 | `frontend/` 树 | `15a8252116aeca71b0bb560ebf4423161cb995cc` |
 | `refund-recipe.json` | `420360c0af7f3f5faa80bcfd0d1b7e3acb1a71264373588a1fd2802a2f41dec5` |
-| `refund-template.zip` | `e186bd1a3500367851b4a2d587533e19927267f82bc5bd5980b7e6758d2fa6d6` |
+| `refund-template.zip` | `bd0996a1e9d018862a88a9b372967aea7671ab23ebbd44c27eda83a78e90ca0b` |
 
-`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `e7377e0e29bdb70b8da99c844bcafaa680322676fa76aae0885593752c9cf3d9`）列出 30 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
+`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `45e262e330a86f43af777df0de9eaae774cecb9bce574373ec31062d9f14427c`）列出 30 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
 
 ## AWS 控制台取景框
 
