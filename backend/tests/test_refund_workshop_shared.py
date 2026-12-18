@@ -383,5 +383,22 @@ def test_prod_login_and_project_roles_gate_the_lab(prod_app):
 
 def test_binding_dump_stays_a_mapping_of_strings():
     # serve.py feeds Lab.model_dump_json() back into Settings.refund_workshop
-    assert json.loads(lab.Lab(**DATA).model_dump_json()) == DATA
-    assert json.loads(lab.Lab(**SHARED).model_dump_json()) == SHARED
+    unset = {"agent_role_boundary_arn": ""}
+    assert json.loads(lab.Lab(**DATA).model_dump_json()) == DATA | unset
+    assert json.loads(lab.Lab(**SHARED).model_dump_json()) == SHARED | unset
+    for binding in (DATA, SHARED):
+        dumped = json.loads(lab.Lab(**binding).model_dump_json())
+        assert all(isinstance(v, str) for v in dumped.values())
+
+
+def test_importing_the_service_leaves_the_database_unbound():
+    # serve.py imports the binding model, then points the database at the lab's own
+    import subprocess
+    import sys
+
+    from app.models.projects import PROJECT_ID_PATTERN
+
+    assert lab.DEPARTMENT_ID_PATTERN == PROJECT_ID_PATTERN
+    code = "import sys, app.services.refund_workshop; sys.exit('app.core.db' in sys.modules)"
+    backend = Path(__file__).parents[1]
+    assert subprocess.run([sys.executable, "-c", code], cwd=backend).returncode == 0

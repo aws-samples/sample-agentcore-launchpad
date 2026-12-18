@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -10,9 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.core.config import REPO_ROOT, get_settings
 from app.core.errors import AppError
 from app.core.project_scope import current_project
-from app.models.projects import PROJECT_ID_PATTERN
 
 SAMPLE = REPO_ROOT / "samples" / "refund-workshop"
+# `app.models.projects.PROJECT_ID_PATTERN`, copied: importing the models here would
+# build the database engine before `instructor/serve.py` points it at the lab's
+# private database. A test keeps the two equal.
+DEPARTMENT_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{1,31}$"
+# The Regions the lab supports. The binding names exactly one; every ARN derives from it.
+REGIONS = ("us-east-1", "us-west-2")
 
 
 def recipe_template() -> dict:
@@ -29,7 +35,7 @@ class Lab(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     account_id: str = Field(pattern=r"^[0-9]{12}$")
-    region: str = Field(pattern=r"^us-west-2$")
+    region: str = Field(pattern="^(?:" + "|".join(REGIONS) + ")$")
     project_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,31}$")
     prefix: str = Field(pattern=r"^rw90-[0-9a-f]{12}$")
     knowledge_base_id: str = Field(pattern=r"^[A-Z0-9]{10}$")
@@ -39,8 +45,12 @@ class Lab(BaseModel):
     # Omitted from dumps when unset: the Dev launcher re-serialises this binding
     # into ``Settings.refund_workshop``, a mapping of strings.
     department_id: str | None = Field(
-        default=None, pattern=PROJECT_ID_PATTERN, exclude_if=lambda v: v is None
+        default=None, pattern=DEPARTMENT_ID_PATTERN, exclude_if=lambda v: v is None
     )
+    # Optional IAM managed policy set as the permissions boundary of the lab's per-agent
+    # execution role; "" keeps the role boundary-free. Checked by `role_boundary`, so a
+    # malformed value is reported rather than silently disabling the lab.
+    agent_role_boundary_arn: str = Field(default="", max_length=2048)
 
     @property
     def bucket(self) -> str:
@@ -83,6 +93,42 @@ def artifacts_ok(lab: Lab, artifacts: object) -> bool:
     if not isinstance(artifacts, str) or not artifacts:
         return False
     return shared_console() or artifacts == lab.bucket
+
+
+# An IAM managed policy ARN: no region, a 12-digit account or `aws` (AWS managed), an
+# optional `/path/` of printable ASCII segments, and a policy name.
+_POLICY_ARN = re.compile(
+    r"arn:(?P<partition>aws[a-z-]*):iam::(?P<account>[0-9]{12}|aws):policy/"
+    r"(?:[\x21-\x2e\x30-\x7e]+/)*[A-Za-z0-9+=,.@_-]{1,128}"
+)
+
+
+def role_boundary(lab: Lab, partition: str, account: str) -> str:
+    """The configured boundary ARN for the per-agent role, or "" when none is set."""
+    arn = lab.agent_role_boundary_arn
+    if not arn:
+        return ""
+    match = _POLICY_ARN.fullmatch(arn)
+    if (
+        not match
+        or match["partition"] != partition
+        or account != lab.account_id
+        or match["account"] not in (account, "aws")
+    ):
+        # the lab's binding-mismatch code (and its console copy); the message names the key
+        raise AppError(
+            "agent.workshop_mismatch",
+            "refund_workshop.agent_role_boundary_arn must be an IAM managed policy ARN "
+            "in this account or an AWS managed policy",
+            status_code=422,
+        )
+    return arn
+
+
+def agent_role_boundary(spec, ctx) -> str:
+    """The boundary the lab's execution role must carry ("" = none), for this context."""
+    lab = bound(spec, ctx.account_id, ctx.region, current_project())
+    return role_boundary(lab, ctx.partition, ctx.account_id)
 
 
 def configured(account: str, region: str, project: str | None) -> Lab | None:
@@ -208,6 +254,8 @@ def bound(spec, account: str, region: str, project: str | None) -> Lab:
     lab = configured(account, region, project)
     if lab is None:
         raise AppError("agent.workshop_disabled", "Refund lab unavailable here", status_code=422)
+    # The lab's own ARNs are all in the `aws` partition (see `Lab.kb`).
+    role_boundary(lab, "aws", account)
     ref = spec.agent_context
     require(
         spec.name == lab.prefix + "-agent"

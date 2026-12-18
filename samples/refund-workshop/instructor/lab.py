@@ -13,7 +13,8 @@ from pathlib import Path
 from botocore.exceptions import ClientError
 from stacks import ROOT, base, dependencies
 
-REGION = "us-west-2"
+# The supported lab Regions. The instructor names one with --region; there is no default.
+REGIONS = ("us-east-1", "us-west-2")
 IDS = {
     "base",
     "deps",
@@ -150,7 +151,7 @@ def until(get, ready, timeout=900):
 class Lab:
     def __init__(self, account, region, project, slot, directory: Path):
         need(re.fullmatch(r"[0-9]{12}", account), "Missing expected 12-digit account")
-        need(region == REGION, "Use the Oregon lab region")
+        need(region in REGIONS, "Use a supported lab region: us-east-1 or us-west-2")
         need(
             re.fullmatch(r"[a-z][a-z0-9-]{1,31}", project) and project != "default",
             "Use a dedicated business project",

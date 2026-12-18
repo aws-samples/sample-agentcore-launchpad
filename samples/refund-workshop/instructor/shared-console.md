@@ -19,6 +19,7 @@ The lab stays closed unless all of these hold:
   started with `LAUNCHPAD_ALLOW_OPEN_CONSOLE=true` and no password never serves
   the lab.
 - `LAUNCHPAD_PER_AGENT_EXECUTION_ROLES` is `true` (the default).
+- The binding's `region` is the lab Region, `us-east-1` or `us-west-2`.
 - The process account and Region (`LAUNCHPAD_ACCOUNT_ID`, `LAUNCHPAD_REGION`)
   and the `default` workspace's account and Region equal the binding's.
 - The `default` workspace has tier `dev` (the default tier) and an
@@ -77,6 +78,7 @@ artifacts bucket and KB role.
 | `connection_id` | `refund_workshop.connection_id` |
 | `gateway_id` | `refund_workshop.gateway_id` (starts with `<prefix>-refund-`) |
 | `engine_id` | `refund_workshop.engine_id` |
+| `agent_role_boundary_arn` | Optional. `lab.py` does not write it; set it when the account requires a fixed boundary on the agent role (see [role-boundary.md](role-boundary.md), including the extra host IAM). Omit it or leave it `""` for no boundary. |
 | `department_id` | Not in the file. The id of the console department that owns `project_id`. The Dev launcher uses the prefix as the department id; any department slug works. |
 
 On the console, as an administrator: create the department and the business
@@ -84,7 +86,10 @@ project (shared mode) with those ids, bind the project to the `default`
 workspace, and add the learners to it.
 
 Example host setup for a systemd backend unit (UserData or an operator shell,
-as root). Replace the placeholders. The single quotes keep systemd from
+as root). Replace the placeholders; `<REGION>` is the lab Region (`us-east-1` or
+`us-west-2`). To set a permissions boundary on the lab's execution role, add
+`"agent_role_boundary_arn":"arn:aws:iam::<ACCOUNT_ID>:policy/<BOUNDARY_NAME>"` to
+the same JSON object. The single quotes keep systemd from
 stripping the JSON's double quotes.
 
 ```bash
@@ -100,7 +105,7 @@ systemctl restart launchpad-backend
 ```
 
 The same binding can live in `config/launchpad.yaml` instead, as a
-`refund_workshop:` mapping with the same nine keys. An environment variable
+`refund_workshop:` mapping with the same keys. An environment variable
 wins over the file. The unit must already carry `LAUNCHPAD_RUN_MODE=prod` and
 `LAUNCHPAD_AUTH_PASSWORD` (or `auth_password` in the YAML file).
 

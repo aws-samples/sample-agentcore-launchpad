@@ -3275,7 +3275,10 @@ reads the card and `agents.deploy` creates the agent. See
 projects support the instructor Gateway. The isolated project boundary omits
 the required Gateway read permission. Each lab agent still requires a dedicated
 execution role. Its classroom grants exclude configuration bundles, so experiments
-and canaries are unavailable.
+and canaries are unavailable. The role has no permissions boundary unless the binding
+sets `agent_role_boundary_arn`; then it must carry exactly that boundary
+(`samples/refund-workshop/instructor/role-boundary.md` lists what the boundary must
+allow).
 
 The V2 card reads the teaching material from `GET /api/refund-workshop`. Keep
 the repository's `samples/refund-workshop/` inputs alongside the backend.
