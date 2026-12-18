@@ -1166,7 +1166,8 @@
   "knowledge": {
     "kicker": "// GROUNDING LAYER",
     "title": "Knowledge Bases",
-    "meta": "AMAZON BEDROCK · MANAGED RAG · us-west-2",
+    "meta": "AMAZON BEDROCK · MANAGED RAG · {{region}}",
+    "metaRegionUnknown": "CURRENT WORKSPACE REGION",
     "status": {
       "creating": "CREATING",
       "active": "ACTIVE",
