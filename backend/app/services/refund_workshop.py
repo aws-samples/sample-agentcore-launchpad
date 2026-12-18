@@ -19,6 +19,13 @@ SAMPLE = REPO_ROOT / "samples" / "refund-workshop"
 DEPARTMENT_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{1,31}$"
 # The Regions the lab supports. The binding names exactly one; every ARN derives from it.
 REGIONS = ("us-east-1", "us-west-2")
+# The lab's connection ID, as the instructor binds it: never an ARN.
+CONNECTION_ID_PATTERN = r"^[a-zA-Z0-9-]{3,128}$"
+# A connection ARN, split on its fixed separators only; `connection_id` checks each part.
+_CONNECTION_ARN = re.compile(
+    r"arn:(?P<partition>[^:]*):(?P<service>[^:]*):(?P<region>[^:]*):(?P<account>[^:]*):"
+    r"(?P<kind>[^:/]*)/(?P<id>[^/]*)"
+)
 
 
 def recipe_template() -> dict:
@@ -39,7 +46,7 @@ class Lab(BaseModel):
     project_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,31}$")
     prefix: str = Field(pattern=r"^rw90-[0-9a-f]{12}$")
     knowledge_base_id: str = Field(pattern=r"^[A-Z0-9]{10}$")
-    connection_id: str = Field(pattern=r"^[a-zA-Z0-9-]{3,128}$")
+    connection_id: str = Field(pattern=CONNECTION_ID_PATTERN)
     gateway_id: str = Field(pattern=r"^[a-z0-9-]+-[a-z0-9]{10}$", max_length=128)
     engine_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{3,128}$")
     # Omitted from dumps when unset: the Dev launcher re-serialises this binding
@@ -67,6 +74,33 @@ class Lab(BaseModel):
     @property
     def base(self) -> str:
         return f"arn:aws:bedrock-agentcore:{self.region}:{self.account_id}"
+
+
+def connection_id(lab: Lab, value: object) -> str | None:
+    """The connection ID a mapping names, or None when it is not a connection of this lab's
+    account and Region.
+
+    GetAgentContext reads ``connectionMappings[].connectionId`` back as the full ARN
+    ``arn:aws:context:<region>:<account>:connection/<id>`` even when the mapping was
+    created with the bare ID; a bare ID resolves in the caller's account and Region.
+    Every ARN part is checked, so a same-named connection elsewhere never matches.
+    """
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(CONNECTION_ID_PATTERN, value):
+        return value
+    arn = _CONNECTION_ARN.fullmatch(value)
+    if (
+        not arn
+        or arn["partition"] != "aws"
+        or arn["service"] != "context"
+        or arn["region"] != lab.region
+        or arn["account"] != lab.account_id
+        or arn["kind"] != "connection"
+        or not re.fullmatch(CONNECTION_ID_PATTERN, arn["id"])
+    ):
+        return None
+    return arn["id"]
 
 
 def require(ok: object) -> None:
@@ -302,7 +336,8 @@ def validate_binding(spec, ws) -> None:
         # has no launcher, so check here at save and deploy, read-only.
         require(owns_data_bucket(ws, lab))
     detail = aws_context.active_detail(ws, spec.agent_context.agent_context_id)
-    require(aws_context.mapped_connection_ids(detail) == [lab.connection_id])
+    mapped = aws_context.mapped_connection_ids(detail)
+    require([connection_id(lab, value) for value in mapped] == [lab.connection_id])
     sources, skipped = aws_context.resolve_sources(ws, detail)
     require(sources == [{"kind": "knowledge_base", "arn": lab.kb}] and not skipped)
     require(
