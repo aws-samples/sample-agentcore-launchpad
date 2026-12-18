@@ -149,7 +149,8 @@ receipts and completed scorecards out of source control.
 ## Signed MCP client
 
 `refund_client.py` sends one case from `cases.json` straight to the dedicated
-Gateway. It needs Python 3.10 or later and `botocore`
+Gateway. The learner kit ships it next to `refund-recipe.json`, whose `cases`
+it reads there. It needs Python 3.10 or later and `botocore`
 (`python3 -m pip install botocore`, or run it with `uv run` from `backend/`,
 whose locked environment already includes botocore). It signs with SigV4 for
 the `bedrock-agentcore` service using the default AWS credential chain and

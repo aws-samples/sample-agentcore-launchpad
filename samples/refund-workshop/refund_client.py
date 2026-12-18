@@ -22,7 +22,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CASES = Path(__file__).resolve().parent / "cases.json"
+HERE = Path(__file__).resolve().parent
+# cases.json in the sample directory; in the learner kit, the recipe's identical copy.
+CASES = (HERE / "cases.json", HERE / "refund-recipe.json")
 SERVICE = "bedrock-agentcore"
 TOOL = "shop___refund"
 PROTOCOL = "2025-03-26"
@@ -63,8 +65,14 @@ def show(key: str, value) -> None:
     print(f"{key}={value}", flush=True)
 
 
-def load_case(name: str, path: Path = CASES) -> dict:
-    for case in json.loads(path.read_text(encoding="utf-8"))["refund_tests"]:
+def load_case(name: str, paths: tuple = CASES) -> dict:
+    path = next((p for p in paths if p.is_file()), None)
+    if path is None:
+        raise Stop("cases.json or refund-recipe.json must be next to this client")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if path.name == "refund-recipe.json":
+        data = data["cases"]
+    for case in data["refund_tests"]:
         if case["case"] == name:
             order, amount = case["order_id"], case["amount_fen"]
             if not isinstance(order, str) or type(amount) is not int:

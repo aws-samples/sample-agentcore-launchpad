@@ -278,3 +278,12 @@ def test_cases_come_from_cases_json():
     assert refund_client.load_case("first") == {"order_id": "QJ-71A9", "amount_fen": 50000}
     assert refund_client.load_case("retry") == {"order_id": "QJ-71A9", "amount_fen": 50000}
     assert refund_client.load_case("above") == {"order_id": "QJ-82B4", "amount_fen": 50001}
+
+
+def test_cases_fall_back_to_the_learner_kit_recipe(tmp_path):
+    cases = json.loads(refund_client.CASES[0].read_text(encoding="utf-8"))
+    (tmp_path / "refund-recipe.json").write_text(json.dumps({"cases": cases}))
+    paths = (tmp_path / "cases.json", tmp_path / "refund-recipe.json")
+    assert refund_client.load_case("above", paths) == {"order_id": "QJ-82B4", "amount_fen": 50001}
+    with pytest.raises(refund_client.Stop):
+        refund_client.load_case("first", (tmp_path / "missing.json",))
