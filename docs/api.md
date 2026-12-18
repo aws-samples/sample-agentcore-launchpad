@@ -2581,7 +2581,7 @@ that do not. For the behavior behind a row, see the matching section of
 | `GET` | `/api/docs` | public | hub | The Swagger UI page |
 | `GET` | `/api/openapi.json` | public | hub | The OpenAPI document |
 | `GET` | `/api/agent-templates` | member | hub | `{templates[…]}`: the wizard's scenario-template catalogue (T10). Static data, applied client-side |
-| `GET` | `/api/refund-workshop` | project.use | project | Returns `{enabled: false}` outside the assigned Dev project. When enabled, `{enabled, name, recipe}` identifies the local agent name separately from the portable classroom material. Import is byte-checked locally. POST /api/agents requires the current project and a matching live Agent Context. A new selection must explicitly confirm Agent identity with `agent_context.via="direct"`. |
+| `GET` | `/api/refund-workshop` | project.use | project | Returns `{enabled: false}` outside the assigned lab project (and, on a `prod` console, unless the settings name the project's department and the console login is on). When enabled, `{enabled, name, recipe}` identifies the local agent name separately from the portable classroom material. Import is byte-checked locally. POST /api/agents requires the current project and a matching live Agent Context. A new selection must explicitly confirm Agent identity with `agent_context.via="direct"`. |
 | `GET` | `/api/models/defaults` | member | hub | The effective model id per role (configured value or console override) |
 | `GET` | `/api/models/settings` | admin | hub | `{roles[…]}`: each model role with its configured default and console override |
 | `PUT` | `/api/models/settings/{field}` | admin | hub | Body `{model_id}` → the role row. Sets the console override for one role |

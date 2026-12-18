@@ -3259,10 +3259,19 @@ evaluated, what it was measured on, and how two runs line up case by case.
 
 ### Refund workshop
 
-The dedicated lab is disabled by default. The instructor supplies the server's
-`refund_workshop` settings in a private sandbox. Both the process and default
-workspace must be in dev, in the assigned account and Region, with the assigned
-artifacts bucket and an active, bound business project. Only shared-mode
+The lab is disabled by default and opens on one of two consoles. On the
+instructor's dedicated Dev console (`run_mode=dev`, started by
+`instructor/serve.py`) the default workspace's artifacts bucket must be the
+lab's own `<prefix>-data` bucket. On a shared production console
+(`run_mode=prod`) the `refund_workshop` settings must also name
+`department_id`, the console login must be on, and the workspace keeps its own
+artifacts bucket for packages. There the lab's data bucket is only read for its
+ownership tag and public access block at save and deploy. Either way the
+default workspace must be a `dev` tier workspace in the assigned account and
+Region, with an active, bound business project (in the named department, when
+one is set). Learners act through the ordinary project roles: `project.use`
+reads the card and `agents.deploy` creates the agent. See
+`samples/refund-workshop/instructor/shared-console.md`. Only shared-mode
 projects support the instructor Gateway. The isolated project boundary omits
 the required Gateway read permission. Each lab agent still requires a dedicated
 execution role. Its classroom grants exclude configuration bundles, so experiments
