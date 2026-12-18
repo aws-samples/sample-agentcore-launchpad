@@ -171,17 +171,26 @@ source IPs or VPC endpoints refuses the FAS write.
 Conversations and changes belong to the member who opened them. A change runs once,
 within 30 minutes, for its owner, with its code. A newer request supersedes an open one.
 
-## What only an AWS account can show
+## What has been checked in an AWS account
 
-- That `CreateHarness` accepts the preset with `allowedTools: []` and that the inline
-  functions sent at invoke time are honoured.
-- How well the model drives the plugin's multi-step protocol.
-- The preview allowlist verdict and the reason code a refusal carries (Launchpad treats
-  `access_denied` from a Greenlight-calling module as "not allowlisted").
-- That the FAS write into the results location is accepted.
-- `UpdateGateway` with the gateway role (`iam:PassRole`), for a gateway role outside
-  `launchpad-*` in particular.
+In one account, in us-east-1, with a same-account workspace:
+
+- `CreateHarness` accepts the preset with `allowedTools: []`, and the inline functions
+  sent at invoke time are honoured.
+- GPT-6.1 Sol drives the plugin from onboarding to Switch to enforce (and Remove), with
+  every change confirmed in the console.
+- The FAS write into the results location is accepted.
+- `UpdateGateway` passes the gateway role (`iam:PassRole`).
+- Analyze and Simulate on a shared managed gateway leave its policies and engine mode
+  untouched.
+
+Not yet checked:
+
+- The reason code a preview refusal carries (Launchpad treats `access_denied` from a
+  Greenlight-calling module as "not allowlisted"); the account used was allowlisted.
+- A gateway role or results bucket outside `launchpad-*`.
 - Spoke workspaces end to end (the credential helper's assumed-role session).
+- Regions other than us-east-1, and credentials expiring during a long `apply`.
 
 ## When Greenlight is GA
 

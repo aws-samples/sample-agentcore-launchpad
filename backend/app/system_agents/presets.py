@@ -43,10 +43,10 @@ AWS_KNOWLEDGE_MCP_URL = "https://knowledge-mcp.global.api.aws"
 AWS_KNOWLEDGE_TOOL_NAME = "aws_knowledge"
 ARCHITECT_KEY = "aws-agent-solution-architect"
 GREENLIGHT_STEWARD_KEY = "greenlight-steward"
-# GPT-6.1 Sol's global cross-Region inference profile: its Marketplace product
-# (prod-qco655ut2vn54) is the one the workshop's SubscribeLabModelsOnly lists, so a
-# bounded role can subscribe on first use. Overridable as
-# settings.greenlight_steward.model_id.
+# GPT-6.1 Sol's global cross-Region inference profile (Marketplace product
+# prod-qco655ut2vn54). The preset's role cannot subscribe the account to it (no
+# aws-marketplace permission), so the account is subscribed before first use
+# (docs/greenlight.md). Overridable as settings.greenlight_steward.model_id.
 GREENLIGHT_STEWARD_MODEL_ID = "global.openai.gpt-6.1-sol"
 
 

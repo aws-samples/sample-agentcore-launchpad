@@ -130,7 +130,7 @@ def test_lab_resources_are_in_scope(steward):
 
 
 @pytest.mark.parametrize("command", [
-    # seen in test event b8876baa: the plugin records the gateway's mode on a run
+    # seen in a test event: the plugin records the gateway's mode on a run
     "sh scripts/run project.runs begin --project-dir <project> --target-mode LOG_ONLY",
     "sh scripts/run project.runs begin --project-dir <project> --target-mode ENFORCE",
     "sh scripts/run project.runs begin --project-dir <project> --target-mode=log-only",
@@ -522,7 +522,7 @@ def test_stale_busy_claim_is_taken_over(steward):
 
 
 def test_steward_prompt_keeps_the_users_questions_and_pages_in_the_chat():
-    """Test event b8876baa: on a managed gateway the model answered the skill's
+    """Seen in a test event: on a managed gateway the model answered the skill's
     "Which AgentCore Runtime runs this agent?" itself (taking it for access analysis),
     and passed on file:// report pages the user cannot open."""
     prompt = " ".join(presets.GREENLIGHT_STEWARD.system_prompt.split())
