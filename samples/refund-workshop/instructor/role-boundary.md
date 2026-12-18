@@ -42,18 +42,18 @@ The role can only do what both its inline policy and the boundary allow. The inl
 policy is the role's only policy: `verify_workshop_role` requires no attached managed
 policies. The boundary must allow at least the statements below, which are the whole
 inline policy (`agent_iam.policy_document`, narrowed by `refund_workshop.narrow`).
-`<account>` is the lab account, the Region is `us-west-2`, `<prefix>` is
+`<account>` is the lab account, `<region>` is the lab Region (`us-east-1` or `us-west-2`), `<prefix>` is
 `rw90-<12 hex>`, and `<runtime base>` is `<prefix>` with `-` replaced by `_`, followed
 by `_agent`.
 
 | Sid | Actions | Resources | Condition |
 |---|---|---|---|
-| `BedrockModels` | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` | `arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0`, `arn:aws:bedrock:us-west-2:<account>:inference-profile/global.amazon.nova-2-lite-v1:0` | none |
-| `AgentContextRead` | `context:AgenticRetrieveStream`, `context:SearchAgentContext`, `context:TraverseAgentContext`, `context:ExecuteSql` | `arn:aws:context:us-west-2:<account>:agent-context/<agent context id>` | none |
-| `AgentContextMcp` | `context-mcp:InvokeMcp` | `*` | `StringEquals aws:RequestedRegion = us-west-2` |
-| `AgentContextKb` | `bedrock:Retrieve`, `bedrock:GetDocumentContent` | `arn:aws:bedrock:us-west-2:<account>:knowledge-base/<knowledge base id>` | none |
-| `Telemetry` | `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`, `logs:DescribeLogStreams` | `arn:aws:logs:us-west-2:<account>:log-group:/aws/bedrock-agentcore/runtimes/<runtime base>_??????-*` and the same with `:log-stream:*` | none |
-| `WorkshopRefund` | `bedrock-agentcore:GetGateway`, `bedrock-agentcore:InvokeGateway` | `arn:aws:bedrock-agentcore:us-west-2:<account>:gateway/<prefix>-refund-<10 chars>` | none |
+| `BedrockModels` | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` | `arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0`, `arn:aws:bedrock:<region>:<account>:inference-profile/global.amazon.nova-2-lite-v1:0` | none |
+| `AgentContextRead` | `context:AgenticRetrieveStream`, `context:SearchAgentContext`, `context:TraverseAgentContext`, `context:ExecuteSql` | `arn:aws:context:<region>:<account>:agent-context/<agent context id>` | none |
+| `AgentContextMcp` | `context-mcp:InvokeMcp` | `*` | `StringEquals aws:RequestedRegion = <region>` |
+| `AgentContextKb` | `bedrock:Retrieve`, `bedrock:GetDocumentContent` | `arn:aws:bedrock:<region>:<account>:knowledge-base/<knowledge base id>` | none |
+| `Telemetry` | `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`, `logs:DescribeLogStreams` | `arn:aws:logs:<region>:<account>:log-group:/aws/bedrock-agentcore/runtimes/<runtime base>_??????-*` and the same with `:log-stream:*` | none |
+| `WorkshopRefund` | `bedrock-agentcore:GetGateway`, `bedrock-agentcore:InvokeGateway` | `arn:aws:bedrock-agentcore:<region>:<account>:gateway/<prefix>-refund-<10 chars>` | none |
 
 The learner creates the Agent Context during class, so a boundary written in advance
 needs `agent-context/*` (or a matching pattern) for `AgentContextRead`.

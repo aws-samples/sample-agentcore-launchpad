@@ -738,3 +738,147 @@ def test_boundary_is_an_optional_string_binding():
     assert lab.Lab(**DATA, agent_role_boundary_arn=BOUNDARY).agent_role_boundary_arn == BOUNDARY
     # the instructor's serve.py passes the dumped binding to a `dict[str, str]` setting
     assert all(isinstance(v, str) for v in json.loads(lab.Lab(**DATA).model_dump_json()).values())
+# The lab runs in exactly these two Regions. Every ARN the binding builds or checks
+# names the lab's own Region, so a source or target from the other one never passes.
+REGIONS = ("us-east-1", "us-west-2")
+
+
+def other_region(region: str) -> str:
+    return next(r for r in REGIONS if r != region)
+
+
+@pytest.mark.parametrize("region", REGIONS)
+def test_binding_accepts_each_supported_region(region):
+    bound = lab.Lab(**(DATA | {"region": region}))
+    assert bound.region == region
+    assert bound.kb == f"arn:aws:bedrock:{region}:{DATA['account_id']}:knowledge-base/" + "K" * 10
+    assert bound.base == f"arn:aws:bedrock-agentcore:{region}:{DATA['account_id']}"
+
+
+@pytest.mark.parametrize(
+    "region",
+    ["us-east-2", "us-west-1", "eu-west-1", "US-EAST-1", "us-east-1 ", "us-east-1\n", "", "*"],
+)
+def test_binding_rejects_other_regions(region):
+    with pytest.raises(ValidationError):
+        lab.Lab(**(DATA | {"region": region}))
+
+
+@pytest.fixture(params=REGIONS)
+def regional(request, monkeypatch):
+    data = DATA | {"region": request.param}
+    config = lab.Lab(**data)
+    s = SimpleNamespace(
+        run_mode="dev",
+        per_agent_execution_roles=True,
+        refund_workshop=data,
+        account_id=config.account_id,
+        region=config.region,
+    )
+    monkeypatch.setattr(lab, "get_settings", lambda: s)
+    with SessionLocal() as db:
+        ws = db.get(Workspace, "default")
+        ws.resources = {"artifacts_bucket": config.bucket}
+        ws.account_id = config.account_id
+        ws.region = config.region
+        db.add(Project(id=config.project_id, name=config.project_id))
+        db.add(ProjectWorkspace(project_id=config.project_id, workspace_id="default"))
+        db.commit()
+    with project_context(config.project_id):
+        yield config
+
+
+def regional_spec(config, region=None):
+    region = region or config.region
+    kb = f"arn:aws:bedrock:{region}:{config.account_id}:knowledge-base/{config.knowledge_base_id}"
+    spec = json.loads(json.dumps(SPEC))
+    spec["agent_context"]["sources"] = [{"kind": "knowledge_base", "arn": kb}]
+    return AgentSpec(**spec)
+
+
+def test_regional_binding_uses_only_its_own_region(regional):
+    region, account, project = regional.region, regional.account_id, regional.project_id
+    assert lab.bound(regional_spec(regional), account, region, project) == regional
+    # A source from the other Region is a different knowledge base.
+    with pytest.raises(AppError) as mismatch:
+        lab.bound(regional_spec(regional, other_region(region)), account, region, project)
+    assert mismatch.value.code == "agent.workshop_mismatch"
+    # A workspace in the other Region does not see this lab at all.
+    with pytest.raises(AppError) as disabled:
+        lab.bound(regional_spec(regional), account, other_region(region), project)
+    assert disabled.value.code == "agent.workshop_disabled"
+    ctx = agent_iam.RoleContext(
+        account_id=account, region=region, artifacts_bucket=regional.bucket, ecr_repo_arn=""
+    )
+    doc = agent_iam.policy_document(regional_spec(regional), ctx)
+    grants = {s["Sid"]: s for s in doc["Statement"]}
+    assert grants["AgentContextMcp"]["Condition"]["StringEquals"]["aws:RequestedRegion"] == region
+    assert grants["WorkshopRefund"]["Resource"] == [
+        f"arn:aws:bedrock-agentcore:{region}:{account}:gateway/{regional.gateway_id}"
+    ]
+    assert grants["AgentContextKb"]["Resource"] == [regional.kb]
+    assert other_region(region) not in json.dumps(doc)
+    env = lab.runtime_env(regional_spec(regional), "default", {"artifacts_bucket": regional.bucket})
+    assert env["RW_ENGINE_ARN"] == (
+        f"arn:aws:bedrock-agentcore:{region}:{account}:policy-engine/{regional.engine_id}"
+    )
+
+
+@pytest.mark.parametrize(
+    "drift", ["source", "gateway", "engine", "function", None], ids=lambda d: d or "same-region"
+)
+def test_regional_binding_refuses_arns_from_the_other_region(regional, monkeypatch, drift):
+    region, account = regional.region, regional.account_id
+
+    def arn(service, kind, value):
+        where = other_region(region) if drift == kind else region
+        return f"arn:aws:{service}:{where}:{account}:{value}"
+
+    ws = WorkspaceContext(account, region, {"artifacts_bucket": regional.bucket}, id="default")
+    context = {"connectionMappings": [{"connectionId": regional.connection_id}]}
+    monkeypatch.setattr(aws_context, "active_detail", lambda *_: context)
+    source = arn("bedrock", "source", "knowledge-base/" + regional.knowledge_base_id)
+    monkeypatch.setattr(
+        aws_context, "resolve_sources", lambda *_: ([{"kind": "knowledge_base", "arn": source}], [])
+    )
+    gw = dict(
+        status="READY",
+        authorizerType="AWS_IAM",
+        gatewayArn=arn("bedrock-agentcore", "gateway", "gateway/" + regional.gateway_id),
+        protocolType="MCP",
+        policyEngineConfiguration={
+            "arn": arn("bedrock-agentcore", "engine", "policy-engine/" + regional.engine_id)
+        },
+    )
+    fn = {
+        "lambdaArn": arn("lambda", "function", f"function:{regional.prefix}-tool"),
+        "toolSchema": {
+            "inlinePayload": [
+                {
+                    "name": "refund",
+                    "inputSchema": {
+                        "properties": {
+                            "amount_fen": {"type": "integer"},
+                            "order_id": {"type": "string"},
+                        },
+                        "required": ["amount_fen", "order_id"],
+                    },
+                }
+            ]
+        },
+    }
+    ctl = SimpleNamespace(
+        get_gateway=lambda **kw: gw,
+        list_gateway_targets=lambda **kw: {"items": [{"targetId": "one"}]},
+        get_gateway_target=lambda **kw: {
+            "name": "shop",
+            "status": "READY",
+            "targetConfiguration": {"mcp": {"lambda": fn}},
+        },
+    )
+    monkeypatch.setattr(client, "control_client", lambda _: ctl)
+    if drift is None:
+        lab.validate_binding(regional_spec(regional), ws)
+    else:
+        with pytest.raises(AppError):
+            lab.validate_binding(regional_spec(regional), ws)
