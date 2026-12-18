@@ -15,13 +15,14 @@ import queue
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
+from app.core.project_scope import project_context
 from app.models.greenlight import GreenlightConversation
 from app.services.agentcore import harness as hc
 from app.services.memory import scoped_actor
@@ -33,6 +34,7 @@ MAX_TOOL_CALLS = 80  # per turn, across every handoff
 MAX_MESSAGE_CHARS = 20_000
 TRANSCRIPT_MAX = 400
 HEARTBEAT_S = 10.0
+STALE_CLAIM = timedelta(minutes=45)
 
 
 def _now() -> datetime:
@@ -174,10 +176,13 @@ class ToolHandler:
 
 
 def _claim(db: Session, conversation_id: str) -> None:
+    """One turn at a time; a claim older than ``STALE_CLAIM`` (a restart mid-turn) is
+    taken over."""
     claimed = db.execute(
         update(GreenlightConversation)
         .where(GreenlightConversation.id == conversation_id,
-               GreenlightConversation.busy.is_(False))
+               or_(GreenlightConversation.busy.is_(False),
+                   GreenlightConversation.updated_at < _now() - STALE_CLAIM))
         .values(busy=True, updated_at=_now())
     ).rowcount
     db.commit()
@@ -210,15 +215,24 @@ def run_turn(
                        f"a message is 1-{MAX_MESSAGE_CHARS} characters", status_code=422)
     agent = installed_agent(db, conversation.workspace_id)
     _claim(db, conversation.id)
-    notes = []
-    if not conversation.transcript:
-        notes.append(opening_note(steward))
-    decided = changes.unreported(db, conversation.id)
-    if decided:
-        notes.append(changes.report_note(decided))
-    prompt = "\n\n".join([*notes, text]) if notes else text
-    _append(conversation, "user", text)
-    db.commit()
+    try:
+        notes = []
+        if not conversation.transcript:
+            notes.append(opening_note(steward))
+        decided = changes.unreported(db, conversation.id)
+        if decided:
+            notes.append(changes.report_note(decided))
+        prompt = "\n\n".join([*notes, text]) if notes else text
+        _append(conversation, "user", text)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        conversation.busy = False
+        db.commit()
+        raise
+    # the worker thread does not inherit this context: pending changes it records are
+    # stamped with the conversation's own project
+    project = conversation.project_id
 
     if session_factory is None:
         from app.core.db import SessionLocal as session_factory
@@ -235,6 +249,10 @@ def run_turn(
     actor = scoped_actor(agent.id, conversation.owner)
 
     def produce() -> None:
+        with project_context(project):
+            _produce()
+
+    def _produce() -> None:
         try:
             client = client_factory()
             request: list[dict[str, Any]] = [{"role": "user", "content": [{"text": prompt}]}]

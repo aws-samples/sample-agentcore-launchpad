@@ -67,17 +67,21 @@ class Outcome:
 def ensure_project_dir(steward: binding.Steward) -> Path:
     path = steward.project_dir
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (path / "home").mkdir(exist_ok=True, mode=0o700)
     return path
 
 
 def aws_config_text(steward: binding.Steward) -> str:
     """The private AWS config: one profile, credentials from the console's own session."""
-    passthrough = []
-    for name in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_PROFILE"):
-        value = os.environ.get(name)
-        if value:
-            passthrough.append(f"{name}={value}")
+    # The helper must resolve credentials exactly as the console does, not from the
+    # private config below (which its own environment would otherwise point at).
+    home = Path.home()
+    passthrough = [
+        "AWS_CONFIG_FILE=" + os.environ.get("AWS_CONFIG_FILE", str(home / ".aws" / "config")),
+        "AWS_SHARED_CREDENTIALS_FILE="
+        + os.environ.get("AWS_SHARED_CREDENTIALS_FILE", str(home / ".aws" / "credentials")),
+    ]
+    if os.environ.get("AWS_PROFILE"):
+        passthrough.append("AWS_PROFILE=" + os.environ["AWS_PROFILE"])
     process = shlex.join([
         "env", *passthrough, f"PYTHONPATH={BACKEND_DIR}",
         sys.executable, "-m", "app.greenlight_steward.credentials",
@@ -101,7 +105,9 @@ def environment(steward: binding.Steward) -> dict[str, str]:
         path.insert(0, str(Path(uv).parent))
     env = {
         "PATH": ":".join(path),
-        "HOME": str(folder / "home"),
+        # the service user's own home: uv's managed Pythons and the installer's
+        # ~/policy-builder-deps/bin are found there; AWS config comes only from below
+        "HOME": str(Path.home()),
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
         "AWS_CONFIG_FILE": str(config),

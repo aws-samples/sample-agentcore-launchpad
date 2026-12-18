@@ -227,10 +227,14 @@ def _check_json(scope: Scope, value: Any, profile: str, path: str = "input") -> 
                 continue
             if isinstance(item, str) and low == "region" and item != scope.region:
                 raise CommandError("out_of_scope", f"{here} must be {scope.region}")
-            if isinstance(item, str) and low in ("resultsbucket", "bucket") and item and (
+            if isinstance(item, str) and low == "resultsbucket" and item and (
                 item != scope.results_bucket
             ):
                 raise CommandError("out_of_scope", f"{here} must be {scope.results_bucket}")
+            if isinstance(item, str) and low == "bucket" and item and not (
+                item == scope.results_bucket or item.startswith(scope.prefix + "-")
+            ):
+                raise CommandError("out_of_scope", f"{here} {item} is not this lab's bucket")
             out[key] = _check_json(scope, item, profile, here)
         return out
     if isinstance(value, list):

@@ -435,3 +435,55 @@ def test_status_route_is_disabled_without_the_lab(client):
     response = client.get("/api/greenlight-steward")
     assert response.status_code == 200 and response.json() == {"enabled": False}
     assert client.post("/api/greenlight-steward/conversations").status_code == 404
+
+
+def test_turn_records_a_requested_change_from_the_worker_thread(steward, monkeypatch):
+    """The Harness loop runs on a worker thread, which inherits no project context: a
+    change it records is stamped with the conversation's project, and the turn ends
+    with the change card (its code is for the console, never in the tool result)."""
+    sent = []
+    approve = "sh scripts/run project.approval approve --project-dir <project> --answer a1"
+
+    def fake_events(client, arn, messages, **kw):
+        sent.append(messages)
+        if len(sent) == 1:
+            yield {"event": "handoff", "data": {"calls": [{
+                "id": "t1", "name": commands.REQUEST_TOOL,
+                "input": json.dumps({"command": approve, "kind": "approve",
+                                     "summary": "保存为第 1 版"})}]}}
+        else:
+            yield {"event": "delta", "data": {"text": "请在控制台确认。"}}
+
+    from app.services.agentcore import harness as hc
+
+    monkeypatch.setattr(hc, "invoke_harness_events", fake_events)
+    agent = SimpleNamespace(id="a1", arn="arn:aws:bedrock-agentcore:x:harness/h", status="active")
+    monkeypatch.setattr(service, "installed_agent", lambda db, ws: agent)
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        events = list(service.run_turn(db, None, steward, conv, "批准", client_factory=object))
+        cards = [e["data"] for e in events if e["event"] == "change"]
+        assert len(cards) == 1 and cards[0]["label"] == "Approve" and cards[0]["code"]
+        tool_text = sent[1][0]["content"][0]["toolResult"]["content"][0]["text"]
+        assert cards[0]["code"] not in tool_text
+        with project_context(PROJECT):
+            row = db.get(GreenlightChange, cards[0]["id"])
+        assert row.project_id == PROJECT and row.status == "pending"
+    finally:
+        db.close()
+
+
+def test_stale_busy_claim_is_taken_over(steward):
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        conv.busy = True
+        db.commit()
+        with pytest.raises(AppError):
+            service._claim(db, conv.id)
+        conv.updated_at = conv.updated_at - service.STALE_CLAIM - timedelta(minutes=1)
+        db.commit()
+        service._claim(db, conv.id)
+    finally:
+        db.close()
