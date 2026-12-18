@@ -172,7 +172,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "6"
+          Value: "7"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
         - Fn::If:

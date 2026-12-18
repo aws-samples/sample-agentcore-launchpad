@@ -135,7 +135,11 @@ analysis, which Launchpad refuses.
   The role already holds `bedrock-agentcore:*`, `iam:PassRole` on `launchpad-*` roles to
   `bedrock-agentcore` and S3 on `launchpad-*` buckets. A gateway role or a results bucket
   outside those names needs a grant of your own. The receive-only prod template does not
-  carry the parameter.
+  carry the parameter. Adding the parameter raised the templates'
+  `launchpad:template-version` to 7, so a hub on this build shows existing spokes as
+  `outdated` until each spoke stack is updated (`aws cloudformation deploy …
+  --parameter-overrides EnableGreenlight=true` to turn Greenlight on at the same time;
+  see [cross-account-workspaces.md](cross-account-workspaces.md)).
 - **The hub's own account** runs on the credentials you start the backend with. Grant
   the rows above to that identity yourself.
 - **The workshop** keeps its participant policy as it is (it already has these rows,
