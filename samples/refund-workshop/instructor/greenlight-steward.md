@@ -14,8 +14,14 @@ in the workshop the learner signs in as the console's `admin`, who holds every
 permission. The owner-of-the-conversation and one-time-code checks apply to everyone,
 the admin included.
 
+This page covers the workshop. The feature itself is general (any gateway the console
+manages): see the operator guide [`docs/greenlight.md`](../../../docs/greenlight.md).
+In the lab, the steward's scope is the refund lab's gateway and engine (the
+`refund_lab` scope provider), and the page opens without a `?gateway=` parameter.
+
 Code: `backend/app/greenlight_steward/`, preset `greenlight-steward` in
-`backend/app/system_agents/presets.py`, tests `backend/tests/test_greenlight_steward.py`.
+`backend/app/system_agents/presets.py`, tests `backend/tests/test_greenlight_steward.py`
+and `test_greenlight_general.py`.
 
 ## What runs where, and as whom
 
@@ -74,6 +80,11 @@ After the restart, `GET /api/greenlight-steward` with `X-Project: refund-lab` an
 installs the preset from System presets.
 
 ## Before an event
+
+- The preview Region list defaults to `us-east-1` (`regions` in the setting). An event
+  in us-west-2 shows "not available in us-west-2" on the page until the operator adds
+  `"regions": ["us-east-1", "us-west-2"]`, and does that only once Greenlight answers
+  there for the event's accounts.
 
 - The preset's default model is GPT-6.1 Sol (`global.openai.gpt-6.1-sol`, Marketplace
   product `prod-qco655ut2vn54`), which `SubscribeLabModelsOnly` in both the boundary and

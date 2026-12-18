@@ -7185,27 +7185,34 @@ code). A root `Dockerfile` selects
 `container_source`, otherwise `code_zip` (`main.py`). The repo's `AGENTS.md`
 tells the coding agent the BYOC contract.
 
-## Refund lab: the Greenlight steward preset
+## AWS Greenlight for Agents (the Greenlight steward preset)
 
 `greenlight-steward` is a second system preset, offered only when
 `settings.greenlight_steward` names an operator-fetched AWS Greenlight for Agents
-plugin on top of a configured refund lab binding (`refund_workshop`); otherwise
-`/api/system-agents` lists only the architect, and `is_reserved_name` is unchanged.
-It is a managed Harness on `global.openai.gpt-6.1-sol` (overridable as
-`settings.greenlight_steward.model_id`) with no tools at create
-(`allowedTools: []`, no AWS Knowledge MCP, memory disabled), so its execution role
-holds model invoke, its versioned skill prefix and telemetry only.
+plugin; otherwise `/api/system-agents` lists only the architect, and `is_reserved_name`
+is unchanged. It is a managed Harness on `global.openai.gpt-6.1-sol` (overridable as
+`settings.greenlight_steward.model_id`) with no tools at create (`allowedTools: []`, no
+AWS Knowledge MCP, memory disabled), so its execution role holds model invoke, its
+versioned skill prefix and telemetry only.
 
-`/api/greenlight-steward` (404 outside the lab project) runs the learner's turns with
-three `inline_function` overrides (`greenlight_read`, `greenlight_run`,
-`greenlight_request_change`), answered by the backend on the same Harness session:
-plugin instruction files; checked `sh scripts/run` actions executed in the plugin
-folder under the console's own identity (a private profile whose `credential_process`
-is the client funnel, `aws_clients.credential_process_output`); and, for
-`project.approval approve` and `agentcore.deploy apply|accept`, a pending
-`greenlight_changes` row that runs only when its owner confirms it with a one-time
-code the model never sees. Results go to the artifacts bucket under
-`greenlight/<lab prefix>/`. Operator steps, identities and what an event must verify:
+A conversation has one scope (`app/greenlight_steward/scopes.py`): a gateway the
+workspace manages in Launchpad (Manage tags) with a policy engine attached, opened from
+Gateway governance, or the refund lab in its lab project. `/api/greenlight-steward` runs
+the user's turns with three `inline_function` overrides (`greenlight_read`,
+`greenlight_run`, `greenlight_request_change`), answered by the backend on the same
+Harness session:
+- plugin instruction files;
+- `sh scripts/run` actions checked against the scope and executed in the plugin folder
+  under the console's identity for the workspace (a private profile whose
+  `credential_process` is the client funnel, `aws_clients.credential_process_output`);
+- for `project.approval approve` and `agentcore.deploy apply|accept`, a pending
+  `greenlight_changes` row. It runs only when its owner confirms it (an `infra` route)
+  with a one-time code the model never sees.
+
+Results go to the artifacts bucket under `greenlight/<scope>/` unless the settings name
+another location. The preview's Regions and an optional account allowlist are checked
+without an AWS call. Operator guide (enabling, IAM, preview limits, results, GA outlook):
+[`docs/greenlight.md`](greenlight.md). Workshop page:
 `samples/refund-workshop/instructor/greenlight-steward.md`.
 
 ## The SQLite ledger and job/event model
