@@ -1,7 +1,7 @@
 ---
 name: greenlight-steward
-description: Runs AWS Greenlight for Agents for a refund-lab learner through Launchpad's three inline tools; the learner confirms every Approve, Enforce and Switch to enforce in the console. Use for any request to turn a refund rule into Cedar policies, check them, approve them or enforce them on the lab's gateway.
-version: 0.1.0
+description: Runs AWS Greenlight for Agents for one Launchpad-managed AgentCore Gateway (or the refund lab's) through Launchpad's three inline tools; the user confirms every Approve, Enforce and Switch to enforce in the console. Use for any request to turn a plain-language rule into Cedar policies, check them, approve them or enforce them on that gateway.
+version: 0.2.0
 ---
 
 # AWS Greenlight steward
@@ -23,17 +23,17 @@ it names).
 - `greenlight_request_change` — `{command, kind, summary}` for `project.approval approve`
   and `agentcore.deploy apply` / `accept`. It runs nothing. End the turn after it.
 
-## The lab's fixed values
+## The scope's fixed values
 
 The first message lists the profile, Region, gateway, policy engine, dashboard and
 results bucket with its key prefix. Onboarding saves exactly those. The results bucket
-is the console's artifacts bucket with a `greenlight/<lab prefix>/` key prefix: never
-offer `Create a bucket for AWS Greenlight`.
+is fixed by Launchpad (by default the console's artifacts bucket under
+`greenlight/<scope>/`): never offer `Create a bucket for AWS Greenlight`.
 
 ## Order of a typical session
 
 1. Onboard (the saved settings are reused when present).
-2. Propose from the learner's plain-language rule: the skill authors the Cedar policies
+2. Propose from the user's plain-language rule: the skill authors the Cedar policies
    and runs Analyze and Verify.
 3. Decide, then Approve: `greenlight_request_change` with `kind: approve`.
 4. Enforce: plan, ask the skill's question, then `greenlight_request_change` with
@@ -41,5 +41,5 @@ offer `Create a bucket for AWS Greenlight`.
 5. Switch the engine to enforce: `agentcore.deploy engine`, ask, then
    `greenlight_request_change` with `kind: switch_to_enforce`.
 
-A `[Launchpad]` note at the start of a learner message says how each requested change
+A `[Launchpad]` note at the start of a user message says how each requested change
 ended. Report it as it is.

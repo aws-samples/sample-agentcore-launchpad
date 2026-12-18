@@ -1,6 +1,6 @@
 """Conversations with the steward preset, and the turn loop that serves its tools.
 
-One turn: the learner's message (opened by a ``[Launchpad]`` note for every change
+One turn: the user's message (opened by a ``[Launchpad]`` note for every change
 decided since the last turn) goes to the steward Harness with the three inline
 functions as invoke-time tool overrides. Each time the Harness stops on one, the call
 is answered here — a skill file, a checked plugin action run under the console's
@@ -58,21 +58,26 @@ def installed_agent(db: Session, workspace_id: str):
 def opening_note(steward: binding.Steward) -> str:
     facts = "\n".join(f"- {k}: {v}" for k, v in steward.facts().items())
     return (
-        "[Launchpad] Fixed values of this lab (use exactly these):\n" + facts + "\n"
+        "[Launchpad] Fixed values of this conversation's scope (use exactly these):\n"
+        + facts + "\n"
         "Onboard with the AgentCore gateway target above and the results bucket and key "
-        "prefix above; the learner does not choose them."
+        "prefix above; the user does not choose them."
     )
 
 
 def open_conversation(
     db: Session, workspace_id: str, steward: binding.Steward, owner: str, principal: str
 ) -> GreenlightConversation:
+    scope = steward.scope
     row = GreenlightConversation(
         workspace_id=workspace_id,
         owner=owner,
         owner_principal=principal,
         harness_session_id=hc.new_session_id(),
         transcript=[],
+        scope_kind=scope.kind,
+        scope_ref=scope.gateway_id if scope.kind == "gateway" else "",
+        scope_engine=scope.engine_id,
     )
     db.add(row)
     db.commit()
@@ -88,9 +93,24 @@ def owned_conversation(
     return row
 
 
+def conversation_steward(ws: Any, project: str | None, row: GreenlightConversation,
+                         control: Any = None) -> binding.Steward:
+    """The conversation's scope as it is now; refused when its gateway's engine changed."""
+    steward = binding.resolve_scope(ws, project, row.scope_kind, row.scope_ref, control)
+    if row.scope_engine and steward.scope.engine_id != row.scope_engine:
+        raise AppError(
+            "greenlight_steward.scope_changed",
+            "The gateway's policy engine changed since this conversation opened; open a "
+            "new conversation for it.",
+            status_code=409,
+        )
+    return steward
+
+
 def projection(row: GreenlightConversation, pending: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "id": row.id,
+        "scope": {"kind": row.scope_kind, "gateway_id": row.scope_ref or None},
         "owner": row.owner,
         "busy": row.busy,
         "transcript": row.transcript or [],
@@ -156,7 +176,9 @@ class ToolHandler:
                         f"confirmation: call {commands.REQUEST_TOOL}",
                         "reason": "needs_confirmation",
                     }
-                return self._run(self.steward, command).as_result()
+                result = self._run(self.steward, command).as_result()
+                note_access(self.steward, command, result)
+                return result
             if name == commands.REQUEST_TOOL:
                 command = self._parse(data)
                 row, result = changes.request(
@@ -173,6 +195,24 @@ class ToolHandler:
         except commands.CommandError as exc:
             return exc.as_result()
         return {"error": f"unknown tool {name}", "reason": "bad_input"}
+
+
+# Plugin modules whose actions sign a call to the Greenlight service itself.
+GREENLIGHT_CALL_MODULES = frozenset({
+    "project.checks", "simulation.simulate", "verification.properties", "services.check",
+})
+_DENIED_REASONS = frozenset({"access_denied", "not_allowlisted", "account_not_allowlisted"})
+
+
+def note_access(steward: binding.Steward, command: commands.Command, result: dict) -> None:
+    """Remember whether Greenlight answered this account (``binding.availability``)."""
+    if command.module not in GREENLIGHT_CALL_MODULES:
+        return
+    body = result.get("result") if isinstance(result.get("result"), dict) else {}
+    if result.get("exitCode") == 0:
+        binding.record_access(steward.account, steward.region, "ok")
+    elif str(body.get("reason") or "") in _DENIED_REASONS:
+        binding.record_access(steward.account, steward.region, "denied")
 
 
 def _claim(db: Session, conversation_id: str) -> None:
@@ -214,6 +254,7 @@ def run_turn(
         raise AppError("greenlight_steward.bad_message",
                        f"a message is 1-{MAX_MESSAGE_CHARS} characters", status_code=422)
     agent = installed_agent(db, conversation.workspace_id)
+    binding.require_usable(steward.account, steward.region, steward.config)
     _claim(db, conversation.id)
     try:
         notes = []

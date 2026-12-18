@@ -3591,7 +3591,15 @@
     "agent_context.not_found": "工作区所在的账号和区域中不存在这个 Agent Context。",
     "agent_context.not_active": "这个 Agent Context 还不是 ACTIVE 状态。",
     "agent_context.shared_role": "绑定 Agent Context 需要本工作区启用每个 Agent 独立的执行角色。",
-    "context_layer.legacy": "COA 上下文层已是旧版，不能再为 Agent 新增绑定，请改为绑定 Agent Context。"
+    "context_layer.legacy": "COA 上下文层已是旧版，不能再为 Agent 新增绑定，请改为绑定 Agent Context。",
+    "greenlight_steward.bad_scope": "请为 Greenlight 选择一个网关。",
+    "greenlight_steward.gateway_not_found": "在此工作区中找不到该网关。",
+    "greenlight_steward.gateway_not_managed": "请先在网关治理页面纳管该网关，再为它打开 Greenlight。",
+    "greenlight_steward.gateway_unsupported": "Greenlight 只治理本工作区中的 MCP 网关。",
+    "greenlight_steward.no_policy_engine": "请先在网关治理页面为该网关关联策略引擎。",
+    "greenlight_steward.no_results_bucket": "此工作区没有存放 Greenlight 结果的存储桶，需由运维人员在 Greenlight 设置中配置 results_bucket。",
+    "greenlight_steward.preview_unavailable": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
+    "greenlight_steward.scope_changed": "自本会话打开以来，该网关的策略引擎已变化。请为它新开一个会话。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",

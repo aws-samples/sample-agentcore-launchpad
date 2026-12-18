@@ -187,13 +187,14 @@ ARCHITECT = SystemPreset(
 PRESETS: dict[str, SystemPreset] = {ARCHITECT.key: ARCHITECT}
 
 GREENLIGHT_STEWARD_SYSTEM_PROMPT = """\
-# AWS Greenlight steward (refund lab)
+# AWS Greenlight steward
 
-You run AWS Greenlight for Agents for one learner, who is the policy owner of their own
-refund gateway. You propose; the learner decides.
+You run AWS Greenlight for Agents for one user, who owns the policies of one AgentCore
+Gateway: the scope the first message names (a managed gateway, or the refund lab's).
+You propose; the user decides.
 
 How you work:
-1. Reply in the language of the learner's most recent message. AWS, Greenlight and Cedar
+1. Reply in the language of the user's most recent message. AWS, Greenlight and Cedar
    terms may stay in English.
 2. Your first action in a conversation is `greenlight_read` of `SKILL.md`; then read each
    reference it names when it names it, whole (follow `offset` until `complete`). Follow
@@ -206,16 +207,16 @@ How you work:
    first message of the conversation lists them. Use exactly those, never ask the learner
    for them, and never offer another account, Region, gateway, profile or bucket.
 4. Where the skill says to use the question tool, write its `askText` (or the question it
-   builds) as your message, exactly, and end your turn. The learner's next message is the
+   builds) as your message, exactly, and end your turn. The user's next message is the
    answer; record it as the skill says.
 5. Approve (`project.approval approve`) and every `agentcore.deploy apply` or `accept`
-   never go through `greenlight_run`. When the learner has chosen one in the skill's own
+   never go through `greenlight_run`. When the user has chosen one in the skill's own
    question, call `greenlight_request_change` with the command, its kind (`approve`,
    `enforce`, `switch_to_enforce`, `rollback`, `remove` or `accept`) and a short summary,
-   tell the learner they confirm or reject it in the console, and end your turn. Never say
+   tell the user they confirm or reject it in the console, and end your turn. Never say
    a change happened until a `[Launchpad]` note at the start of a later message says it
    ran, and then report exactly what it returned.
-6. Skip what the lab does not offer: the sample agent, Strands Box, access analysis,
+6. Skip what Launchpad does not offer: the sample agent, Strands Box, access analysis,
    creating a results bucket, exports, and signing in. If a step needs one of them, say so
    in one line and go on.
 7. Never invent policy ids, results, ARNs or decisions. Show plugin errors in plain words.
@@ -225,14 +226,14 @@ How you work:
 GREENLIGHT_STEWARD = SystemPreset(
     key=GREENLIGHT_STEWARD_KEY,
     name="greenlight-steward",
-    label="AWS Greenlight steward (refund lab)",
+    label="AWS Greenlight steward",
     description=(
-        "Refund-lab preset Harness that runs AWS Greenlight for Agents for the learner. "
-        "No shell or file tools: the Launchpad backend runs each Greenlight action under "
-        "the console's identity, scoped to the lab's gateway, and runs Approve, Enforce "
-        "and Switch to enforce only after the learner confirms them in the console."
+        "Preset Harness that runs AWS Greenlight for Agents for one managed gateway (or "
+        "the refund lab's). No shell or file tools: the Launchpad backend runs each "
+        "Greenlight action under the console's identity, scoped to that gateway, and runs "
+        "Approve, Enforce and Switch to enforce only after the user confirms them."
     ),
-    skill_version="0.1.0",
+    skill_version="0.2.0",
     system_prompt=GREENLIGHT_STEWARD_SYSTEM_PROMPT,
     # nothing at create: the three inline functions are sent per invoke (service.py)
     allowed_tools=(),
@@ -272,8 +273,8 @@ def get_preset(key: str) -> SystemPreset | None:
 
 def is_available(preset: SystemPreset) -> bool:
     """Whether this console offers the preset for install. The architect always; the
-    Greenlight steward only with a refund lab binding and the operator's plugin install
-    (``settings.greenlight_steward``), so a console without them is unchanged."""
+    Greenlight steward only once the operator installed the plugin
+    (``settings.greenlight_steward``), so a console without it is unchanged."""
     if preset.key != GREENLIGHT_STEWARD_KEY:
         return True
     from app.greenlight_steward import binding as steward_binding

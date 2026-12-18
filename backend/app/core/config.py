@@ -166,12 +166,13 @@ class Settings(BaseSettings):
     resources: dict[str, Any] = {}
     # Optional, operator-owned bindings for a single Dev workshop project.
     refund_workshop: dict[str, str] = {}
-    # Optional, operator-owned: the refund lab's Greenlight steward (app/greenlight_steward).
-    # Empty = off. Keys: plugin_dir (the fetched plugin's skills/agent-policies folder,
-    # never in this repository), dogwood (the dogwood CLI's full path), uv (uv's full
-    # path, else PATH), model_id (else the preset's GPT-6.1 Sol). It only ever opens on
-    # top of a configured refund lab binding (`refund_workshop`).
-    greenlight_steward: dict[str, str] = {}
+    # Optional, operator-owned: AWS Greenlight for Agents (app/greenlight_steward). Empty =
+    # off. Keys: plugin_dir (the fetched plugin's skills/agent-policies folder, never in
+    # this repository), dogwood (the dogwood CLI's full path), uv (else PATH), model_id
+    # (else the preset's GPT-6.1 Sol), results_bucket / results_prefix (else the
+    # artifacts bucket under greenlight/<scope>/), regions (the preview's, default
+    # us-east-1), accounts (optional preview allowlist). See docs/greenlight.md.
+    greenlight_steward: dict[str, Any] = {}
 
     # Each agent gets its own least-privilege execution role derived from its spec
     # (app/services/agent_iam.py) instead of every agent assuming one shared role.

@@ -17,10 +17,10 @@ Rules, in order:
    the gateway enforces — never run from ``greenlight_run``. They go through
    ``greenlight_request_change``, which only records a pending change; it runs when the
    learner confirms it (``changes.confirm``).
-4. ``--project-dir`` always becomes the lab's project folder, ``--profile`` the
-   steward's one profile, ``--region`` the lab Region; other profile flags are refused.
+4. ``--project-dir`` always becomes the scope's project folder, ``--profile`` the
+   steward's one profile, ``--region`` the scope's Region; other profile flags are refused.
 5. Every ARN, Region name or gateway/engine/runtime/bucket value in the arguments or the
-   JSON on stdin must name the lab's own resources (``Scope``).
+   JSON on stdin must name the active scope's own resources (``scopes.GreenlightScope``).
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ import re
 import shlex
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
+from .scopes import GreenlightScope
 
 MAX_COMMAND_CHARS = 4096
 MAX_STDIN_BYTES = 256 * 1024
@@ -113,79 +115,12 @@ class CommandError(ValueError):
         return {"error": str(self), "reason": self.reason}
 
 
-@dataclass(frozen=True)
 class Scope:
-    """The lab resources a command may name (built from ``binding.Steward``)."""
+    """Helpers over the active ``scopes.GreenlightScope`` (what a command may name)."""
 
-    account: str
-    region: str
-    prefix: str
-    gateway_id: str
-    engine_id: str
-    results_bucket: str
-    runtime_prefix: str
-    knowledge_base_id: str = ""
-
-    @classmethod
-    def of(cls, steward: Any) -> Scope:
-        lab = steward.lab
-        return cls(
-            account=lab.account_id,
-            region=lab.region,
-            prefix=lab.prefix,
-            gateway_id=lab.gateway_id,
-            engine_id=lab.engine_id,
-            results_bucket=steward.results_bucket,
-            runtime_prefix=steward.runtime_prefix,
-            knowledge_base_id=lab.knowledge_base_id,
-        )
-
-    def value_ok(self, value: str) -> bool:
-        """A bare gateway / engine / runtime / bucket value (not an ARN)."""
-        return (
-            value in (self.gateway_id, self.engine_id, self.results_bucket)
-            or value.startswith(self.runtime_prefix)
-            or value.startswith(self.prefix + "-")
-        )
-
-    def arn_ok(self, arn: str) -> bool:
-        parts = arn.split(":", 5)
-        if len(parts) != 6 or parts[1] != "aws":
-            return False
-        _, _, service, region, account, resource = parts
-        if account not in ("", self.account) or region not in ("", self.region):
-            return False
-        if service == "bedrock-agentcore":
-            gateway = f"gateway/{self.gateway_id}"
-            engine = f"policy-engine/{self.engine_id}"
-            return (
-                resource in (gateway, engine)
-                or resource.startswith(gateway + "/")
-                or resource.startswith(engine + "/")
-                or resource.startswith("runtime/" + self.runtime_prefix)
-            )
-        if service == "iam":
-            return resource.startswith(
-                (f"role/{self.prefix}-", f"role/launchpad-agent-{self.prefix}-")
-            )
-        if service == "s3":
-            bucket = resource.split("/", 1)[0]
-            return bucket == self.results_bucket or bucket.startswith(self.prefix + "-")
-        if service == "logs":
-            return self.gateway_id in resource or self.prefix in resource or (
-                self.runtime_prefix in resource
-            )
-        if service == "cloudwatch":
-            return resource.startswith(f"dashboard/PolicyBuilder-{self.gateway_id}")
-        if service == "lambda":
-            return resource.startswith(f"function:{self.prefix}-")
-        if service == "bedrock":
-            return bool(self.knowledge_base_id) and resource == (
-                f"knowledge-base/{self.knowledge_base_id}"
-            )
-        if service == "context":
-            return account == self.account and region == self.region
-        return False
+    @staticmethod
+    def of(steward: Any) -> GreenlightScope:
+        return steward.scope
 
 
 @dataclass(frozen=True)
@@ -204,13 +139,13 @@ class Command:
         return shlex.join(self.argv)
 
 
-def _check_text(scope: Scope, text: str, where: str) -> None:
+def _check_text(scope: GreenlightScope, text: str, where: str) -> None:
     for arn in _ARN.findall(text):
         if not scope.arn_ok(arn.rstrip(".;)]}")):
             raise CommandError("out_of_scope", f"{where} names {arn}, which is not this lab's")
 
 
-def _check_json(scope: Scope, value: Any, profile: str, path: str = "input") -> Any:
+def _check_json(scope: GreenlightScope, value: Any, profile: str, path: str = "input") -> Any:
     """Walk the stdin JSON: pin profile/region/bucket members, check every string."""
     if isinstance(value, dict):
         out: dict[str, Any] = {}
@@ -231,9 +166,7 @@ def _check_json(scope: Scope, value: Any, profile: str, path: str = "input") -> 
                 item != scope.results_bucket
             ):
                 raise CommandError("out_of_scope", f"{here} must be {scope.results_bucket}")
-            if isinstance(item, str) and low == "bucket" and item and not (
-                item == scope.results_bucket or item.startswith(scope.prefix + "-")
-            ):
+            if isinstance(item, str) and low == "bucket" and item and not scope.bucket_ok(item):
                 raise CommandError("out_of_scope", f"{here} {item} is not this lab's bucket")
             out[key] = _check_json(scope, item, profile, here)
         return out
@@ -250,7 +183,7 @@ def parse(
     command: str,
     stdin: str | None,
     *,
-    scope: Scope,
+    scope: GreenlightScope,
     project_dir: str,
     profile: str,
 ) -> Command:

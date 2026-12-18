@@ -1,0 +1,267 @@
+"""What one Greenlight conversation may act on: its scope, and the providers that build one.
+
+A scope is one MCP Gateway, the policy engine attached to it, that gateway's targets,
+its ``PolicyBuilder-<gateway id>`` dashboard and a results location. Every ARN or name
+the model writes is checked against the active scope (``commands.parse``), never
+against fixed prefixes.
+
+Two providers:
+
+* ``refund_lab_scope`` — the refund workshop's instructor-bound lab (unchanged
+  behaviour): its gateway and engine from ``settings.refund_workshop``, plus the lab's
+  own ``rw90-…`` roles, functions, buckets, runtime and knowledge base.
+* ``gateway_scope`` — any MCP Gateway this workspace manages in Launchpad (the
+  governance page's **Manage** tags) with a policy engine attached. Read live from
+  AgentCore when a conversation opens and again before every turn and confirmation.
+
+``GreenlightScope`` itself is pure.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from app.core.errors import AppError
+
+ScopeKind = Literal["refund_lab", "gateway"]
+SCOPE_KINDS: tuple[str, ...] = ("refund_lab", "gateway")
+
+
+@dataclass(frozen=True)
+class GreenlightScope:
+    kind: ScopeKind
+    # names the plugin's project folder and the default results prefix
+    key: str
+    account: str
+    region: str
+    gateway_id: str
+    engine_id: str
+    results_bucket: str
+    results_prefix: str
+    # the gateway's execution role (Switch to enforce passes it to UpdateGateway)
+    gateway_role_arn: str = ""
+    # Lambda functions the gateway's targets invoke (unqualified ARNs)
+    target_function_arns: tuple[str, ...] = ()
+    # AgentCore Runtime name prefixes the plugin may read (the agent behind the gateway)
+    runtime_prefixes: tuple[str, ...] = ()
+    # name prefixes of other resources the scope owns (the refund lab's ``rw90-…``)
+    resource_prefixes: tuple[str, ...] = ()
+    knowledge_base_ids: tuple[str, ...] = ()
+    # AWS Context graphs in the account (the refund lab's evidence source)
+    context_read: bool = False
+
+    # ---- derived names ----
+    @property
+    def base(self) -> str:
+        return f"arn:aws:bedrock-agentcore:{self.region}:{self.account}"
+
+    @property
+    def gateway_arn(self) -> str:
+        return f"{self.base}:gateway/{self.gateway_id}"
+
+    @property
+    def engine_arn(self) -> str:
+        return f"{self.base}:policy-engine/{self.engine_id}"
+
+    @property
+    def dashboard(self) -> str:
+        """The dashboard the plugin's Enforce writes."""
+        return f"PolicyBuilder-{self.gateway_id}"
+
+    @property
+    def gateway_role_name(self) -> str:
+        return self.gateway_role_arn.rsplit("/", 1)[-1] if self.gateway_role_arn else ""
+
+    # ---- checks ----
+    def bucket_ok(self, bucket: str) -> bool:
+        return bucket == self.results_bucket or any(
+            bucket.startswith(p + "-") for p in self.resource_prefixes
+        )
+
+    def value_ok(self, value: str) -> bool:
+        """A bare gateway / engine / runtime / bucket / function value (not an ARN)."""
+        return (
+            value in (self.gateway_id, self.engine_id, self.results_bucket)
+            or any(value.startswith(p) for p in self.runtime_prefixes)
+            or any(value.startswith(p + "-") for p in self.resource_prefixes)
+            or value in {a.rsplit(":", 1)[-1] for a in self.target_function_arns}
+        )
+
+    def arn_ok(self, arn: str) -> bool:
+        parts = arn.split(":", 5)
+        if len(parts) != 6 or parts[1] != "aws":
+            return False
+        _, _, service, region, account, resource = parts
+        if account not in ("", self.account) or region not in ("", self.region):
+            return False
+        prefixes = self.resource_prefixes
+        if service == "bedrock-agentcore":
+            gateway = f"gateway/{self.gateway_id}"
+            engine = f"policy-engine/{self.engine_id}"
+            return (
+                resource in (gateway, engine)
+                or resource.startswith((gateway + "/", engine + "/"))
+                or any(resource.startswith("runtime/" + p) for p in self.runtime_prefixes)
+            )
+        if service == "iam":
+            if self.gateway_role_name and resource == f"role/{self.gateway_role_name}":
+                return True
+            return any(
+                resource.startswith((f"role/{p}-", f"role/launchpad-agent-{p}-"))
+                for p in prefixes
+            )
+        if service == "s3":
+            return self.bucket_ok(resource.split("/", 1)[0])
+        if service == "logs":
+            names = (self.gateway_id, *prefixes, *self.runtime_prefixes)
+            return any(n and n in resource for n in names)
+        if service == "cloudwatch":
+            return resource.startswith(f"dashboard/{self.dashboard}")
+        if service == "lambda":
+            name = resource.removeprefix("function:").split(":", 1)[0]
+            return any(a.rsplit(":", 1)[-1] == name for a in self.target_function_arns) or any(
+                name.startswith(p + "-") for p in prefixes
+            )
+        if service == "bedrock":
+            return resource in {f"knowledge-base/{k}" for k in self.knowledge_base_ids}
+        if service == "context":
+            return self.context_read and account == self.account and region == self.region
+        return False
+
+    def facts(self, profile: str) -> dict[str, str]:
+        """The fixed values the model is told and the command checks hold it to."""
+        return {
+            "scope": self.kind,
+            "profile": profile,
+            "region": self.region,
+            "account": self.account,
+            "gateway_id": self.gateway_id,
+            "gateway_arn": self.gateway_arn,
+            "policy_engine_arn": self.engine_arn,
+            "dashboard": self.dashboard,
+            "results_bucket": self.results_bucket,
+            "results_key_prefix": self.results_prefix,
+            "project_dir": "<project>",
+        }
+
+
+# ---------------------------------------------------------------------------
+# results location
+# ---------------------------------------------------------------------------
+
+
+def results_location(cfg: Any, ws: Any, key: str) -> tuple[str, str] | None:
+    """(bucket, key prefix) for one scope: the operator's ``results_bucket`` /
+    ``results_prefix`` when set (``{scope}`` in the prefix becomes the scope key), else
+    the workspace artifacts bucket under ``greenlight/<scope key>/``."""
+    bucket = cfg.results_bucket or (ws.resources or {}).get("artifacts_bucket")
+    if not isinstance(bucket, str) or not bucket:
+        return None
+    template = cfg.results_prefix or "greenlight/{scope}/"
+    prefix = template.replace("{scope}", key)
+    return bucket, prefix if prefix.endswith("/") else prefix + "/"
+
+
+# ---------------------------------------------------------------------------
+# providers
+# ---------------------------------------------------------------------------
+
+
+def refund_lab_scope(ws: Any, project: str | None, cfg: Any) -> GreenlightScope | None:
+    """The refund workshop lab, when this project is its configured lab project."""
+    from app.services import refund_workshop
+
+    if ws.id != "default":
+        return None
+    lab = refund_workshop.configured(ws.account_id, ws.region, project)
+    if lab is None:
+        return None
+    artifacts = (ws.resources or {}).get("artifacts_bucket")
+    if not isinstance(artifacts, str) or not refund_workshop.artifacts_ok(lab, artifacts):
+        return None
+    location = results_location(cfg, ws, lab.prefix)
+    if location is None:
+        return None
+    return GreenlightScope(
+        kind="refund_lab",
+        key=lab.prefix,
+        account=lab.account_id,
+        region=lab.region,
+        gateway_id=lab.gateway_id,
+        engine_id=lab.engine_id,
+        results_bucket=location[0],
+        results_prefix=location[1],
+        gateway_role_arn=f"arn:aws:iam::{lab.account_id}:role/{lab.prefix}-gateway",
+        target_function_arns=(
+            f"arn:aws:lambda:{lab.region}:{lab.account_id}:function:{lab.prefix}-tool",
+        ),
+        runtime_prefixes=(lab.prefix.replace("-", "_") + "_",),
+        resource_prefixes=(lab.prefix,),
+        knowledge_base_ids=(lab.knowledge_base_id,),
+        context_read=True,
+    )
+
+
+def _unavailable(code: str, message: str, status: int = 409) -> AppError:
+    return AppError(f"greenlight_steward.{code}", message, status_code=status)
+
+
+def _target_functions(targets: list[dict[str, Any]]) -> tuple[str, ...]:
+    out: list[str] = []
+    for target in targets:
+        mcp = ((target.get("targetConfiguration") or {}).get("mcp") or {})
+        arn = (mcp.get("lambda") or {}).get("lambdaArn")
+        if isinstance(arn, str) and arn.startswith("arn:aws:lambda:"):
+            # unqualified: a version or alias suffix names the same function
+            parts = arn.split(":")
+            out.append(":".join(parts[:7]))
+    return tuple(sorted(set(out)))
+
+
+def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> GreenlightScope:
+    """A gateway this workspace manages in Launchpad, with a policy engine attached.
+
+    Reads ``GetGateway``, its tags and its targets (``ListGatewayTargets`` /
+    ``GetGatewayTarget``) through ``control``; raises a 404/409 ``AppError`` naming
+    what is missing instead of returning a partial scope."""
+    from app.services.agentcore import policy as policy_api
+
+    try:
+        gateway = policy_api.get_gateway(control, gateway_id)
+    except control.exceptions.ResourceNotFoundException as exc:
+        raise _unavailable("gateway_not_found", f"Gateway {gateway_id} was not found",
+                           404) from exc
+    if gateway.get("protocolType") != "MCP":
+        raise _unavailable("gateway_unsupported", "Greenlight governs MCP Gateways only")
+    if not policy_api.is_managed(policy_api.list_tags(control, gateway["gatewayArn"])):
+        raise _unavailable(
+            "gateway_not_managed",
+            "Manage the Gateway on the governance page before opening Greenlight for it",
+        )
+    engine_arn = (gateway.get("policyEngineConfiguration") or {}).get("arn") or ""
+    if not engine_arn:
+        raise _unavailable(
+            "no_policy_engine",
+            "Attach a policy engine to the Gateway on the governance page first",
+        )
+    arn_parts = str(gateway["gatewayArn"]).split(":")
+    if arn_parts[3:5] != [ws.region, ws.account_id]:
+        raise _unavailable("gateway_unsupported", "The Gateway is not in this workspace")
+    location = results_location(cfg, ws, gateway_id)
+    if location is None:
+        raise _unavailable("no_results_bucket", "This workspace has no artifacts bucket; "
+                           "set results_bucket in the Greenlight settings")
+    targets = policy_api.list_gateway_target_details(control, gateway_id)
+    return GreenlightScope(
+        kind="gateway",
+        key=gateway_id,
+        account=ws.account_id,
+        region=ws.region,
+        gateway_id=gateway_id,
+        engine_id=engine_arn.rsplit("/", 1)[-1],
+        results_bucket=location[0],
+        results_prefix=location[1],
+        gateway_role_arn=str(gateway.get("roleArn") or ""),
+        target_function_arns=_target_functions(targets),
+    )

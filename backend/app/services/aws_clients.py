@@ -291,15 +291,16 @@ def sdk_session(ctx: "WorkspaceContext") -> FunnelSession:
     return FunnelSession(ctx)
 
 
-def credential_process_output(account_id: str, region: str) -> dict[str, Any]:
-    """The hub's ambient credentials in the AWS CLI ``credential_process`` shape.
+def credential_process_output(ctx: "WorkspaceContext") -> dict[str, Any]:
+    """One workspace's credentials in the AWS CLI ``credential_process`` shape.
 
     Only for a subprocess that signs with a named profile and cannot be handed a
     client (the Greenlight steward's plugin runner, ``greenlight_steward.runner``):
-    the same session, so the same identity, the console itself uses for this target.
-    Ambient only (``role_arn=None``): a cross-account workspace never reaches here.
+    the same cached session the console uses for this workspace, so the same identity
+    — the hub's ambient credentials, or the spoke role it assumes.
     """
-    creds = get_session(account_id, region).get_credentials()
+    session = get_session(ctx.account_id, ctx.region, ctx.role_arn, ctx.external_id)
+    creds = session.get_credentials()
     if creds is None:
         raise RuntimeError("no AWS credentials are available to the console")
     frozen = creds.get_frozen_credentials()

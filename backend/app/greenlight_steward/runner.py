@@ -4,8 +4,8 @@ The command runs from the plugin's skill folder as an argument vector (never thr
 shell), with an environment built here from nothing: no AWS credential variables and
 no ``LAUNCHPAD_*`` settings reach it. It signs with ``binding.PROFILE``, a profile that
 exists only in the private AWS config written below, whose ``credential_process`` is
-``greenlight_steward.credentials`` — the console's own identity for the lab's account
-and Region.
+``greenlight_steward.credentials`` — the console's own identity for the conversation's
+workspace (the hub's ambient credentials, or a spoke workspace's assumed role).
 """
 
 from __future__ import annotations
@@ -82,10 +82,15 @@ def aws_config_text(steward: binding.Steward) -> str:
     ]
     if os.environ.get("AWS_PROFILE"):
         passthrough.append("AWS_PROFILE=" + os.environ["AWS_PROFILE"])
+    # the helper reopens the ledger to rebuild the workspace (a spoke workspace's
+    # assumed role included), so it needs the console's own database URL
+    for name in ("LAUNCHPAD_DATABASE_URL",):
+        if os.environ.get(name):
+            passthrough.append(f"{name}={os.environ[name]}")
     process = shlex.join([
         "env", *passthrough, f"PYTHONPATH={BACKEND_DIR}",
         sys.executable, "-m", "app.greenlight_steward.credentials",
-        steward.lab.account_id, steward.region,
+        steward.workspace_id, steward.account, steward.region,
     ])
     return (
         f"[profile {binding.PROFILE}]\n"

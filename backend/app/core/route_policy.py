@@ -561,14 +561,16 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # the wizard's scenario-template gallery (T10): static data, no workspace
     ("GET", "/api/agent-templates"): MEMBER,
     ("GET", "/api/refund-workshop"): PERM_PROJECT_USE,
-    # the refund lab's Greenlight steward (app/greenlight_steward): 404 outside the lab.
-    # Confirming a change is what puts it on the gateway: a project write.
+    # AWS Greenlight for Agents (app/greenlight_steward): off unless the operator named a
+    # plugin. Confirming a change is what puts policies on a workspace-shared gateway:
+    # infra, like the governance page's own policy writes.
     ("GET", "/api/greenlight-steward"): PERM_PROJECT_USE,
+    ("GET", "/api/greenlight-steward/gateways/{gateway_id}"): PERM_PROJECT_USE,
     ("POST", "/api/greenlight-steward/conversations"): PERM_PROJECT_USE,
     ("GET", "/api/greenlight-steward/conversations/{conversation_id}"): PERM_PROJECT_USE,
     ("POST", "/api/greenlight-steward/conversations/{conversation_id}/turns"): PERM_PROJECT_USE,
     ("GET", "/api/greenlight-steward/changes/{change_id}"): PERM_PROJECT_USE,
-    ("POST", "/api/greenlight-steward/changes/{change_id}/confirm"): PERM_PROJECT_WRITE,
+    ("POST", "/api/greenlight-steward/changes/{change_id}/confirm"): INFRA,
     ("POST", "/api/greenlight-steward/changes/{change_id}/reject"): PERM_PROJECT_USE,
     # the configured platform model defaults (model ids only) the console pre-selects
     ("GET", "/api/models/defaults"): MEMBER,

@@ -1,7 +1,8 @@
-"""Ledger rows of the refund lab's Greenlight steward (``app.greenlight_steward``).
+"""Ledger rows of the Greenlight steward (``app.greenlight_steward``).
 
-* ``greenlight_conversations`` — one learner's conversation with the steward preset:
-  the Harness session it continues, and a bounded transcript for the console.
+* ``greenlight_conversations`` — one member's conversation with the steward preset
+  about one scope (the refund lab, or one managed gateway): the Harness session it
+  continues, and a bounded transcript for the console.
 * ``greenlight_changes`` — every change the model asked the learner to confirm
   (Approve, Enforce, Switch to enforce, Rollback, Remove, Accept): the exact checked
   command, what the model said it does, a one-time code, and who confirmed or rejected
@@ -29,6 +30,12 @@ class GreenlightConversation(ProjectOwned, Base):
     # assistant.principal.principal_of: ``user:<id>`` / ``config-admin`` / ...
     owner_principal: Mapped[str] = mapped_column(String(96), index=True)
     harness_session_id: Mapped[str] = mapped_column(String(100))
+    # what the conversation may act on (greenlight_steward.scopes): `refund_lab`, or
+    # `gateway` with the gateway id and the policy engine it had when it opened — a
+    # gateway whose engine changed since is refused, not silently retargeted
+    scope_kind: Mapped[str] = mapped_column(String(16), default="refund_lab")
+    scope_ref: Mapped[str] = mapped_column(String(128), default="")
+    scope_engine: Mapped[str] = mapped_column(String(128), default="")
     # [{role: user|assistant|launchpad, text, at}] — display only; the Harness session
     # carries the model's context
     transcript: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)

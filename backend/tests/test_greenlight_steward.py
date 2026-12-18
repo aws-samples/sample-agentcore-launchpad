@@ -15,7 +15,7 @@ import pytest
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import project_context
-from app.greenlight_steward import binding, changes, commands, runner, service
+from app.greenlight_steward import binding, changes, commands, runner, scopes, service
 from app.models.greenlight import GreenlightChange
 from app.services.refund_workshop import Lab
 from app.system_agents import presets
@@ -49,9 +49,14 @@ def steward(plugin, tmp_path, monkeypatch):
         knowledge_base_id="ABCDEFGHIJ", connection_id="conn-1", gateway_id=GATEWAY,
         engine_id=ENGINE,
     )
-    return binding.Steward(
-        lab=lab, config=binding.StewardConfig(plugin_dir=str(plugin)), results_bucket=BUCKET
-    )
+    from app.services import refund_workshop
+
+    monkeypatch.setattr(refund_workshop, "configured", lambda a, r, p: lab)
+    monkeypatch.setattr(refund_workshop, "artifacts_ok", lambda lab, bucket: True)
+    cfg = binding.StewardConfig(plugin_dir=str(plugin))
+    ws = SimpleNamespace(id="default", account_id=ACCOUNT, region=REGION,
+                         resources={"artifacts_bucket": BUCKET})
+    return binding.Steward(scope=scopes.refund_lab_scope(ws, "refund-lab", cfg), config=cfg)
 
 
 def parse(steward, command, stdin=None):
@@ -211,8 +216,9 @@ def test_outcome_result_is_bounded():
 def test_credential_process_cli_refuses_bad_arguments(capsys):
     from app.greenlight_steward import credentials
 
-    assert credentials.main(["x", REGION]) == 2
-    assert credentials.main([ACCOUNT]) == 2
+    assert credentials.main(["default", "x", REGION]) == 2
+    assert credentials.main(["default", ACCOUNT]) == 2
+    assert credentials.main(["Bad/ws", ACCOUNT, REGION]) == 2
 
 
 # ---------------------------------------------------------------------------

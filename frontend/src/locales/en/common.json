@@ -3591,7 +3591,15 @@
     "agent_context.not_found": "The Agent Context does not exist in this workspace's account and Region.",
     "agent_context.not_active": "The Agent Context is not ACTIVE yet.",
     "agent_context.shared_role": "Binding an Agent Context needs per-agent execution roles in this workspace.",
-    "context_layer.legacy": "The COA context layer is legacy: no agent can attach it anew. Bind an Agent Context instead."
+    "context_layer.legacy": "The COA context layer is legacy: no agent can attach it anew. Bind an Agent Context instead.",
+    "greenlight_steward.bad_scope": "Choose a gateway for Greenlight.",
+    "greenlight_steward.gateway_not_found": "That gateway was not found in this workspace.",
+    "greenlight_steward.gateway_not_managed": "Manage the gateway on the governance page before opening Greenlight for it.",
+    "greenlight_steward.gateway_unsupported": "Greenlight governs MCP gateways in this workspace only.",
+    "greenlight_steward.no_policy_engine": "Attach a policy engine to the gateway on the governance page first.",
+    "greenlight_steward.no_results_bucket": "This workspace has no bucket for Greenlight's results. The operator sets results_bucket in the Greenlight settings.",
+    "greenlight_steward.preview_unavailable": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
+    "greenlight_steward.scope_changed": "The gateway's policy engine changed since this conversation opened. Open a new conversation for it."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",
