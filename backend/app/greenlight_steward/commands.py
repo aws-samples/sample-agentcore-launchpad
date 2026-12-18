@@ -102,6 +102,12 @@ _ACTION = re.compile(r"^[a-z][a-z-]{0,40}$")
 _REGION = re.compile(r"^(?:us|eu|ap|ca|sa|me|af|il|mx)(?:-gov)?-[a-z]+-[0-9]$")
 _ARN = re.compile(r"arn:[a-z-]+:[a-z0-9-]+:[a-z0-9-]*:[0-9]*:[^\s\"',]+")
 _SCOPED_FLAG = re.compile(r"^--(?:gateway|engine|policy-engine|target|runtime|bucket)[a-z-]*$")
+# Flags that match _SCOPED_FLAG but carry no resource name: the target's or engine's
+# mode (`project.runs … --target-mode LOG_ONLY`), the simulation engine
+# (`--engine greenlight`) and the bucket owner's account. Each has its own check.
+_MODE_FLAGS = frozenset({"--target-mode", "--policy-engine-mode"})
+_MODES = frozenset({"log_only", "log-only", "enforce"})
+_SIMULATION_ENGINES = frozenset({"greenlight"})
 
 
 class CommandError(ValueError):
@@ -244,7 +250,16 @@ def parse(
                 raise CommandError("out_of_scope", f"--region must be {scope.region}")
             argv += ["--region", scope.region]
         else:
-            if flag.startswith("--") and value is not None and _SCOPED_FLAG.fullmatch(flag):
+            if value is not None and flag in _MODE_FLAGS:
+                if value.lower() not in _MODES:
+                    raise CommandError("bad_command", f"{flag} {value} is not a mode")
+            elif value is not None and flag == "--engine":
+                if value not in _SIMULATION_ENGINES and not scope.value_ok(value):
+                    raise CommandError("out_of_scope", f"{flag} {value} is not this lab's")
+            elif value is not None and flag == "--bucket-owner":
+                if value != scope.account:
+                    raise CommandError("out_of_scope", f"{flag} must be {scope.account}")
+            elif flag.startswith("--") and value is not None and _SCOPED_FLAG.fullmatch(flag):
                 if not value.startswith("arn:") and not scope.value_ok(value):
                     raise CommandError("out_of_scope", f"{flag} {value} is not this lab's")
             for piece in (token,) if step == 1 else (token, rest[i + 1]):

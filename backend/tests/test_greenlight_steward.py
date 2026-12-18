@@ -129,6 +129,32 @@ def test_lab_resources_are_in_scope(steward):
     parse(steward, f"sh scripts/run agentcore.gateways get --gateway {GATEWAY}")
 
 
+@pytest.mark.parametrize("command", [
+    # seen in test event b8876baa: the plugin records the gateway's mode on a run
+    "sh scripts/run project.runs begin --project-dir <project> --target-mode LOG_ONLY",
+    "sh scripts/run project.runs begin --project-dir <project> --target-mode ENFORCE",
+    "sh scripts/run project.runs begin --project-dir <project> --target-mode=log-only",
+    "sh scripts/run simulation.simulate run --project-dir <project> --engine greenlight",
+    f"sh scripts/run project.checks run --project-dir <project> --bucket-owner {ACCOUNT}",
+])
+def test_mode_engine_and_owner_flags_are_not_resource_names(steward, command):
+    parse(steward, command)
+
+
+@pytest.mark.parametrize("command,reason", [
+    ("sh scripts/run project.runs begin --project-dir <project> --target-mode OFF",
+     "bad_command"),
+    ("sh scripts/run simulation.simulate run --project-dir <project> --engine other",
+     "out_of_scope"),
+    ("sh scripts/run project.checks run --project-dir <project> --bucket-owner 999999999999",
+     "out_of_scope"),
+])
+def test_mode_engine_and_owner_flags_are_still_checked(steward, command, reason):
+    with pytest.raises(commands.CommandError) as err:
+        parse(steward, command)
+    assert err.value.reason == reason
+
+
 @pytest.mark.parametrize("command,kinds", [
     ("sh scripts/run project.approval approve --project-dir <project> --answer act-1",
      {"approve"}),
