@@ -196,6 +196,7 @@ const V2MyConnections = lazy(() => import("./v2/pages/MyConnections").then((m) =
 const AuthReturn = lazy(() => import("./v2/pages/AuthReturn").then((m) => ({ default: m.AuthReturn })));
 const V2Announcements = lazy(() => import("./v2/pages/Announcements").then((m) => ({ default: m.V2Announcements })));
 const V2Videos = lazy(() => import("./v2/pages/Videos").then((m) => ({ default: m.V2Videos })));
+const V2Greenlight = lazy(() => import("./v2/pages/Greenlight").then((m) => ({ default: m.V2Greenlight })));
 const V2VideoManagement = lazy(() =>
   import("./v2/pages/VideoManagement").then((m) => ({ default: m.V2VideoManagement })));
 const V2NotFound = lazy(() =>
@@ -487,6 +488,8 @@ export default function App() {
                 <Route path="my-connections" element={<V2MyConnections />} />
                 <Route path="announcements" element={<V2Announcements />} />
                 <Route path="videos" element={<V2Videos />} />
+                {/* refund lab only: the page itself says so outside the lab project */}
+                <Route path="greenlight" element={<V2Greenlight />} />
                 <Route path="video-management" element={<V2VideoManagement />} />
                 <Route path="*" element={<V2NotFound />} />
               </Route>

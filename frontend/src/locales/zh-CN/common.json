@@ -808,6 +808,9 @@
       "presets": {
         "aws-agent-solution-architect": {
           "description": "平台托管的顾问型 Harness，把 AI Agent 业务需求转化为评估优先、生产级的 AWS 方案设计。通过公共 AWS Knowledge MCP 服务器核验 AWS 事实，并从带版本的 S3 技能包加载方法论。"
+        },
+        "greenlight-steward": {
+          "description": "退款实验专用的预置 Harness，替学员运行 AWS Greenlight for Agents。没有 shell 和文件工具：每个 Greenlight 动作都由 Launchpad 后端以控制台身份、在实验网关范围内执行；Approve、Enforce 和 Switch to enforce 只在学员于控制台确认后执行。"
         }
       },
       "retryUninstall": "重试卸载",
@@ -13081,6 +13084,72 @@
           "name": "Skill Lab 目标模型（codex）",
           "desc": "通过 codex CLI 评估 Skill 时的默认模型。仅限 OpenAI。"
         }
+      }
+    },
+    "greenlight": {
+      "title": "Greenlight 助手",
+      "desc": "退款实验 · 你是策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
+      "disabled": "Greenlight 助手只在退款实验（Refund lab）项目中提供，且需要运维人员先安装 AWS Greenlight for Agents 插件。请切换到 Refund lab 项目，或按实验讲义的方案一操作。",
+      "notInstalled": "请管理员先在“系统预置”中安装 Greenlight 助手。",
+      "openPresets": "打开系统预置",
+      "threadTitle": "对话",
+      "newConversation": "新对话",
+      "startHint": "先新建一个对话，再用自然语言描述你想执行的退款规则。",
+      "emptyThread": "还没有消息。描述你的退款规则，例如：退款金额绝不能超过订单金额。",
+      "you": "你",
+      "steward": "助手",
+      "streaming": "回答中",
+      "toolCalled": "已调用",
+      "tool": {
+        "greenlight_read": "读取技能说明",
+        "greenlight_run": "运行了一个 Greenlight 动作",
+        "greenlight_request_change": "请你确认一个变更"
+      },
+      "composerLabel": "给助手发消息",
+      "composerPlaceholder": "你的规则，或对助手提问的回答（Ctrl/⌘+Enter 发送）",
+      "composerNote": "助手只提出方案。Approve、Enforce 和 Switch to enforce 要等你在右侧确认。",
+      "send": "发送",
+      "sending": "回答中…",
+      "changesTitle": "等你确认的变更",
+      "changesSub": "每个变更都要输入确认码并确认后才执行",
+      "noChanges": "还没有提出变更。",
+      "kind": {
+        "approve": "Approve（批准）",
+        "enforce": "Enforce（执行）",
+        "switch_to_enforce": "Switch to enforce（切换为强制）",
+        "rollback": "Rollback（回滚）",
+        "remove": "Remove（移除）",
+        "accept": "Accept（接受）"
+      },
+      "status": {
+        "pending": "等你确认",
+        "running": "执行中",
+        "executed": "已执行",
+        "failed": "失败",
+        "rejected": "已拒绝",
+        "expired": "已过期",
+        "superseded": "已被替换"
+      },
+      "decidedBy": "由 {{name}} 决定",
+      "summaryLabel": "助手对它的说明",
+      "commandLabel": "确认后执行的确切命令",
+      "codeLabel": "一次性确认码：",
+      "typeCode": "输入确认码以确认",
+      "confirm": "确认",
+      "confirming": "确认中…",
+      "reject": "拒绝",
+      "confirmHint": "30 分钟内有效，只能用一次。助手看不到这个确认码。",
+      "runningNote": "正在以控制台自己的身份执行，完成后此卡片会更新。",
+      "resultLabel": "结果（退出码 {{code}}）",
+      "factsTitle": "本实验的固定值",
+      "factsSub": "助手只能操作这些资源",
+      "facts": {
+        "model": "模型",
+        "region": "区域",
+        "gateway": "网关",
+        "engine": "策略引擎",
+        "dashboard": "仪表板",
+        "results": "结果桶"
       }
     }
   },
