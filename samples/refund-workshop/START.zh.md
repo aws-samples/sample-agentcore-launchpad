@@ -30,7 +30,7 @@ python3 refund_client.py --gateway-id <网关 ID> --region <区域> --case first
 
 两份手册按 2026 年 12 月 17 日在一个新账号上的端到端实测修订，与 12 月 16 日分发包中的同名文件不再逐字节相同。实测走的是替代路径：对话用一个独立测试 Runtime，退款经对话触发。同日讲师在该账号代学员把第一段在 AWS Context Console 里做了一次，只问一次，截图脱敏后放进四个取景框，第一段的操作文字按截图里的界面改过。课堂向导选中 Context 后的部署、部署出的 Agent 和连续 90 分钟计时仍未验证。讲师指南的验证记录列出了验证过的内容、路径、用时和未验证项。
 
-PR #432 让实验在 us-east-1 和 us-west-2 两个区域都能运行，只改了手册中与区域有关的文字和核对值。手册截图来自 us-west-2，在 us-east-1 中界面和操作相同。本修订（PR #433）加入学员运行的签名 MCP 客户端，只改了两册中与客户端有关的段落、学员包内容和下面的核对值。
+PR #432 让实验在 us-east-1 和 us-west-2 两个区域都能运行，只改了手册中与区域有关的文字和核对值。手册截图来自 us-west-2，在 us-east-1 中界面和操作相同。本修订（PR #433）加入学员运行的签名 MCP 客户端，只改了两册中与客户端有关的段落、学员包内容和下面的核对值。同一版本还合入了共享生产控制台 #435 和知识库页面区域文案 #436，讲师指南的验证记录写了它们改动的内容。
 
 手册提到的 `learner-kit.zip`、`instructor-kit.zip`、`MAIN.SHA256` 和分发包的校验清单由活动方另行分发，仓库不收录。
 
@@ -53,12 +53,12 @@ sha256sum "$out/refund-recipe.json" "$out/refund-template.zip"
 
 | 对象 | 值 |
 |---|---|
-| `backend/` 树 | `48f323a70791c25d39477291b984f1129b9477ad` |
-| `frontend/` 树 | `d978aa2cc38cdc5c9f02282149d7ab9f72793867` |
+| `backend/` 树 | `c0f5acca38b097c0e3f50a984a9e764aebd33c03` |
+| `frontend/` 树 | `15a8252116aeca71b0bb560ebf4423161cb995cc` |
 | `refund-recipe.json` | `420360c0af7f3f5faa80bcfd0d1b7e3acb1a71264373588a1fd2802a2f41dec5` |
-| `refund-template.zip` | `54c263b41abaea980a630a9f14d873755baa9b528d85f2b4f12f6710fdb4da07` |
+| `refund-template.zip` | `e186bd1a3500367851b4a2d587533e19927267f82bc5bd5980b7e6758d2fa6d6` |
 
-`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `addd893f0cd11e666bed965d076fe04f0b56329065ffe0f1ff701e24e56102a0`）列出 29 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
+`check_template.py` 同时用本目录的 `SHA256SUMS` 核对 12 个输入文件。讲师包里的 `MAIN.SHA256`（SHA-256 为 `e7377e0e29bdb70b8da99c844bcafaa680322676fa76aae0885593752c9cf3d9`）列出 30 个样例文件和前后端 4 个依赖文件，在仓库根目录执行 `sha256sum -c MAIN.SHA256` 即可核对。主线之后若再改 `backend/` 或 `frontend/`，较新的提交与这些树值不符，请使用合入本修订的那个提交。
 
 ## AWS 控制台取景框
 

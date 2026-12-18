@@ -51,32 +51,32 @@ article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline
 <h1>一分之差，退款能否通过？</h1><p>青桔试验店　·　90 分钟实操　·　合成订单　·　仅限获准的独立实验账号</p></div>
 <div class="track"><div><strong>30′</strong><small>查店规</small></div><div><strong>25′</strong><small>建智能体</small></div><div><strong>35′</strong><small>验限额</small></div></div></div></header>
 <div class="wrap"><nav aria-label="目录"><b>本册目录</b><a class="root" href="#instructor">讲师指导</a><a class="sub" href="#instructor-1">开课决策与分发</a><a class="sub" href="#instructor-2">从主线源码安装</a><a class="sub" href="#instructor-3">讲师预置与权限</a><a class="sub" href="#instructor-4">启动隔离课堂与验收四项修复</a><a class="sub" href="#instructor-5">按时间带课</a><a class="sub" href="#instructor-6">新账号的 Greenlight 审阅和证据</a><a class="sub" href="#instructor-7">课后退出、恢复和保留</a><a class="root" href="#capture">补录取景</a><a class="root" href="#validation">验证记录</a><a class="root" href="#refund-acceptance">完整验收附录</a></nav><main><article id="instructor"><section><h2 class="title">讲师手册｜从可信源码准备一人一套的课堂</h2>
-<p><strong>2.1 主线版 · 新账号实测修订 · 2026 年 12 月 18 日</strong>　课堂代码是合入本修订（PR #432）的 main 提交，含讲师脚本修复 #429 和 #430、执行角色权限边界 #434，以及本修订的 us-east-1 与 us-west-2 双区域支持。本册在合并前定稿，不印提交号，按下文的树值和文件哈希核对。这是教学配套，未制作正式发行版。2026 年 12 月 17 日在一个新账号上做过一次端到端实测，同日讲师在该账号代学员把第一段在 Console 里做了一次，截图放进了四个取景框。课堂向导部署出的 Agent 仍不在其中，详见验证记录。仅供获准的独立实验账号。原 Dev 和这次实测的环境都不要用来重演或练习清理。</p>
+<p><strong>2.1 主线版 · 新账号实测修订 · 2026 年 12 月 18 日</strong>　课堂代码是合入本修订（PR #433）的 main 提交，含讲师脚本修复 #429 和 #430、执行角色权限边界 #434、us-east-1 与 us-west-2 双区域支持 #432、共享生产控制台 #435、知识库页面区域文案 #436，以及本修订的学员签名 MCP 客户端。本册在合并前定稿，不印提交号，按下文的树值和文件哈希核对。这是教学配套，未制作正式发行版。2026 年 12 月 17 日在一个新账号上做过一次端到端实测，同日讲师在该账号代学员把第一段在 Console 里做了一次，截图放进了四个取景框。课堂向导部署出的 Agent 仍不在其中，详见验证记录。仅供获准的独立实验账号。原 Dev 和这次实测的环境都不要用来重演或练习清理。</p>
 <h3 id="instructor-1">开课决策与分发</h3>
 <ul>
-<li><strong>分给学员</strong>　只发 <code>learner-kit.zip</code> 和独立校验值。包内有可直接打开的学员 HTML、2.1 配方、两份初始资料的阅读副本、增量文件、规则、空白记分表和原 Dev 证据。学员不需要安装补丁或运行脚本。</li>
-<li><strong>留给讲师</strong>　<code>instructor-kit.zip</code> 内含本讲义、主线提交的完整退款样例和依赖锁、模板检查包、配方、学员包与证据。样例和锁用于核对源码版本。它们不包含完整 Launchpad、已安装依赖、官方插件、云登录配置或可直接发送的 MCP 客户端。开课前须取得有权使用的同版完整源码、依赖缓存或安装网络、已获准的官方插件和限定请求次数的实验客户端。缺一项就把对应步骤标为待实测。</li>
+<li><strong>分给学员</strong>　只发 <code>learner-kit.zip</code> 和独立校验值。包内有可直接打开的学员 HTML、2.1 配方、签名 MCP 客户端、两份初始资料的阅读副本、增量文件、规则、空白记分表和原 Dev 证据。学员不需要安装补丁，只在第三段用包内的 <code>refund_client.py</code> 发出三次退款请求。</li>
+<li><strong>留给讲师</strong>　<code>instructor-kit.zip</code> 内含本讲义、主线提交的完整退款样例和依赖锁、模板检查包、配方、学员包与证据。样例和锁用于核对源码版本。样例含学员使用的签名 MCP 客户端 <code>refund_client.py</code> 及其离线测试。它们不包含完整 Launchpad、已安装依赖、官方插件或云登录配置。开课前须取得有权使用的同版完整源码、依赖缓存或安装网络和已获准的官方插件。缺一项就把对应步骤标为待实测。</li>
 <li><strong>环境</strong>　每人一个全新非生产账号，区域只能是 <code>us-east-1</code> 或 <code>us-west-2</code>，按活动所在区域选定，写在资源卡上。实验的全部资源都在这一个区域创建和核对。每人独立运行环境和数据库，使用可控本机回环端口。先确认区域的 AWS Context 与托管知识库可用、默认工作区与进程均在 Dev、模型可调用、AgentCore 服务和日志配额、Greenlight 资格、预算与所有者到场时间。Greenlight 在这两个区域都可用，但仍是预览，活动账号是否已获预览准入须由活动方自行确认，本册没有验证。历史 Context 配额查询未给出明确值，不可据此推算班级容量。</li>
 <li><strong>私发资源卡</strong>　区域、业务项目、资料连接、知识库、智能体资源名、专用网关、目标网络、插件项目、审批联系人。不要附密码、登录链接或访问材料。实验身份与登录过程由活动方通过自己的合规方式安排，禁止使用实例身份进入控制台。</li>
 <li><strong>保持隔离</strong>　默认 Dev 工作区内选择分配的非 default 业务项目，项目必须为 shared 模式。这只描述项目 IAM 模式，每名学员仍有独立账号和独立执行角色。isolated 模式边界缺少本实验的 Gateway 读取权限，不得为了跑课放宽其他项目权限。</li>
 </ul>
 <h3 id="instructor-2">从主线源码安装</h3>
-<p><a href="https://github.com/aws-samples/sample-agentcore-launchpad/pull/432" referrerpolicy="no-referrer" rel="noopener noreferrer">查看本修订的 PR #432</a>　·　合并后在该页找到合入本修订的 main 提交，源码 ZIP 为 <code>https://github.com/aws-samples/sample-agentcore-launchpad/archive/&lt;该提交&gt;.zip</code></p>
+<p><a href="https://github.com/aws-samples/sample-agentcore-launchpad/pull/433" referrerpolicy="no-referrer" rel="noopener noreferrer">查看本修订的 PR #433</a>　·　合并后在该页找到合入本修订的 main 提交，源码 ZIP 为 <code>https://github.com/aws-samples/sample-agentcore-launchpad/archive/&lt;该提交&gt;.zip</code></p>
 <p><strong>无需安装旧补丁。</strong> 主线已包含 Strands Harness、课堂绑定及讲师脚本。只使用合入本修订的那个 main 提交，不要跟随之后可能变化的 main 分支或依赖标签。教学材料可离线阅读，源码链接由讲师在获准联网时按需打开。仅安装本讲义的脚本与依赖锁无法启动完整产品。</p>
 <p>先通过独立渠道取得讲师包的 SHA-256 并核对。将 <code>KIT</code> 指向本次讲师包解压根目录的绝对路径。在受控机器上用 Bash 执行下列步骤。如果使用下载的源码 ZIP，先解压到新的空目录，将 <code>LAB_SRC</code> 设为解压后同时包含 <code>backend/</code>、<code>frontend/</code>、<code>samples/</code> 的目录，跳过第二个代码块，仍须完成第三个代码块的源码核验。</p>
 <pre><code class="language-bash">set -euo pipefail
 umask 077
 (cd "$KIT" &amp;&amp; sha256sum -c SHA256SUMS)
 </code></pre>
-<p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库，把 <code>LAB_REV</code> 设为 PR #432 页面显示的合并提交。先核对 <code>backend/</code> 和 <code>frontend/</code> 的树值，再导出到空目录。这两个树值在合并前已经确定。不符说明该提交的产品代码与本册核验的不同，停止安装。</p>
+<p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库，把 <code>LAB_REV</code> 设为 PR #433 页面显示的合并提交。先核对 <code>backend/</code> 和 <code>frontend/</code> 的树值，再导出到空目录。这两个树值在合并前已经确定。不符说明该提交的产品代码与本册核验的不同，停止安装。</p>
 <pre><code class="language-bash">LAB_REV=${LAB_REV:?LAB_REV}
 git -C "$TRUSTED_LAUNCHPAD_REPO" cat-file -e "$LAB_REV^{commit}"
-test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "48f323a70791c25d39477291b984f1129b9477ad"
-test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:frontend")" = "d978aa2cc38cdc5c9f02282149d7ab9f72793867"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "c0f5acca38b097c0e3f50a984a9e764aebd33c03"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:frontend")" = "15a8252116aeca71b0bb560ebf4423161cb995cc"
 LAB_SRC=$(mktemp -d)
 git -C "$TRUSTED_LAUNCHPAD_REPO" archive "$LAB_REV" | tar -x -C "$LAB_SRC"
 </code></pre>
-<p><strong>两种方式均执行</strong>　校验 27 个样例文件以及前后端合计 4 个依赖文件。任一文件不符就停止。<code>MAIN.SHA256</code> 本身的 SHA-256 为 <code>addd893f0cd11e666bed965d076fe04f0b56329065ffe0f1ff701e24e56102a0</code>。使用没有遗留认证参数或应用覆盖的干净进程完成本地验证。</p>
+<p><strong>两种方式均执行</strong>　校验 30 个样例文件以及前后端合计 4 个依赖文件。任一文件不符就停止。<code>MAIN.SHA256</code> 本身的 SHA-256 为 <code>e7377e0e29bdb70b8da99c844bcafaa680322676fa76aae0885593752c9cf3d9</code>。使用没有遗留认证参数或应用覆盖的干净进程完成本地验证。</p>
 <pre><code class="language-bash">cd "$LAB_SRC"
 test ! -e config/launchpad.yaml
 sha256sum -c "$KIT/MAIN.SHA256"
@@ -93,7 +93,7 @@ cmp "$out/refund-template.zip" "$KIT/refund-template.zip"
 uv run --offline --frozen python "$sample/instructor/check_submission.py"
 </code></pre>
 <p><strong>辨认主线脚本</strong>　<code>check_submission.py</code> 在临时 SQLite 中验证不可信环境与缺少身份确认的请求均被拒绝，合法提交被本地记录器接收。应看到固定的 <code>Untrusted environment rejected (422).</code>、<code>Fresh enrollment accepted (202).</code> 和入口渲染完成提示。脚本默认用 <code>us-west-2</code> 的合成值，在 <code>us-east-1</code> 开课时再加参数 <code>us-east-1</code> 运行一次，输出相同。脚本还检查恰好六项指定权限，不打印响应字段或权限清单。202 不能证明云端部署。</p>
-<p><strong>沿用条件</strong>　配方与 d88ac3d4 版、2d061d94 版逐字节相同。离线模板因样例的 <code>README.md</code> 和 <code>SHA256SUMS</code> 改动而不同，本版的 SHA-256 为 <code>54c263b41abaea980a630a9f14d873755baa9b528d85f2b4f12f6710fdb4da07</code>。只可沿用哈希相符的原样文件，讲师工具包和源码清单必须成套更新。2d061d94 版的讲师脚本在新账号上会在数据源回读和日志投递归属两处停住，已由 #429 和 #430 修复，切勿把两版脚本混装。学员照常确认身份、手动重绑，审批与账目均不迁移。</p>
+<p><strong>沿用条件</strong>　配方与 d88ac3d4 版、2d061d94 版逐字节相同。离线模板因样例的 <code>README.md</code> 和 <code>SHA256SUMS</code> 改动而不同，本版的 SHA-256 为 <code>e186bd1a3500367851b4a2d587533e19927267f82bc5bd5980b7e6758d2fa6d6</code>。只可沿用哈希相符的原样文件，讲师工具包和源码清单必须成套更新。2d061d94 版的讲师脚本在新账号上会在数据源回读和日志投递归属两处停住，已由 #429 和 #430 修复，切勿把两版脚本混装。学员照常确认身份、手动重绑，审批与账目均不迁移。</p>
 <p>本次离线验证使用 Node 22 和 uv，安装依照前后端锁定版本。第一个目录和后续私有清单目录都应放在可保留到清理结束的加密存储，必要时先把 <code>TMPDIR</code> 指向该位置。导出文件独占创建，重复导出另选空路径。<code>refund-template.zip</code> 是不加 <code>--recipe</code> 导出的离线审阅包，含 159 项锁定的运行时依赖、工具源码与用例。它无法直接导入向导。样例英文 README 中的取景提示沿用源码原样，中文课程的四个取景框统一见本讲义。</p>
 <h3 id="instructor-3">讲师预置与权限</h3>
 <p>在干净的 Bash 进程继续从 <code>backend/</code> 操作。私下提供预计账号 <code>LAB_ACCOUNT</code>、实验区域 <code>LAB_REGION</code>（<code>us-east-1</code> 或 <code>us-west-2</code>，与资源卡一致）、本次专用项目代号 <code>LAB_PROJECT</code>、唯一的 12 位小写十六进制 <code>LAB_SLOT</code>。项目代号为 2 至 32 位小写字母、数字或连字符，以字母开头，不能是 default。首次建立 <code>LAB_PRIVATE</code>，保留五项及源码路径用于恢复。已建实验不得重新生成实验代号或私有目录。</p>
@@ -125,7 +125,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tr>
 <tr>
 <td>学员与部署服务</td>
-<td>学员只管理自己的 Context、已分配项目及教学上传。部署服务需能建验专用角色、打包写入指定制品位置、部署指定 Runtime 并读取相应绑定，不能把管理权限给运行角色</td>
+<td>学员只管理自己的 Context、已分配项目及教学上传，另需对本人专用 Gateway 的 <code>bedrock-agentcore:InvokeGateway</code>，资源限定为该网关的 ARN，不用通配。部署服务需能建验专用角色、打包写入指定制品位置、部署指定 Runtime 并读取相应绑定，不能把管理权限给运行角色</td>
 </tr>
 <tr>
 <td>Runtime</td>
@@ -201,7 +201,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <li>所有者对精确提案作 <strong>Approve</strong> 后回读保存版本。若内容变化，重新审阅。</li>
 <li>核对策略级 <strong>Enforce</strong> 的新计划仅新增两条活动策略，独立批准后回读。此时引擎可能仍为 LOG_ONLY。插件在部署方式上的推荐项可能是 Log only，新账号实测就是如此，学员会看到与本册不同的推荐。本课仍选 Enforce。</li>
 <li>再查所有关联。只有专属引擎、预览仅切模式、所有者另行同意 <strong>Switch to enforce</strong> 才能启用。切换会影响该引擎关联的全部请求。检查实际网关 READY、引擎 ACTIVE 和 ENFORCE、准确的两条 ACTIVE 策略、决策日志与测试范围。之后插件会问是否做访问分析，它会在账号里创建 Network Access Analyzer 的范围。本课没有这一步，新账号实测也没有执行。</li>
-<li><strong>测试另需授权。</strong> 先查收据和账本都为空，停止其他流量。用获准的 IAM 签名 MCP 客户端直连同一专用 Gateway，禁自动重试和重定向。每次只发一次 <code>tools/call</code>，工具名 <code>shop___refund</code>，使用新的独立策略会话。课堂 Agent 的 <code>refund</code> 包装器会检查入口和引擎，模型仍可能再次调工具，不能以此保证恰好三次。新账号实测在替代测试 Runtime 上经对话触发三个用例，超额请求在对话里只返回 <code>UNCONFIRMED</code>，学员分不清是策略拒绝还是调用出错，必须由讲师查网关应用日志。这条路径上也看不到 JSON-RPC 错误码。</li>
+<li><strong>测试另需授权。</strong> 先查收据和账本都为空，停止其他流量。由学员本人用学员包的 <code>refund_client.py</code> 和自己的凭证直连同一专用 Gateway，讲师课中不代为运行。课前确认学员身份有对本人专用 Gateway 的 <code>bedrock-agentcore:InvokeGateway</code>，资源限定为该网关 ARN，并请学员先做一次 <code>--list-tools</code> 只读预检。客户端只用默认凭证链签名，每次运行新建 MCP 会话和策略会话，只发一次 <code>tools/call</code>，工具名 <code>shop___refund</code>，不自动重试、不跟随重定向，超时或无应答时报结果不明并退出。课堂 Agent 的 <code>refund</code> 包装器会检查入口和引擎，模型仍可能再次调工具，不能以此保证恰好三次。新账号实测在替代测试 Runtime 上经对话触发三个用例，超额请求在对话里只返回 <code>UNCONFIRMED</code>，学员分不清是策略拒绝还是调用出错，必须由讲师查网关应用日志。这条路径上也看不到 JSON-RPC 错误码。</li>
 </ol>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -390,7 +390,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <li>IAM 签名客户端直连网关时第三次请求的 JSON-RPC <code>-32002</code>。对话路径上看不到协议错误码。</li>
 </ul>
 <h3 id="validation-2">本修订的版本与离线复核｜2026 年 12 月 18 日</h3>
-<p>课堂代码是合入 PR #432 的 main 提交。PR #432 让实验在 us-east-1 和 us-west-2 两个区域都能运行：课堂绑定和讲师脚本只接受这两个区域，实验构造和回读的每个 ARN 都必须属于实验所在区域。它更新了样例 <code>README.md</code>、<code>SHA256SUMS</code>、讲师脚本 <code>instructor/lab.py</code>、<code>instructor/check_submission.py</code>、<code>instructor/role-boundary.md</code> 和相关测试，课堂输入不变。在它之前，#434 为每 Agent 执行角色加了可选的权限边界，并加入 <code>instructor/role-boundary.md</code>。新账号端到端实测仍在 us-west-2 上，us-east-1 只做过服务可用性核对和离线测试，未实测。合并前无法得知提交号，本册改用合并前就能确定的值锚定：<code>backend/</code> 树 <code>48f323a70791c25d39477291b984f1129b9477ad</code>，<code>frontend/</code> 树 <code>d978aa2cc38cdc5c9f02282149d7ab9f72793867</code>，以及 <code>MAIN.SHA256</code> 列出的 31 个文件。<code>MAIN.SHA256</code> 包含样例的 <code>README.md</code> 和 <code>SHA256SUMS</code>，这两个文件先定稿，再计算依赖它们的模板和清单哈希。两册 HTML 不在 <code>MAIN.SHA256</code> 内，所以不形成循环。</p>
+<p>课堂代码是合入 PR #433 的 main 提交。PR #433 加入学员在第三段运行的签名 MCP 客户端 <code>refund_client.py</code> 及其离线测试 <code>test_refund_client.py</code>，更新样例 <code>README.md</code>、<code>SHA256SUMS</code> 和两册中与客户端有关的段落，学员包随附该客户端。产品代码、讲师脚本和课堂输入不变。客户端只做过离线测试和一次只读预检（<code>initialize</code> 与 <code>tools/list</code>），没有在实验网关上发过 <code>tools/call</code>。与它同一版本合入的还有 #435 和 #436。#435 让课堂也可以在已有的共享生产控制台（<code>LAUNCHPAD_RUN_MODE=prod</code>、正常登录）上开放，后端只在绑定完整、登录开启、每 Agent 执行角色开启、账号区域与业务项目都相符时才开放课堂，并加入讲师说明 <code>instructor/shared-console.md</code> 和后端测试。共享控制台的运行方式只有离线测试，未实测。#436 把知识库页面标题里写死的 <code>us-west-2</code> 改成当前工作区的区域，只改前端。在它们之前，#432 让实验在 us-east-1 和 us-west-2 两个区域都能运行：课堂绑定和讲师脚本只接受这两个区域，实验构造和回读的每个 ARN 都必须属于实验所在区域。#432 更新了样例 <code>README.md</code>、<code>SHA256SUMS</code>、讲师脚本 <code>instructor/lab.py</code>、<code>instructor/check_submission.py</code>、<code>instructor/role-boundary.md</code> 和相关测试，课堂输入不变。在它之前，#434 为每 Agent 执行角色加了可选的权限边界，并加入 <code>instructor/role-boundary.md</code>。新账号端到端实测仍在 us-west-2 上，us-east-1 只做过服务可用性核对和离线测试，未实测。合并前无法得知提交号，本册改用合并前就能确定的值锚定：<code>backend/</code> 树 <code>c0f5acca38b097c0e3f50a984a9e764aebd33c03</code>，<code>frontend/</code> 树 <code>15a8252116aeca71b0bb560ebf4423161cb995cc</code>，以及 <code>MAIN.SHA256</code> 列出的 34 个文件。<code>MAIN.SHA256</code> 包含样例的 <code>README.md</code> 和 <code>SHA256SUMS</code>，这两个文件先定稿，再计算依赖它们的模板和清单哈希。两册 HTML 不在 <code>MAIN.SHA256</code> 内，所以不形成循环。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
 <tr>
@@ -415,6 +415,21 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <td><code>a7e0ac6ceb371df5d802d92f934bf7b5629f08d9</code></td>
 <td><code>55ad4d3063978e0e89298e597690b9c692a7072a</code></td>
 </tr>
+<tr>
+<td>#432 · 双区域</td>
+<td><code>d739c1cc83c15b2faf255b6f37880f5e1c925549</code></td>
+<td><code>71cd6b174bea48e7ad99e8d3099b63caa090ad3c</code></td>
+</tr>
+<tr>
+<td>#436 · 知识库页面区域文案</td>
+<td><code>f954ee54b3987ad372f2c2adad1acd789d6586c5</code></td>
+<td><code>f66e2c17abb466710a2540760788951fb7efa327</code></td>
+</tr>
+<tr>
+<td>#435 · 共享生产控制台</td>
+<td><code>be7d2d6b5016d2f15d46b3a299e380c16162575b</code></td>
+<td><code>425d4c17f1fdfe394be2d9ded421452bfa2876cd</code></td>
+</tr>
 </tbody>
 </table></div>
 <div class="grid" tabindex="0"><table>
@@ -431,11 +446,11 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tr>
 <tr>
 <td><code>refund-template.zip</code></td>
-<td><code>54c263b41abaea980a630a9f14d873755baa9b528d85f2b4f12f6710fdb4da07</code></td>
+<td><code>e186bd1a3500367851b4a2d587533e19927267f82bc5bd5980b7e6758d2fa6d6</code></td>
 </tr>
 <tr>
 <td><code>MAIN.SHA256</code></td>
-<td><code>addd893f0cd11e666bed965d076fe04f0b56329065ffe0f1ff701e24e56102a0</code></td>
+<td><code>e7377e0e29bdb70b8da99c844bcafaa680322676fa76aae0885593752c9cf3d9</code></td>
 </tr>
 <tr>
 <td><code>refund-acceptance.zh.md</code></td>
@@ -447,7 +462,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tr>
 </tbody>
 </table></div>
-<p>离线复核在无凭证的环境中进行：样例全部 247 项测试通过，讲师脚本测试在两个区域各跑一遍。后端课堂绑定测试 109 项通过、1 项跳过，前端导入测试 12 项通过。<code>check_template.py</code>、<code>check_submission.py</code>（默认区域与 <code>us-east-1</code>）和 <code>check_evidence.py</code> 的固定输出不变。下文 12 月 16 日的记录按原样保留，其中的哈希和测试数对应 <code>2d061d94</code>。</p>
+<p>离线复核在无凭证的环境中进行：样例全部 271 项测试通过，其中签名客户端 24 项，讲师脚本测试覆盖两个区域。后端课堂绑定测试（含共享控制台）125 项通过、1 项跳过。全仓库 <code>make verify</code> 通过，后端 12449 项通过、4 项跳过，前端 2074 项通过。<code>check_template.py</code>、<code>check_submission.py</code>（默认区域与 <code>us-east-1</code>）和 <code>check_evidence.py</code> 的固定输出不变。下文 12 月 16 日的记录按原样保留，其中的哈希和测试数对应 <code>2d061d94</code>。</p>
 <h3 id="validation-3">2d061d94 的版本与证据来源｜2026 年 12 月 16 日</h3>
 <p><strong>原核验日　2026 年 12 月 16 日（UTC）</strong>　范围限本地 Git 对象库、一次性源码副本、原 Dev 已脱敏证据与离线构建。未连接 AWS、获取凭证、操作浏览器、调用退款工具、清理资源或改写仓库。没有对上一版包做迁移或覆盖。</p>
 <p><strong>2.1 主线版</strong>　三个 PR 已依次合并。本记录固定在 #427 合并后的 main 提交，未发布标签或产品版本。本轮核查使用本地 Git 对象和已提供的合并证据，未查询远端分支的即时状态。</p>
