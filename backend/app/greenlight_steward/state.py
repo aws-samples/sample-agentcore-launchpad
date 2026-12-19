@@ -51,9 +51,30 @@ def _refuse(message: str) -> CommandError:
     return CommandError("project_out_of_scope", message + " — open a new conversation")
 
 
-def check(project: Path, scope: GreenlightScope) -> None:
-    """Refuse when the project's saved settings name another target than the scope."""
+def _choose_again(message: str) -> CommandError:
+    return CommandError("project_out_of_scope", message + ": run project.sources choose "
+                        "again without it (only this gateway's own traces)")
+
+
+def check(project: Path, scope: GreenlightScope, *, chosen: bool = True) -> None:
+    """Refuse when the project's saved settings name another target than the scope, or
+    any evidence source (another log group or bucket: Launchpad offers none). With
+    ``chosen`` the onboarding's unsaved pick (``sources/chosen.json``) is checked too;
+    ``project.sources survey`` and ``choose`` run without it, so a bad pick can be made
+    again."""
     for folder in _state_dirs(project):
+        picked = folder / "sources" / "chosen.json"
+        if chosen and picked.exists():
+            pick = _read_json(picked)
+            if not isinstance(pick, dict):
+                raise _refuse("the project's chosen sources do not read")
+            if pick.get("sources"):
+                raise _choose_again("the onboarding picked an evidence source outside "
+                                    "this conversation's gateway")
+            group = pick.get("targetLogGroup")
+            if group not in (None, "") and not scope.log_group_ok(str(group)):
+                raise _choose_again("the onboarding picked a log group that is not "
+                                    "this gateway's")
         path = folder / "config.json"
         if not path.exists():
             continue
@@ -68,6 +89,9 @@ def check(project: Path, scope: GreenlightScope) -> None:
         for key, want in expected.items():
             if key in settings and settings[key] != want:
                 raise _refuse(f"the project's saved {key} is not this conversation's")
+        if settings.get("sources"):
+            raise _refuse("the project's saved settings read evidence sources outside "
+                          "this conversation's gateway")
         if settings.get("targetType") not in (None, "agentcore"):
             raise _refuse("the project's saved target is not an AgentCore gateway")
         target = settings.get("target")

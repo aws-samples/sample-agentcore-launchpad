@@ -107,7 +107,8 @@ _SPEC: dict[str, str] = {
     "aws.regions check": "--region",
     "cloudwatch.events has-events":
         "--profile --region --log-group --since --start-ms --end-ms",
-    "cloudwatch.events fetch": "--project-dir --source-id --max-bytes --profile --region "
+    # no --source-id: a source names another log group or bucket (see _pin_settings)
+    "cloudwatch.events fetch": "--project-dir --max-bytes --profile --region "
                                "--log-group --since --start-ms --end-ms",
     "context.discover cards": "--project-dir --gateway --profile --region",
     "context.discover search": "--project-dir --profile --graphs --input",
@@ -409,7 +410,9 @@ def _pin_settings(scope: GreenlightScope, data: Any, profile: str) -> Any:
     target = data.get("target")
     if target is not None and not isinstance(target, dict):
         raise CommandError("bad_command", "target must be an object")
-    pinned = dict(data)
+    # sources are evidence from other accounts or other log groups and buckets; Launchpad
+    # offers only the scope's own gateway, so none is saved (state.check refuses them)
+    pinned = {k: v for k, v in data.items() if k != "sources"}
     pinned.update({
         "profile": profile,
         "account": scope.account,

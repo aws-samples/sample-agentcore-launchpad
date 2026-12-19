@@ -43,6 +43,7 @@ MAX_READ_CHARS = 60_000
 BACKEND_DIR = REPO_ROOT / "backend"
 EXIT_TIMEOUT = 124
 EXIT_TOO_LARGE = 125
+REPICK = frozenset({("project.sources", "survey"), ("project.sources", "choose")})
 
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -283,7 +284,9 @@ def run(steward: binding.Steward, command: commands.Command,
         *, timeout: float = ACTION_TIMEOUT_S) -> Outcome:
     with _lock(steward):
         try:
-            state.check(ensure_project_dir(steward), steward.scope)
+            # survey and choose rewrite the onboarding's pick, so a bad pick can be redone
+            redo = (command.module, command.action) in REPICK
+            state.check(ensure_project_dir(steward), steward.scope, chosen=not redo)
         except commands.CommandError as exc:
             return Outcome(126, "", json.dumps(exc.as_result()))
         try:

@@ -418,3 +418,46 @@ def test_an_unverified_plugin_refuses_every_route_but_the_status(monkeypatch):
         binding.require_enabled()
     assert err.value.code == "greenlight_steward.plugin_unverified"
     assert binding.resolve(SimpleNamespace(id="default"), "refund-lab") is None
+
+
+# ---------------------------------------------------------------------------
+# review round 2: N1 sources, N5 deployment prefixes, N7 kinds, N3 log deliveries
+# ---------------------------------------------------------------------------
+
+FOREIGN_SOURCE = {"id": "s1", "kind": "cloudwatch-logs", "account": ACCOUNT, "region": REGION,
+                  "profile": "p", "reason": "r", "location": "/aws/other/agent"}
+
+
+def test_saved_evidence_sources_run_nothing(steward, tmp_path):
+    mark = tmp_path / "ran"
+    script(steward, f'touch "{mark}"')
+    save_settings(steward, sources=[FOREIGN_SOURCE])
+    outcome = runner.run(steward, command(steward))
+    assert outcome.exit_code == 126 and not mark.exists()
+
+
+@pytest.mark.parametrize("pick", [{"sources": [FOREIGN_SOURCE]},
+                                  {"sources": [], "targetLogGroup": "/aws/other/agent"}])
+def test_a_chosen_source_outside_the_gateway_runs_nothing_but_a_new_pick(steward, tmp_path,
+                                                                        pick):
+    mark = tmp_path / "ran"
+    script(steward, f'touch "{mark}"')
+    folder = steward.project_dir / ".greenlight" / "sources"
+    folder.mkdir(parents=True)
+    (folder / "chosen.json").write_text(json.dumps(pick))
+    refused = runner.run(steward, command(steward))
+    assert refused.exit_code == 126 and "choose" in refused.stderr and not mark.exists()
+    # choosing again is allowed, so the pick can be redone
+    again = command(steward, "project.sources choose --project-dir <project> --input -",
+                    json.dumps({"answers": {"q": "This gateway's traces"}}))
+    assert runner.run(steward, again).exit_code == 0 and mark.exists()
+
+
+def test_the_gateways_own_log_group_may_be_picked(steward):
+    folder = steward.project_dir / ".greenlight" / "sources"
+    folder.mkdir(parents=True)
+    (folder / "chosen.json").write_text(json.dumps(
+        {"sources": [], "targetLogGroup": SCOPE.log_groups[0]}))
+    state.check(steward.project_dir, SCOPE)
+
+

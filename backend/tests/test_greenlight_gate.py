@@ -163,6 +163,19 @@ def test_every_stdin_string_is_checked_whatever_its_key():
                   "other-gw-0123456789"):
         with pytest.raises(commands.CommandError):
             parse("services.check ask --input -", json.dumps({"anyKey": {"deep": [value]}}))
+def test_sources_are_not_saved_and_fetch_takes_no_source_id():  # review N1
+    cmd = parse("project.config save --input -", json.dumps({
+        "targetType": "agentcore", "target": {"gatewayId": GW, "name": "x", "arn": GW_ARN},
+        "sources": [{"id": "s1", "kind": "cloudwatch-logs", "account": ACCOUNT,
+                     "region": REGION, "profile": "p", "reason": "r",
+                     "location": "/aws/other/agent"}],
+    }))
+    assert "sources" not in json.loads(cmd.stdin)
+    with pytest.raises(commands.CommandError) as err:
+        parse("cloudwatch.events fetch --project-dir <project> --source-id s1")
+    assert err.value.reason == "unknown_option"
+
+
 
 
 def test_results_bucket_probe_writes_only_under_the_scope_prefix():
