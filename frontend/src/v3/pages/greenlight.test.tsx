@@ -66,10 +66,13 @@ describe("V3 Greenlight page", () => {
   it("an apply card shows stdin, the plan and a stopped run; an unreviewed plugin is refused", () => {
     const html = card(change({
       stdin: '{"a": 1}',
-      plan: { deployment: "d1", kind: "engine", mode: null, changes: [{ op: "engineMode", to: "ENFORCE" }] },
+      plan: { deployment: "d1", kind: "engine", mode: null, changes: [{ op: "engineMode", to: "ENFORCE" },
+        { op: "delete", name: "pb_old", from: { hash: "sha256:feedbeef00", enforcementMode: "ENFORCE" } }] },
     }));
     expect(html).toContain('data-testid="v3-greenlight-change-stdin"');
     expect(html).toContain("engineMode to=ENFORCE");
+    expect(html).toContain("delete name=pb_old from=ENFORCE (feedbeef)");
+    expect(html).not.toContain("[object Object]");
     const stopped = card(change({ status: "unknown", code: undefined }));
     expect(stopped).toContain('data-testid="v3-greenlight-change-unknown"');
     const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null, installed: true };

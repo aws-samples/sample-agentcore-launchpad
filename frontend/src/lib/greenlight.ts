@@ -110,8 +110,25 @@ export function planLines(plan: GreenlightChange["plan"]): string[] {
   return plan.changes.map((change) =>
     ["op", "name", "policy", "from", "to"]
       .filter((key) => change[key] !== undefined && change[key] !== null)
-      .map((key) => (key === "op" ? String(change[key]) : `${key}=${String(change[key])}`))
+      .map((key) => (key === "op" ? String(change[key]) : `${key}=${planValue(change[key])}`))
       .join(" "));
+}
+
+/**
+ * One value of a plan change as text. The plugin records a policy's state as an object,
+ * e.g. a delete's `from` is `{hash, enforcementMode}`: show its mode (and a short hash),
+ * never `[object Object]`.
+ */
+export function planValue(value: unknown): string {
+  if (value === null || value === undefined) return "-";
+  if (typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return `[${value.map(planValue).join(", ")}]`;
+  const record = value as Record<string, unknown>;
+  const mode = record.enforcementMode ?? record.mode;
+  const hash = typeof record.hash === "string" ? record.hash.replace(/^sha256:/, "").slice(0, 8) : null;
+  if (mode !== undefined && mode !== null) return hash ? `${String(mode)} (${hash})` : String(mode);
+  if (hash) return hash;
+  return JSON.stringify(value);
 }
 
 /** Whether a change has an outcome to show (it ran, or its run was stopped). */

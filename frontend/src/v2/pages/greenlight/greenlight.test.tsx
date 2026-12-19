@@ -108,11 +108,14 @@ describe("V2 Greenlight steward page", () => {
     const html = card(change({
       stdin: '{"keep": true}',
       plan: { deployment: "d1", kind: "deploy", mode: "enforce",
-        changes: [{ op: "create", name: "pb_refund_limit" }, { op: "engineMode", to: "ENFORCE" }] },
+        changes: [{ op: "create", name: "pb_refund_limit" }, { op: "engineMode", to: "ENFORCE" },
+          { op: "delete", name: "pb_old", from: { hash: "sha256:feedbeef00", enforcementMode: "ENFORCE" } }] },
     }));
     expect(html).toContain('data-testid="greenlight-change-stdin">{&quot;keep&quot;: true}<');
     expect(html).toContain("create name=pb_refund_limit");
     expect(html).toContain("engineMode to=ENFORCE");
+    expect(html).toContain("delete name=pb_old from=ENFORCE (feedbeef)");
+    expect(html).not.toContain("[object Object]");
     const stopped = card(change({ status: "unknown", code: undefined, exit_code: 124,
       result: { exitCode: 124, result: { reason: "timeout" } } }));
     expect(stopped).toContain("Result unknown");

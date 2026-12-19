@@ -81,6 +81,16 @@ describe("greenlight changes", () => {
       changes: [{ op: "delete", policy: "p0" }, { op: "engineMode", from: "LOG_ONLY", to: "ENFORCE" }] }))
       .toEqual(["delete policy=p0", "engineMode from=LOG_ONLY to=ENFORCE"]);
     expect(planLines(null)).toEqual([]);
+    // a delete's `from` is an object in the plugin's plan (seen live: `from=[object Object]`)
+    expect(planLines({ deployment: "d2", kind: "remove", mode: null, changes: [
+      { op: "delete", name: "pb_limit", from: { hash: "sha256:0123456789abcdef", enforcementMode: "ENFORCE" } },
+      { op: "update", name: "pb_x", from: { hash: "abc" }, to: { enforcementMode: "LOG_ONLY" } },
+      { op: "tag", name: "t", to: { other: 1 } },
+    ] })).toEqual([
+      "delete name=pb_limit from=ENFORCE (01234567)",
+      "update name=pb_x from=abc to=LOG_ONLY",
+      'tag name=t to={"other":1}',
+    ]);
   });
 
   it("tones and result text", () => {
