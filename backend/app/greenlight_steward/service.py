@@ -10,6 +10,7 @@ identity, or a pending change for the learner — and sent back on the SAME sess
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import queue
 import threading
@@ -95,8 +96,10 @@ def owned_conversation(
 
 def conversation_steward(ws: Any, project: str | None, row: GreenlightConversation,
                          control: Any = None) -> binding.Steward:
-    """The conversation's scope as it is now; refused when its gateway's engine changed."""
+    """The conversation's scope as it is now, with the owner's own project folder;
+    refused when its gateway's engine changed."""
     steward = binding.resolve_scope(ws, project, row.scope_kind, row.scope_ref, control)
+    steward = dataclasses.replace(steward, owner=row.owner_principal)
     if row.scope_engine and steward.scope.engine_id != row.scope_engine:
         raise AppError(
             "greenlight_steward.scope_changed",

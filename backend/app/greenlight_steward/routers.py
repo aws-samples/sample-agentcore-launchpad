@@ -50,7 +50,7 @@ class TurnIn(BaseModel):
 
 class ConfirmIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    code: str = Field(min_length=4, max_length=16)
+    code: str = Field(min_length=4, max_length=16, pattern=r"^\s*[A-Za-z0-9]{4,16}\s*$")
 
 
 def _pending(db: Session, conversation_id: str) -> list[dict[str, Any]]:
@@ -91,6 +91,9 @@ def status(
     return {
         "enabled": True,
         "installed": bool(agent and agent.status == "active" and agent.arn),
+        # whether the operator's plugin is the reviewed release (binding.PLUGIN_VERSION)
+        "plugin": {**binding.plugin_check(cfg), "expected_version": binding.PLUGIN_VERSION,
+                   "allow_unverified": cfg.allow_unverified_plugin} if cfg else None,
         "model_id": cfg.model_id if cfg else binding.DEFAULT_MODEL_ID,
         "preview": binding.availability(ws.context.account_id, ws.context.region, cfg),
         "refund_lab": _scope_out(lab) if lab else None,
@@ -183,12 +186,28 @@ def post_turn(
 
 def _change_and_steward(
     db: Session, ws: WorkspaceScope, change_id: str, principal: str
-) -> tuple[GreenlightChange, binding.Steward]:
+) -> tuple[GreenlightChange, GreenlightConversation, binding.Steward]:
     row = changes.owned(db, change_id, principal)
     conversation = db.get(GreenlightConversation, row.conversation_id)
     if conversation is None or conversation.workspace_id != ws.id:
         raise NotFoundError("greenlight change", change_id)
-    return row, service.conversation_steward(ws.context, current_project(), conversation)
+    steward = service.conversation_steward(ws.context, current_project(), conversation)
+    return row, conversation, steward
+
+
+def authorize_confirm(request: Request, conversation: GreenlightConversation) -> None:
+    """Who may confirm depends on what the change acts on. A managed gateway is
+    workspace-shared infrastructure: ``infra``, as Gateway governance's own policy
+    writes (an administrator once the workspace holds several projects). The refund
+    lab's gateway is bound to its lab project: that project's ``project.write`` (the
+    route's ``perm:project.use`` already put the caller inside the lab project)."""
+    from app.core.route_policy import INFRA, require_infra
+    from app.routers.auth import require_permission
+
+    if conversation.scope_kind == "refund_lab":
+        require_permission(request, "project.write")
+    else:
+        require_infra(request, INFRA)
 
 
 @router.get("/changes/{change_id}")
@@ -200,6 +219,7 @@ def get_change(
     binding.require_enabled()
     row = changes.owned(db, change_id, principal_of(identity))
     changes.expire(db, row)
+    changes.settle_stale(db, row)
     return changes.projection(row, with_code=True)
 
 
@@ -212,7 +232,8 @@ def confirm_change(
     identity = require_identity(request)
     binding.require_enabled()
     principal = principal_of(identity)
-    _, steward = _change_and_steward(db, ws, change_id, principal)
+    _, conversation, steward = _change_and_steward(db, ws, change_id, principal)
+    authorize_confirm(request, conversation)
     row = changes.confirm(db, steward, change_id, principal, identity.username, body.code)
     return changes.projection(row, with_code=False)
 

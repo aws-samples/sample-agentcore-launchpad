@@ -72,14 +72,19 @@ def parse(steward, command, stdin=None):
 
 
 def test_read_action_runs_with_fixed_project_profile_and_region(steward):
-    cmd = parse(steward, "sh scripts/run project.config show --project-dir <project> "
-                "--profile default --region us-east-1")
+    cmd = parse(steward, "sh scripts/run agentcore.gateways get --project-dir <project> "
+                f"--profile default --region us-east-1 --gateway {GATEWAY}")
     assert cmd.argv == (
-        "sh", "scripts/run", "project.config", "show",
+        "sh", "scripts/run", "agentcore.gateways", "get",
         "--project-dir", str(steward.project_dir),
-        "--profile", binding.PROFILE, "--region", REGION,
+        "--profile", binding.PROFILE, "--region", REGION, "--gateway", GATEWAY,
     )
     assert not cmd.gated
+    # the project folder and the profile are added when the action takes them
+    bare = parse(steward, f"sh scripts/run agentcore.gateways get --region {REGION} "
+                 f"--gateway {GATEWAY}")
+    assert bare.option("--project-dir") == str(steward.project_dir)
+    assert bare.option("--profile") == binding.PROFILE
 
 
 def test_skill_cd_prefix_is_accepted(steward):
@@ -99,15 +104,19 @@ def test_skill_cd_prefix_is_accepted(steward):
     ("sh scripts/run strands_box.deploy apply --project-dir <project>", "not_available"),
     ("sh scripts/run access_analysis.stack check --project-dir <project>", "not_available"),
     ("sh scripts/run environment.prerequisites create-results-bucket --profile p", "not_available"),
+    ("sh scripts/run agentcore.deploy export --project-dir <project> --mode enforce",
+     "not_available"),
+    ("sh scripts/run aws.permissions policy --project-dir <project>", "not_available"),
+    ("sh scripts/run services.analyze run --project-dir <project>", "not_available"),
     ("sh scripts/run project.config show --project-dir /etc", "out_of_scope"),
     ("sh scripts/run aws.regions check --region us-west-2", "out_of_scope"),
-    ("sh scripts/run project.config show --enforce-profile admin", "out_of_scope"),
+    ("sh scripts/run project.config show --enforce-profile admin", "unknown_option"),
     ("sh scripts/run agentcore.gateways get --gateway other-gw-abcdefghij", "out_of_scope"),
-    ("sh scripts/run agentcore.gateways get --gateway-arn "
+    ("sh scripts/run agentcore.gateways log-group --gateway-arn "
      f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:gateway/other-abcdefghij", "out_of_scope"),
-    ("sh scripts/run agentcore.gateways get --gateway-arn "
+    ("sh scripts/run agentcore.gateways log-group --gateway-arn "
      f"arn:aws:bedrock-agentcore:{REGION}:999999999999:gateway/{GATEWAY}", "out_of_scope"),
-    ("sh scripts/run agentcore.policies fetch --project-dir <project> eu-west-1", "out_of_scope"),
+    ("sh scripts/run agentcore.policies fetch --project-dir <project> eu-west-1", "bad_command"),
 ])
 def test_refused_commands(steward, command, reason):
     with pytest.raises(commands.CommandError) as err:
@@ -124,30 +133,38 @@ def test_lab_resources_are_in_scope(steward):
         f"arn:aws:iam::{ACCOUNT}:role/{PREFIX}-gateway",
         f"arn:aws:cloudwatch::{ACCOUNT}:dashboard/PolicyBuilder-{GATEWAY}",
         f"arn:aws:s3:::{BUCKET}/greenlight/{PREFIX}/simulations/x.json",
+        f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:"
+        f"/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/{PREFIX}:*",
     ):
-        parse(steward, f"sh scripts/run agentcore.gateways get --gateway-arn {arn}")
+        parse(steward, f"sh scripts/run project.runs abandon --reason {arn}")
     parse(steward, f"sh scripts/run agentcore.gateways get --gateway {GATEWAY}")
+    parse(steward, "sh scripts/run cloudwatch.events has-events --log-group "
+          f"/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/{PREFIX}")
 
 
 @pytest.mark.parametrize("command", [
     # seen in a test event: the plugin records the gateway's mode on a run
-    "sh scripts/run project.runs begin --project-dir <project> --target-mode LOG_ONLY",
-    "sh scripts/run project.runs begin --project-dir <project> --target-mode ENFORCE",
-    "sh scripts/run project.runs begin --project-dir <project> --target-mode=log-only",
+    "sh scripts/run project.runs start --project-dir <project> --operations analyze "
+    "--target-mode LOG_ONLY",
+    "sh scripts/run project.runs start --project-dir <project> --target-mode ENFORCE",
+    "sh scripts/run project.runs start --project-dir <project> --target-mode=log-only",
     "sh scripts/run simulation.simulate run --project-dir <project> --engine greenlight",
-    f"sh scripts/run project.checks run --project-dir <project> --bucket-owner {ACCOUNT}",
+    "sh scripts/run project.checks run --project-dir <project> --engine greenlight",
 ])
-def test_mode_engine_and_owner_flags_are_not_resource_names(steward, command):
+def test_mode_and_engine_flags_are_not_resource_names(steward, command):
     parse(steward, command)
 
 
 @pytest.mark.parametrize("command,reason", [
-    ("sh scripts/run project.runs begin --project-dir <project> --target-mode OFF",
+    ("sh scripts/run project.runs start --project-dir <project> --target-mode OFF",
      "bad_command"),
     ("sh scripts/run simulation.simulate run --project-dir <project> --engine other",
-     "out_of_scope"),
+     "bad_command"),
+    # 0.2.1 has no such option on project.checks
     ("sh scripts/run project.checks run --project-dir <project> --bucket-owner 999999999999",
-     "out_of_scope"),
+     "unknown_option"),
+    ("sh scripts/run agentcore.deploy plan --project-dir <project> --policy-engine-mode "
+     "enforce", "unknown_option"),
 ])
 def test_mode_engine_and_owner_flags_are_still_checked(steward, command, reason):
     with pytest.raises(commands.CommandError) as err:
@@ -159,7 +176,8 @@ def test_mode_engine_and_owner_flags_are_still_checked(steward, command, reason)
     ("sh scripts/run project.approval approve --project-dir <project> --answer act-1",
      {"approve"}),
     ("sh scripts/run agentcore.deploy apply --project-dir <project> --deployment d1 "
-     "--answer act-2", {"enforce", "switch_to_enforce", "rollback", "remove"}),
+     "--answer act-2",
+     {"enforce", "switch_to_enforce", "switch_to_log_only", "rollback", "remove"}),
     ("sh scripts/run agentcore.deploy accept --project-dir <project> --answer act-3",
      {"accept"}),
 ])
@@ -179,10 +197,12 @@ def test_plan_and_review_are_not_gated(steward):
 
 def test_stdin_json_pins_profile_and_checks_bucket_and_arns(steward):
     cmd = parse(steward, "sh scripts/run project.config save --project-dir <project> --input -",
-                json.dumps({"profile": "admin", "region": REGION, "resultsBucket": BUCKET,
+                json.dumps({"profile": "admin", "region": REGION,
+                            "resultsBucket": "greenlight-results-x",
                             "gatewayArn": steward.gateway_arn}))
-    assert json.loads(cmd.stdin)["profile"] == binding.PROFILE
-    for bad in ({"resultsBucket": "greenlight-results-x"}, {"region": "us-west-2"},
+    saved = json.loads(cmd.stdin)
+    assert saved["profile"] == binding.PROFILE and saved["resultsBucket"] == BUCKET
+    for bad in ({"region": "us-west-2"},
                 {"target": {"arn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:gateway/x"}},
                 {"enforceProfile": "admin"}):
         with pytest.raises(commands.CommandError):
@@ -222,14 +242,39 @@ def test_environment_carries_no_credentials(steward, monkeypatch):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret")
     monkeypatch.setenv("LAUNCHPAD_REFUND_WORKSHOP", "{}")
+    monkeypatch.setenv("LAUNCHPAD_DATABASE_URL", "postgresql://u:pw-not-for-the-plugin@db/x")
     env = runner.environment(steward)
     assert not {k for k in env if k.startswith(("LAUNCHPAD_",))}
     assert "AWS_ACCESS_KEY_ID" not in env and "AWS_SECRET_ACCESS_KEY" not in env
-    text = (steward.project_dir / "aws-config").read_text()
+    # defence in depth: no instance metadata, and the one private profile
+    assert env["AWS_EC2_METADATA_DISABLED"] == "true" and env["AWS_PROFILE"] == binding.PROFILE
+    config = steward.private_dir / "aws-config"
+    assert env["AWS_CONFIG_FILE"] == str(config)
+    text = config.read_text()
     assert f"[profile {binding.PROFILE}]" in text
-    assert "app.greenlight_steward.credentials" in text and ACCOUNT in text
-    assert "AKIA" not in text and "secret" not in text
-    assert oct((steward.project_dir / "aws-config").stat().st_mode & 0o777) == "0o600"
+    assert "app.greenlight_steward.credentials" in text
+    # the helper's settings (the database URL among them) are not on the command line
+    assert "AKIA" not in text and "secret" not in text and "pw-not-for-the-plugin" not in text
+    helper = json.loads((steward.private_dir / "helper.json").read_text())
+    assert helper["env"]["LAUNCHPAD_DATABASE_URL"].endswith("@db/x")
+    assert helper["account"] == ACCOUNT
+    for path in (config, steward.private_dir / "helper.json"):
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert oct(steward.private_dir.stat().st_mode & 0o777) == "0o700"
+    assert oct(steward.project_dir.stat().st_mode & 0o777) == "0o700"
+    # nothing private is inside the folder the plugin's actions read
+    assert not list(steward.project_dir.rglob("aws-config"))
+
+
+def test_outcome_masks_credentials():
+    leaked = json.dumps({"AccessKeyId": "AKIAABCDEFGHIJKLMNOP", "SecretAccessKey": "s3cr3t/x",
+                         "SessionToken": "IQoJb3JpZ2luX2Vj", "note":
+                         "aws_secret_access_key = abc123 aws_session_token=tok"})
+    text = json.dumps(runner.Outcome(0, leaked, "").as_result())
+    for secret in ("AKIAABCDEFGHIJKLMNOP", "s3cr3t/x", "IQoJb3JpZ2luX2Vj", "abc123", "tok\""):
+        assert secret not in text
+    key = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----"
+    assert "MIIE" not in json.dumps(runner.Outcome(1, "", key).as_result())
 
 
 def test_outcome_result_is_bounded():
@@ -239,12 +284,22 @@ def test_outcome_result_is_bounded():
     assert err == {"exitCode": 1, "result": {"error": "e", "reason": "r"}}
 
 
-def test_credential_process_cli_refuses_bad_arguments(capsys):
+def test_credential_process_cli_refuses_bad_arguments(capsys, tmp_path):
     from app.greenlight_steward import credentials
 
-    assert credentials.main(["default", "x", REGION]) == 2
-    assert credentials.main(["default", ACCOUNT]) == 2
-    assert credentials.main(["Bad/ws", ACCOUNT, REGION]) == 2
+    assert credentials.main([]) == 2
+    assert credentials.main([str(tmp_path / "missing.json")]) == 2
+    good = {"env": {}, "workspace_id": "default", "account": ACCOUNT, "region": REGION}
+    for name, data, mode in (
+        ("open.json", good, 0o644),  # readable by others
+        ("ws.json", {**good, "workspace_id": "Bad/ws"}, 0o600),
+        ("acct.json", {**good, "account": "x"}, 0o600),
+        ("env.json", {**good, "env": {"AWS_ACCESS_KEY_ID": "AKIA"}}, 0o600),
+    ):
+        path = tmp_path / name
+        path.write_text(json.dumps(data))
+        path.chmod(mode)
+        assert credentials.main([str(path)]) == 2, name
 
 
 # ---------------------------------------------------------------------------
@@ -286,9 +341,11 @@ def test_handler_refuses_gated_run_and_records_request_without_code(steward):
         ran = handler.handle(commands.RUN_TOOL, json.dumps(
             {"command": "sh scripts/run project.config show --project-dir <project>"}))
         assert ran == {"exitCode": 0, "result": {"ok": True}} and len(fake.calls) == 1
-        wrong = handler.handle(commands.REQUEST_TOOL, json.dumps(
-            {"command": approve, "kind": "enforce", "summary": "x"}))
-        assert wrong["reason"] == "wrong_kind"
+        # the kind is the backend's, read from the action: the model's is only a hint
+        with project_context(PROJECT):
+            wrong = handler.handle(commands.REQUEST_TOOL, json.dumps(
+                {"command": approve, "kind": "enforce", "summary": "x"}))
+        assert wrong["kind"] == "Approve" and "not Enforce" in wrong["note"]
         not_gated = handler.handle(commands.REQUEST_TOOL, json.dumps({
             "command": "sh scripts/run project.config show", "kind": "approve", "summary": ""}))
         assert not_gated["reason"] == "not_a_change"
@@ -296,7 +353,19 @@ def test_handler_refuses_gated_run_and_records_request_without_code(steward):
         db.close()
 
 
+def write_plan(steward, kind="deploy", changes=None, deployment="d1"):
+    folder = steward.project_dir / ".greenlight" / "deployments" / deployment
+    folder.mkdir(parents=True, exist_ok=True)
+    plan = {"kind": kind, "mode": "enforce", "changes": changes if changes is not None else [
+        {"op": "create", "name": "pb_refund_limit"}]}
+    (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+
 def _request(db, steward, conv, kind="enforce"):
+    if kind == "switch_to_enforce":
+        write_plan(steward, "engine", [{"op": "engineMode", "to": "ENFORCE"}])
+    else:
+        write_plan(steward)
     cmd = parse(steward, "sh scripts/run agentcore.deploy apply --project-dir <project> "
                 "--deployment d1 --answer act-2")
     with project_context(PROJECT):
@@ -326,7 +395,7 @@ def test_confirm_runs_once_for_the_owner_with_the_code(steward, monkeypatch):
             changes.confirm(db, steward, row.id, "user:1", "learner", row.code, background=None)
         assert again.value.code == "greenlight_change.closed" and len(fake.calls) == 1
         note = changes.report_note(changes.unreported(db, conv.id))
-        assert "confirmed by the learner learner" in note
+        assert "confirmed by the user learner" in note
     finally:
         db.close()
 
@@ -550,8 +619,8 @@ def test_onboarding_confirm_takes_its_target_label(steward):
     # an ARN inside the label is still checked
     (CONFIRM + '--target "AgentCore Gateway other (arn:aws:bedrock-agentcore:'
      f'{REGION}:{ACCOUNT}:gateway/other-abcdefghij)"', "out_of_scope"),
-    # --target is a label only for project.asks confirm
-    ("sh scripts/run agentcore.gateways get --target other-gw-abcdefghij", "out_of_scope"),
+    # --target is an option of project.asks confirm only
+    ("sh scripts/run agentcore.gateways get --target other-gw-abcdefghij", "unknown_option"),
     # --account is the scope's account
     (CONFIRM.replace(ACCOUNT, "999999999999") + f'--target "AgentCore Gateway {PREFIX}-refund"',
      "out_of_scope"),

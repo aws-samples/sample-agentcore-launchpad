@@ -126,10 +126,11 @@ def test_commands_are_checked_against_the_gateway_scope():
         GW_ARN, f"{GW_ARN}/target/t1", ENGINE_ARN, f"{ENGINE_ARN}/policy/pb_1", ROLE, FN,
         f"arn:aws:cloudwatch::{ACCOUNT}:dashboard/PolicyBuilder-{GW}",
         f"arn:aws:s3:::{BUCKET}/greenlight/{GW}/simulations/x.json",
-        f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:/aws/vendedlogs/bedrock-agentcore/{GW}",
+        f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:"
+        f"/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/{GW}:*",
     ]
     for arn in ok:
-        parse(s, f"sh scripts/run agentcore.gateways get --gateway-arn {arn}")
+        parse(s, f"sh scripts/run project.runs abandon --reason {arn}")
     refused = [
         f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:gateway/other-gw-abcdefghij",
         f"arn:aws:iam::{ACCOUNT}:role/rw90-{ACCOUNT}-gateway",  # the lab's prefix: not here
@@ -137,14 +138,18 @@ def test_commands_are_checked_against_the_gateway_scope():
         f"arn:aws:cloudwatch::{ACCOUNT}:dashboard/PolicyBuilder-other",
         f"arn:aws:context:{REGION}:{ACCOUNT}:agent-context/ac1",
         f"arn:aws:s3:::rw90-{ACCOUNT}-evidence/calls/x",
+        # a log group that only mentions the gateway, and a gateway ARN with no account
+        f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:/x/{GW}-copy",
+        f"arn:aws:bedrock-agentcore:::gateway/{GW}",
     ]
     for arn in refused:
         with pytest.raises(commands.CommandError):
-            parse(s, f"sh scripts/run agentcore.gateways get --gateway-arn {arn}")
+            parse(s, f"sh scripts/run project.runs abandon --reason {arn}")
     parse(s, f"sh scripts/run agentcore.gateways get --gateway {GW}")
-    with pytest.raises(commands.CommandError):
-        parse(s, "sh scripts/run project.config save --input -",
-              json.dumps({"resultsBucket": "greenlight-results-x"}))
+    # the results bucket in saved settings is the scope's, whatever the model sent
+    saved = parse(s, "sh scripts/run project.config save --input -",
+                  json.dumps({"resultsBucket": "greenlight-results-x"}))
+    assert json.loads(saved.stdin)["resultsBucket"] == BUCKET
 
 
 def test_availability_needs_no_aws_call(monkeypatch):
@@ -189,17 +194,23 @@ def test_config_reads_lists_from_the_env_json():
 def test_a_conversation_refuses_a_gateway_whose_engine_changed(monkeypatch):
     steward = binding.Steward(scope=scope(), config=CFG, workspace_id="ws1")
     monkeypatch.setattr(binding, "resolve_scope", lambda *a, **k: steward)
-    row = SimpleNamespace(scope_kind="gateway", scope_ref=GW, scope_engine="old-engine")
+    row = SimpleNamespace(scope_kind="gateway", scope_ref=GW, scope_engine="old-engine",
+                          owner_principal="user:7")
     with pytest.raises(AppError) as err:
         service.conversation_steward(WS, None, row)
     assert err.value.code == "greenlight_steward.scope_changed"
     row.scope_engine = ENGINE
-    assert service.conversation_steward(WS, None, row) is steward
+    got = service.conversation_steward(WS, None, row)
+    assert got.scope == steward.scope and got.owner == "user:7"
 
 
-def test_the_project_folder_is_per_scope():
-    a = binding.Steward(scope=scope(), config=CFG, workspace_id="ws1")
-    assert a.project_dir.name == f"{ACCOUNT}-{REGION}-{GW}"
+def test_the_project_folder_is_per_scope_and_owner():
+    a = binding.Steward(scope=scope(), config=CFG, workspace_id="ws1", owner="user:1")
+    b = binding.Steward(scope=scope(), config=CFG, workspace_id="ws1", owner="user:2")
+    assert a.project_dir.name.startswith(f"{ACCOUNT}-{REGION}-{GW}-")
+    assert a.project_dir != b.project_dir and a.project_dir.parent == b.project_dir.parent
+    # the private AWS config lives outside every project folder
+    assert a.project_dir not in a.private_dir.parents and a.private_dir != a.project_dir
 
 
 def test_plugin_credentials_follow_the_workspace(monkeypatch):
@@ -224,13 +235,23 @@ def test_plugin_credentials_follow_the_workspace(monkeypatch):
     assert out == {"Version": 1, "AccessKeyId": "AK", "SecretAccessKey": "SK", "SessionToken": "TK"}
 
 
-def test_credential_helper_refuses_another_account(monkeypatch):
+def test_credential_helper_refuses_another_account(monkeypatch, tmp_path):
     from app.greenlight_steward import credentials
     from app.services import workspace
 
     monkeypatch.setattr(workspace, "context_for_workspace",
                         lambda wid: SimpleNamespace(account_id="999999999999", region=REGION))
-    assert credentials.main(["ws1", ACCOUNT, REGION]) == 3
+    settings = tmp_path / "helper.json"
+    settings.write_text(json.dumps({"env": {}, "workspace_id": "ws1", "account": ACCOUNT,
+                                    "region": REGION}))
+    settings.chmod(0o600)
+    assert credentials.main([str(settings)]) == 3
+
+
+def verified(monkeypatch):
+    check = {"installed": True, "version": binding.PLUGIN_VERSION, "verified": True,
+             "usable": True, "reason": None}
+    monkeypatch.setattr(binding, "plugin_check", lambda cfg: dict(check))
 
 
 def test_routes_are_off_without_the_plugin(client):
@@ -243,7 +264,7 @@ def test_routes_are_off_without_the_plugin(client):
 
 def test_status_reports_the_preview_without_calling_aws(client, monkeypatch):
     monkeypatch.setattr(binding, "config", lambda: CFG)
-    monkeypatch.setattr(binding, "plugin_ready", lambda cfg: True)
+    verified(monkeypatch)
     body = client.get("/api/greenlight-steward").json()
     assert body["enabled"] is True and body["installed"] is False
     assert body["refund_lab"] is None
@@ -252,7 +273,7 @@ def test_status_reports_the_preview_without_calling_aws(client, monkeypatch):
 
 def test_a_gateway_conversation_needs_the_installed_preset(client, monkeypatch):
     monkeypatch.setattr(binding, "config", lambda: CFG)
-    monkeypatch.setattr(binding, "plugin_ready", lambda cfg: True)
+    verified(monkeypatch)
     steward = binding.Steward(scope=scope(), config=CFG)
     monkeypatch.setattr(binding, "resolve_gateway", lambda ws, gid, control: steward)
     import app.services.agentcore.client as agentcore_client
@@ -268,7 +289,7 @@ def test_a_gateway_conversation_needs_the_installed_preset(client, monkeypatch):
 
 def test_unknown_change_is_404_for_everyone(client, monkeypatch):
     monkeypatch.setattr(binding, "config", lambda: CFG)
-    monkeypatch.setattr(binding, "plugin_ready", lambda cfg: True)
+    verified(monkeypatch)
     r = client.post("/api/greenlight-steward/changes/nope/confirm", json={"code": "ABCDEF"})
     assert r.status_code == 404
     assert isinstance(NotFoundError("x", "y"), AppError)

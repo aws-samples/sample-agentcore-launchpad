@@ -25,6 +25,12 @@ from typing import Any, Literal
 from app.core.errors import AppError
 
 ScopeKind = Literal["refund_lab", "gateway"]
+# where a gateway's APPLICATION_LOGS land when its delivery uses the conventional name
+VENDED_GATEWAY_LOGS = "/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/"
+# services whose ARNs carry no Region (IAM, CloudWatch dashboards) or no Region and no
+# account (S3); every other ARN must name the scope's own account and Region
+_NO_REGION = frozenset({"iam", "cloudwatch", "s3"})
+_NO_ACCOUNT = frozenset({"s3"})
 SCOPE_KINDS: tuple[str, ...] = ("refund_lab", "gateway")
 
 
@@ -50,6 +56,9 @@ class GreenlightScope:
     knowledge_base_ids: tuple[str, ...] = ()
     # AWS Context graphs in the account (the refund lab's evidence source)
     context_read: bool = False
+    # extra CloudWatch Logs groups the gateway's APPLICATION_LOGS go to (the refund lab
+    # names its own); ``log_groups`` adds the conventional vended-logs name
+    extra_log_groups: tuple[str, ...] = ()
 
     # ---- derived names ----
     @property
@@ -68,6 +77,16 @@ class GreenlightScope:
     def dashboard(self) -> str:
         """The dashboard the plugin's Enforce writes."""
         return f"PolicyBuilder-{self.gateway_id}"
+
+    @property
+    def log_groups(self) -> tuple[str, ...]:
+        """The log groups ``--log-group`` and ``target.logGroup`` may name: the gateway's
+        APPLICATION_LOGS group under its conventional vended-logs name, and any the
+        scope provider names (exact names, never a substring match)."""
+        return (f"{VENDED_GATEWAY_LOGS}{self.gateway_id}", *self.extra_log_groups)
+
+    def log_group_ok(self, name: str) -> bool:
+        return name in self.log_groups
 
     @property
     def gateway_role_name(self) -> str:
@@ -93,7 +112,9 @@ class GreenlightScope:
         if len(parts) != 6 or parts[1] != "aws":
             return False
         _, _, service, region, account, resource = parts
-        if account not in ("", self.account) or region not in ("", self.region):
+        if account != ("" if service in _NO_ACCOUNT else self.account):
+            return False
+        if region != ("" if service in _NO_REGION else self.region):
             return False
         prefixes = self.resource_prefixes
         if service == "bedrock-agentcore":
@@ -114,8 +135,10 @@ class GreenlightScope:
         if service == "s3":
             return self.bucket_ok(resource.split("/", 1)[0])
         if service == "logs":
-            names = (self.gateway_id, *prefixes, *self.runtime_prefixes)
-            return any(n and n in resource for n in names)
+            # log-group:<name> or log-group:<name>:* — the exact name, never a substring
+            name = resource.removeprefix("log-group:")
+            name = name[:-2] if name.endswith(":*") else name
+            return resource.startswith("log-group:") and self.log_group_ok(name)
         if service == "cloudwatch":
             return resource.startswith(f"dashboard/{self.dashboard}")
         if service == "lambda":
@@ -200,6 +223,8 @@ def refund_lab_scope(ws: Any, project: str | None, cfg: Any) -> GreenlightScope 
         resource_prefixes=(lab.prefix,),
         knowledge_base_ids=(lab.knowledge_base_id,),
         context_read=True,
+        # the lab's gateway delivers its APPLICATION_LOGS here (instructor/lab.py)
+        extra_log_groups=(f"{VENDED_GATEWAY_LOGS}{lab.prefix}",),
     )
 
 

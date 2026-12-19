@@ -42,7 +42,7 @@ WORKSPACE_SCOPED_TABLES = (
     "assistant_conversations",
     "assistant_messages",
     "assistant_proposals",
-    # the refund lab's Greenlight steward (models/greenlight.py)
+    # the Greenlight steward (models/greenlight.py)
     "greenlight_conversations",
     "greenlight_changes",
     "agent_name_claims",
@@ -232,7 +232,7 @@ def init_db(bind=None) -> None:
     from app.models import announcement as _announcement_models  # noqa: F401
     from app.models import assistant as _assistant_models  # noqa: F401
     from app.models import dlc as _dlc_models  # noqa: F401 — Agent-DLC tables
-    from app.models import greenlight as _greenlight_models  # noqa: F401 — refund lab steward
+    from app.models import greenlight as _greenlight_models  # noqa: F401 — Greenlight steward
     from app.models import lambda_tools as _lambda_tool_models  # noqa: F401 — projects §15.8
     from app.models import mcp_review as _mcp_review_models  # noqa: F401 — projects §15.6
     from app.models import network as _network_models  # noqa: F401 — projects §12
@@ -491,6 +491,10 @@ def _migrate(bind) -> None:
          "ALTER TABLE eval_recommendations ADD COLUMN accepted JSON"),
         ("eval_recommendations", "edit",
          "ALTER TABLE eval_recommendations ADD COLUMN edit JSON"),
+        # the Greenlight steward's change card (a preview build's ledger lacks them)
+        ("greenlight_changes", "state_digest",
+         "ALTER TABLE greenlight_changes ADD COLUMN state_digest VARCHAR(80)"),
+        ("greenlight_changes", "plan", "ALTER TABLE greenlight_changes ADD COLUMN plan JSON"),
     ):
         if table in inspector.get_table_names():
             existing = {c["name"] for c in inspector.get_columns(table)}

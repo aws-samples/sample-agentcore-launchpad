@@ -56,8 +56,14 @@ class GreenlightChange(ProjectOwned, Base):
     stdin: Mapped[str | None] = mapped_column(Text, default=None)
     summary: Mapped[str] = mapped_column(Text, default="")
     code: Mapped[str] = mapped_column(String(16))
-    # pending → running → executed | failed; pending → rejected | expired | superseded
+    # pending → running → executed | failed | unknown (stopped at its time limit, or
+    # the console restarted while it ran); pending → rejected | expired | superseded
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    # the project's plans and policy sets when the change was requested
+    # (greenlight_steward.state.digest): a confirmation after they changed is refused
+    state_digest: Mapped[str | None] = mapped_column(String(80), default=None)
+    # what the deployment plan holds, read from the project (state.plan_summary)
+    plan: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     decided_by: Mapped[str | None] = mapped_column(String(64), default=None)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     exit_code: Mapped[int | None] = mapped_column(default=None)

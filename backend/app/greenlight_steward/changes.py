@@ -1,17 +1,22 @@
-"""The learner's confirmation gate for every change the steward proposes.
+"""The user's confirmation gate for every change the steward proposes.
 
 ``request`` records a pending change and returns what the MODEL sees: an id and an
-instruction to stop — never the one-time code. The console shows the learner the
-change, its exact command and the code; ``confirm`` runs the command only for the
-conversation's owner, with that code, within ``TTL``, once. Before it runs, the stored
-command passes ``commands.parse`` again, so a change recorded under an older rule set
-is checked against today's.
+instruction to stop — never the one-time code. The kind the card shows is read from
+the project itself (``state.plan_kind`` for an apply), not taken from the model, and
+the request records a digest of the project's plans and policy sets
+(``state.digest``). The console shows the user the change, its exact command and stdin,
+the plan's own changes and the code; ``confirm`` runs the command only for the
+conversation's owner, with that code, within ``TTL``, once, and only while the plans
+and policy sets are still the ones the change was requested against. Before it runs,
+the stored command passes ``commands.parse`` again, so a change recorded under an
+older rule set is checked against today's.
 """
 
 from __future__ import annotations
 
 import hmac
 import json
+import logging
 import secrets
 import threading
 from collections.abc import Callable
@@ -24,18 +29,25 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFoundError
 from app.models.greenlight import GreenlightChange
 
-from . import binding, commands, runner
+from . import binding, commands, runner, state
+
+logger = logging.getLogger(__name__)
 
 TTL = timedelta(minutes=30)
+# a change still `running` this long after it was confirmed outlived its run (the
+# console restarted under it): its outcome is not known
+RUNNING_STALE = timedelta(seconds=runner.ACTION_TIMEOUT_S + 300)
 KIND_LABELS = {
     "approve": "Approve",
     "enforce": "Enforce",
     "switch_to_enforce": "Switch to enforce",
+    "switch_to_log_only": "Switch to log only",
     "rollback": "Rollback",
     "remove": "Remove",
     "accept": "Accept",
 }
 OPEN = ("pending",)
+DECIDED = ("executed", "failed", "unknown", "rejected", "expired", "superseded")
 
 
 def _now() -> datetime:
@@ -53,6 +65,17 @@ def in_thread(fn: Callable[[], None]) -> None:
 def new_code() -> str:
     alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     return "".join(secrets.choice(alphabet) for _ in range(6))
+
+
+def derive_kind(steward: binding.Steward, command: commands.Command) -> str:
+    """The kind of change ``command`` is, from the project's own records."""
+    if (command.module, command.action) == ("agentcore.deploy", "apply"):
+        deployment = command.option("--deployment")
+        if not deployment:
+            raise commands.CommandError("bad_command", "apply needs --deployment")
+        return state.plan_kind(steward.project_dir, deployment)
+    (kind,) = command.gated_kinds
+    return kind
 
 
 def request(
@@ -73,11 +96,10 @@ def request(
             "not_a_change", f"{command.module} {command.action} needs no confirmation: "
             "run it with greenlight_run"
         )
-    if kind not in command.gated_kinds:
-        raise commands.CommandError(
-            "wrong_kind", f"{command.module} {command.action} is "
-            f"{' or '.join(sorted(command.gated_kinds))}, not {kind}"
-        )
+    project = runner.ensure_project_dir(steward)
+    state.check(project, steward.scope)
+    derived = derive_kind(steward, command)
+    deployment = command.option("--deployment")
     db.execute(
         update(GreenlightChange)
         .where(GreenlightChange.conversation_id == conversation_id,
@@ -88,25 +110,31 @@ def request(
         workspace_id=workspace_id,
         conversation_id=conversation_id,
         owner_principal=owner_principal,
-        kind=kind,
+        kind=derived,
         argv=list(command.argv),
         stdin=command.stdin,
         summary=(summary or "").strip()[:2000],
         code=new_code(),
+        state_digest=state.digest(project),
+        plan=state.plan_summary(project, deployment) if deployment else None,
     )
     db.add(row)
     db.commit()
-    return row, {
+    result = {
         "status": "awaiting_learner",
         "change_id": row.id,
-        "kind": KIND_LABELS[kind],
+        "kind": KIND_LABELS[derived],
         "instruction": (
-            "Nothing has run. Launchpad now shows the learner this change with a "
+            "Nothing has run. Launchpad now shows the user this change with a "
             "confirmation. Tell them in one or two sentences what it does and that they "
             "confirm or reject it in the console, then end your turn. Do not run it, "
             "and do not ask for a code."
         ),
     }
+    if kind and kind != derived:
+        result["note"] = (f"The plan is a {KIND_LABELS[derived]} change, not "
+                          f"{KIND_LABELS.get(kind, kind)}; describe it as such.")
+    return row, result
 
 
 def projection(row: GreenlightChange, *, with_code: bool) -> dict[str, Any]:
@@ -116,6 +144,8 @@ def projection(row: GreenlightChange, *, with_code: bool) -> dict[str, Any]:
         "kind": row.kind,
         "label": KIND_LABELS.get(row.kind, row.kind),
         "command": commands.Command(module="", action="", argv=tuple(row.argv)).display(),
+        "stdin": row.stdin,
+        "plan": row.plan,
         "summary": row.summary,
         "status": row.status,
         "decided_by": row.decided_by,
@@ -137,23 +167,52 @@ def owned(db: Session, change_id: str, principal: str) -> GreenlightChange:
     return row
 
 
+def _transition(db: Session, row: GreenlightChange, values: dict[str, Any],
+                status_from: str = "pending") -> bool:
+    """One conditional status change: whoever moves the row first wins."""
+    moved = db.execute(
+        update(GreenlightChange)
+        .where(GreenlightChange.id == row.id, GreenlightChange.status == status_from)
+        .values(**values)
+    ).rowcount
+    db.commit()
+    db.refresh(row)
+    return moved == 1
+
+
 def expire(db: Session, row: GreenlightChange) -> bool:
     if row.status == "pending" and _now() - _aware(row.created_at) > TTL:
-        row.status = "expired"
-        row.decided_at = _now()
-        db.commit()
-        return True
+        return _transition(db, row, {"status": "expired", "decided_at": _now()})
     return False
+
+
+def settle_stale(db: Session, row: GreenlightChange) -> bool:
+    """A change left `running` past its run's time limit: the console restarted under
+    it, so what it changed is not known."""
+    if row.status == "running" and row.decided_at and (
+        _now() - _aware(row.decided_at) > RUNNING_STALE
+    ):
+        return _transition(db, row, {
+            "status": "unknown",
+            "result": {"exitCode": None, "result": {
+                "error": "the console stopped while this change ran; what it changed is "
+                         "not known: check the gateway and its policies (read only)",
+                "reason": "interrupted"}},
+        }, status_from="running")
+    return False
+
+
+def _closed(row: GreenlightChange) -> AppError:
+    return AppError("greenlight_change.closed", f"this change is {row.status}", status_code=409)
 
 
 def reject(db: Session, change_id: str, principal: str, username: str) -> GreenlightChange:
     row = owned(db, change_id, principal)
     if expire(db, row) or row.status != "pending":
-        raise AppError("greenlight_change.closed", f"this change is {row.status}", status_code=409)
-    row.status = "rejected"
-    row.decided_by = username
-    row.decided_at = _now()
-    db.commit()
+        raise _closed(row)
+    if not _transition(db, row, {"status": "rejected", "decided_by": username,
+                                 "decided_at": _now()}):
+        raise _closed(row)
     return row
 
 
@@ -168,11 +227,12 @@ def confirm(
 ) -> GreenlightChange:
     row = owned(db, change_id, principal)
     if expire(db, row) or row.status != "pending":
-        raise AppError("greenlight_change.closed", f"this change is {row.status}", status_code=409)
-    if not hmac.compare_digest((code or "").strip().upper(), row.code):
+        raise _closed(row)
+    typed = (code or "").strip().upper().encode("utf-8")
+    if not hmac.compare_digest(typed, row.code.encode("utf-8")):
         raise AppError("greenlight_change.bad_code", "the confirmation code does not match",
                        status_code=422)
-    # Re-check the stored command against the lab as it is now, before anything runs.
+    # Re-check the stored command against the scope as it is now, before anything runs.
     try:
         checked = commands.parse(
             commands.Command(module="", action="", argv=tuple(row.argv)).display(),
@@ -181,19 +241,25 @@ def confirm(
             project_dir=str(steward.project_dir),
             profile=binding.PROFILE,
         )
+        project = runner.ensure_project_dir(steward)
+        state.check(project, steward.scope)
+        kind = derive_kind(steward, checked)
+        current = state.digest(project)
     except commands.CommandError as exc:
         raise AppError("greenlight_change.out_of_scope", str(exc), status_code=409) from exc
-    if row.kind not in checked.gated_kinds:
+    if not checked.gated or kind != row.kind:
         raise AppError("greenlight_change.out_of_scope", "the change no longer matches its kind",
                        status_code=409)
+    if row.state_digest and current != row.state_digest:
+        raise AppError(
+            "greenlight_change.state_changed",
+            "the project's plans or policy sets changed after this change was requested; "
+            "ask the steward for it again",
+            status_code=409,
+        )
     # one transition pending → running: a second click or a racing request loses here
-    claimed = db.execute(
-        update(GreenlightChange)
-        .where(GreenlightChange.id == row.id, GreenlightChange.status == "pending")
-        .values(status="running", decided_by=username, decided_at=_now())
-    ).rowcount
-    db.commit()
-    if claimed != 1:
+    if not _transition(db, row, {"status": "running", "decided_by": username,
+                                 "decided_at": _now()}):
         raise AppError("greenlight_change.closed", "this change was already decided",
                        status_code=409)
     finish = _finisher(row.id, steward, checked)
@@ -209,36 +275,62 @@ def _finisher(
     change_id: str, steward: binding.Steward, checked: commands.Command
 ) -> Callable[[], None]:
     """Run the confirmed command and record how it ended, in its own session (the
-    plugin's apply can outlast the console's HTTP request)."""
+    plugin's apply can outlast the console's HTTP request). Whatever happens, the row
+    leaves `running`."""
     from app.core.db import SessionLocal
 
     def finish() -> None:
-        outcome = runner.run(steward, checked)
-        session = SessionLocal()
         try:
-            row = session.get(GreenlightChange, change_id)
-            row.exit_code = outcome.exit_code
-            row.result = outcome.as_result()
-            row.status = "executed" if outcome.exit_code == 0 else "failed"
-            session.commit()
-        finally:
-            session.close()
+            outcome = runner.run(steward, checked)
+            status = ("unknown" if outcome.timed_out
+                      else "executed" if outcome.exit_code == 0 else "failed")
+            values = {"exit_code": outcome.exit_code, "result": outcome.as_result(),
+                      "status": status}
+        except BaseException as exc:  # noqa: BLE001 — recorded, then re-raised
+            logger.exception("greenlight change %s did not finish", change_id)
+            values = {"status": "failed", "result": {"exitCode": None, "result": {
+                "error": f"Launchpad could not run the change: {type(exc).__name__}",
+                "reason": "not_runnable"}}}
+            if not isinstance(exc, Exception):
+                _record(SessionLocal, change_id, values)
+                raise
+        _record(SessionLocal, change_id, values)
 
     return finish
 
 
+def _record(session_factory: Callable[[], Session], change_id: str,
+            values: dict[str, Any]) -> None:
+    session = session_factory()
+    try:
+        session.execute(
+            update(GreenlightChange)
+            .where(GreenlightChange.id == change_id, GreenlightChange.status == "running")
+            .values(**values)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
 def unreported(db: Session, conversation_id: str) -> list[GreenlightChange]:
     """Decided changes the model has not been told about yet (oldest first)."""
-    rows = (
+    running = (
+        db.query(GreenlightChange)
+        .filter(GreenlightChange.conversation_id == conversation_id,
+                GreenlightChange.status == "running")
+        .all()
+    )
+    for row in running:
+        settle_stale(db, row)
+    return (
         db.query(GreenlightChange)
         .filter(GreenlightChange.conversation_id == conversation_id,
                 GreenlightChange.reported.is_(False),
-                GreenlightChange.status.in_(
-                    ("executed", "failed", "rejected", "expired", "superseded")))
+                GreenlightChange.status.in_(DECIDED))
         .order_by(GreenlightChange.created_at)
         .all()
     )
-    return rows
 
 
 def report_note(rows: list[GreenlightChange]) -> str:
@@ -248,9 +340,17 @@ def report_note(rows: list[GreenlightChange]) -> str:
         label = KIND_LABELS.get(row.kind, row.kind)
         if row.status in ("executed", "failed"):
             lines.append(
-                f"- {label} ({row.id}) was confirmed by the learner {row.decided_by} and "
+                f"- {label} ({row.id}) was confirmed by the user {row.decided_by} and "
                 f"ran; exit code {row.exit_code}; result: "
                 f"{json.dumps(row.result, ensure_ascii=False)[:20000]}"
+            )
+        elif row.status == "unknown":
+            lines.append(
+                f"- {label} ({row.id}) was confirmed by the user {row.decided_by}, but its "
+                "run was stopped before it ended: what it changed is not known. Read the "
+                "gateway, its engine and policies back (read only) and tell the user "
+                f"before anything else. Details: "
+                f"{json.dumps(row.result, ensure_ascii=False)[:4000]}"
             )
         else:
             lines.append(f"- {label} ({row.id}) was {row.status}; it did not run.")

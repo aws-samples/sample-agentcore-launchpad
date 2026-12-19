@@ -8,6 +8,7 @@ Greenlight preview at all.
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import threading
 from dataclasses import dataclass
@@ -33,6 +34,11 @@ STATE_ROOT = DATA_DIR / "greenlight-steward"
 # ``regions`` says otherwise (the plugin itself knows more launch Regions; the service
 # answers only where the preview is open).
 PREVIEW_REGIONS: tuple[str, ...] = ("us-east-1",)
+# The plugin release the command gate (``commands.ACTIONS``) was written and reviewed
+# for: its ``VERSION`` and the sha256 of its ``scripts/`` tree (``scripts_digest``).
+# Another release is refused unless the operator sets ``allow_unverified_plugin``.
+PLUGIN_VERSION = "0.2.1"
+PLUGIN_SCRIPTS_SHA256 = "aec7f0d791a17ab40117196e99f8e1c86aa939fc15e85dc64849e4e825155629"
 
 
 class StewardConfig(BaseModel):
@@ -49,6 +55,8 @@ class StewardConfig(BaseModel):
     # the preview's Regions, and (optional) the accounts known to be allowlisted
     regions: list[str] = Field(default_factory=lambda: list(PREVIEW_REGIONS), max_length=40)
     accounts: list[str] | None = Field(default=None, max_length=1000)
+    # run a plugin release other than PLUGIN_VERSION (the page warns while it is set)
+    allow_unverified_plugin: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,6 +64,9 @@ class Steward:
     scope: GreenlightScope
     config: StewardConfig
     workspace_id: str = "default"
+    # the conversation owner's principal: each owner has their own project folder per
+    # scope, so one member's actions never change another's pending change
+    owner: str = ""
 
     @property
     def plugin_dir(self) -> Path:
@@ -83,9 +94,21 @@ class Steward:
         return self.scope.results_prefix
 
     @property
+    def _folder(self) -> str:
+        owner = hashlib.sha256(self.owner.encode()).hexdigest()[:16] if self.owner else "any"
+        return f"{self.account}-{self.region}-{self.scope.key}-{owner}"
+
+    @property
     def project_dir(self) -> Path:
-        """The plugin's project folder (it keeps its state under ``.greenlight``)."""
-        return STATE_ROOT / f"{self.account}-{self.region}-{self.scope.key}"
+        """The plugin's project folder (it keeps its state under ``.greenlight``): one
+        per scope and conversation owner."""
+        return STATE_ROOT / "projects" / self._folder
+
+    @property
+    def private_dir(self) -> Path:
+        """The private AWS config and the credential helper's settings: outside the
+        project folder, so no plugin action that reads project files reaches them."""
+        return STATE_ROOT / "private" / self._folder
 
     @property
     def gateway_arn(self) -> str:
@@ -113,13 +136,59 @@ def config() -> StewardConfig | None:
         return None
 
 
-def plugin_ready(cfg: StewardConfig) -> bool:
+def scripts_digest(root: Path) -> str:
+    """sha256 over the plugin's ``scripts/`` tree: each file's path (relative, POSIX)
+    and the sha256 of its bytes, in path order; byte-code caches are skipped."""
+    base = root / "scripts"
+    h = hashlib.sha256()
+    for path in sorted(base.rglob("*"), key=lambda p: p.relative_to(base).as_posix()):
+        rel = path.relative_to(base)
+        if "__pycache__" in rel.parts or path.suffix == ".pyc" or not path.is_file():
+            continue
+        h.update(rel.as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
+
+
+_PLUGIN_CHECKS: dict[tuple[str, float], dict[str, Any]] = {}
+
+
+def plugin_check(cfg: StewardConfig) -> dict[str, Any]:
+    """Whether the operator's plugin folder is the reviewed release: ``{installed,
+    version, verified, usable, reason}``. ``usable`` is False for a missing folder, and
+    for an unreviewed release unless ``allow_unverified_plugin`` is set."""
     root = Path(cfg.plugin_dir)
-    return (
+    installed = (
         root.is_absolute()
         and (root / "SKILL.md").is_file()
         and (root / "scripts" / "run").is_file()
     )
+    if not installed:
+        return {"installed": False, "version": None, "verified": False, "usable": False,
+                "reason": "missing"}
+    try:
+        version = (root / "VERSION").read_text(encoding="utf-8").strip()[:40]
+        stamp = (root / "VERSION").stat().st_mtime + (root / "scripts").stat().st_mtime
+    except OSError:
+        version, stamp = "", 0.0
+    key = (str(root), stamp)
+    if key not in _PLUGIN_CHECKS:
+        try:
+            digest = scripts_digest(root)
+        except OSError:
+            digest = ""
+        verified = version == PLUGIN_VERSION and digest == PLUGIN_SCRIPTS_SHA256
+        reason = None if verified else (
+            "version" if version != PLUGIN_VERSION else "scripts_changed")
+        _PLUGIN_CHECKS[key] = {"version": version or None, "verified": verified,
+                               "reason": reason}
+    out = dict(_PLUGIN_CHECKS[key])
+    out["installed"] = True
+    out["usable"] = out["verified"] or cfg.allow_unverified_plugin
+    return out
+
+
+def plugin_ready(cfg: StewardConfig) -> bool:
+    return plugin_check(cfg)["usable"]
 
 
 def uv_path(cfg: StewardConfig) -> str | None:
@@ -129,9 +198,10 @@ def uv_path(cfg: StewardConfig) -> str | None:
 
 
 def enabled() -> bool:
-    """Whether this console offers Greenlight at all: the operator named a plugin."""
+    """Whether this console offers Greenlight at all: the operator named a plugin
+    folder (whether its release is the reviewed one is ``plugin_check``'s answer)."""
     cfg = config()
-    return bool(cfg and plugin_ready(cfg))
+    return bool(cfg and plugin_check(cfg)["installed"])
 
 
 # Greenlight answers only allowlisted accounts, and there is no API that says whether an
@@ -219,12 +289,23 @@ def require(ws, project: str | None) -> Steward:
 
 def require_enabled() -> StewardConfig:
     cfg = config()
-    if cfg is None or not plugin_ready(cfg):
+    if cfg is None or not plugin_check(cfg)["installed"]:
         raise AppError(
             "greenlight_steward.unavailable",
             "Greenlight is off on this console: the operator has not installed the AWS "
             "Greenlight for Agents plugin.",
             status_code=404,
+        )
+    check = plugin_check(cfg)
+    if not check["usable"]:
+        raise AppError(
+            "greenlight_steward.plugin_unverified",
+            f"The installed AWS Greenlight for Agents plugin ({check['version'] or 'no '
+            'VERSION'}) is not the release this console was reviewed for "
+            f"({PLUGIN_VERSION}); the operator installs {PLUGIN_VERSION}, or sets "
+            "allow_unverified_plugin.",
+            {"plugin": check},
+            status_code=409,
         )
     return cfg
 
