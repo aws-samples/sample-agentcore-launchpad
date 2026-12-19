@@ -268,12 +268,19 @@ does not do yet.
 ### The plugin process
 
 - Its environment is built from nothing: no AWS credential variables, no `LAUNCHPAD_*`
-  settings, `AWS_EC2_METADATA_DISABLED=true` and `AWS_PROFILE` set to the private
-  profile.
+  settings, and `AWS_PROFILE` set to the private profile. It also sets
+  `AWS_EC2_METADATA_DISABLED=true`, which only stops the AWS SDKs from asking the
+  instance metadata service; it is not a security boundary, because the process can
+  still connect to `169.254.169.254` itself (condition 3 below).
 - The private AWS config and the credential helper's settings (the ledger's database
-  URL among them) are 0600 files outside every project folder; the config's
-  `credential_process` names only the settings file, so no plugin action prints the
-  URL.
+  URL among them) are 0600 files outside every project folder, and the config's
+  `credential_process` names only the settings file, so the URL is no longer in the
+  plugin's environment or on a command line an action prints. That is only half of
+  keeping it from the plugin: the plugin runs as the same system user as the backend,
+  so 0700 / 0600 do not stop it from reading `helper.json` (and the URL in it), and
+  because `AWS_CONFIG_FILE` points at the private config, it can run the
+  `credential_process` itself and get the credentials in clear text (condition 1
+  below).
 - Output is read in a bounded buffer (4 MiB) and credential-shaped strings (access key
   ids, secret keys, session tokens, private key blocks) are masked before anything
   reaches the model or the ledger.
@@ -285,7 +292,9 @@ These were found in review. The checks above reduce each of them; none is closed
 
 | Item | Today | Risk | What to do |
 |---|---|---|---|
-| Operating-system isolation of the plugin | The plugin runs as the backend's own system user, with that user's home | A plugin action that reads a file by a path the checks do not know (a new release, or an option the allowlist missed) can read anything that user can read, the ledger included | Run the plugin as its own system user (or in a sandbox such as bubblewrap or `systemd-run`) that can read only the plugin folder and write only the conversation's project folder, with `HOME` set to that folder |
+| Operating-system isolation of the plugin | The plugin runs as the backend's own system user, with that user's home | A plugin action that reads a file by a path the checks do not know (a new release, or an option the allowlist missed) can read anything that user can read: the ledger, `helper.json` (with the database URL), and, by running the private `credential_process` itself, the console's credentials in clear text | Run the plugin as its own system user (or in a sandbox such as bubblewrap or `systemd-run`) that can read only the plugin folder and write only the conversation's project folder, with `HOME` set to that folder |
+| Network access to instance metadata | `AWS_EC2_METADATA_DISABLED=true` only stops the SDKs from asking | A plugin process connects to `169.254.169.254` and takes the instance role's credentials | A per-user `iptables` owner rule for the plugin's own user, or a sandbox with no route to it (condition 3 below) |
+| Long-term keys | On an IAM user's access keys the helper's output has no `Expiration` | The plugin holds keys that never expire | Refuse to enable, or exchange them for STS temporary credentials first (condition 4 below) |
 | Session policy on the plugin's credentials | The helper returns the console's own credentials | A check the gate misses reaches everything the console identity can reach | Have the helper return credentials from `AssumeRole` with a session policy limited to the scope's gateway, engine, `PolicyBuilder-<id>` dashboard, results prefix and gateway-role `PassRole` |
 | The Cedar text on the card | The card shows the plan's operations and names, and the model is told to show the Cedar text before Approve | The user approves what the model showed, which may differ from what the plugin saved | Render the policy text from the plugin's saved policy set on the card, in the backend |
 | Cancelling an abandoned turn | A turn keeps running after its browser disconnects | A second turn on the same session can run alongside it | Give the turn a cancel flag checked between hand-offs, and refresh its claim while it runs |
@@ -297,14 +306,42 @@ These were found in review. The checks above reduce each of them; none is closed
 Turn Greenlight on in an account other than a workshop's single-purpose account only
 when all of these hold:
 
-1. The plugin runs under its own system user or sandbox (first row above).
-2. Its credentials carry a session policy limited to the scope (second row), or the
-   console identity itself is limited to what Greenlight may change.
-3. The workspace is a same-account workspace (spoke workspaces are not supported).
-4. The installed plugin is release 0.2.1 (`plugin.verified` true) and
+1. **The plugin runs as its own system user (or in a sandbox) that cannot read
+   `helper.json` or the database.** Today the plugin and the backend are one user, so
+   the 0700 / 0600 modes do not keep it out: the plugin's environment carries
+   `AWS_CONFIG_FILE`, the private `aws-config` names `helper.json` in its
+   `credential_process`, so the plugin can run that helper itself and get the
+   credentials in clear text, and it can read `helper.json`, where
+   `runner.helper_settings` writes `LAUNCHPAD_DATABASE_URL`. Moving the URL off the
+   environment and the command line was only half of keeping it from the plugin.
+2. **The credentials the plugin gets are narrowed.** Today they are the console's full
+   identity (the hub's instance role, or the spoke role it assumes:
+   `aws_clients.credential_process_output`). Use `AssumeRole` with a session policy, or a
+   separate Greenlight role, limited to the chosen gateway, its policy engine, the
+   results bucket and the gateway's log group, so that a hole in the command gate
+   reaches only those resources (the second row of the table above). Narrowing the
+   console identity itself to what Greenlight may change also meets this.
+3. **The plugin process cannot reach the instance metadata service at the network
+   level.** `AWS_EC2_METADATA_DISABLED=true` only stops the SDKs from asking; a child
+   process can still connect to `169.254.169.254` and fetch the instance role's
+   credentials. Block it for the plugin with its own user and a per-user `iptables`
+   (owner match) rule, or with a sandbox that has no route to it. Do not treat the
+   variable as a boundary.
+4. **No long-term keys.** When Launchpad runs on an IAM user's long-term access keys,
+   the `credential_process` output has no `Expiration`, so the plugin gets keys that
+   never expire. In that case do not enable Greenlight, or exchange them for STS
+   temporary credentials before they reach the plugin.
+5. The workspace is a same-account workspace (spoke workspaces are not supported).
+6. The installed plugin is release 0.2.1 (`plugin.verified` true) and
    `allow_unverified_plugin` is off.
-5. Only members you would let change the gateway's policies hold `perm:project.use` in
+7. Only members you would let change the gateway's policies hold `perm:project.use` in
    the projects that can open the gateway (they can run every non-confirmed action).
+
+**The workshop does not wait for conditions 1-4.** Each learner works in a temporary
+account that is reclaimed when the event ends, and the identity is that account's
+instance role; the command gate, the pinned plugin release and the masking of
+credentials in the plugin's output are in place. Conditions 1-4 are for any other
+account.
 
 ## When Greenlight is GA
 

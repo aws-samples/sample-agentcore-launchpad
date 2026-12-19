@@ -60,6 +60,8 @@ def main(argv: list[str]) -> int:
     if (ctx.account_id, ctx.region) != (data["account"], data["region"]):
         print("the workspace is not in that account and Region", file=sys.stderr)
         return 3
+    # AWS requires a credential_process to write the credentials to stdout; the plugin's
+    # botocore reads them through the pipe. They never reach a log, the chat or the ledger.
     sys.stdout.write(json.dumps(credential_process_output(ctx)))
     return 0
 
