@@ -461,6 +461,24 @@ def test_the_gateways_own_log_group_may_be_picked(steward):
     state.check(steward.project_dir, SCOPE)
 
 
+def test_a_deployment_prefix_is_written_out_in_full(steward):
+    write_plan(steward, deployment="0003-deploy-v2")
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        cmd = command(steward, "agentcore.deploy apply --project-dir <project> "
+                      "--deployment 0003 --answer act-2")
+        with project_context(PROJECT):
+            row, _ = changes.request(db, steward, workspace_id="default",
+                                     conversation_id=conv.id, owner_principal="user:1",
+                                     kind="", command=cmd, summary="")
+        assert "0003-deploy-v2" in row.argv and row.plan["deployment"] == "0003-deploy-v2"
+        assert row.kind == "enforce"
+    finally:
+        db.close()
+    assert state.resolve_deployment(steward.project_dir, "0009") == "0009"
+
+
 class FakeLogs:
     def __init__(self, fail=False):
         self.fail = fail

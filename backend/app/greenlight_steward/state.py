@@ -132,6 +132,24 @@ def digest(project: Path) -> str:
     return "sha256:" + h.hexdigest()
 
 
+def resolve_deployment(project: Path, deployment: str) -> str:
+    """The full id of a deployment, as the plugin resolves it: the exact id, else the
+    first one (in id order) that starts with ``<deployment>-``. Unknown ids come back
+    as given."""
+    for folder in _state_dirs(project):
+        root = folder / "deployments"
+        if not root.is_dir():
+            continue
+        names = sorted(p.name for p in root.iterdir()
+                       if p.is_dir() and not p.is_symlink() and (p / "plan.json").is_file())
+        if deployment in names:
+            return deployment
+        for name in names:
+            if name.startswith(f"{deployment}-"):
+                return name
+    return deployment
+
+
 def _plan(project: Path, deployment: str) -> dict[str, Any] | None:
     for folder in _state_dirs(project):
         path = folder / "deployments" / deployment / "plan.json"

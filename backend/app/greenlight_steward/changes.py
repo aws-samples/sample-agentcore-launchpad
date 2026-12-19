@@ -67,6 +67,22 @@ def new_code() -> str:
     return "".join(secrets.choice(alphabet) for _ in range(6))
 
 
+def full_deployment(steward: binding.Steward, command: commands.Command) -> commands.Command:
+    """``--deployment`` as the plugin resolves it (an id prefix names the first
+    matching deployment), written out in full so the card, the digest and the
+    confirmation all name the same plan."""
+    given = command.option("--deployment")
+    if not given:
+        return command
+    full = state.resolve_deployment(steward.project_dir, given)
+    if full == given:
+        return command
+    argv = list(command.argv)
+    argv[argv.index("--deployment") + 1] = full
+    return commands.Command(command.module, command.action, tuple(argv), command.stdin,
+                            command.gated_kinds)
+
+
 def derive_kind(steward: binding.Steward, command: commands.Command) -> str:
     """The kind of change ``command`` is, from the project's own records."""
     if (command.module, command.action) == ("agentcore.deploy", "apply"):
@@ -98,6 +114,7 @@ def request(
         )
     project = runner.ensure_project_dir(steward)
     state.check(project, steward.scope)
+    command = full_deployment(steward, command)
     derived = derive_kind(steward, command)
     deployment = command.option("--deployment")
     db.execute(
