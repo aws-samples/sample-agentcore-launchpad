@@ -96,6 +96,9 @@ export function ChangeCard({
       )}
       {isRunning(change) && <div className="v2-muted">{t("v2.greenlight.runningNote")}</div>}
       {error && <Alert tone="error">{error}</Alert>}
+      {change.status === "stale" && (
+        <Alert tone="info"><span data-testid="greenlight-change-stale">{t("v2.greenlight.staleNote")}</span></Alert>
+      )}
       {change.status === "unknown" && (
         <Alert tone="warn"><span data-testid="greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Alert>
       )}

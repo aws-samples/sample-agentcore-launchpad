@@ -13147,7 +13147,8 @@
         "rejected": "Rejected",
         "expired": "Expired",
         "superseded": "Replaced",
-        "unknown": "Result unknown"
+        "unknown": "Result unknown",
+        "stale": "No longer valid"
       },
       "decidedBy": "decided by {{name}}",
       "summaryLabel": "What the steward says it does",
@@ -13163,6 +13164,7 @@
       "stdinLabel": "Input it reads (stdin)",
       "planLabel": "What the plan changes (read from the plan)",
       "unknownNote": "The run was stopped before it ended, so what it changed is not known. Read the gateway, its policy engine and policies back before you do anything else.",
+      "staleNote": "The project's plans or policy sets changed after this change was requested, so it was not run. Ask the steward to propose it again.",
       "pluginUnverified": "The installed AWS Greenlight for Agents plugin ({{version}}) is not release {{expected}}, which this console's checks were written for. Install {{expected}} to use Greenlight here.",
       "pluginAllowedUnverified": "This console runs AWS Greenlight for Agents plugin {{version}}, not the reviewed release {{expected}}: the operator allowed an unverified release, and Launchpad's command checks were not written for it.",
       "factsTitle": "This scope's fixed values",

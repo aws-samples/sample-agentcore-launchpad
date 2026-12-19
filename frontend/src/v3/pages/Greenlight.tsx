@@ -279,7 +279,7 @@ export function V3GreenlightThread({
 
 const SIGNAL: Record<GreenlightChangeStatus, Signal> = {
   pending: "wait", running: "info", executed: "ok", failed: "act", unknown: "act",
-  rejected: "off", expired: "off", superseded: "off",
+  rejected: "off", expired: "off", superseded: "off", stale: "off",
 };
 
 export function V3ChangeCard({
@@ -367,6 +367,9 @@ export function V3ChangeCard({
       )}
       {isRunning(change) && <p className="v3-greenlight-hint">{t("v2.greenlight.runningNote")}</p>}
       {error && <Notice s="act">{error}</Notice>}
+      {change.status === "stale" && (
+        <Notice><span data-testid="v3-greenlight-change-stale">{t("v2.greenlight.staleNote")}</span></Notice>
+      )}
       {change.status === "unknown" && (
         <Notice s="act"><span data-testid="v3-greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Notice>
       )}

@@ -296,7 +296,8 @@ does not do yet.
   it.
 - The request records a digest of the project's plans and policy sets. A confirmation
   is refused (`409 greenlight_change.state_changed`) when they changed since, and when
-  the plan now has another kind.
+  the plan now has another kind; the change then reads `stale` ("No longer valid"),
+  never runs, and the next turn tells the model to plan it again.
 - Each conversation owner has their own project folder per scope, so one member's
   actions never change another member's pending change.
 - A run is limited to 15 minutes. At the limit the whole process tree is stopped and the

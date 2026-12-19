@@ -75,6 +75,9 @@ describe("V3 Greenlight page", () => {
     expect(html).not.toContain("[object Object]");
     const stopped = card(change({ status: "unknown", code: undefined }));
     expect(stopped).toContain('data-testid="v3-greenlight-change-unknown"');
+    const stale = card(change({ status: "stale", code: undefined }));
+    expect(stale).toContain('data-testid="v3-greenlight-change-stale"');
+    expect(stale).not.toContain('data-testid="v3-greenlight-confirm"');
     const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null, installed: true };
     const plugin = { installed: true, version: "0.3.0", verified: false, usable: false,
       reason: "version" as const, expected_version: "0.2.1", allow_unverified: false };

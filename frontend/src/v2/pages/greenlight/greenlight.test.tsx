@@ -121,6 +121,10 @@ describe("V2 Greenlight steward page", () => {
     expect(stopped).toContain("Result unknown");
     expect(stopped).toContain('data-testid="greenlight-change-unknown"');
     expect(stopped).toContain('data-testid="greenlight-change-result"');
+    const stale = card(change({ status: "stale", code: undefined }));
+    expect(stale).toContain("No longer valid");
+    expect(stale).toContain('data-testid="greenlight-change-stale"');
+    expect(stale).not.toContain('data-testid="greenlight-change-confirm"');
   });
 
   it("refuses an unreviewed plugin release and warns about an allowed one", () => {

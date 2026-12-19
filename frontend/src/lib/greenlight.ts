@@ -59,8 +59,8 @@ function endStreaming(rows: GreenlightLiveRow[]): GreenlightLiveRow[] {
 }
 
 const ORDER: Record<GreenlightChangeStatus, number> = {
-  pending: 0, running: 1, unknown: 2, failed: 3, executed: 4, rejected: 5, expired: 6,
-  superseded: 7,
+  pending: 0, running: 1, unknown: 2, failed: 3, executed: 4, rejected: 5, stale: 6,
+  expired: 7, superseded: 8,
 };
 
 /** Insert or replace one change; open ones first, then newest first. */

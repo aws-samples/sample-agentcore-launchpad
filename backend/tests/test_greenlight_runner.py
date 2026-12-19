@@ -245,6 +245,14 @@ def test_a_confirmation_after_the_plans_changed_is_refused(steward, monkeypatch)
         with pytest.raises(AppError) as err:
             changes.confirm(db, steward, row.id, "user:1", "u1", row.code, background=None)
         assert err.value.code == "greenlight_change.state_changed" and not fake.calls
+        # the card no longer waits: it reads `stale`, and the model is told why
+        db.refresh(row)
+        assert row.status == "stale" and "code" not in changes.projection(row, with_code=True)
+        note = changes.report_note(changes.unreported(db, conv.id))
+        assert "plans or policy sets changed" in note
+        with pytest.raises(AppError) as again:
+            changes.confirm(db, steward, row.id, "user:1", "u1", row.code, background=None)
+        assert again.value.code == "greenlight_change.closed"
     finally:
         db.close()
 
@@ -262,7 +270,9 @@ def test_a_confirmation_when_the_plan_turned_into_another_kind_is_refused(stewar
         write_plan(steward, "remove", [])
         with pytest.raises(AppError) as err:
             changes.confirm(db, steward, row.id, "user:1", "u1", row.code, background=None)
-        assert err.value.code == "greenlight_change.out_of_scope" and not fake.calls
+        assert err.value.code == "greenlight_change.state_changed" and not fake.calls
+        db.refresh(row)
+        assert row.status == "stale"
     finally:
         db.close()
 

@@ -74,7 +74,7 @@ export type GreenlightChangeKind =
   | "switch_to_enforce" | "switch_to_log_only" | "rollback" | "remove" | "accept";
 export type GreenlightChangeStatus =
   | "pending" | "running" | "executed" | "failed" | "unknown" | "rejected" | "expired"
-  | "superseded";
+  | "superseded" | "stale";
 
 /** A deployment plan as the plugin recorded it (read by the backend, never by the model). */
 export interface GreenlightPlan {

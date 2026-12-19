@@ -50,7 +50,8 @@ KIND_LABELS = {
     "accept": "Accept",
 }
 OPEN = ("pending",)
-DECIDED = ("executed", "failed", "unknown", "rejected", "expired", "superseded")
+# `stale`: the plans or policy sets changed after the request, so it can never run
+DECIDED = ("executed", "failed", "unknown", "rejected", "expired", "superseded", "stale")
 
 
 def _now() -> datetime:
@@ -267,10 +268,13 @@ def confirm(
         current = state.digest(project)
     except commands.CommandError as exc:
         raise AppError("greenlight_change.out_of_scope", str(exc), status_code=409) from exc
-    if not checked.gated or kind != row.kind:
+    if not checked.gated:
         raise AppError("greenlight_change.out_of_scope", "the change no longer matches its kind",
                        status_code=409)
-    if row.state_digest and current != row.state_digest:
+    if kind != row.kind or (row.state_digest and current != row.state_digest):
+        # it can never run as requested: say so on the card instead of leaving it pending
+        _transition(db, row, {"status": "stale", "decided_by": username,
+                              "decided_at": _now()})
         raise AppError(
             "greenlight_change.state_changed",
             "the project's plans or policy sets changed after this change was requested; "
@@ -371,6 +375,11 @@ def report_note(rows: list[GreenlightChange]) -> str:
                 "gateway, its engine and policies back (read only) and tell the user "
                 f"before anything else. Details: "
                 f"{json.dumps(row.result, ensure_ascii=False)[:4000]}"
+            )
+        elif row.status == "stale":
+            lines.append(
+                f"- {label} ({row.id}) was not run: the project's plans or policy sets "
+                "changed after it was requested. Plan it again if the user still wants it."
             )
         else:
             lines.append(f"- {label} ({row.id}) was {row.status}; it did not run.")

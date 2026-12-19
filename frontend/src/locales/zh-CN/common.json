@@ -13147,7 +13147,8 @@
         "rejected": "已拒绝",
         "expired": "已过期",
         "superseded": "已被替换",
-        "unknown": "结果未知"
+        "unknown": "结果未知",
+        "stale": "已失效"
       },
       "decidedBy": "由 {{name}} 决定",
       "summaryLabel": "助手对它的说明",
@@ -13163,6 +13164,7 @@
       "stdinLabel": "读取的输入（stdin）",
       "planLabel": "计划中的变更（读自计划本身）",
       "unknownNote": "运行在结束前被停止，所以不知道它改了什么。先只读核对网关、策略引擎和策略，再做别的操作。",
+      "staleNote": "请求这项变更之后，项目中的计划或策略集已经改变，所以没有运行。请让助手重新提出。",
       "pluginUnverified": "已安装的 AWS Greenlight for Agents 插件（{{version}}）不是本控制台检查规则所针对的 {{expected}} 版本。安装 {{expected}} 后才能在这里使用 Greenlight。",
       "pluginAllowedUnverified": "本控制台运行的是 AWS Greenlight for Agents 插件 {{version}}，不是已审查的 {{expected}} 版本：运维方允许了未经验证的版本，Launchpad 的命令检查不是针对它写的。",
       "factsTitle": "本范围的固定值",

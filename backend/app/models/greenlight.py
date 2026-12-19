@@ -57,7 +57,8 @@ class GreenlightChange(ProjectOwned, Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     code: Mapped[str] = mapped_column(String(16))
     # pending → running → executed | failed | unknown (stopped at its time limit, or
-    # the console restarted while it ran); pending → rejected | expired | superseded
+    # the console restarted while it ran); pending → rejected | expired | superseded |
+    # stale (the plans or policy sets changed before the confirmation)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     # the project's plans and policy sets when the change was requested
     # (greenlight_steward.state.digest): a confirmation after they changed is refused
