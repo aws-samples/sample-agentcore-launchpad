@@ -66,6 +66,28 @@ export function GreenlightGate({
   if (!status.enabled) {
     return <Alert tone="info"><span data-testid="greenlight-disabled">{t("v2.greenlight.disabled")}</span></Alert>;
   }
+  const plugin = status.plugin;
+  if (plugin && !plugin.usable) {
+    return (
+      <Alert tone="error">
+        <span data-testid="greenlight-plugin-unverified">
+          {t("v2.greenlight.pluginUnverified", { version: plugin.version ?? "?", expected: plugin.expected_version })}
+        </span>
+      </Alert>
+    );
+  }
+  if (plugin && !plugin.verified) {
+    return (
+      <>
+        <Alert tone="warn">
+          <span data-testid="greenlight-plugin-allowed">
+            {t("v2.greenlight.pluginAllowedUnverified", { version: plugin.version ?? "?", expected: plugin.expected_version })}
+          </span>
+        </Alert>
+        <GreenlightGate status={{ ...status, plugin: null }} project={project} gatewayId={gatewayId} />
+      </>
+    );
+  }
   if (!status.installed) {
     return (
       <Alert tone="warn" action={<a className="v2-link" href="/agents/new">{t("v2.greenlight.openPresets")}</a>}>

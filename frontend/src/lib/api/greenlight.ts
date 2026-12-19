@@ -44,11 +44,23 @@ export interface GreenlightScopeInfo {
   preview: GreenlightPreview;
 }
 
+/** Whether the operator's plugin folder is the release the console was reviewed for. */
+export interface GreenlightPluginCheck {
+  installed: boolean;
+  version: string | null;
+  verified: boolean;
+  usable: boolean;
+  reason: "missing" | "version" | "scripts_changed" | null;
+  expected_version: string;
+  allow_unverified: boolean;
+}
+
 export type GreenlightStatus =
   | { enabled: false }
   | {
       enabled: true;
       installed: boolean;
+      plugin?: GreenlightPluginCheck | null;
       model_id: string;
       preview: GreenlightPreview;
       /** the refund lab's scope, in its lab project only */
@@ -58,9 +70,19 @@ export type GreenlightStatus =
 export type GreenlightScopeRequest = { kind: "refund_lab" } | { kind: "gateway"; gateway_id: string };
 
 export type GreenlightChangeKind =
-  | "approve" | "enforce" | "switch_to_enforce" | "rollback" | "remove" | "accept";
+  | "approve" | "enforce" | "switch_to_enforce" | "switch_to_log_only" | "rollback" | "remove"
+  | "accept";
 export type GreenlightChangeStatus =
-  | "pending" | "running" | "executed" | "failed" | "rejected" | "expired" | "superseded";
+  | "pending" | "running" | "executed" | "failed" | "unknown" | "rejected" | "expired"
+  | "superseded";
+
+/** A deployment plan as the plugin recorded it (read by the backend, never by the model). */
+export interface GreenlightPlan {
+  deployment: string;
+  kind: string | null;
+  mode: string | null;
+  changes: Array<Record<string, unknown>>;
+}
 
 export interface GreenlightChange {
   id: string;
@@ -69,6 +91,10 @@ export interface GreenlightChange {
   label: string;
   /** the exact checked plugin command that runs on confirm */
   command: string;
+  /** the JSON it reads on stdin, when it takes `--input -` */
+  stdin?: string | null;
+  /** an apply's plan, read from the project */
+  plan?: GreenlightPlan | null;
   /** what the model says the change does */
   summary: string;
   status: GreenlightChangeStatus;

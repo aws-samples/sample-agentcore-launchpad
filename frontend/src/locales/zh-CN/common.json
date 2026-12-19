@@ -13131,7 +13131,8 @@
         "switch_to_enforce": "Switch to enforce（切换为强制）",
         "rollback": "Rollback（回滚）",
         "remove": "Remove（移除）",
-        "accept": "Accept（接受）"
+        "accept": "Accept（接受）",
+        "switch_to_log_only": "切换为仅记录"
       },
       "status": {
         "pending": "等你确认",
@@ -13140,7 +13141,8 @@
         "failed": "失败",
         "rejected": "已拒绝",
         "expired": "已过期",
-        "superseded": "已被替换"
+        "superseded": "已被替换",
+        "unknown": "结果未知"
       },
       "decidedBy": "由 {{name}} 决定",
       "summaryLabel": "助手对它的说明",
@@ -13153,6 +13155,11 @@
       "confirmHint": "30 分钟内有效，只能用一次。助手看不到这个确认码。",
       "runningNote": "正在以控制台自己的身份执行，完成后此卡片会更新。",
       "resultLabel": "结果（退出码 {{code}}）",
+      "stdinLabel": "读取的输入（stdin）",
+      "planLabel": "计划中的变更（读自计划本身）",
+      "unknownNote": "运行在结束前被停止，所以不知道它改了什么。先只读核对网关、策略引擎和策略，再做别的操作。",
+      "pluginUnverified": "已安装的 AWS Greenlight for Agents 插件（{{version}}）不是本控制台检查规则所针对的 {{expected}} 版本。安装 {{expected}} 后才能在这里使用 Greenlight。",
+      "pluginAllowedUnverified": "本控制台运行的是 AWS Greenlight for Agents 插件 {{version}}，不是已审查的 {{expected}} 版本：运维方允许了未经验证的版本，Launchpad 的命令检查不是针对它写的。",
       "factsTitle": "本范围的固定值",
       "factsSub": "助手只能操作这些资源",
       "facts": {

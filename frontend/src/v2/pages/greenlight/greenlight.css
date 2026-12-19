@@ -1,4 +1,4 @@
-/* Console V2 · Greenlight 助手 (refund lab) — module styles (scoped under .v2, prefixed v2-greenlight-). */
+/* Console V2 · Greenlight 助手 — module styles (scoped under .v2, prefixed v2-greenlight-). */
 
 /* conversation on the left, the changes waiting on the learner and the lab's facts on the right */
 .v2 .v2-greenlight-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); align-items: start; }

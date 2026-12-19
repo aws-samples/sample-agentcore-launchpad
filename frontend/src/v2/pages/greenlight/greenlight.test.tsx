@@ -35,6 +35,11 @@ const FACTS = {
   results_key_prefix: "greenlight/rw90-123456789012/", project_dir: "<project>",
 };
 
+const PLUGIN = {
+  installed: true, version: "0.3.0", verified: false, usable: false, reason: "version" as const,
+  expected_version: "0.2.1", allow_unverified: false,
+};
+
 describe("V2 Greenlight steward page", () => {
   beforeAll(async () => {
     vi.stubGlobal("document", { documentElement: {} });
@@ -97,6 +102,39 @@ describe("V2 Greenlight steward page", () => {
     const noScope = renderToStaticMarkup(<GreenlightGate status={{ ...base, installed: true }} project="p" />);
     expect(noScope).toContain('data-testid="greenlight-pick-gateway"');
     expect(noScope).toContain('href="/v2/governance"');
+  });
+
+  it("an apply card shows its stdin and the plan's own changes; a stopped run says it is not known", () => {
+    const html = card(change({
+      stdin: '{"keep": true}',
+      plan: { deployment: "d1", kind: "deploy", mode: "enforce",
+        changes: [{ op: "create", name: "pb_refund_limit" }, { op: "engineMode", to: "ENFORCE" }] },
+    }));
+    expect(html).toContain('data-testid="greenlight-change-stdin">{&quot;keep&quot;: true}<');
+    expect(html).toContain("create name=pb_refund_limit");
+    expect(html).toContain("engineMode to=ENFORCE");
+    const stopped = card(change({ status: "unknown", code: undefined, exit_code: 124,
+      result: { exitCode: 124, result: { reason: "timeout" } } }));
+    expect(stopped).toContain("Result unknown");
+    expect(stopped).toContain('data-testid="greenlight-change-unknown"');
+    expect(stopped).toContain('data-testid="greenlight-change-result"');
+  });
+
+  it("refuses an unreviewed plugin release and warns about an allowed one", () => {
+    const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null, installed: true };
+    const refused = renderToStaticMarkup(<GreenlightGate status={{ ...base, plugin: PLUGIN }} project="p" />);
+    expect(refused).toContain('data-testid="greenlight-plugin-unverified"');
+    expect(refused).toContain("0.3.0");
+    expect(refused).not.toContain('data-testid="greenlight-pick-gateway"');
+    const allowed = renderToStaticMarkup(
+      <GreenlightGate status={{ ...base, plugin: { ...PLUGIN, usable: true, allow_unverified: true } }} project="p" />,
+    );
+    expect(allowed).toContain('data-testid="greenlight-plugin-allowed"');
+    expect(allowed).toContain('data-testid="greenlight-pick-gateway"');
+    const fine = renderToStaticMarkup(
+      <GreenlightGate status={{ ...base, plugin: { ...PLUGIN, version: "0.2.1", verified: true, usable: true, reason: null } }} project="p" />,
+    );
+    expect(fine).not.toContain("greenlight-plugin-");
   });
 
   it("says why the preview cannot be used before any call fails", () => {

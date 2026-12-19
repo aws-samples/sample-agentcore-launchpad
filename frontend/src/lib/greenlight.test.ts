@@ -5,7 +5,9 @@ import {
   applyTurnEvent,
   changeTone,
   codeMatches,
+  hasOutcome,
   isPending,
+  planLines,
   resultText,
   rowsFromTranscript,
   sortChanges,
@@ -63,6 +65,22 @@ describe("greenlight changes", () => {
     expect(isPending(change({}))).toBe(true);
     expect(isPending(change({ code: undefined }))).toBe(false);
     expect(isPending(change({ status: "expired" }))).toBe(false);
+  });
+
+  it("a stopped run sorts with the open changes, and a plan reads one line per change", () => {
+    const base = { conversation_id: "v", label: "x", command: "c", summary: "", decided_by: null,
+      decided_at: null, expires_at: null, exit_code: null, result: null, kind: "enforce" as const };
+    const sorted = sortChanges([
+      { ...base, id: "a", status: "executed", created_at: "2026-12-18T10:00:00Z" },
+      { ...base, id: "b", status: "unknown", created_at: "2026-12-18T09:00:00Z" },
+    ]);
+    expect(sorted.map((c) => c.id)).toEqual(["b", "a"]);
+    expect(hasOutcome(sorted[0])).toBe(true);
+    expect(changeTone("unknown")).toBe("orange");
+    expect(planLines({ deployment: "d1", kind: "deploy", mode: "enforce",
+      changes: [{ op: "delete", policy: "p0" }, { op: "engineMode", from: "LOG_ONLY", to: "ENFORCE" }] }))
+      .toEqual(["delete policy=p0", "engineMode from=LOG_ONLY to=ENFORCE"]);
+    expect(planLines(null)).toEqual([]);
   });
 
   it("tones and result text", () => {

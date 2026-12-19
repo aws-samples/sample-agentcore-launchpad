@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GreenlightChange } from "../../../lib/api/greenlight";
-import { changeTone, codeMatches, isPending, isRunning, resultText } from "../../../lib/greenlight";
+import {
+  changeTone, codeMatches, hasOutcome, isPending, isRunning, planLines, resultText,
+} from "../../../lib/greenlight";
 import { Alert, Button, Tag } from "../../ui";
 
 /**
@@ -48,6 +50,18 @@ export function ChangeCard({
       )}
       <div className="v2-muted">{t("v2.greenlight.commandLabel")}</div>
       <pre className="mono command" data-testid="greenlight-change-command">{change.command}</pre>
+      {change.stdin && (
+        <>
+          <div className="v2-muted">{t("v2.greenlight.stdinLabel")}</div>
+          <pre className="mono command" data-testid="greenlight-change-stdin">{change.stdin}</pre>
+        </>
+      )}
+      {change.plan && (
+        <>
+          <div className="v2-muted">{t("v2.greenlight.planLabel")}</div>
+          <pre className="mono command" data-testid="greenlight-change-plan">{planLines(change.plan).join("\n")}</pre>
+        </>
+      )}
       {pending && (
         <div className="confirm" data-testid="greenlight-change-confirm">
           <div>
@@ -82,7 +96,10 @@ export function ChangeCard({
       )}
       {isRunning(change) && <div className="v2-muted">{t("v2.greenlight.runningNote")}</div>}
       {error && <Alert tone="error">{error}</Alert>}
-      {(change.status === "executed" || change.status === "failed") && (
+      {change.status === "unknown" && (
+        <Alert tone="warn"><span data-testid="greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Alert>
+      )}
+      {hasOutcome(change) && (
         <div className="result" data-testid="greenlight-change-result">
           <div className="v2-muted">
             {t("v2.greenlight.resultLabel", { code: change.exit_code ?? "-" })}

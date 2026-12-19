@@ -63,6 +63,24 @@ describe("V3 Greenlight page", () => {
     expect(html).toContain("ENFORCE");
   });
 
+  it("an apply card shows stdin, the plan and a stopped run; an unreviewed plugin is refused", () => {
+    const html = card(change({
+      stdin: '{"a": 1}',
+      plan: { deployment: "d1", kind: "engine", mode: null, changes: [{ op: "engineMode", to: "ENFORCE" }] },
+    }));
+    expect(html).toContain('data-testid="v3-greenlight-change-stdin"');
+    expect(html).toContain("engineMode to=ENFORCE");
+    const stopped = card(change({ status: "unknown", code: undefined }));
+    expect(stopped).toContain('data-testid="v3-greenlight-change-unknown"');
+    const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null, installed: true };
+    const plugin = { installed: true, version: "0.3.0", verified: false, usable: false,
+      reason: "version" as const, expected_version: "0.2.1", allow_unverified: false };
+    expect(router(<V3GreenlightGate status={{ ...base, plugin }} project="p" />)).toContain("v3-greenlight-plugin-unverified");
+    const allowed = router(<V3GreenlightGate status={{ ...base, plugin: { ...plugin, usable: true } }} project="p" />);
+    expect(allowed).toContain("v3-greenlight-plugin-allowed");
+    expect(allowed).toContain("v3-greenlight-pick-gateway");
+  });
+
   it("gates: off, not installed, no scope", () => {
     expect(router(<V3GreenlightGate status={{ enabled: false }} project="p" />)).toContain("v3-greenlight-disabled");
     const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null };

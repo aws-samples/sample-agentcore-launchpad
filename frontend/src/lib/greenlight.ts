@@ -59,7 +59,8 @@ function endStreaming(rows: GreenlightLiveRow[]): GreenlightLiveRow[] {
 }
 
 const ORDER: Record<GreenlightChangeStatus, number> = {
-  pending: 0, running: 1, failed: 2, executed: 3, rejected: 4, expired: 5, superseded: 6,
+  pending: 0, running: 1, unknown: 2, failed: 3, executed: 4, rejected: 5, expired: 6,
+  superseded: 7,
 };
 
 /** Insert or replace one change; open ones first, then newest first. */
@@ -78,6 +79,7 @@ export type ChangeTone = "blue" | "green" | "orange" | "red" | "gray";
 export function changeTone(status: GreenlightChangeStatus): ChangeTone {
   switch (status) {
     case "pending": return "orange";
+    case "unknown": return "orange";
     case "running": return "blue";
     case "executed": return "green";
     case "failed": return "red";
@@ -100,4 +102,19 @@ export function resultText(result: unknown, max = 8000): string {
   if (result === null || result === undefined) return "";
   const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
   return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** One line per change of an apply's plan: its operation and what it names. */
+export function planLines(plan: GreenlightChange["plan"]): string[] {
+  if (!plan) return [];
+  return plan.changes.map((change) =>
+    ["op", "name", "policy", "from", "to"]
+      .filter((key) => change[key] !== undefined && change[key] !== null)
+      .map((key) => (key === "op" ? String(change[key]) : `${key}=${String(change[key])}`))
+      .join(" "));
+}
+
+/** Whether a change has an outcome to show (it ran, or its run was stopped). */
+export function hasOutcome(change: GreenlightChange): boolean {
+  return change.status === "executed" || change.status === "failed" || change.status === "unknown";
 }

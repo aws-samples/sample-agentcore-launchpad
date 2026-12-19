@@ -17,7 +17,9 @@ import {
   type GreenlightScopeRequest,
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
-import { codeMatches, isPending, isRunning, resultText, type GreenlightLiveRow } from "../../lib/greenlight";
+import {
+  codeMatches, hasOutcome, isPending, isRunning, planLines, resultText, type GreenlightLiveRow,
+} from "../../lib/greenlight";
 import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
 import { useProject } from "../../workspace/project-context";
 import { useLoad } from "../hooks";
@@ -68,6 +70,26 @@ export function V3GreenlightGate({
   const { t } = useTranslation();
   if (!status.enabled) {
     return <Notice><span data-testid="v3-greenlight-disabled">{t("v2.greenlight.disabled")}</span></Notice>;
+  }
+  const plugin = status.plugin;
+  if (plugin && !plugin.usable) {
+    return (
+      <Notice s="act">
+        <span data-testid="v3-greenlight-plugin-unverified">
+          {t("v2.greenlight.pluginUnverified", { version: plugin.version ?? "?", expected: plugin.expected_version })}
+        </span>
+      </Notice>
+    );
+  }
+  const unverified = plugin && !plugin.verified ? (
+    <Notice s="wait">
+      <span data-testid="v3-greenlight-plugin-allowed">
+        {t("v2.greenlight.pluginAllowedUnverified", { version: plugin.version ?? "?", expected: plugin.expected_version })}
+      </span>
+    </Notice>
+  ) : null;
+  if (unverified) {
+    return <>{unverified}<V3GreenlightGate status={{ ...status, plugin: null }} project={project} gatewayId={gatewayId} /></>;
   }
   if (!status.installed) {
     return (
@@ -256,7 +278,7 @@ export function V3GreenlightThread({
 }
 
 const SIGNAL: Record<GreenlightChangeStatus, Signal> = {
-  pending: "wait", running: "info", executed: "ok", failed: "act",
+  pending: "wait", running: "info", executed: "ok", failed: "act", unknown: "act",
   rejected: "off", expired: "off", superseded: "off",
 };
 
@@ -296,6 +318,18 @@ export function V3ChangeCard({
       )}
       <div className="label">{t("v2.greenlight.commandLabel")}</div>
       <pre data-testid="v3-greenlight-change-command">{change.command}</pre>
+      {change.stdin && (
+        <>
+          <div className="label">{t("v2.greenlight.stdinLabel")}</div>
+          <pre data-testid="v3-greenlight-change-stdin">{change.stdin}</pre>
+        </>
+      )}
+      {change.plan && (
+        <>
+          <div className="label">{t("v2.greenlight.planLabel")}</div>
+          <pre data-testid="v3-greenlight-change-plan">{planLines(change.plan).join("\n")}</pre>
+        </>
+      )}
       {pending && (
         <div className="confirm">
           <div>
@@ -333,7 +367,10 @@ export function V3ChangeCard({
       )}
       {isRunning(change) && <p className="v3-greenlight-hint">{t("v2.greenlight.runningNote")}</p>}
       {error && <Notice s="act">{error}</Notice>}
-      {(change.status === "executed" || change.status === "failed") && (
+      {change.status === "unknown" && (
+        <Notice s="act"><span data-testid="v3-greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Notice>
+      )}
+      {hasOutcome(change) && (
         <div data-testid="v3-greenlight-change-result">
           <div className="label">{t("v2.greenlight.resultLabel", { code: change.exit_code ?? "-" })}</div>
           {result && <pre>{result}</pre>}

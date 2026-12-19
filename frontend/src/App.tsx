@@ -490,7 +490,8 @@ export default function App() {
                 <Route path="my-connections" element={<V2MyConnections />} />
                 <Route path="announcements" element={<V2Announcements />} />
                 <Route path="videos" element={<V2Videos />} />
-                {/* refund lab only: the page itself says so outside the lab project */}
+                {/* AWS Greenlight for Agents: the page says when it is off, and opens a managed
+                    gateway's scope (?gateway=) or the refund lab's in its lab project */}
                 <Route path="greenlight" element={<V2Greenlight />} />
                 <Route path="video-management" element={<V2VideoManagement />} />
                 <Route path="*" element={<V2NotFound />} />

@@ -13131,7 +13131,8 @@
         "switch_to_enforce": "Switch to enforce",
         "rollback": "Rollback",
         "remove": "Remove",
-        "accept": "Accept"
+        "accept": "Accept",
+        "switch_to_log_only": "Switch to log only"
       },
       "status": {
         "pending": "Waiting for you",
@@ -13140,7 +13141,8 @@
         "failed": "Failed",
         "rejected": "Rejected",
         "expired": "Expired",
-        "superseded": "Replaced"
+        "superseded": "Replaced",
+        "unknown": "Result unknown"
       },
       "decidedBy": "decided by {{name}}",
       "summaryLabel": "What the steward says it does",
@@ -13153,6 +13155,11 @@
       "confirmHint": "Valid for 30 minutes and once. The steward never sees this code.",
       "runningNote": "Running on the console under its own identity. This card updates when it finishes.",
       "resultLabel": "Result (exit code {{code}})",
+      "stdinLabel": "Input it reads (stdin)",
+      "planLabel": "What the plan changes (read from the plan)",
+      "unknownNote": "The run was stopped before it ended, so what it changed is not known. Read the gateway, its policy engine and policies back before you do anything else.",
+      "pluginUnverified": "The installed AWS Greenlight for Agents plugin ({{version}}) is not release {{expected}}, which this console's checks were written for. Install {{expected}} to use Greenlight here.",
+      "pluginAllowedUnverified": "This console runs AWS Greenlight for Agents plugin {{version}}, not the reviewed release {{expected}}: the operator allowed an unverified release, and Launchpad's command checks were not written for it.",
       "factsTitle": "This scope's fixed values",
       "factsSub": "The steward may act only on these",
       "facts": {
