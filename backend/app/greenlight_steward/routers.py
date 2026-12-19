@@ -187,12 +187,19 @@ def post_turn(
 def _change_and_steward(
     db: Session, ws: WorkspaceScope, change_id: str, principal: str
 ) -> tuple[GreenlightChange, GreenlightConversation, binding.Steward]:
+    row, conversation = _change_and_conversation(db, ws, change_id, principal)
+    steward = service.conversation_steward(ws.context, current_project(), conversation)
+    return row, conversation, steward
+
+
+def _change_and_conversation(
+    db: Session, ws: WorkspaceScope, change_id: str, principal: str
+) -> tuple[GreenlightChange, GreenlightConversation]:
     row = changes.owned(db, change_id, principal)
     conversation = db.get(GreenlightConversation, row.conversation_id)
     if conversation is None or conversation.workspace_id != ws.id:
         raise NotFoundError("greenlight change", change_id)
-    steward = service.conversation_steward(ws.context, current_project(), conversation)
-    return row, conversation, steward
+    return row, conversation
 
 
 def authorize_confirm(request: Request, conversation: GreenlightConversation) -> None:
@@ -232,8 +239,10 @@ def confirm_change(
     identity = require_identity(request)
     binding.require_enabled()
     principal = principal_of(identity)
-    _, conversation, steward = _change_and_steward(db, ws, change_id, principal)
+    # authorize first: the scope's live GetGateway runs only for someone who may confirm
+    _, conversation = _change_and_conversation(db, ws, change_id, principal)
     authorize_confirm(request, conversation)
+    _, _, steward = _change_and_steward(db, ws, change_id, principal)
     row = changes.confirm(db, steward, change_id, principal, identity.username, body.code)
     return changes.projection(row, with_code=False)
 

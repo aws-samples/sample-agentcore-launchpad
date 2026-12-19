@@ -140,3 +140,15 @@ def test_the_route_is_project_use_and_the_handler_decides():
     key = ("POST", "/api/greenlight-steward/changes/{change_id}/confirm")
     assert ROUTE_POLICY[key] == PERM_PROJECT_USE
     assert callable(routers.authorize_confirm)
+
+
+def test_a_refused_confirmation_reads_nothing_from_aws(greenlight, monkeypatch):
+    """Review N8: the permission check runs before the scope's live GetGateway."""
+    calls = []
+    monkeypatch.setattr(service, "conversation_steward",
+                        lambda *a, **k: calls.append(a) or pytest.fail("read the gateway"))
+    _project("alpha")
+    _member_role("alpha")
+    change = _change("alpha", "gateway")
+    assert _confirm(greenlight.client, change, "alpha").status_code == 403
+    assert calls == []
