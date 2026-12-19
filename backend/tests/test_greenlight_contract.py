@@ -37,10 +37,11 @@ def settings_problem(settings) -> str | None:
         return "not an object"
     if set(settings) - TOP_KEYS:
         return f"unknown keys {sorted(set(settings) - TOP_KEYS)}"
-    for key in ("profile", "account", "region"):
-        if not isinstance(settings.get(key), str) or not settings[key]:
-            return f"{key} missing"
-    if settings.get("targetType") != "agentcore":
+    missing = [k for k in ("profile", "account", "region")
+               if not (isinstance(settings.get(k), str) and settings.get(k))]
+    if missing:
+        return f"{missing[0]} missing"
+    if "agentcore" != settings.get("targetType"):
         return "targetType"
     target = settings.get("target")
     if not isinstance(target, dict):
@@ -53,7 +54,7 @@ def settings_problem(settings) -> str | None:
         return "target.arn"
     if "gatewayRole" in target:
         role = target["gatewayRole"]
-        if not isinstance(role, dict) or set(role) != {"gatewayId", "arn"}:
+        if not (isinstance(role, dict) and sorted(role) == ["arn", "gatewayId"]):
             return "gatewayRole shape"
         if role["gatewayId"] != target["gatewayId"]:
             return "gatewayRole gateway"
