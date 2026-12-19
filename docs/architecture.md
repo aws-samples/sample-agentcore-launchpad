@@ -7202,16 +7202,29 @@ the user's turns with three `inline_function` overrides (`greenlight_read`,
 `greenlight_run`, `greenlight_request_change`), answered by the backend on the same
 Harness session:
 - plugin instruction files;
-- `sh scripts/run` actions checked against the scope and executed in the plugin folder
-  under the console's identity for the workspace (a private profile whose
-  `credential_process` is the client funnel, `aws_clients.credential_process_output`);
+- `sh scripts/run` actions on an exact per-action allowlist of plugin 0.2.1's actions
+  and options (`commands.ACTIONS`; the release is pinned by `VERSION` and the SHA-256 of
+  its `scripts/` tree), every value checked against the scope, executed in the plugin
+  folder in its own process group under the console's identity for the workspace (a
+  private profile whose `credential_process` is the client funnel,
+  `aws_clients.credential_process_output`). The project's saved settings
+  (`.greenlight/config.json`) are read back and checked against the scope before every
+  action (`state.check`);
 - for `project.approval approve` and `agentcore.deploy apply|accept`, a pending
-  `greenlight_changes` row. It runs only when its owner confirms it (an `infra` route)
-  with a one-time code the model never sees.
+  `greenlight_changes` row whose kind is read from the plugin's plan and which records
+  a digest of the project's plans and policy sets. It runs only when its owner confirms
+  it with a one-time code the model never sees, while that digest still matches. The
+  route is `perm:project.use`; the handler then requires `infra` for a managed gateway
+  or the lab project's `project.write` for the refund lab.
+
+Each conversation owner has their own plugin project folder per scope. Spoke
+(cross-account) workspaces are not supported yet: the spoke role template grants no
+Greenlight actions.
 
 Results go to the artifacts bucket under `greenlight/<scope>/` unless the settings name
 another location. The preview's Regions and an optional account allowlist are checked
-without an AWS call. Operator guide (enabling, IAM, preview limits, results, GA outlook):
+without an AWS call. Operator guide (enabling, IAM, preview limits, results, the security boundary and
+what to finish before enabling it outside a workshop, GA outlook):
 [`docs/greenlight.md`](greenlight.md). Workshop page:
 `samples/refund-workshop/instructor/greenlight-steward.md`.
 

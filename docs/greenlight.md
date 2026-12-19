@@ -9,6 +9,11 @@ confirms it in the console with a one-time code that the model never sees.
 
 It is **off by default** and stays off until an operator installs the plugin and names
 it in the settings. Nothing in this repository contains the plugin or the dogwood CLI.
+AWS Greenlight for Agents is a **preview** service: its plugin, its commands and the way
+it is distributed can change, and this guide follows plugin release **0.2.1**, the one
+Launchpad's checks were written and reviewed for. Read [Security boundary and enabling
+prerequisites](#security-boundary-and-enabling-prerequisites) before you turn it on
+anywhere but a workshop account.
 
 The refund workshop uses the same feature with its own scope; its instructor page is
 [`samples/refund-workshop/instructor/greenlight-steward.md`](../samples/refund-workshop/instructor/greenlight-steward.md).
@@ -42,23 +47,24 @@ confirmation:
   lab's own `rw90-…` roles, functions, buckets, runtime, knowledge base and AWS Context
   reads.
 
-Every ARN, Region, gateway, engine, runtime, function and bucket the model writes, on the
-command line or in the stdin JSON, must belong to the active scope. `--project-dir`,
-`--profile` and `--region` are fixed by Launchpad. Only `sh scripts/run` actions of the
-listed modules run. The sample agent, Strands Box, access analysis (it creates Network
-Access Analyzer resources), creating a results bucket, exports and `scripts/tool` (the
-bare AWS CLI and dogwood) are refused (`app/greenlight_steward/commands.py`).
+Every ARN, Region, account, gateway and engine id the model writes, on the command line
+or in the stdin JSON, must belong to the active scope, and each plugin action takes only
+the options Launchpad lists for it. How that works is in [Security
+boundary](#security-boundary-and-enabling-prerequisites).
 
 ## Enabling it
 
 1. **Fetch the plugin yourself.** Its licence (`LicenseRef-AWS-Intellectual-Property`)
-   forbids redistribution, so Launchpad cannot ship it. Download a release from the AWS
-   Greenlight distribution (`https://downloads.aws.com/aws-greenlight/plugins/LTS/` at
-   the time of writing), verify its checksum, and extract it outside this repository,
-   for example to `/opt/greenlight/greenlight-for-agents/<version>/`. The backend needs
-   its `skills/agent-policies` folder (`SKILL.md`, `references/`, `scripts/run`,
-   `scripts/pyproject.toml`, `scripts/uv.lock`). Make it readable by the backend's
-   service user; it can be read-only, because the plugin writes nothing there.
+   forbids redistribution, so Launchpad cannot ship it. Install release **0.2.1** as the
+   [AWS Greenlight for Agents documentation](https://docs.aws.amazon.com/greenlight/)
+   describes (a preview: the download and install steps can change), verify its
+   checksum, and extract it outside this repository, for example to
+   `/opt/greenlight/greenlight-for-agents/0.2.1/`. The backend needs its
+   `skills/agent-policies` folder (`VERSION`, `SKILL.md`, `references/`, `scripts/`).
+   Make it readable by the backend's service user; it can be read-only, because the
+   plugin writes nothing there. The backend checks that `VERSION` is `0.2.1` and that
+   the `scripts/` tree is the reviewed one (its SHA-256, `binding.PLUGIN_SCRIPTS_SHA256`);
+   another release is refused (below).
 2. **Build the dogwood CLI** 1.1.x: `cargo +1.97.1 install --locked --root <root>
    dogwood-cli@1.1.0`. It has no prebuilt binary.
 3. **uv** must be on the backend's PATH (or name it in `uv`), with a Python 3.11+ it can
@@ -77,6 +83,7 @@ bare AWS CLI and dogwood) are refused (`app/greenlight_steward/commands.py`).
    | `results_bucket`, `results_prefix` | the results location (below) |
    | `regions` | the Regions the preview may be used in (default `["us-east-1"]`) |
    | `accounts` | optional: the accounts known to be on the preview allowlist |
+   | `allow_unverified_plugin` | `true` runs a plugin release other than 0.2.1 (default `false`). The page shows a warning while it is set; the command checks were not written for that release |
 
    Example:
 
@@ -90,11 +97,16 @@ bare AWS CLI and dogwood) are refused (`app/greenlight_steward/commands.py`).
    to the model as an identity that may subscribe; until then every turn fails with
    "not authorized to perform the required AWS Marketplace actions".
 6. Restart the backend. An administrator installs **AWS Greenlight steward** from System
-   presets. It is listed only once step 4 holds.
+   presets. It is listed only once step 4 holds. `GET /api/greenlight-steward` reports
+   `plugin: {installed, version, verified, usable, reason, expected_version}`; while
+   `usable` is false (another release, `reason` `version` or `scripts_changed`) every
+   other Greenlight route answers `409 greenlight_steward.plugin_unverified`.
 
 Do not give the plugin AWS credentials, profiles or `AWS_*` variables. The backend
-writes its own private AWS config per scope under `data/greenlight-steward/` (`0700` /
-`0600`).
+writes the plugin's project folders under `data/greenlight-steward/projects/` (one per
+scope and conversation owner, `0700`) and its private AWS config and credential-helper
+settings under `data/greenlight-steward/private/` (`0700` / `0600`), outside every
+project folder.
 
 ## Preview limits
 
@@ -133,18 +145,15 @@ needs, for the chosen scope:
 Launchpad's checks do not produce. `access-analyzer:CheckNoNewAccess` belongs to access
 analysis, which Launchpad refuses.
 
-- **Cross-account workspaces**: the spoke template
-  (`infra/spoke/launchpad-workspace-role.yaml`) has an opt-in parameter
-  `EnableGreenlight` (default `"false"`). `"true"` attaches the managed policy
-  `<RoleName>-greenlight` with the Greenlight, dashboard and log-delivery rows above.
-  The role already holds `bedrock-agentcore:*`, `iam:PassRole` on `launchpad-*` roles to
-  `bedrock-agentcore` and S3 on `launchpad-*` buckets. A gateway role or a results bucket
-  outside those names needs a grant of your own. The receive-only prod template does not
-  carry the parameter. Adding the parameter raised the templates'
-  `launchpad:template-version` to 7, so a hub on this build shows existing spokes as
-  `outdated` until each spoke stack is updated (`aws cloudformation deploy …
-  --parameter-overrides EnableGreenlight=true` to turn Greenlight on at the same time;
-  see [cross-account-workspaces.md](cross-account-workspaces.md)).
+- **Cross-account (spoke) workspaces are not supported in this release.** The spoke
+  role template (`infra/spoke/launchpad-workspace-role.yaml`) grants no Greenlight
+  actions, and its `launchpad:template-version` is unchanged, so no spoke shows
+  `outdated` because of Greenlight. In a spoke workspace the page opens, but the first
+  action that calls the Greenlight service, or writes the `PolicyBuilder-*` dashboard,
+  is refused by IAM (`AccessDenied` in the plugin's answer and in the thread), and the
+  preview check then reports the account as refused for that backend process. The
+  credential helper's assumed-role path has not been run against a real spoke either.
+  A later template revision adds an opt-in grant once that path is verified.
 - **The hub's own account** runs on the credentials you start the backend with. Grant
   the rows above to that identity yourself.
 - **The workshop** keeps its participant policy as it is (it already has these rows,
@@ -166,7 +175,8 @@ source IPs or VPC endpoints refuses the FAS write.
 | Route | Permission |
 |---|---|
 | status, gateway scope, conversations, turns, read a change, reject | `perm:project.use` |
-| confirm a change | `infra`, like Gateway governance's own policy writes: `project.write` while the workspace holds one project, an administrator once it holds several |
+| confirm a change on a **managed gateway** | `perm:project.use` for the route, then `infra` in the handler, like Gateway governance's own policy writes: `project.write` while the workspace holds one project, an administrator once it holds several (one project's writer never changes the gateway another project runs on) |
+| confirm a change in the **refund lab** | `perm:project.use` for the route, then the lab project's `project.write` (the lab's gateway is bound to that project only) |
 
 Conversations and changes belong to the member who opened them. A change runs once,
 within 30 minutes, for its owner, with its code. A newer request supersedes an open one.
@@ -189,8 +199,112 @@ Not yet checked:
 - The reason code a preview refusal carries (Launchpad treats `access_denied` from a
   Greenlight-calling module as "not allowlisted"); the account used was allowlisted.
 - A gateway role or results bucket outside `launchpad-*`.
-- Spoke workspaces end to end (the credential helper's assumed-role session).
+- Spoke workspaces end to end (the credential helper's assumed-role session); they are
+  not supported in this release.
 - Regions other than us-east-1, and credentials expiring during a long `apply`.
+- The command checks of [Security boundary](#security-boundary-and-enabling-prerequisites)
+  were written against plugin 0.2.1's option definitions and checked offline; the
+  stricter checks have not yet run in a real account.
+
+## Security boundary and enabling prerequisites
+
+Any member with `perm:project.use` can ask the model to run a plugin action, and every
+action runs as the console's AWS identity. What stands between that member and that
+identity is Launchpad's own checking, so this section says what it does and what it
+does not do yet.
+
+### How a command is checked
+
+`app/greenlight_steward/commands.py`, for plugin release 0.2.1:
+
+- **An exact allowlist of actions** (`ACTIONS`): each `(module, action)` the steward's
+  flow needs, and nothing else. Refused: the sample agent, Strands Box, access analysis,
+  the IAM policy generator, `environment.prerequisites create-results-bucket`,
+  `agentcore.deploy export` / `check-export` / `keep-engine-mode`, the dashboard update,
+  the network audit, `scripts/tool` (the bare AWS CLI and dogwood), and the
+  `services.analyze` / `services.verify` actions, which the skill's instructions do not
+  use (Analyze and Verify run inside `project.checks run`). Any action a later release
+  adds is refused until it is reviewed. In 0.2.1 the only actions that write to AWS are
+  `agentcore.deploy apply` and `accept` (confirmed by the user, below) and
+  `environment.prerequisites results-bucket`, which writes one probe object under the
+  scope's own results prefix (its `--bucket` and `--key-prefix` are fixed).
+- **Exact options per action.** An unknown option, a short option, a positional
+  argument, an option given twice (unless it repeats by design), a value on an option
+  that takes none and a bare `--` are refused. The plugin's parser accepts unique
+  prefixes of its long options, so `--project` would reach `--project-dir`: every
+  prefix is an unknown option here.
+- **Fixed values.** `--project-dir` is the conversation's project folder, `--profile`
+  the private profile (added when an action takes it and the command left it out),
+  `--region` and `--account` the scope's, `--input` only `-` (stdin, never a file),
+  `--gateway` / `--gateway-arn` the scope's gateway, `--log-group` the gateway's log
+  group, `--source` / `--fetch` a path inside the project folder.
+- **Every other value, and every string in the stdin JSON**, whatever its key: an ARN,
+  a Region name, a 12-digit account or an AgentCore-style resource id in it must be the
+  scope's own. Control characters and text that is not valid Unicode are refused.
+  stdin must be JSON and is accepted only by a command with `--input -`.
+- **Saved settings.** `project.config save` writes the target the plugin's later
+  actions read the gateway from. Launchpad writes its gateway id, ARN, policy engine
+  ARN, gateway role, Region, account, profile and results location itself, whatever
+  the model sent. Before every action and again before a confirmed change runs, the
+  backend reads the project's `.greenlight/config.json` back and refuses to run when it
+  names anything outside the scope.
+
+### How a change is confirmed
+
+- The card's kind (Approve, Enforce, Switch to enforce, Switch to log only, Rollback,
+  Remove, Accept) is read from the project, for an apply from the deployment plan the
+  plugin wrote, not taken from the model. The card shows the exact command, its stdin
+  and the plan's changes (operation and name).
+- The request records a digest of the project's plans and policy sets. A confirmation
+  is refused (`409 greenlight_change.state_changed`) when they changed since, and when
+  the plan now has another kind.
+- Each conversation owner has their own project folder per scope, so one member's
+  actions never change another member's pending change.
+- A run is limited to 15 minutes. At the limit the whole process tree is stopped and the
+  change reads `unknown`: the user is told to read the gateway and its policies back
+  before anything else. A change left `running` by a backend restart also reads
+  `unknown`.
+
+### The plugin process
+
+- Its environment is built from nothing: no AWS credential variables, no `LAUNCHPAD_*`
+  settings, `AWS_EC2_METADATA_DISABLED=true` and `AWS_PROFILE` set to the private
+  profile.
+- The private AWS config and the credential helper's settings (the ledger's database
+  URL among them) are 0600 files outside every project folder; the config's
+  `credential_process` names only the settings file, so no plugin action prints the
+  URL.
+- Output is read in a bounded buffer (4 MiB) and credential-shaped strings (access key
+  ids, secret keys, session tokens, private key blocks) are masked before anything
+  reaches the model or the ledger.
+- The plugin release is pinned: `VERSION` 0.2.1 and the SHA-256 of its `scripts/` tree.
+
+### Left for later (and what each needs)
+
+These were found in review. The checks above reduce each of them; none is closed.
+
+| Item | Today | Risk | What to do |
+|---|---|---|---|
+| Operating-system isolation of the plugin | The plugin runs as the backend's own system user, with that user's home | A plugin action that reads a file by a path the checks do not know (a new release, or an option the allowlist missed) can read anything that user can read, the ledger included | Run the plugin as its own system user (or in a sandbox such as bubblewrap or `systemd-run`) that can read only the plugin folder and write only the conversation's project folder, with `HOME` set to that folder |
+| Session policy on the plugin's credentials | The helper returns the console's own credentials | A check the gate misses reaches everything the console identity can reach | Have the helper return credentials from `AssumeRole` with a session policy limited to the scope's gateway, engine, `PolicyBuilder-<id>` dashboard, results prefix and gateway-role `PassRole` |
+| The Cedar text on the card | The card shows the plan's operations and names, and the model is told to show the Cedar text before Approve | The user approves what the model showed, which may differ from what the plugin saved | Render the policy text from the plugin's saved policy set on the card, in the backend |
+| Cancelling an abandoned turn | A turn keeps running after its browser disconnects | A second turn on the same session can run alongside it | Give the turn a cancel flag checked between hand-offs, and refresh its claim while it runs |
+| The credential helper's settings | The helper reads `config/launchpad.yaml` and the variables Launchpad passes it | A console configured only through other `LAUNCHPAD_*` variables can resolve another workspace and refuse to sign (fail-closed, hard to diagnose) | Pass the helper the resolved workspace context instead of letting it rebuild one |
+| The menu entry and the reserved name | The menu entry shows while Greenlight is off; `greenlight-steward` is reserved only while it is on | An agent created with that name blocks a later install | Show the entry by `status.enabled`; reserve the name always |
+
+### Before you enable it outside a workshop
+
+Turn Greenlight on in an account other than a workshop's single-purpose account only
+when all of these hold:
+
+1. The plugin runs under its own system user or sandbox (first row above).
+2. Its credentials carry a session policy limited to the scope (second row), or the
+   console identity itself is limited to what Greenlight may change.
+3. The workspace is a same-account workspace (spoke workspaces are not supported).
+4. The installed plugin is release 0.2.1 (`plugin.verified` true) and
+   `allow_unverified_plugin` is off.
+5. Only members you would let change the gateway's policies hold `perm:project.use` in
+   the projects that can open the gateway (they can run every non-confirmed action).
 
 ## When Greenlight is GA
 
