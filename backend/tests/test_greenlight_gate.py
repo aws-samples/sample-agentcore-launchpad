@@ -195,6 +195,19 @@ def test_free_text_options_are_not_read_as_resource_names(command):
     parse(command)
 
 
+def test_project_asks_runtime_takes_the_gateways_name():  # review N4
+    named = scopes.GreenlightScope(
+        kind="gateway", key=GW, account=ACCOUNT, region=REGION, gateway_id=GW,
+        engine_id=ENGINE, results_bucket=BUCKET, results_prefix=PREFIX, name="orders")
+    parse("project.asks runtime --gateway orders", scope=named)
+    assert SCOPE.gateway_name == "gw"
+    parse("project.asks runtime --gateway gw")
+    with pytest.raises(commands.CommandError):
+        parse("project.asks runtime --gateway payments", scope=named)
+    with pytest.raises(commands.CommandError):
+        parse("agentcore.gateways get --gateway orders", scope=named)
+
+
 def test_sources_are_not_saved_and_fetch_takes_no_source_id():  # review N1
     cmd = parse("project.config save --input -", json.dumps({
         "targetType": "agentcore", "target": {"gatewayId": GW, "name": "x", "arn": GW_ARN},

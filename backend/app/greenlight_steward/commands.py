@@ -375,7 +375,8 @@ def _value(
         raise CommandError("out_of_scope", f"--account must be {scope.account}")
     if flag == "--input" and value != "-":
         raise CommandError("bad_command", "--input takes only - (the JSON on stdin)")
-    if flag == "--gateway" and value not in (scope.gateway_id, scope.gateway_arn):
+    named = (module, action) == ("project.asks", "runtime") and value == scope.gateway_name
+    if flag == "--gateway" and value not in (scope.gateway_id, scope.gateway_arn) and not named:
         raise _out(f"--gateway {value}")
     if flag == "--gateway-arn" and value != scope.gateway_arn:
         raise _out(f"--gateway-arn {value}")
