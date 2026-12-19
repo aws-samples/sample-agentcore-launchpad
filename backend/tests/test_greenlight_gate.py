@@ -73,8 +73,6 @@ REFUSED_NOW = {
     "B4": ("aws.regions check --region cn-north-1", None),
     "B5": ("aws.regions check --region us-iso-east-1", None),
     "B6": ("aws.regions check --region eusc-de-east-1", None),
-    "B7": (f"project.asks confirm --account {ACCOUNT} --region {REGION} --target "
-           '"AgentCore Gateway x (us-west-2)"', None),
     # C2, C6: an ARN with no account or Region; a log group that only mentions the gateway
     "C2": (f"project.runs abandon --reason arn:aws:bedrock-agentcore:::gateway/{GW}", None),
     "C6": (f"project.runs abandon --reason arn:aws:logs:{REGION}:{ACCOUNT}:log-group:"
@@ -159,11 +157,44 @@ def test_saved_settings_name_only_the_scope(monkeypatch):  # F1 and the H1 retar
             parse("project.config save --input -", json.dumps(bad))
 
 
-def test_every_stdin_string_is_checked_whatever_its_key():
-    for value in ("arn:aws:iam::999999999999:role/Admin", "us-west-2", "999999999999",
-                  "other-gw-0123456789"):
-        with pytest.raises(commands.CommandError):
-            parse("services.check ask --input -", json.dumps({"anyKey": {"deep": [value]}}))
+@pytest.mark.parametrize("key", ["region", "awsRegion", "account", "gatewayId",
+                                 "policyEngineArn", "engineId", "decisionLogOwner",
+                                 "logGroup", "location"])
+@pytest.mark.parametrize("value", ["us-west-2", "999999999999", "other-gw-0123456789"])
+def test_structured_stdin_members_are_checked(key, value):
+    if key in ("logGroup", "location") and value == "999999999999":
+        return  # a 12-digit log group name is not an account; nothing to check
+    with pytest.raises(commands.CommandError):
+        parse("services.check ask --input -", json.dumps({"x": {key: [value]}}))
+
+
+def test_an_arn_is_checked_in_any_member():
+    with pytest.raises(commands.CommandError):
+        parse("services.check ask --input -",
+              json.dumps({"anyKey": {"deep": ["arn:aws:iam::999999999999:role/Admin"]}}))
+
+
+@pytest.mark.parametrize("stdin", [
+    # N2: rule text, names and descriptions are free text, not resource names
+    {"name": "refund-validation"},
+    {"tools": ["payment-processing", "billing-statements"]},
+    {"text": "never ship to us-west-2 customers"},
+    {"entries": [{"text": "data stays in eu-west-1; order 123456789012 is a test"}]},
+])
+def test_free_text_is_not_read_as_resource_names(stdin):
+    parse("authoring.requirements record --input -", json.dumps(stdin))
+
+
+@pytest.mark.parametrize("command", [
+    "project.policies describe --policy p1 --name cap-refundxxxx",
+    "project.policies describe --policy p1 --title 'Keep data in us-west-2'",
+    f"project.asks confirm --account {ACCOUNT} --region {REGION} --target "
+    '"AgentCore Gateway x (us-west-2)"',  # a display label (review B7, now free text)
+])
+def test_free_text_options_are_not_read_as_resource_names(command):
+    parse(command)
+
+
 def test_sources_are_not_saved_and_fetch_takes_no_source_id():  # review N1
     cmd = parse("project.config save --input -", json.dumps({
         "targetType": "agentcore", "target": {"gatewayId": GW, "name": "x", "arn": GW_ARN},

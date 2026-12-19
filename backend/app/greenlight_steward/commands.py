@@ -238,7 +238,15 @@ _PLAN_MODES = frozenset({"enforce", "log-only", "log-only-engine", "per-policy"}
 _SIMULATION_ENGINES = frozenset({"greenlight"})
 # options whose value is a path inside the project folder, as the plugin reads it
 _PROJECT_PATHS = frozenset({"--source", "--fetch", "--read"})
+# options whose value names a resource, Region or account; every other option's value
+# (a label, a title, a policy name, a reason) is free text: only ARNs and control
+# characters are checked in it
+_STRUCTURED_FLAGS = frozenset({
+    "--region", "--account", "--gateway", "--gateway-arn", "--destination-arn",
+    "--log-group", "--bucket", "--key-prefix", "--graphs",
+})
 _PROFILE_KEYS = frozenset({"profile", "readprofile"})
+_STRUCTURED_KEYS = frozenset({"loggroup", "location", "bucket", "resultsbucket"})
 _SIDE_PROFILE_KEYS = frozenset({"enforceprofile", "networkprofile"})
 
 
@@ -290,8 +298,8 @@ def _out(what: str) -> CommandError:
 
 
 def _check_text(scope: GreenlightScope, text: str, where: str) -> None:
-    """One value: no control characters, and every ARN, Region, account or AgentCore
-    id it names is the scope's own."""
+    """Any value, free text included: no control characters, valid Unicode, and every
+    ARN in it is the scope's own."""
     if _CONTROL.search(text):
         raise CommandError("bad_command", f"{where} holds a control character")
     try:
@@ -301,6 +309,24 @@ def _check_text(scope: GreenlightScope, text: str, where: str) -> None:
     for arn in _ARN.findall(text):
         if not scope.arn_ok(arn.rstrip(".;)]}")):
             raise _out(f"{where} names {arn}")
+
+
+def _structured_key(low: str) -> bool:
+    """A stdin member that names a resource, Region or account (``*region*``,
+    ``*account*``, ``*Id``, ``*Arn``, ``gateway*``, ``engine*``, the target's and a
+    source's location fields), as opposed to free text (rule text, titles,
+    descriptions, requirement units)."""
+    return (
+        "region" in low or "account" in low or low.endswith(("id", "arn", "owner"))
+        or low.startswith(("gateway", "engine", "policyengine"))
+        or low in _STRUCTURED_KEYS
+    )
+
+
+def _check_value(scope: GreenlightScope, text: str, where: str) -> None:
+    """A structured value: ``_check_text``, and a Region name, a 12-digit account or an
+    AgentCore-style id in it is the scope's own."""
+    _check_text(scope, text, where)
     value = text.strip()
     for region in _REGION_WORD.findall(text):
         if region != scope.region:
@@ -339,7 +365,10 @@ def _value(
         return project_dir
     if flag == "--profile":
         return profile
-    _check_text(scope, value, flag)
+    if flag in _STRUCTURED_FLAGS:
+        _check_value(scope, value, flag)
+    else:
+        _check_text(scope, value, flag)
     if flag == "--region" and value != scope.region:
         raise CommandError("out_of_scope", f"--region must be {scope.region}")
     if flag == "--account" and value != scope.account:
@@ -371,8 +400,10 @@ def _value(
     return value
 
 
-def _walk(scope: GreenlightScope, value: Any, profile: str, path: str, depth: int) -> Any:
-    """Every string in the stdin JSON is checked; profile members are pinned."""
+def _walk(scope: GreenlightScope, value: Any, profile: str, path: str, depth: int,
+          structured: bool = False) -> Any:
+    """Every string in the stdin JSON is checked (``_check_value`` under a structured
+    key, ``_check_text`` in free text); profile members are pinned."""
     if depth > MAX_JSON_DEPTH:
         raise CommandError("bad_command", "stdin nests too deep")
     if isinstance(value, dict):
@@ -390,12 +421,14 @@ def _walk(scope: GreenlightScope, value: Any, profile: str, path: str, depth: in
                     raise CommandError("out_of_scope", f"{here} must be {profile} or empty")
                 out[key] = item
             else:
-                out[key] = _walk(scope, item, profile, here, depth + 1)
+                out[key] = _walk(scope, item, profile, here, depth + 1,
+                                 _structured_key(low))
         return out
     if isinstance(value, list):
-        return [_walk(scope, item, profile, f"{path}[]", depth + 1) for item in value]
+        return [_walk(scope, item, profile, f"{path}[]", depth + 1, structured)
+                for item in value]
     if isinstance(value, str):
-        _check_text(scope, value, path)
+        (_check_value if structured else _check_text)(scope, value, path)
     return value
 
 
