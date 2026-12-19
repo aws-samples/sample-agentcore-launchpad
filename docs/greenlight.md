@@ -40,9 +40,14 @@ confirmation:
   an MCP Gateway in the workspace's account and Region that carries Launchpad's Manage
   tags and has a policy engine attached. The scope is that gateway and its sub-resources,
   that engine and its policies, the Lambda functions its targets invoke, its execution
-  role (passed by Switch to enforce), the `PolicyBuilder-<gateway id>` dashboard and the
-  results location. If the gateway's engine changes, the conversation is refused, and
-  you open a new one.
+  role (passed by Switch to enforce), the `PolicyBuilder-<gateway id>` dashboard, the
+  results location and the gateway's log groups: the conventional
+  `/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/<gateway id>` plus every
+  group its APPLICATION_LOGS are delivered to in the workspace's account and Region
+  (read with `DescribeDeliverySources`, `DescribeDeliveries` and
+  `GetDeliveryDestination` when the conversation opens; if that read fails only the
+  conventional name applies). If the gateway's engine changes, the conversation is
+  refused, and you open a new one.
 - **The refund lab** (in the lab project): the workshop's gateway and engine, plus the
   lab's own `rw90-…` roles, functions, buckets, runtime, knowledge base and AWS Context
   reads.
@@ -107,6 +112,20 @@ writes the plugin's project folders under `data/greenlight-steward/projects/` (o
 scope and conversation owner, `0700`) and its private AWS config and credential-helper
 settings under `data/greenlight-steward/private/` (`0700` / `0600`), outside every
 project folder.
+
+The backend checks the plugin folder once per `VERSION` file and `scripts/` folder
+change time and caches the result. **Restart the backend after you change anything in
+the plugin folder** (a new release, an edited file), so the check runs again.
+
+**Upgrading from a preview build of this feature.** Builds before the review kept one
+project folder per scope directly under `data/greenlight-steward/`
+(`<account>-<region>-<scope>/`). This build uses
+`data/greenlight-steward/projects/<account>-<region>-<scope>-<owner>/`, so an old folder
+is no longer used, and policies it deployed belong to a plugin project id the new
+folders do not know (they show as another project's policies). Before upgrading, run
+Remove (or Rollback) for every gateway the old build deployed to, then upgrade, then
+delete the old folders (`data/greenlight-steward/<account>-<region>-*`) and their
+`aws-config` files. On a host that never ran the old build there is nothing to do.
 
 ## Preview limits
 
@@ -236,25 +255,45 @@ does not do yet.
 - **Fixed values.** `--project-dir` is the conversation's project folder, `--profile`
   the private profile (added when an action takes it and the command left it out),
   `--region` and `--account` the scope's, `--input` only `-` (stdin, never a file),
-  `--gateway` / `--gateway-arn` the scope's gateway, `--log-group` the gateway's log
-  group, `--source` / `--fetch` a path inside the project folder.
-- **Every other value, and every string in the stdin JSON**, whatever its key: an ARN,
-  a Region name, a 12-digit account or an AgentCore-style resource id in it must be the
-  scope's own. Control characters and text that is not valid Unicode are refused.
-  stdin must be JSON and is accepted only by a command with `--input -`.
+  `--gateway` / `--gateway-arn` the scope's gateway (`project.asks runtime` may also
+  name it by its name), `--log-group` one of the scope's log groups, `--source` /
+  `--fetch` a path inside the project folder. `cloudwatch.events fetch` takes no
+  `--source-id`, and evidence sources are not offered at all (below), so there is no
+  other way to name a log group or a bucket.
+- **Every other value, and every string in the stdin JSON.** An ARN in any value must
+  be the scope's own, and control characters and text that is not valid Unicode are
+  refused. Region names, 12-digit accounts and AgentCore-style resource ids are checked
+  only in values that name a resource, Region or account: the resource options above,
+  and stdin members whose key looks like one (`*region*`, `*account*`, `*Id`, `*Arn`,
+  `*Owner`, `gateway*`, `engine*`, `logGroup`, `location`, `bucket`). Free text (rule
+  text, titles, names, descriptions, requirement units, labels) can mention
+  `us-west-2` or a tool called `refund-validation`. stdin must be JSON and is accepted
+  only by a command with `--input -`; a heredoc in the command is refused with a hint
+  to put its text in the `stdin` field.
 - **Saved settings.** `project.config save` writes the target the plugin's later
   actions read the gateway from. Launchpad writes its gateway id, ARN, policy engine
-  ARN, gateway role, Region, account, profile and results location itself, whatever
-  the model sent. Before every action and again before a confirmed change runs, the
-  backend reads the project's `.greenlight/config.json` back and refuses to run when it
-  names anything outside the scope.
+  ARN, gateway role (in the plugin's `{"gatewayId", "arn"}` form) and, when the
+  model gave none, the target's name, plus the Region, account, profile and results
+  location, whatever the model sent; it drops `sources`. Before every action and again
+  before a confirmed change runs, the backend reads the project's
+  `.greenlight/config.json` back and refuses to run when it names anything outside the
+  scope or any evidence source.
+- **No evidence sources.** The plugin can read evidence from other accounts, other
+  gateways' log groups and S3 log archives ("sources"). Launchpad offers only the
+  scope's own gateway: a saved source, or one the onboarding picked
+  (`.greenlight/sources/chosen.json`, and its target log group if it is not one of the
+  scope's), stops every action until `project.sources choose` is run again without it
+  (`survey` and `choose` themselves still run).
 
 ### How a change is confirmed
 
-- The card's kind (Approve, Enforce, Switch to enforce, Switch to log only, Rollback,
-  Remove, Accept) is read from the project, for an apply from the deployment plan the
-  plugin wrote, not taken from the model. The card shows the exact command, its stdin
-  and the plan's changes (operation and name).
+- The card's kind (Approve, Enforce, Deploy as log only, Deploy per policy, Back to log
+  only, Switch to enforce, Switch to log only, Rollback, Remove, Accept) is read from
+  the project, for an apply from the deployment plan the plugin wrote (its kind, mode
+  and whether it stops enforcing), not taken from the model. The card shows the exact
+  command, its stdin and the plan's changes (operation and name). A deployment given by
+  an id prefix (`--deployment 0003`) is written out in full, as the plugin resolves
+  it.
 - The request records a digest of the project's plans and policy sets. A confirmation
   is refused (`409 greenlight_change.state_changed`) when they changed since, and when
   the plan now has another kind.
@@ -295,10 +334,11 @@ These were found in review. The checks above reduce each of them; none is closed
 | Operating-system isolation of the plugin | The plugin runs as the backend's own system user, with that user's home | A plugin action that reads a file by a path the checks do not know (a new release, or an option the allowlist missed) can read anything that user can read: the ledger, `helper.json` (with the database URL), and, by running the private `credential_process` itself, the console's credentials in clear text | Run the plugin as its own system user (or in a sandbox such as bubblewrap or `systemd-run`) that can read only the plugin folder and write only the conversation's project folder, with `HOME` set to that folder |
 | Network access to instance metadata | `AWS_EC2_METADATA_DISABLED=true` only stops the SDKs from asking | A plugin process connects to `169.254.169.254` and takes the instance role's credentials | A per-user `iptables` owner rule for the plugin's own user, or a sandbox with no route to it (condition 3 below) |
 | Long-term keys | On an IAM user's access keys the helper's output has no `Expiration` | The plugin holds keys that never expire | Refuse to enable, or exchange them for STS temporary credentials first (condition 4 below) |
-| Session policy on the plugin's credentials | The helper returns the console's own credentials | A check the gate misses reaches everything the console identity can reach | Have the helper return credentials from `AssumeRole` with a session policy limited to the scope's gateway, engine, `PolicyBuilder-<id>` dashboard, results prefix and gateway-role `PassRole` |
+| Session policy on the plugin's credentials | The helper returns the console's own credentials | A check the gate misses reaches everything the console identity can reach | Have the helper return credentials from `AssumeRole` with a session policy limited to the scope's gateway, engine, `PolicyBuilder-<id>` dashboard, results prefix and gateway-role `PassRole`. Once botocore can take a narrowed Greenlight role directly (a profile with `role_arn` and `credential_source`), the credential helper and its CodeQL `py/clear-text-logging-sensitive-data` dismissal can be removed |
 | The Cedar text on the card | The card shows the plan's operations and names, and the model is told to show the Cedar text before Approve | The user approves what the model showed, which may differ from what the plugin saved | Render the policy text from the plugin's saved policy set on the card, in the backend |
 | Cancelling an abandoned turn | A turn keeps running after its browser disconnects | A second turn on the same session can run alongside it | Give the turn a cancel flag checked between hand-offs, and refresh its claim while it runs |
 | The credential helper's settings | The helper reads `config/launchpad.yaml` and the variables Launchpad passes it | A console configured only through other `LAUNCHPAD_*` variables can resolve another workspace and refuse to sign (fail-closed, hard to diagnose) | Pass the helper the resolved workspace context instead of letting it rebuild one |
+| `alignment.digest sizes --read` | The gate takes one value per `--read` (the plugin's option takes several in one) | Repeating `--read` keeps only the last one, so one source is sized at a time | Allow several values after one `--read` |
 | The menu entry and the reserved name | The menu entry shows while Greenlight is off; `greenlight-steward` is reserved only while it is on | An agent created with that name blocks a later install | Show the entry by `status.enabled`; reserve the name always |
 
 ### Before you enable it outside a workshop
