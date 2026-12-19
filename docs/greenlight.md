@@ -293,7 +293,7 @@ does not do yet.
   be the scope's own, and control characters and text that is not valid Unicode are
   refused. Region names, 12-digit accounts and AgentCore-style resource ids are checked
   only in values that name a resource, Region or account: the resource options above,
-  and stdin members whose key looks like one (`*region*`, `*account*`, `*Id`, `*Arn`,
+  and stdin members whose key looks like one (`*region*`, `*account*`, `*Id` / `*_id`, `*Arn`,
   `*Owner`, `gateway*`, `engine*`, `logGroup`, `location`, `bucket`). Free text (rule
   text, titles, names, descriptions, requirement units, labels) can mention
   `us-west-2` or a tool called `refund-validation`. stdin must be JSON and is accepted

@@ -314,13 +314,21 @@ def _check_text(scope: GreenlightScope, text: str, where: str) -> None:
             raise _out(f"{where} names {arn}")
 
 
-def _structured_key(low: str) -> bool:
+def _structured_key(key: str) -> bool:
     """A stdin member that names a resource, Region or account (``*region*``,
-    ``*account*``, ``*Id``, ``*Arn``, ``gateway*``, ``engine*``, the target's and a
-    source's location fields), as opposed to free text (rule text, titles,
-    descriptions, requirement units)."""
+    ``*account*``, ``*Id`` / ``*_id`` / ``*-id`` / ``id``, ``*Arn``, ``*Owner``,
+    ``gateway*``, ``engine*``, the target's and a source's location fields), as opposed
+    to free text (rule text, titles, descriptions, requirement units). The ``id`` and
+    ``arn`` suffixes need a word boundary (camelCase, ``_`` or ``-``), so ``valid`` or
+    ``paid`` stay free text."""
+    low = key.lower().replace("_", "").replace("-", "")
+    camel = any(key.endswith(suffix) and len(key) > len(suffix)
+                and key[-len(suffix) - 1].isalnum() and not key[-len(suffix) - 1].isupper()
+                for suffix in ("Id", "ID", "Arn", "ARN", "Owner"))
+    snake = key.lower().endswith(("_id", "-id", "_arn", "-arn", "_owner", "-owner"))
     return (
-        "region" in low or "account" in low or low.endswith(("id", "arn", "owner"))
+        "region" in low or "account" in low or camel or snake
+        or key.lower() in ("id", "arn")
         or low.startswith(("gateway", "engine", "policyengine"))
         or low in _STRUCTURED_KEYS
     )
@@ -445,7 +453,7 @@ def _walk(scope: GreenlightScope, value: Any, profile: str, path: str, depth: in
                 out[key] = item
             else:
                 out[key] = _walk(scope, item, profile, here, depth + 1,
-                                 _structured_key(low))
+                                 _structured_key(str(key)))
         return out
     if isinstance(value, list):
         return [_walk(scope, item, profile, f"{path}[]", depth + 1, structured)

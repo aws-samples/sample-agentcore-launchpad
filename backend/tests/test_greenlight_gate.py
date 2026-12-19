@@ -496,3 +496,19 @@ def test_every_listed_action_exists_in_the_reviewed_release_only():
         assert denied not in commands.ACTIONS
     gated = {k for k in commands.ACTIONS if k in commands.GATED}
     assert gated == set(commands.GATED)
+
+
+@pytest.mark.parametrize("key,structured", [
+    ("gatewayId", True), ("engine_id", True), ("run-id", True), ("id", True),
+    ("policyEngineArn", True), ("decisionLogOwner", True), ("userID", True),
+    ("valid", False), ("paid", False), ("android", False), ("druid", False),
+    ("name", False), ("text", False),
+])
+def test_only_word_suffixes_make_a_key_structured(key, structured):  # review 2 L4
+    assert commands._structured_key(key) is structured
+    stdin = json.dumps({key: "us-west-2"})
+    if structured:
+        with pytest.raises(commands.CommandError):
+            parse("services.check ask --input -", stdin)
+    else:
+        parse("services.check ask --input -", stdin)
