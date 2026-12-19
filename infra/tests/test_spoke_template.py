@@ -106,9 +106,8 @@ def statements(template: dict[str, Any], role: dict[str, Any]) -> list[dict[str,
     quotas, so the invariants below hold across both)."""
     policies = role["Policies"]
     assert len(policies) == 1
-    managed = {k: v for k, v in _managed_policies(template).items() if k != "GreenlightPolicy"}
-    assert role["ManagedPolicyArns"][: len(managed)] == [
-        {"Ref": logical_id} for logical_id in managed]
+    managed = _managed_policies(template)
+    assert role["ManagedPolicyArns"] == [{"Ref": logical_id} for logical_id in managed]
     return policies[0]["PolicyDocument"]["Statement"] + [
         statement
         for policy in managed.values()
@@ -120,19 +119,8 @@ def test_the_stack_creates_the_role_its_managed_policy_and_nothing_else(
     template: dict[str, Any],
 ):
     kinds = sorted(resource["Type"] for resource in template["Resources"].values())
-    # the role, its managed policy, and two opt-in inline policies (network
-    # enforcement, Greenlight), each behind its own condition
-    # the role, its managed policy, the opt-in network-enforcement Deny and the opt-in
-    # Greenlight managed policy, each opt-in behind its own condition
-    assert kinds == ["AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy", "AWS::IAM::Role",
-                     "AWS::IAM::RolePolicy"]
-    conditional = {logical_id: resource.get("Condition")
-                   for logical_id, resource in template["Resources"].items()
-                   if resource["Type"] != "AWS::IAM::Role"}
-    assert conditional == {"WorkspaceBedrockTelemetryPolicy": None,
-                           "NetworkEnforcementPolicy": "EnforceNetwork",
-                           "GreenlightPolicy": "GreenlightEnabled"}
-    policy = _managed_policies(template)["WorkspaceBedrockTelemetryPolicy"]
+    assert kinds == ["AWS::IAM::ManagedPolicy", "AWS::IAM::Role", "AWS::IAM::RolePolicy"]
+    (policy,) = _managed_policies(template).values()
     # The hub may write customer managed policies only under launchpad-project-*
     # (IamProjectBoundaryPolicies); a name there would let it rewrite its own grants.
     assert policy["ManagedPolicyName"] == {"Fn::Sub": "${RoleName}-bedrock-telemetry"}
@@ -481,33 +469,3 @@ def test_the_role_can_read_its_own_template_version_and_nothing_more(name: str):
     assert read["Action"] == ["iam:GetRole"]
     assert read["Resource"] == {
         "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RoleName}"}
-
-
-def test_greenlight_is_opt_in_and_scoped(template: dict[str, Any]):
-    """EnableGreenlight defaults to "false", which leaves the role as it was; "true"
-    adds only the Greenlight service calls (no resource type to scope to), the
-    PolicyBuilder-* dashboards and the log-delivery reads (docs/greenlight.md)."""
-    param = template["Parameters"]["EnableGreenlight"]
-    assert param["Default"] == "false" and param["AllowedValues"] == ["false", "true"]
-    assert template["Conditions"]["GreenlightEnabled"] == {
-        "Fn::Equals": [{"Ref": "EnableGreenlight"}, "true"]}
-    policy = template["Resources"]["GreenlightPolicy"]
-    assert policy["Condition"] == "GreenlightEnabled"
-    # the hub may write managed policies only under launchpad-project-*: not this one
-    assert policy["Properties"]["ManagedPolicyName"] == {"Fn::Sub": "${RoleName}-greenlight"}
-    (role,) = [r["Properties"] for r in template["Resources"].values()
-               if r["Type"] == "AWS::IAM::Role"]
-    assert {"Fn::If": ["GreenlightEnabled", {"Ref": "GreenlightPolicy"},
-                       {"Ref": "AWS::NoValue"}]} in role["ManagedPolicyArns"]
-    statements = {s["Sid"]: s for s in policy["Properties"]["PolicyDocument"]["Statement"]}
-    assert set(statements) == {"GreenlightService", "GreenlightDashboards",
-                               "GreenlightGatewayLogDelivery"}
-    for statement in statements.values():
-        assert statement["Effect"] == "Allow"
-        assert statement["Action"] == sorted(set(statement["Action"]))
-        assert not [a for a in statement["Action"] if a.endswith("*")]
-    assert statements["GreenlightService"]["Action"] == [
-        "greenlight:AnalyzePolicies", "greenlight:CheckAction", "greenlight:SimulatePolicies"]
-    dashboards = statements["GreenlightDashboards"]["Resource"]["Fn::Sub"]
-    assert dashboards.endswith(":dashboard/PolicyBuilder-*")
-    assert "${AWS::AccountId}" in dashboards

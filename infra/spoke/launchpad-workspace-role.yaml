@@ -103,23 +103,7 @@ Parameters:
     Description: >-
       Security groups AgentCore resources may use. Only read when subnets are set.
 
-  # Opt-in: AWS Greenlight for Agents (preview) from this workspace (docs/greenlight.md).
-  # "false" leaves the role exactly as before.
-  EnableGreenlight:
-    Type: String
-    Default: "false"
-    AllowedValues:
-      - "false"
-      - "true"
-    Description: >-
-      "true" attaches the GreenlightPolicy managed policy: the Greenlight service calls and
-      the PolicyBuilder-* dashboards the console makes for a managed gateway.
-
 Conditions:
-  GreenlightEnabled:
-    Fn::Equals:
-      - Ref: EnableGreenlight
-      - "true"
   EnforceNetwork:
     Fn::Not:
       - Fn::Equals:
@@ -172,13 +156,9 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "7"
+          Value: "6"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
-        - Fn::If:
-            - GreenlightEnabled
-            - Ref: GreenlightPolicy
-            - Ref: AWS::NoValue
       Policies:
         - PolicyName: launchpad-workspace
           PolicyDocument:
@@ -1078,52 +1058,6 @@ Resources:
                     bedrock-agentcore:securityGroups:
                       Ref: ApprovedSecurityGroupIds
               - Ref: AWS::NoValue
-
-  # Opt-in (EnableGreenlight): what AWS Greenlight for Agents needs on top of the role's
-  # own grants, for a gateway the console manages. The policy and gateway writes
-  # (CreatePolicy, UpdatePolicy, DeletePolicy, UpdateGateway, InvokeGateway,
-  # ManageResourceScopedPolicy) are already in AgentCoreAndRegistry, passing a
-  # launchpad-* gateway role in PassLaunchpadRoles, and the results objects in the
-  # launchpad-* artifacts bucket in S3Launchpad. The three Greenlight actions have no
-  # resource type in the Service Authorization Reference, so they cannot be scoped.
-  # A customer managed policy (attached through ManagedPolicyArns), not inline: the
-  # role's inline policies are already near IAM's 10240-character total.
-  GreenlightPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Condition: GreenlightEnabled
-    Properties:
-      ManagedPolicyName:
-        Fn::Sub: "${RoleName}-greenlight"
-      Description: >-
-        AWS Greenlight for Agents grants of the AgentCore Launchpad workspace role
-        (opt-in through the EnableGreenlight parameter).
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: GreenlightService
-            Effect: Allow
-            Action:
-              - greenlight:AnalyzePolicies
-              - greenlight:CheckAction
-              - greenlight:SimulatePolicies
-            Resource: "*"
-          # Enforce writes, and Remove deletes, one dashboard per gateway
-          - Sid: GreenlightDashboards
-            Effect: Allow
-            Action:
-              - cloudwatch:DeleteDashboards
-              - cloudwatch:GetDashboard
-              - cloudwatch:PutDashboard
-            Resource:
-              Fn::Sub: "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/PolicyBuilder-*"
-          # onboarding reads where the gateway's application logs are delivered
-          - Sid: GreenlightGatewayLogDelivery
-            Effect: Allow
-            Action:
-              - logs:DescribeDeliveries
-              - logs:DescribeDeliverySources
-              - logs:GetDeliveryDestination
-            Resource: "*"
 
 Outputs:
   RoleArn:
