@@ -768,6 +768,7 @@
       "updateAvailable": "有可用更新",
       "installedVersion": "已安装 v{{v}}",
       "tools": "允许的工具",
+      "toolsNone": "无",
       "model": "模型",
       "kb": "已挂载 {{n}} 个知识库",
       "kbNone": "未挂载知识库（仅使用方法论索引）",
@@ -808,6 +809,9 @@
       "presets": {
         "aws-agent-solution-architect": {
           "description": "平台托管的顾问型 Harness，把 AI Agent 业务需求转化为评估优先、生产级的 AWS 方案设计。通过公共 AWS Knowledge MCP 服务器核验 AWS 事实，并从带版本的 S3 技能包加载方法论。"
+        },
+        "greenlight-steward": {
+          "description": "预置 Harness，为一个纳管网关（或退款实验的网关）运行 AWS Greenlight for Agents。没有 shell 和文件工具：每个 Greenlight 动作都由 Launchpad 后端以控制台身份、在该网关范围内执行；Approve、Enforce 和 Switch to enforce 只在用户确认后执行。"
         }
       },
       "retryUninstall": "重试卸载",
@@ -2400,6 +2404,13 @@
     "marketplace.workshop": "请通过退款课堂卡片导出未绑定的配方。",
     "agent.workshop_identity": "选择新的课堂上下文时，请确认使用智能体身份。",
     "agent.workshop_disabled": "此处未开放退款实验，请选择指定的开发项目。",
+    "greenlight_steward.unavailable": "这里不能使用 Greenlight：运维方尚未安装 AWS Greenlight for Agents 插件，或者这不是退款实验项目。",
+    "greenlight_steward.not_installed": "请管理员先在“系统预置”中安装 Greenlight 助手。",
+    "greenlight_steward.busy": "助手仍在回复本会话，请等它完成。",
+    "greenlight_steward.bad_message": "消息不能超过 20,000 个字符。",
+    "greenlight_change.closed": "此变更已处理或已过期，请让助手重新提出。",
+    "greenlight_change.bad_code": "确认码不匹配，请输入变更上显示的确认码。",
+    "greenlight_change.out_of_scope": "此变更已不符合本对话的网关，未执行。请让助手重新规划。",
     "agent.workshop_mismatch": "请与讲师核对项目、资料连接和专用退款网关。",
     "agent.workshop_mode": "请新建智能体以切换课堂模式。",
     "agent.workshop_role": "请联系讲师启用专属执行角色。",
@@ -3581,7 +3592,17 @@
     "agent_context.not_found": "工作区所在的账号和区域中不存在这个 Agent Context。",
     "agent_context.not_active": "这个 Agent Context 还不是 ACTIVE 状态。",
     "agent_context.shared_role": "绑定 Agent Context 需要本工作区启用每个 Agent 独立的执行角色。",
-    "context_layer.legacy": "COA 上下文层已是旧版，不能再为 Agent 新增绑定，请改为绑定 Agent Context。"
+    "context_layer.legacy": "COA 上下文层已是旧版，不能再为 Agent 新增绑定，请改为绑定 Agent Context。",
+    "greenlight_steward.bad_scope": "请为 Greenlight 选择一个网关。",
+    "greenlight_steward.gateway_not_found": "在此工作区中找不到该网关。",
+    "greenlight_steward.gateway_not_managed": "请先在网关治理页面纳管该网关，再为它打开 Greenlight。",
+    "greenlight_steward.gateway_unsupported": "Greenlight 只治理本工作区中的 MCP 网关。",
+    "greenlight_steward.no_policy_engine": "请先在网关治理页面为该网关关联策略引擎。",
+    "greenlight_steward.no_results_bucket": "此工作区没有存放 Greenlight 结果的存储桶，需由运维人员在 Greenlight 设置中配置 results_bucket。",
+    "greenlight_steward.preview_unavailable": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
+    "greenlight_steward.scope_changed": "自本会话打开以来，该网关的策略引擎已变化。请为它新开一个会话。",
+    "greenlight_change.state_changed": "请求这项变更之后，项目中的计划或策略集已经改变，所以没有运行。请让助手重新提出。",
+    "greenlight_steward.plugin_unverified": "已安装的 AWS Greenlight for Agents 插件不是本控制台审查过的版本。请运维方安装 0.2.1 版本。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
@@ -6547,7 +6568,8 @@
       "fleet": "多环境总览",
       "issues": "问题箱",
       "intents": "意图视图",
-      "standards": "判据"
+      "standards": "判据",
+      "greenlight": "Greenlight"
     },
     "notFound": {
       "title": "页面不存在",
@@ -10637,7 +10659,9 @@
           "needPath": "数据路径"
         },
         "http403Hint": "请求已获授权，但网关返回了 403——通常是护栏阻断了结果；带有效果信息的策略 span 可能仍在写入中，请几分钟后刷新。"
-      }
+      },
+      "greenlight": "Greenlight",
+      "greenlightHint": "为此网关打开 AWS Greenlight for Agents"
     },
     "assistant": {
       "clear": "清除",
@@ -13074,6 +13098,97 @@
           "name": "Skill Lab 目标模型（codex）",
           "desc": "通过 codex CLI 评估 Skill 时的默认模型。仅限 OpenAI。"
         }
+      }
+    },
+    "greenlight": {
+      "title": "Greenlight 助手",
+      "desc": "你是策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
+      "disabled": "此控制台未开启 Greenlight：运维人员尚未安装 AWS Greenlight for Agents 插件。退款实验请按讲义的方案一操作。",
+      "notInstalled": "请管理员先在“系统预置”中安装 Greenlight 助手。",
+      "openPresets": "打开系统预置",
+      "threadTitle": "对话",
+      "newConversation": "新对话",
+      "startHint": "先新建一个对话，再用自然语言描述你希望网关执行的规则。",
+      "emptyThread": "还没有消息。描述你的规则，例如：退款金额绝不能超过订单金额。",
+      "you": "你",
+      "steward": "助手",
+      "streaming": "回答中",
+      "toolCalled": "已调用",
+      "tool": {
+        "greenlight_read": "读取技能说明",
+        "greenlight_run": "运行了一个 Greenlight 动作",
+        "greenlight_request_change": "请你确认一个变更"
+      },
+      "composerLabel": "给助手发消息",
+      "composerPlaceholder": "你的规则，或对助手提问的回答（Ctrl/⌘+Enter 发送）",
+      "composerNote": "助手只提出方案。Approve、Enforce 和 Switch to enforce 要等你在右侧确认。",
+      "send": "发送",
+      "sending": "回答中…",
+      "changesTitle": "变更",
+      "changesSub": "每个变更都要输入确认码并确认后才执行",
+      "noChanges": "还没有提出变更。",
+      "kind": {
+        "approve": "Approve（批准）",
+        "enforce": "Enforce（执行）",
+        "deploy_log_only": "部署为仅记录",
+        "deploy_per_policy": "按策略部署",
+        "back_to_log_only": "回到仅记录",
+        "switch_to_enforce": "Switch to enforce（切换为强制）",
+        "rollback": "Rollback（回滚）",
+        "remove": "Remove（移除）",
+        "accept": "Accept（接受）",
+        "switch_to_log_only": "切换为仅记录"
+      },
+      "status": {
+        "pending": "等你确认",
+        "running": "执行中",
+        "executed": "已执行",
+        "failed": "失败",
+        "rejected": "已拒绝",
+        "expired": "已过期",
+        "superseded": "已被替换",
+        "unknown": "结果未知",
+        "stale": "已失效"
+      },
+      "decidedBy": "由 {{name}} 决定",
+      "summaryLabel": "助手对它的说明",
+      "commandLabel": "确认后执行的确切命令",
+      "codeLabel": "一次性确认码：",
+      "typeCode": "输入确认码以确认",
+      "confirm": "确认",
+      "confirming": "确认中…",
+      "reject": "拒绝",
+      "confirmHint": "30 分钟内有效，只能用一次。助手看不到这个确认码。",
+      "runningNote": "正在以控制台自己的身份执行，完成后此卡片会更新。",
+      "resultLabel": "结果（退出码 {{code}}）",
+      "stdinLabel": "读取的输入（stdin）",
+      "planLabel": "计划中的变更（读自计划本身）",
+      "unknownNote": "运行在结束前被停止，所以不知道它改了什么。先只读核对网关、策略引擎和策略，再做别的操作。",
+      "staleNote": "未执行：确认时计划已变化。请求这项变更之后，项目中的计划或策略集已经改变。请让助手重新提出。",
+      "pluginUnverified": "已安装的 AWS Greenlight for Agents 插件（{{version}}）不是本控制台检查规则所针对的 {{expected}} 版本。安装 {{expected}} 后才能在这里使用 Greenlight。",
+      "pluginAllowedUnverified": "本控制台运行的是 AWS Greenlight for Agents 插件 {{version}}，不是已审查的 {{expected}} 版本：运维方允许了未经验证的版本，Launchpad 的命令检查不是针对它写的。",
+      "factsTitle": "本范围的固定值",
+      "factsSub": "助手只能操作这些资源",
+      "facts": {
+        "model": "模型",
+        "region": "区域",
+        "gateway": "网关",
+        "engine": "策略引擎",
+        "dashboard": "仪表板",
+        "results": "结果桶",
+        "scope": "范围"
+      },
+      "descGateway": "网关 {{gateway}} · 你是它的策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
+      "pickGateway": "请从网关治理页面的某个网关打开 Greenlight：先纳管网关、关联策略引擎，再选择 Greenlight。",
+      "openGovernance": "打开网关治理",
+      "preview": {
+        "region": "AWS Greenlight for Agents（预览版）在 {{region}} 不可用，只在 {{regions}} 提供。",
+        "notListed": "账号 {{account}} 不在此控制台的 Greenlight 预览白名单中。",
+        "denied": "Greenlight 拒绝了账号 {{account}}：只有加入白名单的账号才能调用预览版。请联系运维人员申请访问。"
+      },
+      "scopeKind": {
+        "refund_lab": "退款实验",
+        "gateway": "纳管网关"
       }
     }
   },
@@ -18152,6 +18267,16 @@
       "rungRun": "运行",
       "rungVersion": "Agent 版本",
       "rungChange": "相对上一次"
+    },
+    "greenlight": {
+      "eyebrow": "Agent 运行 · Greenlight",
+      "pickTitle": "选择一个网关",
+      "reason": {
+        "preview": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
+        "turnRunning": "本会话中还有一轮正在进行。",
+        "writeMessage": "请先输入消息。",
+        "typeCode": "请先输入该变更的确认码。"
+      }
     }
   },
   "models": {

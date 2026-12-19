@@ -1,0 +1,27 @@
+/* Console V3 · Greenlight — module styles (scoped under .v3, prefixed v3-greenlight-). */
+
+.v3 .v3-greenlight-grid { display: grid; gap: 18px; grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); align-items: start; margin-top: 18px; }
+.v3 .v3-greenlight-side { display: grid; gap: 18px; min-width: 0; }
+@media (max-width: 1100px) { .v3 .v3-greenlight-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.v3 .v3-greenlight-hint { color: var(--v3-text-3); font-size: 12.5px; margin: 0; }
+.v3 .v3-greenlight-thread { display: grid; gap: 14px; }
+.v3 .v3-greenlight-messages { display: flex; flex-direction: column; gap: 14px; max-height: 560px; overflow-y: auto; padding: 4px 0; }
+.v3 .v3-greenlight-messages .v3-msg { width: 100%; }
+.v3 .v3-greenlight-composer { display: grid; gap: 8px; border-top: 1px solid var(--v3-line); padding-top: 12px; }
+.v3 .v3-greenlight-composer textarea { min-height: 96px; }
+.v3 .v3-greenlight-composer .bar { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+
+.v3 .v3-greenlight-changes { display: grid; gap: 12px; }
+.v3 .v3-greenlight-change { border: 1px solid var(--v3-line); border-radius: 10px; padding: 12px 14px; background: var(--v3-ink-1); display: grid; gap: 6px; min-width: 0; }
+.v3 .v3-greenlight-change[data-status="pending"] { border-color: color-mix(in srgb, var(--v3-wait) 60%, transparent); box-shadow: 0 0 0 3px var(--v3-wait-dim); }
+.v3 .v3-greenlight-change[data-status="failed"] { border-color: color-mix(in srgb, var(--v3-act) 60%, transparent); }
+.v3 .v3-greenlight-change header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.v3 .v3-greenlight-change .label { color: var(--v3-text-3); font-family: var(--v3-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.v3 .v3-greenlight-change p { margin: 0; white-space: pre-wrap; }
+.v3 .v3-greenlight-change pre { margin: 0; padding: 10px; background: var(--v3-ink-0); border: 1px solid var(--v3-line); border-radius: 8px; font-family: var(--v3-mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+.v3 .v3-greenlight-change .confirm { display: grid; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--v3-line-2); }
+.v3 .v3-greenlight-change .confirm .code { font-family: var(--v3-mono); font-size: 16px; font-weight: 600; letter-spacing: 3px; color: var(--v3-text); }
+.v3 .v3-greenlight-change .confirm .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.v3 .v3-greenlight-change .confirm .row .v3-input { width: 130px; text-transform: uppercase; font-family: var(--v3-mono); }
+.v3 [data-testid="v3-greenlight-facts"] dd { font-family: var(--v3-mono); font-size: 12px; }

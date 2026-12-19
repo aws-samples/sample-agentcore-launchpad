@@ -1,0 +1,137 @@
+/**
+ * The Greenlight steward page's pure rules: the live transcript a turn's SSE events
+ * build, the change list the cards render, and what a card may offer. Nothing here
+ * renders or fetches.
+ */
+import type {
+  GreenlightChange,
+  GreenlightChangeStatus,
+  GreenlightTranscriptRow,
+} from "./api/greenlight";
+
+export const GREENLIGHT_CHANGE_POLL_MS = 3000;
+
+/** The Greenlight page for one managed gateway (the governance page links here). */
+export const greenlightPath = (gatewayId: string) =>
+  `/v2/greenlight?gateway=${encodeURIComponent(gatewayId)}`;
+
+export interface GreenlightLiveRow {
+  role: "user" | "assistant" | "launchpad" | "tool" | "error";
+  text: string;
+  streaming?: boolean;
+}
+
+export type GreenlightTurnEvent =
+  | { event: "delta"; data: { text: string } }
+  | { event: "tool_call"; data: { name: string } }
+  | { event: "tool"; data: { name: string } }
+  | { event: "change"; data: GreenlightChange }
+  | { event: "heartbeat"; data: Record<string, never> }
+  | { event: "error"; data: { code?: string; message?: string } }
+  | { event: "done"; data: { conversation_id: string } };
+
+export function rowsFromTranscript(rows: GreenlightTranscriptRow[]): GreenlightLiveRow[] {
+  return rows.map((r) => ({ role: r.role, text: r.text }));
+}
+
+/** One SSE event folded into the live rows (a new array; the input is untouched). */
+export function applyTurnEvent(rows: GreenlightLiveRow[], ev: GreenlightTurnEvent): GreenlightLiveRow[] {
+  const last = rows[rows.length - 1];
+  switch (ev.event) {
+    case "delta":
+      if (last && last.role === "assistant" && last.streaming) {
+        return [...rows.slice(0, -1), { ...last, text: last.text + ev.data.text }];
+      }
+      return [...rows, { role: "assistant", text: ev.data.text, streaming: true }];
+    case "tool_call":
+      return [...endStreaming(rows), { role: "tool", text: ev.data.name }];
+    case "error":
+      return [...endStreaming(rows), { role: "error", text: ev.data.message || ev.data.code || "" }];
+    case "done":
+      return endStreaming(rows);
+    default:
+      return rows;
+  }
+}
+
+function endStreaming(rows: GreenlightLiveRow[]): GreenlightLiveRow[] {
+  return rows.map((r) => (r.streaming ? { ...r, streaming: false } : r));
+}
+
+const ORDER: Record<GreenlightChangeStatus, number> = {
+  pending: 0, running: 1, unknown: 2, failed: 3, executed: 4, rejected: 5, stale: 6,
+  expired: 7, superseded: 8,
+};
+
+/** Insert or replace one change; open ones first, then newest first. */
+export function upsertChange(list: GreenlightChange[], change: GreenlightChange): GreenlightChange[] {
+  const rest = list.filter((c) => c.id !== change.id);
+  return sortChanges([...rest, change]);
+}
+
+export function sortChanges(list: GreenlightChange[]): GreenlightChange[] {
+  return [...list].sort((a, b) =>
+    ORDER[a.status] - ORDER[b.status] || (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+}
+
+export type ChangeTone = "blue" | "green" | "orange" | "red" | "gray";
+
+export function changeTone(status: GreenlightChangeStatus): ChangeTone {
+  switch (status) {
+    case "pending": return "orange";
+    case "unknown": return "orange";
+    case "running": return "blue";
+    case "executed": return "green";
+    case "failed": return "red";
+    default: return "gray";
+  }
+}
+
+/** Whether the code the learner typed is the change's code (the server checks again). */
+export function codeMatches(typed: string, code: string | undefined): boolean {
+  return !!code && typed.trim().toUpperCase() === code.toUpperCase();
+}
+
+/** A change still waiting on the learner (Confirm / Reject are offered). */
+export const isPending = (c: GreenlightChange) => c.status === "pending" && !!c.code;
+/** A confirmed change the backend is still running (the page polls it). */
+export const isRunning = (c: GreenlightChange) => c.status === "running";
+
+/** The plugin's answer as display text (pretty JSON, bounded). */
+export function resultText(result: unknown, max = 8000): string {
+  if (result === null || result === undefined) return "";
+  const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** One line per change of an apply's plan: its operation and what it names. */
+export function planLines(plan: GreenlightChange["plan"]): string[] {
+  if (!plan) return [];
+  return plan.changes.map((change) =>
+    ["op", "name", "policy", "from", "to"]
+      .filter((key) => change[key] !== undefined && change[key] !== null)
+      .map((key) => (key === "op" ? String(change[key]) : `${key}=${planValue(change[key])}`))
+      .join(" "));
+}
+
+/**
+ * One value of a plan change as text. The plugin records a policy's state as an object,
+ * e.g. a delete's `from` is `{hash, enforcementMode}`: show its mode (and a short hash),
+ * never `[object Object]`.
+ */
+export function planValue(value: unknown): string {
+  if (value === null || value === undefined) return "-";
+  if (typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return `[${value.map(planValue).join(", ")}]`;
+  const record = value as Record<string, unknown>;
+  const mode = record.enforcementMode ?? record.mode;
+  const hash = typeof record.hash === "string" ? record.hash.replace(/^sha256:/, "").slice(0, 8) : null;
+  if (mode !== undefined && mode !== null) return hash ? `${String(mode)} (${hash})` : String(mode);
+  if (hash) return hash;
+  return JSON.stringify(value);
+}
+
+/** Whether a change has an outcome to show (it ran, or its run was stopped). */
+export function hasOutcome(change: GreenlightChange): boolean {
+  return change.status === "executed" || change.status === "failed" || change.status === "unknown";
+}

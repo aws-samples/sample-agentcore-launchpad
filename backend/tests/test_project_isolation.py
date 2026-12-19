@@ -344,6 +344,7 @@ PARAMS: dict[str, Any] = {
     "task_id": lambda i: i["annotation_tasks"],
     "key_id": lambda i: i["api_keys"],
     "conversation_id": lambda i: i["assistant_conversations"],
+    "change_id": lambda i: i["greenlight_changes"],
     "operation_id": lambda i: i["evaluation_asset_operations"],
     "run_id": lambda i: i["eval_runs"],
     "session_id": lambda i: i["session_id"],

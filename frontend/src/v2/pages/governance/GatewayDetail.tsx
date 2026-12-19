@@ -39,6 +39,7 @@ import {
   Table,
   Tag,
 } from "../../ui";
+import { GreenlightEntry } from "../greenlight/GreenlightEntry";
 import { AuditSection } from "./Audit";
 import { type GatewaySection, GATEWAY_SECTIONS, targetKind, useCopy, useGovernanceOperation } from "./common";
 import { JsonBlock, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
@@ -863,6 +864,10 @@ export function GatewayDetail({ gatewayId, section }: { gatewayId: string; secti
             <Button disabled={refreshing} onClick={() => void load()} testId="v2-governance-detail-refresh">
               {t("v2.common.refresh")}
             </Button>
+            <GreenlightEntry
+              gatewayId={gateway.id}
+              ready={gateway.managed && !!gateway.policy_engine && !gateway.policy_engine.missing}
+            />
             {gateway.managed ? (
               <Button kind="danger" disabled={operationBusy} onClick={() => setConfirmAction("unmanage")} testId="v2-governance-unmanage">
                 {t("v2.governance.unmanage")}

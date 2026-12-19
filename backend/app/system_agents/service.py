@@ -435,7 +435,9 @@ def preset_status(
 def list_status(db: Session, row: Workspace, *, is_admin: bool) -> list[dict[str, Any]]:
     return [
         preset_status(db, row, preset, is_admin=is_admin)
-        for preset in catalogue.PRESETS.values()
+        for preset in (*catalogue.PRESETS.values(), catalogue.GREENLIGHT_STEWARD)
+        # an unavailable preset is listed only while installed, so it can be removed
+        if catalogue.is_available(preset) or find_installed(db, row.id, preset) is not None
     ]
 
 

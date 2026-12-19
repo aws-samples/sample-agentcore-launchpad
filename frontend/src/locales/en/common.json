@@ -768,6 +768,7 @@
       "updateAvailable": "UPDATE AVAILABLE",
       "installedVersion": "installed v{{v}}",
       "tools": "allowed tools",
+      "toolsNone": "none",
       "model": "model",
       "kb": "{{n}} knowledge base(s) mounted",
       "kbNone": "no knowledge base mounted (methodology index only)",
@@ -808,6 +809,9 @@
       "presets": {
         "aws-agent-solution-architect": {
           "description": "Platform-managed advisory Harness that turns an AI-agent business requirement into an evaluation-first, production-grade AWS design. Verifies AWS facts through the public AWS Knowledge MCP server and loads its methodology from a versioned S3 skill bundle."
+        },
+        "greenlight-steward": {
+          "description": "Preset Harness that runs AWS Greenlight for Agents for one managed gateway (or the refund lab's). No shell or file tools: the Launchpad backend runs each Greenlight action under the console's identity, scoped to that gateway, and runs Approve, Enforce and Switch to enforce only after the user confirms them."
         }
       },
       "retryUninstall": "RETRY UNINSTALL",
@@ -2400,6 +2404,13 @@
     "marketplace.workshop": "Use the refund workshop card to export an unbound recipe.",
     "agent.workshop_identity": "Confirm Agent identity when selecting a new workshop Context.",
     "agent.workshop_disabled": "The workshop is unavailable here. Select the assigned Dev project.",
+    "greenlight_steward.unavailable": "Greenlight is not available here: the operator has not installed the AWS Greenlight for Agents plugin, or this is not the refund lab project.",
+    "greenlight_steward.not_installed": "An administrator installs the Greenlight steward preset first (System presets).",
+    "greenlight_steward.busy": "The steward is still answering in this conversation. Wait for it to finish.",
+    "greenlight_steward.bad_message": "Write a message of up to 20,000 characters.",
+    "greenlight_change.closed": "This change was already decided, or it expired. Ask the steward to propose it again.",
+    "greenlight_change.bad_code": "The confirmation code does not match. Type the code shown on the change.",
+    "greenlight_change.out_of_scope": "This change no longer matches this conversation's gateway and was not run. Ask the steward to plan it again.",
     "agent.workshop_mismatch": "Check the project, source connection and dedicated refund Gateway with your instructor.",
     "agent.workshop_mode": "Create a new agent to switch classroom mode.",
     "agent.workshop_role": "Ask the instructor to enable a dedicated execution role.",
@@ -3581,7 +3592,17 @@
     "agent_context.not_found": "The Agent Context does not exist in this workspace's account and Region.",
     "agent_context.not_active": "The Agent Context is not ACTIVE yet.",
     "agent_context.shared_role": "Binding an Agent Context needs per-agent execution roles in this workspace.",
-    "context_layer.legacy": "The COA context layer is legacy: no agent can attach it anew. Bind an Agent Context instead."
+    "context_layer.legacy": "The COA context layer is legacy: no agent can attach it anew. Bind an Agent Context instead.",
+    "greenlight_steward.bad_scope": "Choose a gateway for Greenlight.",
+    "greenlight_steward.gateway_not_found": "That gateway was not found in this workspace.",
+    "greenlight_steward.gateway_not_managed": "Manage the gateway on the governance page before opening Greenlight for it.",
+    "greenlight_steward.gateway_unsupported": "Greenlight governs MCP gateways in this workspace only.",
+    "greenlight_steward.no_policy_engine": "Attach a policy engine to the gateway on the governance page first.",
+    "greenlight_steward.no_results_bucket": "This workspace has no bucket for Greenlight's results. The operator sets results_bucket in the Greenlight settings.",
+    "greenlight_steward.preview_unavailable": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
+    "greenlight_steward.scope_changed": "The gateway's policy engine changed since this conversation opened. Open a new conversation for it.",
+    "greenlight_change.state_changed": "The project's plans or policy sets changed after this change was requested, so it was not run. Ask the steward to propose it again.",
+    "greenlight_steward.plugin_unverified": "The installed AWS Greenlight for Agents plugin is not the release this console was reviewed for. The operator installs release 0.2.1."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",
@@ -6547,7 +6568,8 @@
       "fleet": "Fleet",
       "issues": "Issue box",
       "intents": "Intent view",
-      "standards": "Standards"
+      "standards": "Standards",
+      "greenlight": "Greenlight"
     },
     "notFound": {
       "title": "Page not found",
@@ -10637,7 +10659,9 @@
           "needPath": "a data path"
         },
         "http403Hint": "The request was allowed but the Gateway answered 403 — typically a guardrail blocked the result; the policy span with the effect may still be on its way. Refresh in a few minutes."
-      }
+      },
+      "greenlight": "Greenlight",
+      "greenlightHint": "Open AWS Greenlight for Agents for this gateway"
     },
     "assistant": {
       "clear": "Clear",
@@ -13074,6 +13098,97 @@
           "name": "Skill Lab target (codex)",
           "desc": "The default model a Skill is evaluated on through the codex CLI. OpenAI only."
         }
+      }
+    },
+    "greenlight": {
+      "title": "Greenlight steward",
+      "desc": "You are the policy owner: the steward runs AWS Greenlight for Agents and proposes; nothing changes on the gateway until you confirm it here.",
+      "disabled": "Greenlight is off on this console: the operator has not installed the AWS Greenlight for Agents plugin. In the refund lab, follow the lab guide's option 1.",
+      "notInstalled": "An administrator installs the Greenlight steward preset first (System presets).",
+      "openPresets": "Open System presets",
+      "threadTitle": "Conversation",
+      "newConversation": "New conversation",
+      "startHint": "Start a new conversation, then describe in plain language the rule you want the gateway to enforce.",
+      "emptyThread": "No messages yet. Describe your rule, for example: a refund never exceeds the order amount.",
+      "you": "You",
+      "steward": "Steward",
+      "streaming": "Answering",
+      "toolCalled": "called",
+      "tool": {
+        "greenlight_read": "read the skill",
+        "greenlight_run": "ran a Greenlight action",
+        "greenlight_request_change": "asked you to confirm a change"
+      },
+      "composerLabel": "Message the steward",
+      "composerPlaceholder": "Your rule, or your answer to the steward's question (Ctrl/⌘+Enter sends)",
+      "composerNote": "The steward only proposes. Approve, Enforce and Switch to enforce wait for your confirmation on the right.",
+      "send": "Send",
+      "sending": "Answering…",
+      "changesTitle": "Changes",
+      "changesSub": "Each runs only after you type its code and confirm",
+      "noChanges": "No change proposed yet.",
+      "kind": {
+        "approve": "Approve",
+        "enforce": "Enforce",
+        "deploy_log_only": "Deploy as log only",
+        "deploy_per_policy": "Deploy per policy",
+        "back_to_log_only": "Back to log only",
+        "switch_to_enforce": "Switch to enforce",
+        "rollback": "Rollback",
+        "remove": "Remove",
+        "accept": "Accept",
+        "switch_to_log_only": "Switch to log only"
+      },
+      "status": {
+        "pending": "Waiting for you",
+        "running": "Running",
+        "executed": "Ran",
+        "failed": "Failed",
+        "rejected": "Rejected",
+        "expired": "Expired",
+        "superseded": "Replaced",
+        "unknown": "Result unknown",
+        "stale": "No longer valid"
+      },
+      "decidedBy": "decided by {{name}}",
+      "summaryLabel": "What the steward says it does",
+      "commandLabel": "Exact command that runs on confirm",
+      "codeLabel": "One-time code:",
+      "typeCode": "Type the code to confirm",
+      "confirm": "Confirm",
+      "confirming": "Confirming…",
+      "reject": "Reject",
+      "confirmHint": "Valid for 30 minutes and once. The steward never sees this code.",
+      "runningNote": "Running on the console under its own identity. This card updates when it finishes.",
+      "resultLabel": "Result (exit code {{code}})",
+      "stdinLabel": "Input it reads (stdin)",
+      "planLabel": "What the plan changes (read from the plan)",
+      "unknownNote": "The run was stopped before it ended, so what it changed is not known. Read the gateway, its policy engine and policies back before you do anything else.",
+      "staleNote": "Not run: the plan changed when it was confirmed. The project's plans or policy sets changed after this change was requested. Ask the steward to propose it again.",
+      "pluginUnverified": "The installed AWS Greenlight for Agents plugin ({{version}}) is not release {{expected}}, which this console's checks were written for. Install {{expected}} to use Greenlight here.",
+      "pluginAllowedUnverified": "This console runs AWS Greenlight for Agents plugin {{version}}, not the reviewed release {{expected}}: the operator allowed an unverified release, and Launchpad's command checks were not written for it.",
+      "factsTitle": "This scope's fixed values",
+      "factsSub": "The steward may act only on these",
+      "facts": {
+        "model": "Model",
+        "region": "Region",
+        "gateway": "Gateway",
+        "engine": "Policy engine",
+        "dashboard": "Dashboard",
+        "results": "Results bucket",
+        "scope": "Scope"
+      },
+      "descGateway": "Gateway {{gateway}} · you own its policies: the steward runs AWS Greenlight for Agents and proposes; nothing changes on the gateway until you confirm it here.",
+      "pickGateway": "Open Greenlight from a gateway on the governance page: Manage the gateway, attach a policy engine, then choose Greenlight.",
+      "openGovernance": "Open gateway governance",
+      "preview": {
+        "region": "AWS Greenlight for Agents (preview) is not available in {{region}}. It runs in {{regions}}.",
+        "notListed": "Account {{account}} is not on this console's Greenlight preview allowlist.",
+        "denied": "Greenlight refused account {{account}}: only allowlisted accounts may call the preview. Ask the operator to request access."
+      },
+      "scopeKind": {
+        "refund_lab": "Refund lab",
+        "gateway": "Managed gateway"
       }
     }
   },
@@ -18152,6 +18267,16 @@
       "rungRun": "Run",
       "rungVersion": "Agent version",
       "rungChange": "Change vs previous"
+    },
+    "greenlight": {
+      "eyebrow": "Agent run · Greenlight",
+      "pickTitle": "Choose a gateway",
+      "reason": {
+        "preview": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
+        "turnRunning": "A turn is still running in this conversation.",
+        "writeMessage": "Write a message first.",
+        "typeCode": "Type the change's code first."
+      }
     }
   },
   "models": {

@@ -22,6 +22,7 @@ const BATCH2: Record<string, string> = {
  */
 const MODULES: Record<string, { to: string; views: string[] | "all" }> = {
   "/v2/aws-context": { to: "/v3/aws-context", views: "all" },
+  "/v2/greenlight": { to: "/v3/greenlight", views: "all" },
   "/v2/eval/insights": { to: "/v3/insights", views: [] },
   "/v2/eval/intents": { to: "/v3/intents", views: [] },
   "/v2/eval/data": { to: "/v3/data", views: ["trace", "dataset"] },

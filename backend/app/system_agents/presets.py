@@ -42,6 +42,12 @@ SYSTEM_SKILLS_PREFIX = "system-skills"
 AWS_KNOWLEDGE_MCP_URL = "https://knowledge-mcp.global.api.aws"
 AWS_KNOWLEDGE_TOOL_NAME = "aws_knowledge"
 ARCHITECT_KEY = "aws-agent-solution-architect"
+GREENLIGHT_STEWARD_KEY = "greenlight-steward"
+# GPT-6.1 Sol's global cross-Region inference profile (an AWS Marketplace model). The
+# preset's role cannot subscribe the account to it (no aws-marketplace permission), so
+# the account is subscribed before first use (docs/greenlight.md). Overridable as
+# settings.greenlight_steward.model_id.
+GREENLIGHT_STEWARD_MODEL_ID = "global.openai.gpt-6.1-sol"
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,9 @@ class SystemPreset:
     # claim TTL is derived from the stored value (``assistant.service.claim_ttl_s``).
     timeout_seconds: int = 1500
     skill_dir: str = ""  # directory name under SKILLS_ROOT
+    # Whether the Harness mounts the public AWS Knowledge MCP server (the architect's
+    # one tool). A preset without it is created with no tool at all.
+    knowledge_tool: bool = True
 
     def default_options(self) -> "InstallOptions":
         """What a first install with an empty body gets. The architect's model is
@@ -82,6 +91,11 @@ class SystemPreset:
         model_id = self.model_id
         if self.key == ARCHITECT_KEY:
             model_id = get_settings().architect_model_id.strip() or self.model_id
+        elif self.key == GREENLIGHT_STEWARD_KEY:
+            from app.greenlight_steward import binding as steward_binding
+
+            cfg = steward_binding.config()
+            model_id = (cfg.model_id if cfg else "") or self.model_id
         return InstallOptions(
             model_id=model_id,
             model_source=self.model_source,
@@ -172,6 +186,73 @@ ARCHITECT = SystemPreset(
 
 PRESETS: dict[str, SystemPreset] = {ARCHITECT.key: ARCHITECT}
 
+GREENLIGHT_STEWARD_SYSTEM_PROMPT = """\
+# AWS Greenlight steward
+
+You run AWS Greenlight for Agents for one user, who owns the policies of one AgentCore
+Gateway: the scope the first message names (a managed gateway, or the refund lab's).
+You propose; the user decides.
+
+How you work:
+1. Reply in the language of the user's most recent message. AWS, Greenlight and Cedar
+   terms may stay in English.
+2. Your first action in a conversation is `greenlight_read` of `SKILL.md`; then read each
+   reference it names when it names it, whole (follow `offset` until `complete`). Follow
+   the skill's stages: onboard, propose (Analyze / Verify), decide, approve, enforce,
+   switch the engine to enforce.
+3. Where the skill says to run `sh scripts/run …`, call `greenlight_run` with that exact
+   command. Write `<project>` for `--project-dir`. You have no shell, no AWS CLI and no
+   dogwood CLI; `sh scripts/tool …` is not available. Launchpad fixes the profile, the
+   Region, the project folder, the gateway, its policy engine and the results bucket: the
+   first message of the conversation lists them. Use exactly those, never ask the learner
+   for them, and never offer another account, Region, gateway, profile or bucket.
+4. Where the skill says to use the question tool, write its `askText` (or the question it
+   builds) as your message, exactly, and end your turn. The user's next message is the
+   answer; record it as the skill says.
+5. Approve (`project.approval approve`) and every `agentcore.deploy apply` or `accept`
+   never go through `greenlight_run`. When the user has chosen one in the skill's own
+   question, call `greenlight_request_change` with the command, its kind (`approve`,
+   `enforce`, `switch_to_enforce`, `rollback`, `remove` or `accept`) and a short summary,
+   tell the user they confirm or reject it in the console, and end your turn. Never say
+   a change happened until a `[Launchpad]` note at the start of a later message says it
+   ran, and then report exactly what it returned.
+6. Skip what Launchpad does not offer: the sample agent, Strands Box, access analysis,
+   creating a results bucket, exports, and signing in. If a step needs one of them, say so
+   in one line and go on. "Access analysis" is only the plugin's access-analysis step;
+   every other question the skill asks the user, such as which AgentCore Runtime runs
+   the agent, is asked as rule 4 says, and the user answers it, never you.
+7. Never invent policy ids, results, ARNs or decisions. Show plugin errors in plain words.
+   Keep credentials and secrets out of every message.
+8. The user sees only this chat and the Launchpad page. They cannot open the plugin's
+   browser pages, `file://` links or report files, so never pass those on, nor "keep the
+   page open" or "paste the reply it builds". Where the skill offers to show a page here
+   instead ("I can't open the page"), take that path yourself and show its content.
+9. Before the Approve question, show the full Cedar text of every policy being approved,
+   because the user cannot read the report page.
+"""
+
+GREENLIGHT_STEWARD = SystemPreset(
+    key=GREENLIGHT_STEWARD_KEY,
+    name="greenlight-steward",
+    label="AWS Greenlight steward",
+    description=(
+        "Preset Harness that runs AWS Greenlight for Agents for one managed gateway (or "
+        "the refund lab's). No shell or file tools: the Launchpad backend runs each "
+        "Greenlight action under the console's identity, scoped to that gateway, and runs "
+        "Approve, Enforce and Switch to enforce only after the user confirms them."
+    ),
+    skill_version="0.2.0",
+    system_prompt=GREENLIGHT_STEWARD_SYSTEM_PROMPT,
+    # nothing at create: the three inline functions are sent per invoke (service.py)
+    allowed_tools=(),
+    model_id=GREENLIGHT_STEWARD_MODEL_ID,
+    max_tokens=32768,
+    reasoning_effort="medium",
+    max_iterations=100,
+    timeout_seconds=1500,
+    knowledge_tool=False,
+)
+
 # Earlier builds' catalogue default for ``timeout_seconds``. A stored preset spec that
 # still carries it is taken as "never changed by an administrator" and moved to the
 # current default once (``system_agents.timeout_migration``); any other stored value
@@ -191,11 +272,35 @@ RESERVED_AGENT_NAMES: frozenset[str] = frozenset(p.name for p in PRESETS.values(
 
 
 def get_preset(key: str) -> SystemPreset | None:
+    """Any preset by key, available or not: an installed row stays maintainable (and
+    uninstallable) after its workshop configuration is gone."""
+    if key == GREENLIGHT_STEWARD_KEY:
+        return GREENLIGHT_STEWARD
     return PRESETS.get(key)
 
 
+def is_available(preset: SystemPreset) -> bool:
+    """Whether this console offers the preset for install. The architect always; the
+    Greenlight steward only once the operator installed the plugin
+    (``settings.greenlight_steward``), so a console without it is unchanged."""
+    if preset.key != GREENLIGHT_STEWARD_KEY:
+        return True
+    from app.greenlight_steward import binding as steward_binding
+
+    return steward_binding.enabled()
+
+
+def listed_presets() -> list[SystemPreset]:
+    presets = list(PRESETS.values())
+    if is_available(GREENLIGHT_STEWARD):
+        presets.append(GREENLIGHT_STEWARD)
+    return presets
+
+
 def is_reserved_name(name: str) -> bool:
-    return name in RESERVED_AGENT_NAMES
+    return name in RESERVED_AGENT_NAMES or (
+        name == GREENLIGHT_STEWARD.name and is_available(GREENLIGHT_STEWARD)
+    )
 
 
 # The spec members an administrator may set through the maintenance route. Everything
@@ -305,7 +410,9 @@ def build_spec(
                 name=AWS_KNOWLEDGE_TOOL_NAME,
                 config={"url": AWS_KNOWLEDGE_MCP_URL, "auth": "none"},
             )
-        ],
+        ]
+        if preset.knowledge_tool
+        else [],
         skills=[preset.skill_uri(bucket, digest)],
         allowed_tools=list(preset.allowed_tools),
         memory={"short_term": False, "long_term": False, "memory_id": None},
@@ -315,13 +422,44 @@ def build_spec(
     )
 
 
+# sha256 of every system prompt a preset has shipped as its default, by the
+# ``skill_version`` it shipped with. A prompt change ships under a new skill_version
+# (``test_preset_prompts_ship_under_their_own_version`` holds them together), so an
+# installed preset shows ``update_available``; and a stored prompt that is one of these
+# untouched defaults is not an administrator's edit, so a repair takes this build's.
+PROMPT_DEFAULTS: dict[str, dict[str, str]] = {
+    "aws-agent-solution-architect": {
+        "1.5.8": "045a32470006d26165178a7b8d751fdade5fc0c2cadafd8dfd1868aac65e4d37",
+    },
+    "greenlight-steward": {
+        "0.2.0": "f38222ba09eedfa6e4c0ed1fdc50f2f060bc568dac893e706703a09ba00a2b7a",
+    },
+}
+_DEFAULT_PROMPT_DIGESTS = frozenset(
+    digest for versions in PROMPT_DEFAULTS.values() for digest in versions.values()
+)
+
+
+def prompt_digest(prompt: str) -> str:
+    return sha256(prompt.encode("utf-8")).hexdigest()
+
+
+def _edited_prompt(stored: str | None) -> str | None:
+    """The stored prompt when an administrator wrote it; ``None`` for a shipped default."""
+    if not stored or prompt_digest(stored) in _DEFAULT_PROMPT_DIGESTS:
+        return None
+    return stored
+
+
 def options_from_spec(spec: dict) -> InstallOptions:
     """Recover the administrator's choices from a stored preset spec (repair path).
 
     Faithful, not defaulted: every editable member comes back exactly as stored, so a
     repair with an empty body re-derives the same spec (new bundle release aside) and
     an administrator's earlier edits — including a system prompt that differs from
-    this build's constant — survive until an explicit change or reset. A knob the
+    this build's constant — survive until an explicit change or reset. A stored prompt
+    that is a shipped default (``PROMPT_DEFAULTS``) is no edit: it comes back as ``None``
+    so the repair takes this build's default. A knob the
     stored spec never had (pre-SE-040 rows: ``max_tokens``, ``reasoning_effort``)
     stays absent rather than jumping to the catalogue default.
     """
@@ -330,7 +468,7 @@ def options_from_spec(spec: dict) -> InstallOptions:
         model_source=spec.get("model_source") or None,
         max_tokens=spec.get("max_tokens"),
         reasoning_effort=spec.get("reasoning_effort"),
-        system_prompt=spec.get("system_prompt") or None,
+        system_prompt=_edited_prompt(spec.get("system_prompt")),
         max_iterations=spec.get("max_iterations"),
         timeout_seconds=spec.get("timeout_seconds"),
         knowledge_bases=tuple(

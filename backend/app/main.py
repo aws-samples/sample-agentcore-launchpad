@@ -26,6 +26,7 @@ from app.evaluation.online_routers import router as online_eval_router
 from app.evaluation.pipeline_routers import router as eval_pipelines_router
 from app.evaluation.routers import router as evaluation_router
 from app.evaluation.service import resume_interrupted_runs
+from app.greenlight_steward.routers import router as greenlight_steward_router
 from app.optimization.canary_routers import router as runtime_canaries_router
 from app.optimization.canary_service import (
     clear_stale_running_actions as clear_stale_canary_actions,
@@ -256,6 +257,7 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     app.include_router(identity_router)  # Connections + Connection-bound gateway targets
     app.include_router(registry_router)
     app.include_router(system_agents_router)
+    app.include_router(greenlight_steward_router)  # refund lab: off unless configured
     app.include_router(assistant_router)  # architect assistant (SE-039)
     app.include_router(knowledge_router)  # managed knowledge bases + retrieval playground
     app.include_router(aws_context_router)  # the workspace's AWS Context Agent Contexts

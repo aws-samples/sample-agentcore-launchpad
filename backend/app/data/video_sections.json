@@ -190,6 +190,15 @@
       "path": "/v2/governance"
     },
     {
+      "id": "greenlight",
+      "categoryId": "run",
+      "title": {
+        "en": "Greenlight",
+        "zh-CN": "Greenlight"
+      },
+      "path": "/v2/greenlight"
+    },
+    {
       "id": "my-connections",
       "categoryId": "run",
       "title": {

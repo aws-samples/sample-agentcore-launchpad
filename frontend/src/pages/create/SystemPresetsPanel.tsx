@@ -280,7 +280,9 @@ export function SystemPresetsPanel({
               {t(`create.system.presets.${preset.key}.description`, preset.description)}
             </p>
             <div className="mono dim" style={{ fontSize: 11 }}>
-              {t("create.system.tools")}: {preset.allowed_tools.join(", ")}
+              {t("create.system.tools")}: {preset.allowed_tools.length > 0
+                ? preset.allowed_tools.join(", ")
+                : t("create.system.toolsNone")}
               {` · ${t("create.system.memoryDisabled")}`}
               {preset.model_id ? ` · ${t("create.system.model")}: ${preset.model_id}` : ""}
               {preset.knowledge_bases.length > 0

@@ -1,0 +1,22 @@
+/* Console V2 · Greenlight 助手 — module styles (scoped under .v2, prefixed v2-greenlight-). */
+
+/* conversation on the left, the changes waiting on the learner and the lab's facts on the right */
+.v2 .v2-greenlight-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); align-items: start; }
+.v2 .v2-greenlight-grid > div > .v2-card + .v2-card { margin-top: 16px; }
+@media (max-width: 1100px) { .v2 .v2-greenlight-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.v2 .v2-greenlight-note { font-size: 12.5px; margin: 0 0 12px 74px; white-space: pre-wrap; }
+
+.v2 .v2-greenlight-changes { display: flex; flex-direction: column; gap: 12px; }
+.v2 .v2-greenlight-change { border: 1px solid var(--v2-line); border-radius: 6px; padding: 12px; background: var(--v2-card); font-size: 13px; }
+.v2 .v2-greenlight-change.pending { border-color: var(--v2-warning); box-shadow: 0 0 0 3px var(--v2-warning-soft); }
+.v2 .v2-greenlight-change.failed { border-color: var(--v2-danger); }
+.v2 .v2-greenlight-change .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.v2 .v2-greenlight-change .summary p { margin: 2px 0 8px; white-space: pre-wrap; }
+.v2 .v2-greenlight-change pre { margin: 4px 0 8px; padding: 8px; background: var(--v2-fill); border-radius: 4px; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+.v2 .v2-greenlight-change .confirm { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--v2-line); }
+.v2 .v2-greenlight-change .confirm .code { font-size: 16px; font-weight: 600; letter-spacing: 2px; color: var(--v2-ink); }
+.v2 .v2-greenlight-change .confirm .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.v2 .v2-greenlight-change .confirm .row .v2-input { width: 120px; text-transform: uppercase; }
+.v2 .v2-greenlight-change .confirm .hint { font-size: 12px; }
+.v2 [data-testid="greenlight-facts"] .mono { word-break: break-all; }

@@ -1,0 +1,443 @@
+import "./chat.css";
+import "./greenlight.css";
+
+import { ArrowUp, Plus, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useSearchParams } from "react-router-dom";
+
+import { Markdown } from "../../components/Markdown";
+import { useFollowBottom } from "../../lib/useFollowBottom";
+import {
+  greenlightApi,
+  type GreenlightChange,
+  type GreenlightChangeStatus,
+  type GreenlightPreview,
+  type GreenlightScopeInfo,
+  type GreenlightScopeRequest,
+  type GreenlightStatus,
+} from "../../lib/api/greenlight";
+import {
+  codeMatches, hasOutcome, isPending, isRunning, planLines, resultText, type GreenlightLiveRow,
+} from "../../lib/greenlight";
+import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
+import { useProject } from "../../workspace/project-context";
+import { useLoad } from "../hooks";
+import { Reasoned } from "../reason";
+import { Btn, Chip, Empty, Notice, PageHead, Panel, type Signal, Skeleton } from "../ui";
+
+/**
+ * Greenlight (V3) — AWS Greenlight for Agents for one gateway, the V3 twin of
+ * `/v2/greenlight` (same URL contract: `?gateway=<id>`, `?conversation=<id>`; the same
+ * session hook and API). The user owns the gateway's policies: every change the
+ * steward proposes waits here with its exact command, the model's explanation and a
+ * one-time code, and runs only when the user confirms it.
+ */
+export function V3Greenlight() {
+  const { t } = useTranslation();
+  const { current } = useProject();
+  const project = current?.id ?? null;
+  const [params] = useSearchParams();
+  const gatewayId = params.get("gateway");
+  const status = useLoad(() => greenlightApi.status(project), `greenlight:${project}`);
+  return (
+    <div data-testid="v3-greenlight">
+      <PageHead
+        eyebrow={t("v3.greenlight.eyebrow")}
+        title={t("v2.greenlight.title")}
+        sub={gatewayId ? t("v2.greenlight.descGateway", { gateway: gatewayId }) : t("v2.greenlight.desc")}
+      />
+      {status.loading && !status.data ? (
+        <Skeleton />
+      ) : status.error ? (
+        <Notice s="act">{status.error}</Notice>
+      ) : status.data ? (
+        <V3GreenlightGate status={status.data} project={project} gatewayId={gatewayId} />
+      ) : null}
+    </div>
+  );
+}
+
+export function V3GreenlightGate({
+  status,
+  project,
+  gatewayId,
+}: {
+  status: GreenlightStatus;
+  project: string | null;
+  gatewayId?: string | null;
+}) {
+  const { t } = useTranslation();
+  if (!status.enabled) {
+    return <Notice><span data-testid="v3-greenlight-disabled">{t("v2.greenlight.disabled")}</span></Notice>;
+  }
+  const plugin = status.plugin;
+  if (plugin && !plugin.usable) {
+    return (
+      <Notice s="act">
+        <span data-testid="v3-greenlight-plugin-unverified">
+          {t("v2.greenlight.pluginUnverified", { version: plugin.version ?? "?", expected: plugin.expected_version })}
+        </span>
+      </Notice>
+    );
+  }
+  const unverified = plugin && !plugin.verified ? (
+    <Notice s="wait">
+      <span data-testid="v3-greenlight-plugin-allowed">
+        {t("v2.greenlight.pluginAllowedUnverified", { version: plugin.version ?? "?", expected: plugin.expected_version })}
+      </span>
+    </Notice>
+  ) : null;
+  if (unverified) {
+    return <>{unverified}<V3GreenlightGate status={{ ...status, plugin: null }} project={project} gatewayId={gatewayId} /></>;
+  }
+  if (!status.installed) {
+    return (
+      <Notice s="wait">
+        <span data-testid="v3-greenlight-not-installed">{t("v2.greenlight.notInstalled")}</span>{" "}
+        <Link to="/agents/new" style={{ textDecoration: "underline" }}>{t("v2.greenlight.openPresets")}</Link>
+      </Notice>
+    );
+  }
+  if (gatewayId) return <GatewayScope gatewayId={gatewayId} project={project} />;
+  if (status.refund_lab) {
+    return <Scoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} />;
+  }
+  return (
+    <Empty title={t("v3.greenlight.pickTitle")}>
+      <p data-testid="v3-greenlight-pick-gateway">{t("v2.greenlight.pickGateway")}</p>
+      <Link className="v3-btn" to="/v3/governance">{t("v2.greenlight.openGovernance")}</Link>
+    </Empty>
+  );
+}
+
+function GatewayScope({ gatewayId, project }: { gatewayId: string; project: string | null }) {
+  const { t } = useTranslation();
+  const scope = useLoad(() => greenlightApi.gateway(gatewayId, project), `greenlight-gw:${project}:${gatewayId}`);
+  if (scope.loading && !scope.data) return <Skeleton />;
+  if (scope.error || !scope.data) {
+    return (
+      <Notice s="wait">
+        <span data-testid="v3-greenlight-scope-error">{scope.error}</span>{" "}
+        <Link to={`/v2/governance?view=gateway&gateway=${encodeURIComponent(gatewayId)}`} style={{ textDecoration: "underline" }}>
+          {t("v2.greenlight.openGovernance")}
+        </Link>
+      </Notice>
+    );
+  }
+  return <Scoped scope={scope.data} request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />;
+}
+
+export function V3PreviewNotice({ preview }: { preview: GreenlightPreview }) {
+  const { t } = useTranslation();
+  if (preview.usable) return null;
+  const reason = !preview.region_supported
+    ? t("v2.greenlight.preview.region", { region: preview.region, regions: preview.regions.join(", ") })
+    : preview.account_allowlisted === false
+      ? t("v2.greenlight.preview.notListed", { account: preview.account })
+      : t("v2.greenlight.preview.denied", { account: preview.account });
+  return <Notice s="wait"><span data-testid="v3-greenlight-preview-unavailable">{reason}</span></Notice>;
+}
+
+function Scoped({ scope, request, project }: {
+  scope: GreenlightScopeInfo;
+  request: GreenlightScopeRequest;
+  project: string | null;
+}) {
+  const { t } = useTranslation();
+  const s = useGreenlightSession(request, project);
+  const usable = scope.preview.usable;
+  return (
+    <>
+      <V3PreviewNotice preview={scope.preview} />
+      <div className="v3-greenlight-grid">
+        <Panel
+          title={t("v2.greenlight.threadTitle")}
+          end={
+            <Btn size="sm" disabled={!usable} disabledReason={t("v3.greenlight.reason.preview")} onClick={() => void s.start()}
+              data-testid="v3-greenlight-new">
+              <Plus size={13} /> {t("v2.greenlight.newConversation")}
+            </Btn>
+          }
+        >
+          {s.error && <Notice s="act">{s.error}</Notice>}
+          {!s.conversationId ? (
+            <p className="v3-greenlight-hint" data-testid="v3-greenlight-start">{t("v2.greenlight.startHint")}</p>
+          ) : !s.conversation ? (
+            <Skeleton />
+          ) : (
+            <V3GreenlightThread
+              rows={s.rows}
+              busy={s.busy}
+              input={s.input}
+              blocked={!usable ? t("v3.greenlight.reason.preview")
+                : s.conversation.busy && !s.busy ? t("v3.greenlight.reason.turnRunning") : null}
+              onInput={s.setInput}
+              onSend={() => void s.send()}
+            />
+          )}
+        </Panel>
+        <div className="v3-greenlight-side">
+          <Panel title={t("v2.greenlight.changesTitle")}>
+            <V3GreenlightChanges
+              changes={s.changes}
+              acting={s.acting}
+              cardError={s.cardError}
+              onConfirm={(c, code) => void s.decide(c, "confirm", code)}
+              onReject={(c) => void s.decide(c, "reject")}
+            />
+          </Panel>
+          <V3GreenlightFacts scope={scope} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function V3GreenlightThread({
+  rows,
+  busy,
+  input,
+  blocked,
+  onInput,
+  onSend,
+}: {
+  rows: GreenlightLiveRow[];
+  busy: boolean;
+  input: string;
+  /** why the composer is off (the preview, a turn another tab runs), or null */
+  blocked: string | null;
+  onInput: (text: string) => void;
+  onSend: () => void;
+}) {
+  const { t } = useTranslation();
+  const last = rows[rows.length - 1];
+  const thread = useFollowBottom<HTMLDivElement>(`${rows.length}:${last?.text.length ?? 0}`);
+  return (
+    <div className="v3-greenlight-thread">
+      <div className="v3-greenlight-messages" data-testid="v3-greenlight-thread"
+        ref={thread.ref} onScroll={thread.onScroll}>
+        {rows.length === 0 && <p className="v3-greenlight-hint">{t("v2.greenlight.emptyThread")}</p>}
+        {rows.map((row, i) =>
+          row.role === "user" ? (
+            <div key={i} className="v3-msg user"><div className="bubble">{row.text}</div></div>
+          ) : row.role === "assistant" ? (
+            <div key={i} className={`v3-msg agent${row.streaming ? " streaming" : ""}`}
+              data-testid={row.streaming ? "v3-greenlight-streaming" : undefined}>
+              <div className="bubble">
+                <Markdown text={row.text} />
+                {row.streaming && <span className="v3-caret" />}
+              </div>
+            </div>
+          ) : row.role === "tool" ? (
+            <div key={i} className="v3-msg tool" data-testid="v3-greenlight-tool">
+              {t(`v2.greenlight.tool.${row.text}`, t("v2.greenlight.toolCalled"))}
+            </div>
+          ) : row.role === "launchpad" ? (
+            <div key={i} className="v3-msg tool" data-testid="v3-greenlight-note">{row.text}</div>
+          ) : (
+            <div key={i} className="v3-msg" data-testid="v3-greenlight-error"><Notice s="act">{row.text}</Notice></div>
+          ),
+        )}
+      </div>
+      <div className="v3-greenlight-composer">
+        <label className="v3-greenlight-hint" htmlFor="v3-greenlight-composer">{t("v2.greenlight.composerLabel")}</label>
+        <Reasoned disabledReason={blocked}>
+          <textarea
+            id="v3-greenlight-composer"
+            className="v3-input"
+            value={input}
+            disabled={busy || !!blocked}
+            placeholder={t("v2.greenlight.composerPlaceholder")}
+            onChange={(e) => onInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && input.trim() && !busy && !blocked) {
+                e.preventDefault();
+                onSend();
+              }
+            }}
+            data-testid="v3-greenlight-input"
+          />
+        </Reasoned>
+        <div className="bar">
+          <span className="v3-greenlight-hint">{t("v2.greenlight.composerNote")}</span>
+          <Btn
+            kind="primary"
+            busy={busy}
+            disabled={!!blocked || !input.trim()}
+            disabledReason={blocked ?? t("v3.greenlight.reason.writeMessage")}
+            onClick={onSend}
+            data-testid="v3-greenlight-send"
+          >
+            <ArrowUp size={14} /> {t("v2.greenlight.send")}
+          </Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SIGNAL: Record<GreenlightChangeStatus, Signal> = {
+  pending: "wait", running: "info", executed: "ok", failed: "act", unknown: "act",
+  rejected: "off", expired: "off", superseded: "off", stale: "off",
+};
+
+export function V3ChangeCard({
+  change,
+  busy,
+  error,
+  onConfirm,
+  onReject,
+}: {
+  change: GreenlightChange;
+  busy: "confirm" | "reject" | null;
+  error: string | null;
+  onConfirm: (code: string) => void;
+  onReject: () => void;
+}) {
+  const { t } = useTranslation();
+  const [typed, setTyped] = useState("");
+  const pending = isPending(change);
+  const result = resultText(change.result);
+  const inputId = `v3-greenlight-code-${change.id}`;
+  return (
+    <article className="v3-greenlight-change" data-status={change.status} data-testid={`v3-greenlight-change-${change.id}`}>
+      <header>
+        <ShieldCheck size={14} aria-hidden="true" />
+        <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
+        <Chip s={SIGNAL[change.status]}>{t(`v2.greenlight.status.${change.status}`)}</Chip>
+        {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
+          <span className="v3-greenlight-hint">{t("v2.greenlight.decidedBy", { name: change.decided_by })}</span>
+        )}
+      </header>
+      {change.summary && (
+        <>
+          <div className="label">{t("v2.greenlight.summaryLabel")}</div>
+          <p data-testid="v3-greenlight-change-summary">{change.summary}</p>
+        </>
+      )}
+      <div className="label">{t("v2.greenlight.commandLabel")}</div>
+      <pre data-testid="v3-greenlight-change-command">{change.command}</pre>
+      {change.stdin && (
+        <>
+          <div className="label">{t("v2.greenlight.stdinLabel")}</div>
+          <pre data-testid="v3-greenlight-change-stdin">{change.stdin}</pre>
+        </>
+      )}
+      {change.plan && (
+        <>
+          <div className="label">{t("v2.greenlight.planLabel")}</div>
+          <pre data-testid="v3-greenlight-change-plan">{planLines(change.plan).join("\n")}</pre>
+        </>
+      )}
+      {pending && (
+        <div className="confirm">
+          <div>
+            <span className="label">{t("v2.greenlight.codeLabel")}</span>{" "}
+            <span className="code" data-testid="v3-greenlight-change-code">{change.code}</span>
+          </div>
+          <label className="label" htmlFor={inputId}>{t("v2.greenlight.typeCode")}</label>
+          <div className="row">
+            <input
+              id={inputId}
+              className="v3-input"
+              value={typed}
+              maxLength={16}
+              autoComplete="off"
+              onChange={(e) => setTyped(e.target.value)}
+              data-testid="v3-greenlight-code-input"
+            />
+            <Btn
+              kind="primary"
+              busy={busy === "confirm"}
+              disabled={busy !== null || !codeMatches(typed, change.code)}
+              disabledReason={t("v3.greenlight.reason.typeCode")}
+              onClick={() => onConfirm(typed.trim())}
+              data-testid="v3-greenlight-confirm"
+            >
+              {t("v2.greenlight.confirm")}
+            </Btn>
+            <Btn kind="ghost" busy={busy === "reject"} disabled={busy !== null} onClick={onReject}
+              data-testid="v3-greenlight-reject">
+              {t("v2.greenlight.reject")}
+            </Btn>
+          </div>
+          <span className="v3-greenlight-hint">{t("v2.greenlight.confirmHint")}</span>
+        </div>
+      )}
+      {isRunning(change) && <p className="v3-greenlight-hint">{t("v2.greenlight.runningNote")}</p>}
+      {error && <Notice s="act">{error}</Notice>}
+      {change.status === "stale" && (
+        <Notice><span data-testid="v3-greenlight-change-stale">{t("v2.greenlight.staleNote")}</span></Notice>
+      )}
+      {change.status === "unknown" && (
+        <Notice s="act"><span data-testid="v3-greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Notice>
+      )}
+      {hasOutcome(change) && (
+        <div data-testid="v3-greenlight-change-result">
+          <div className="label">{t("v2.greenlight.resultLabel", { code: change.exit_code ?? "-" })}</div>
+          {result && <pre>{result}</pre>}
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function V3GreenlightChanges({
+  changes,
+  acting,
+  cardError,
+  onConfirm,
+  onReject,
+}: {
+  changes: GreenlightChange[];
+  acting: GreenlightAction | null;
+  cardError: { id: string; message: string } | null;
+  onConfirm: (change: GreenlightChange, code: string) => void;
+  onReject: (change: GreenlightChange) => void;
+}) {
+  const { t } = useTranslation();
+  if (changes.length === 0) {
+    return <p className="v3-greenlight-hint" data-testid="v3-greenlight-no-changes">{t("v2.greenlight.noChanges")}</p>;
+  }
+  return (
+    <div className="v3-greenlight-changes">
+      {changes.map((c) => (
+        <V3ChangeCard
+          key={c.id}
+          change={c}
+          busy={acting?.id === c.id ? acting.kind : null}
+          error={cardError?.id === c.id ? cardError.message : null}
+          onConfirm={(code) => onConfirm(c, code)}
+          onReject={() => onReject(c)}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function V3GreenlightFacts({ scope }: { scope: GreenlightScopeInfo }) {
+  const { t } = useTranslation();
+  const f = scope.facts;
+  const rows: [string, string][] = [
+    [t("v2.greenlight.facts.scope"), t(`v2.greenlight.scopeKind.${f.scope}`)],
+    [t("v2.greenlight.facts.model"), scope.model_id],
+    [t("v2.greenlight.facts.region"), f.region],
+    [t("v2.greenlight.facts.gateway"), f.gateway_id],
+    [t("v2.greenlight.facts.engine"), f.policy_engine_arn],
+    [t("v2.greenlight.facts.dashboard"), f.dashboard],
+    [t("v2.greenlight.facts.results"), `s3://${f.results_bucket}/${f.results_key_prefix}`],
+  ];
+  return (
+    <Panel title={t("v2.greenlight.factsTitle")}>
+      <dl className="v3-kv" data-testid="v3-greenlight-facts">
+        {rows.map(([k, v]) => (
+          <div key={k} style={{ display: "contents" }}>
+            <dt>{k}</dt>
+            <dd className="mono">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
+  );
+}
