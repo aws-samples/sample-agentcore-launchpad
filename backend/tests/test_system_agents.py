@@ -3246,3 +3246,20 @@ def test_two_explicit_edits_on_an_active_row_refuse_the_loser_honestly(client, m
     assert loser.json()["detail"]["job_id"] == winner.json()["job_id"]
     assert _spec_of(agent_id)["max_tokens"] == winner.json()["agent"]["spec"]["max_tokens"]
     assert _job_count() == 2
+
+
+def test_preset_prompts_ship_under_their_own_version():
+    """A changed default prompt ships under a new skill_version (so installed presets
+    show update_available), and the old default stays listed so a repair recognises
+    an untouched stored prompt and takes the new one."""
+    from app.system_agents import presets as catalogue
+
+    for preset in (catalogue.ARCHITECT, catalogue.GREENLIGHT_STEWARD):
+        shipped = catalogue.PROMPT_DEFAULTS[preset.key]
+        assert shipped.get(preset.skill_version) == catalogue.prompt_digest(
+            preset.system_prompt
+        ), f"{preset.key}: bump skill_version (and SKILL.md) with its prompt"
+    stored = {"system_prompt": catalogue.GREENLIGHT_STEWARD.system_prompt}
+    assert catalogue.options_from_spec(stored).system_prompt is None
+    edited = {"system_prompt": "my own prompt"}
+    assert catalogue.options_from_spec(edited).system_prompt == "my own prompt"

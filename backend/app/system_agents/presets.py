@@ -43,10 +43,10 @@ AWS_KNOWLEDGE_MCP_URL = "https://knowledge-mcp.global.api.aws"
 AWS_KNOWLEDGE_TOOL_NAME = "aws_knowledge"
 ARCHITECT_KEY = "aws-agent-solution-architect"
 GREENLIGHT_STEWARD_KEY = "greenlight-steward"
-# GPT-6.1 Sol's global cross-Region inference profile (Marketplace product
-# prod-qco655ut2vn54). The preset's role cannot subscribe the account to it (no
-# aws-marketplace permission), so the account is subscribed before first use
-# (docs/greenlight.md). Overridable as settings.greenlight_steward.model_id.
+# GPT-6.1 Sol's global cross-Region inference profile (an AWS Marketplace model). The
+# preset's role cannot subscribe the account to it (no aws-marketplace permission), so
+# the account is subscribed before first use (docs/greenlight.md). Overridable as
+# settings.greenlight_steward.model_id.
 GREENLIGHT_STEWARD_MODEL_ID = "global.openai.gpt-6.1-sol"
 
 
@@ -422,13 +422,44 @@ def build_spec(
     )
 
 
+# sha256 of every system prompt a preset has shipped as its default, by the
+# ``skill_version`` it shipped with. A prompt change ships under a new skill_version
+# (``test_preset_prompts_ship_under_their_own_version`` holds them together), so an
+# installed preset shows ``update_available``; and a stored prompt that is one of these
+# untouched defaults is not an administrator's edit, so a repair takes this build's.
+PROMPT_DEFAULTS: dict[str, dict[str, str]] = {
+    "aws-agent-solution-architect": {
+        "1.5.8": "045a32470006d26165178a7b8d751fdade5fc0c2cadafd8dfd1868aac65e4d37",
+    },
+    "greenlight-steward": {
+        "0.2.0": "f38222ba09eedfa6e4c0ed1fdc50f2f060bc568dac893e706703a09ba00a2b7a",
+    },
+}
+_DEFAULT_PROMPT_DIGESTS = frozenset(
+    digest for versions in PROMPT_DEFAULTS.values() for digest in versions.values()
+)
+
+
+def prompt_digest(prompt: str) -> str:
+    return sha256(prompt.encode("utf-8")).hexdigest()
+
+
+def _edited_prompt(stored: str | None) -> str | None:
+    """The stored prompt when an administrator wrote it; ``None`` for a shipped default."""
+    if not stored or prompt_digest(stored) in _DEFAULT_PROMPT_DIGESTS:
+        return None
+    return stored
+
+
 def options_from_spec(spec: dict) -> InstallOptions:
     """Recover the administrator's choices from a stored preset spec (repair path).
 
     Faithful, not defaulted: every editable member comes back exactly as stored, so a
     repair with an empty body re-derives the same spec (new bundle release aside) and
     an administrator's earlier edits — including a system prompt that differs from
-    this build's constant — survive until an explicit change or reset. A knob the
+    this build's constant — survive until an explicit change or reset. A stored prompt
+    that is a shipped default (``PROMPT_DEFAULTS``) is no edit: it comes back as ``None``
+    so the repair takes this build's default. A knob the
     stored spec never had (pre-SE-040 rows: ``max_tokens``, ``reasoning_effort``)
     stays absent rather than jumping to the catalogue default.
     """
@@ -437,7 +468,7 @@ def options_from_spec(spec: dict) -> InstallOptions:
         model_source=spec.get("model_source") or None,
         max_tokens=spec.get("max_tokens"),
         reasoning_effort=spec.get("reasoning_effort"),
-        system_prompt=spec.get("system_prompt") or None,
+        system_prompt=_edited_prompt(spec.get("system_prompt")),
         max_iterations=spec.get("max_iterations"),
         timeout_seconds=spec.get("timeout_seconds"),
         knowledge_bases=tuple(
