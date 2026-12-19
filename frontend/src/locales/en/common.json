@@ -2404,13 +2404,13 @@
     "marketplace.workshop": "Use the refund workshop card to export an unbound recipe.",
     "agent.workshop_identity": "Confirm Agent identity when selecting a new workshop Context.",
     "agent.workshop_disabled": "The workshop is unavailable here. Select the assigned Dev project.",
-    "greenlight_steward.unavailable": "The Greenlight steward is available only in the refund lab project, once the operator has installed the AWS Greenlight for Agents plugin.",
+    "greenlight_steward.unavailable": "Greenlight is not available here: the operator has not installed the AWS Greenlight for Agents plugin, or this is not the refund lab project.",
     "greenlight_steward.not_installed": "An administrator installs the Greenlight steward preset first (System presets).",
     "greenlight_steward.busy": "The steward is still answering in this conversation. Wait for it to finish.",
     "greenlight_steward.bad_message": "Write a message of up to 20,000 characters.",
     "greenlight_change.closed": "This change was already decided, or it expired. Ask the steward to propose it again.",
     "greenlight_change.bad_code": "The confirmation code does not match. Type the code shown on the change.",
-    "greenlight_change.out_of_scope": "This change no longer matches the lab's gateway and was not run. Ask the steward to plan it again.",
+    "greenlight_change.out_of_scope": "This change no longer matches this conversation's gateway and was not run. Ask the steward to plan it again.",
     "agent.workshop_mismatch": "Check the project, source connection and dedicated refund Gateway with your instructor.",
     "agent.workshop_mode": "Create a new agent to switch classroom mode.",
     "agent.workshop_role": "Ask the instructor to enable a dedicated execution role.",
@@ -3600,7 +3600,9 @@
     "greenlight_steward.no_policy_engine": "Attach a policy engine to the gateway on the governance page first.",
     "greenlight_steward.no_results_bucket": "This workspace has no bucket for Greenlight's results. The operator sets results_bucket in the Greenlight settings.",
     "greenlight_steward.preview_unavailable": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
-    "greenlight_steward.scope_changed": "The gateway's policy engine changed since this conversation opened. Open a new conversation for it."
+    "greenlight_steward.scope_changed": "The gateway's policy engine changed since this conversation opened. Open a new conversation for it.",
+    "greenlight_change.state_changed": "The project's plans or policy sets changed after this change was requested, so it was not run. Ask the steward to propose it again.",
+    "greenlight_steward.plugin_unverified": "The installed AWS Greenlight for Agents plugin is not the release this console was reviewed for. The operator installs release 0.2.1."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",

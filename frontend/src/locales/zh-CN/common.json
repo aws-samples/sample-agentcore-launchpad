@@ -2404,13 +2404,13 @@
     "marketplace.workshop": "请通过退款课堂卡片导出未绑定的配方。",
     "agent.workshop_identity": "选择新的课堂上下文时，请确认使用智能体身份。",
     "agent.workshop_disabled": "此处未开放退款实验，请选择指定的开发项目。",
-    "greenlight_steward.unavailable": "Greenlight 助手只在退款实验项目中提供，且需要运维人员先安装 AWS Greenlight for Agents 插件。",
+    "greenlight_steward.unavailable": "这里不能使用 Greenlight：运维方尚未安装 AWS Greenlight for Agents 插件，或者这不是退款实验项目。",
     "greenlight_steward.not_installed": "请管理员先在“系统预置”中安装 Greenlight 助手。",
     "greenlight_steward.busy": "助手仍在回复本会话，请等它完成。",
     "greenlight_steward.bad_message": "消息不能超过 20,000 个字符。",
     "greenlight_change.closed": "此变更已处理或已过期，请让助手重新提出。",
     "greenlight_change.bad_code": "确认码不匹配，请输入变更上显示的确认码。",
-    "greenlight_change.out_of_scope": "此变更已不符合实验网关，未执行。请让助手重新规划。",
+    "greenlight_change.out_of_scope": "此变更已不符合本对话的网关，未执行。请让助手重新规划。",
     "agent.workshop_mismatch": "请与讲师核对项目、资料连接和专用退款网关。",
     "agent.workshop_mode": "请新建智能体以切换课堂模式。",
     "agent.workshop_role": "请联系讲师启用专属执行角色。",
@@ -3600,7 +3600,9 @@
     "greenlight_steward.no_policy_engine": "请先在网关治理页面为该网关关联策略引擎。",
     "greenlight_steward.no_results_bucket": "此工作区没有存放 Greenlight 结果的存储桶，需由运维人员在 Greenlight 设置中配置 results_bucket。",
     "greenlight_steward.preview_unavailable": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
-    "greenlight_steward.scope_changed": "自本会话打开以来，该网关的策略引擎已变化。请为它新开一个会话。"
+    "greenlight_steward.scope_changed": "自本会话打开以来，该网关的策略引擎已变化。请为它新开一个会话。",
+    "greenlight_change.state_changed": "请求这项变更之后，项目中的计划或策略集已经改变，所以没有运行。请让助手重新提出。",
+    "greenlight_steward.plugin_unverified": "已安装的 AWS Greenlight for Agents 插件不是本控制台审查过的版本。请运维方安装 0.2.1 版本。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
