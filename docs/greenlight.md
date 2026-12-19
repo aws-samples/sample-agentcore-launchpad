@@ -301,8 +301,8 @@ does not do yet.
   to put its text in the `stdin` field.
 - **Saved settings.** `project.config save` writes the target the plugin's later
   actions read the gateway from. Launchpad writes its gateway id, ARN, policy engine
-  ARN, gateway role (in the plugin's `{"gatewayId", "arn"}` form) and, when the
-  model gave none, the target's name, plus the Region, account, profile and results
+  ARN, gateway role (in the plugin's `{"gatewayId", "arn"}` form) and the target's
+  name (the gateway's own, which the plugin shows in plans and pages), plus the Region, account, profile and results
   location, whatever the model sent; it drops `sources`. Before every action and again
   before a confirmed change runs, the backend reads the project's
   `.greenlight/config.json` back and refuses to run when it names anything outside the

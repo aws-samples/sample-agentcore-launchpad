@@ -146,7 +146,7 @@ def test_saved_settings_name_only_the_scope(monkeypatch):  # F1 and the H1 retar
     cmd = parse("project.config save --project-dir <project> --input - --onboarding",
                 json.dumps(sent))
     saved = json.loads(cmd.stdin)
-    assert saved["target"] == {"gatewayId": GW, "name": "x", "arn": GW_ARN, "logGroup": LOGS,
+    assert saved["target"] == {"gatewayId": GW, "name": "gw", "arn": GW_ARN, "logGroup": LOGS,
                                "policyEngineArn": ENGINE_ARN,
                                "gatewayRole": {"gatewayId": GW, "arn": ROLE}}
     assert saved["targetType"] == "agentcore" and saved["profile"] == binding.PROFILE
@@ -283,6 +283,13 @@ def test_a_gateway_role_outside_the_scope_is_refused(role):
         parse("project.config save --input -", json.dumps({
             "targetType": "agentcore",
             "target": {"gatewayId": GW, "name": "x", "arn": GW_ARN, "gatewayRole": role}}))
+
+
+def test_the_target_name_is_always_the_scopes():  # review 2 L2
+    cmd = parse("project.config save --input -", json.dumps({
+        "targetType": "agentcore",
+        "target": {"gatewayId": GW, "name": "payments-gateway", "arn": GW_ARN}}))
+    assert json.loads(cmd.stdin)["target"]["name"] == SCOPE.gateway_name
 
 
 def test_a_scope_without_a_gateway_role_saves_none():

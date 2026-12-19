@@ -488,8 +488,8 @@ def _pin_settings(scope: GreenlightScope, data: Any, profile: str) -> Any:
             "arn": scope.gateway_arn,
             "policyEngineArn": scope.engine_arn,
         }
-        if not isinstance(fixed.get("name"), str) or not fixed["name"]:
-            fixed["name"] = scope.gateway_name
+        # the plugin shows the name in plans and pages: always the scope's gateway's
+        fixed["name"] = scope.gateway_name
         if scope.gateway_role_arn:
             # the plugin's shape: the target's own gateway and the role's ARN
             fixed["gatewayRole"] = {"gatewayId": scope.gateway_id,
