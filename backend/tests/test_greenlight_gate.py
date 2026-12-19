@@ -134,7 +134,7 @@ def test_saved_settings_name_only_the_scope(monkeypatch):  # F1 and the H1 retar
         "target": {"gatewayId": other, "name": "x", "arn": GW_ARN, "logGroup": LOGS,
                    "policyEngineArn": ENGINE_ARN.replace(ENGINE, "eng-other00000")},
         "profile": "admin", "region": REGION, "account": ACCOUNT,
-        "resultsBucket": "greenlight-results-x", "resultsKeyPrefix": "elsewhere/",
+        "resultsBucket": BUCKET, "resultsKeyPrefix": "elsewhere/",
     }
     # an id the scope does not own is refused outright wherever it appears
     with pytest.raises(commands.CommandError):
@@ -155,6 +155,20 @@ def test_saved_settings_name_only_the_scope(monkeypatch):  # F1 and the H1 retar
                 {"target": {"gatewayId": "x", "logGroup": "/aws/other"}}):
         with pytest.raises(commands.CommandError):
             parse("project.config save --input -", json.dumps(bad))
+
+
+@pytest.mark.parametrize("stdin", [
+    {"bucket": "attacker-bucket"}, {"resultsBucket": "greenlight-results-x"},
+    {"source": {"bucketName": "other-logs"}}, {"buckets": ["other-logs"]},
+    {"bucket": {"name": "x"}},
+])
+def test_a_bucket_member_names_only_the_results_bucket(stdin):  # live test, item 2
+    with pytest.raises(commands.CommandError):
+        parse("services.check ask --input -", json.dumps(stdin))
+
+
+def test_the_results_bucket_and_an_empty_one_pass():
+    parse("services.check ask --input -", json.dumps({"bucket": BUCKET, "bucketName": ""}))
 
 
 @pytest.mark.parametrize("key", ["region", "awsRegion", "account", "gatewayId",

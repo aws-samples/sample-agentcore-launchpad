@@ -420,6 +420,15 @@ def _walk(scope: GreenlightScope, value: Any, profile: str, path: str, depth: in
                 if not isinstance(item, str):
                     raise CommandError("bad_command", f"{here} must be a profile name")
                 out[key] = profile
+            elif "bucket" in low and isinstance(item, (str, list, dict)):
+                # a bucket member names the scope's results bucket, or nothing
+                names = item if isinstance(item, list) else [item]  # a dict is refused below
+                for name in names:
+                    if not isinstance(name, str):
+                        raise CommandError("bad_command", f"{here} must be a bucket name")
+                    if name and name != scope.results_bucket:
+                        raise _out(f"{here} names bucket {name}")
+                out[key] = _walk(scope, item, profile, here, depth + 1, True)
             elif low in _SIDE_PROFILE_KEYS:
                 if item not in ("", None, profile):
                     raise CommandError("out_of_scope", f"{here} must be {profile} or empty")

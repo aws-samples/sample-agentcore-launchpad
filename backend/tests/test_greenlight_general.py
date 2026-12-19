@@ -146,9 +146,11 @@ def test_commands_are_checked_against_the_gateway_scope():
         with pytest.raises(commands.CommandError):
             parse(s, f"sh scripts/run project.runs abandon --reason {arn}")
     parse(s, f"sh scripts/run agentcore.gateways get --gateway {GW}")
-    # the results bucket in saved settings is the scope's, whatever the model sent
-    saved = parse(s, "sh scripts/run project.config save --input -",
-                  json.dumps({"resultsBucket": "greenlight-results-x"}))
+    # a bucket member names the scope's results bucket or nothing
+    with pytest.raises(commands.CommandError):
+        parse(s, "sh scripts/run project.config save --input -",
+              json.dumps({"resultsBucket": "greenlight-results-x"}))
+    saved = parse(s, "sh scripts/run project.config save --input -", json.dumps({}))
     assert json.loads(saved.stdin)["resultsBucket"] == BUCKET
 
 

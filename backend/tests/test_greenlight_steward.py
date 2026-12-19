@@ -198,11 +198,11 @@ def test_plan_and_review_are_not_gated(steward):
 def test_stdin_json_pins_profile_and_checks_bucket_and_arns(steward):
     cmd = parse(steward, "sh scripts/run project.config save --project-dir <project> --input -",
                 json.dumps({"profile": "admin", "region": REGION,
-                            "resultsBucket": "greenlight-results-x",
+                            "resultsBucket": BUCKET,
                             "gatewayArn": steward.gateway_arn}))
     saved = json.loads(cmd.stdin)
     assert saved["profile"] == binding.PROFILE and saved["resultsBucket"] == BUCKET
-    for bad in ({"region": "us-west-2"},
+    for bad in ({"region": "us-west-2"}, {"resultsBucket": "greenlight-results-x"},
                 {"target": {"arn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:gateway/x"}},
                 {"enforceProfile": "admin"}):
         with pytest.raises(commands.CommandError):
