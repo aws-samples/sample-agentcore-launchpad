@@ -59,6 +59,8 @@ class GreenlightScope:
     # extra CloudWatch Logs groups the gateway's APPLICATION_LOGS go to (the refund lab
     # names its own); ``log_groups`` adds the conventional vended-logs name
     extra_log_groups: tuple[str, ...] = ()
+    # the gateway's name (GetGateway's `name`), which some plugin questions take
+    name: str = ""
 
     # ---- derived names ----
     @property
@@ -87,6 +89,11 @@ class GreenlightScope:
 
     def log_group_ok(self, name: str) -> bool:
         return name in self.log_groups
+
+    @property
+    def gateway_name(self) -> str:
+        """The gateway's name; an AgentCore gateway id is ``<name>-<10 characters>``."""
+        return self.name or self.gateway_id.rsplit("-", 1)[0]
 
     @property
     def gateway_role_name(self) -> str:
@@ -225,6 +232,7 @@ def refund_lab_scope(ws: Any, project: str | None, cfg: Any) -> GreenlightScope 
         context_read=True,
         # the lab's gateway delivers its APPLICATION_LOGS here (instructor/lab.py)
         extra_log_groups=(f"{VENDED_GATEWAY_LOGS}{lab.prefix}",),
+        name=f"{lab.prefix}-refund",
     )
 
 

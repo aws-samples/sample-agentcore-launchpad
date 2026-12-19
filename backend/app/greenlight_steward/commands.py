@@ -432,8 +432,14 @@ def _pin_settings(scope: GreenlightScope, data: Any, profile: str) -> Any:
             "arn": scope.gateway_arn,
             "policyEngineArn": scope.engine_arn,
         }
+        if not isinstance(fixed.get("name"), str) or not fixed["name"]:
+            fixed["name"] = scope.gateway_name
         if scope.gateway_role_arn:
-            fixed["gatewayRole"] = scope.gateway_role_arn
+            # the plugin's shape: the target's own gateway and the role's ARN
+            fixed["gatewayRole"] = {"gatewayId": scope.gateway_id,
+                                    "arn": scope.gateway_role_arn}
+        else:
+            fixed.pop("gatewayRole", None)
         if log_group in (None, ""):
             fixed.pop("logGroup", None)
         pinned["targetType"] = "agentcore"

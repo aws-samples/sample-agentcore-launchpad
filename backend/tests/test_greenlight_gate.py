@@ -149,7 +149,8 @@ def test_saved_settings_name_only_the_scope(monkeypatch):  # F1 and the H1 retar
                 json.dumps(sent))
     saved = json.loads(cmd.stdin)
     assert saved["target"] == {"gatewayId": GW, "name": "x", "arn": GW_ARN, "logGroup": LOGS,
-                               "policyEngineArn": ENGINE_ARN, "gatewayRole": ROLE}
+                               "policyEngineArn": ENGINE_ARN,
+                               "gatewayRole": {"gatewayId": GW, "arn": ROLE}}
     assert saved["targetType"] == "agentcore" and saved["profile"] == binding.PROFILE
     assert (saved["resultsBucket"], saved["resultsKeyPrefix"]) == (BUCKET, PREFIX)
     for bad in ({"targetType": "strands-box"}, {"target": "gw"},
@@ -176,6 +177,33 @@ def test_sources_are_not_saved_and_fetch_takes_no_source_id():  # review N1
     assert err.value.reason == "unknown_option"
 
 
+@pytest.mark.parametrize("role", [ROLE, {"gatewayId": "x", "arn": ROLE}, {"arn": ROLE}])
+def test_the_gateway_role_is_written_in_the_plugins_shape(role):  # review B1
+    cmd = parse("project.config save --input -", json.dumps({
+        "targetType": "agentcore",
+        "target": {"gatewayId": GW, "name": "x", "arn": GW_ARN, "gatewayRole": role}}))
+    assert json.loads(cmd.stdin)["target"]["gatewayRole"] == {"gatewayId": GW, "arn": ROLE}
+
+
+@pytest.mark.parametrize("role", ["arn:aws:iam::123456789012:role/other",
+                                  {"gatewayId": GW, "arn": "arn:aws:iam::123456789012:role/x"},
+                                  {"gatewayId": "other-gw-0123456789", "arn": ROLE}])
+def test_a_gateway_role_outside_the_scope_is_refused(role):
+    with pytest.raises(commands.CommandError):
+        parse("project.config save --input -", json.dumps({
+            "targetType": "agentcore",
+            "target": {"gatewayId": GW, "name": "x", "arn": GW_ARN, "gatewayRole": role}}))
+
+
+def test_a_scope_without_a_gateway_role_saves_none():
+    bare = scopes.GreenlightScope(
+        kind="gateway", key=GW, account=ACCOUNT, region=REGION, gateway_id=GW,
+        engine_id=ENGINE, results_bucket=BUCKET, results_prefix=PREFIX)
+    cmd = parse("project.config save --input -", json.dumps({
+        "targetType": "agentcore",
+        "target": {"gatewayId": GW, "arn": GW_ARN}}), scope=bare)
+    target = json.loads(cmd.stdin)["target"]
+    assert "gatewayRole" not in target and target["name"] == "gw"
 
 
 def test_results_bucket_probe_writes_only_under_the_scope_prefix():
