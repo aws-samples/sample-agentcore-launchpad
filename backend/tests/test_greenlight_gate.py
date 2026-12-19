@@ -431,7 +431,7 @@ def test_the_plugins_normal_flow_passes(command, stdin):
 @pytest.mark.parametrize("command,kinds", [
     ("project.approval approve --project-dir <project> --answer act-1", {"approve"}),
     ("agentcore.deploy apply --project-dir <project> --deployment d-1 --answer act-2",
-     {"enforce", "switch_to_enforce", "switch_to_log_only", "rollback", "remove"}),
+     set(commands.APPLY_KINDS)),
     ("agentcore.deploy accept --project-dir <project> --answer act-3", {"accept"}),
 ])
 def test_the_changes_still_wait_for_the_user(command, kinds):

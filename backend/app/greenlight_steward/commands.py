@@ -203,20 +203,23 @@ ACTIONS: dict[tuple[str, str], dict[str, Option]] = {
 CONTEXT_MODULES = frozenset({"context.discover", "context.graphs", "context.read"})
 
 ChangeKind = Literal[
-    "approve", "enforce", "switch_to_enforce", "switch_to_log_only", "rollback", "remove",
-    "accept",
+    "approve", "enforce", "deploy_log_only", "deploy_per_policy", "back_to_log_only",
+    "switch_to_enforce", "switch_to_log_only", "rollback", "remove", "accept",
 ]
 CHANGE_KINDS: tuple[str, ...] = (
-    "approve", "enforce", "switch_to_enforce", "switch_to_log_only", "rollback", "remove",
-    "accept",
+    "approve", "enforce", "deploy_log_only", "deploy_per_policy", "back_to_log_only",
+    "switch_to_enforce", "switch_to_log_only", "rollback", "remove", "accept",
 )
+# the kinds an `agentcore.deploy apply` can be, read from its plan (state.plan_kind)
+APPLY_KINDS = frozenset({
+    "enforce", "deploy_log_only", "deploy_per_policy", "back_to_log_only",
+    "switch_to_enforce", "switch_to_log_only", "rollback", "remove",
+})
 # The actions that approve, or change what is enforced: (module, action) → the kinds
 # such a change can be. The kind on the card is read from the project (``state``).
 GATED: dict[tuple[str, str], frozenset[str]] = {
     ("project.approval", "approve"): frozenset({"approve"}),
-    ("agentcore.deploy", "apply"): frozenset(
-        {"enforce", "switch_to_enforce", "switch_to_log_only", "rollback", "remove"}
-    ),
+    ("agentcore.deploy", "apply"): APPLY_KINDS,
     ("agentcore.deploy", "accept"): frozenset({"accept"}),
 }
 

@@ -40,6 +40,9 @@ RUNNING_STALE = timedelta(seconds=runner.ACTION_TIMEOUT_S + 300)
 KIND_LABELS = {
     "approve": "Approve",
     "enforce": "Enforce",
+    "deploy_log_only": "Deploy as log only",
+    "deploy_per_policy": "Deploy per policy",
+    "back_to_log_only": "Back to log only",
     "switch_to_enforce": "Switch to enforce",
     "switch_to_log_only": "Switch to log only",
     "rollback": "Rollback",

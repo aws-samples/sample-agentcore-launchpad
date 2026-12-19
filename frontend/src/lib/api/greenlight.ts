@@ -70,8 +70,8 @@ export type GreenlightStatus =
 export type GreenlightScopeRequest = { kind: "refund_lab" } | { kind: "gateway"; gateway_id: string };
 
 export type GreenlightChangeKind =
-  | "approve" | "enforce" | "switch_to_enforce" | "switch_to_log_only" | "rollback" | "remove"
-  | "accept";
+  | "approve" | "enforce" | "deploy_log_only" | "deploy_per_policy" | "back_to_log_only"
+  | "switch_to_enforce" | "switch_to_log_only" | "rollback" | "remove" | "accept";
 export type GreenlightChangeStatus =
   | "pending" | "running" | "executed" | "failed" | "unknown" | "rejected" | "expired"
   | "superseded";
@@ -81,6 +81,7 @@ export interface GreenlightPlan {
   deployment: string;
   kind: string | null;
   mode: string | null;
+  stop_enforcing?: boolean;
   changes: Array<Record<string, unknown>>;
 }
 

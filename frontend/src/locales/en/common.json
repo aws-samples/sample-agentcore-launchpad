@@ -13130,6 +13130,9 @@
       "kind": {
         "approve": "Approve",
         "enforce": "Enforce",
+        "deploy_log_only": "Deploy as log only",
+        "deploy_per_policy": "Deploy per policy",
+        "back_to_log_only": "Back to log only",
         "switch_to_enforce": "Switch to enforce",
         "rollback": "Rollback",
         "remove": "Remove",

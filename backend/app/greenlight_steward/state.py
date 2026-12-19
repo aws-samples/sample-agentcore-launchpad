@@ -189,6 +189,13 @@ def plan_kind(project: Path, deployment: str) -> str:
             return "switch_to_log_only"
         raise CommandError("plan_unknown", f"plan {deployment} switches the engine to {to!r}")
     if kind == "deploy":
+        if plan.get("stopEnforcing"):
+            return "back_to_log_only"
+        mode = plan.get("mode")
+        if mode in ("log-only", "log-only-engine"):
+            return "deploy_log_only"
+        if mode == "per-policy":
+            return "deploy_per_policy"
         return "enforce"
     raise CommandError("plan_unknown", f"plan {deployment} is a {kind!r} plan")
 
@@ -204,4 +211,4 @@ def plan_summary(project: Path, deployment: str) -> dict[str, Any]:
         changes.append({k: change.get(k) for k in ("op", "name", "policy", "to", "from")
                         if change.get(k) is not None})
     return {"deployment": deployment, "kind": plan.get("kind"), "mode": plan.get("mode"),
-            "changes": changes}
+            "stop_enforcing": bool(plan.get("stopEnforcing")), "changes": changes}

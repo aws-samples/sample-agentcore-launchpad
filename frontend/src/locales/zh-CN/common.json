@@ -13130,6 +13130,9 @@
       "kind": {
         "approve": "Approve（批准）",
         "enforce": "Enforce（执行）",
+        "deploy_log_only": "部署为仅记录",
+        "deploy_per_policy": "按策略部署",
+        "back_to_log_only": "回到仅记录",
         "switch_to_enforce": "Switch to enforce（切换为强制）",
         "rollback": "Rollback（回滚）",
         "remove": "Remove（移除）",

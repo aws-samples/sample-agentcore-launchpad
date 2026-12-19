@@ -479,6 +479,22 @@ def test_a_deployment_prefix_is_written_out_in_full(steward):
     assert state.resolve_deployment(steward.project_dir, "0009") == "0009"
 
 
+@pytest.mark.parametrize("plan,expected", [
+    ({"kind": "deploy", "mode": "enforce"}, "enforce"),
+    ({"kind": "deploy", "mode": "log-only"}, "deploy_log_only"),
+    ({"kind": "deploy", "mode": "log-only-engine"}, "deploy_log_only"),
+    ({"kind": "deploy", "mode": "per-policy"}, "deploy_per_policy"),
+    ({"kind": "deploy", "mode": "log-only", "stopEnforcing": True}, "back_to_log_only"),
+])
+def test_deploy_plans_say_how_they_deploy(steward, plan, expected):
+    folder = steward.project_dir / ".greenlight" / "deployments" / "d1"
+    folder.mkdir(parents=True)
+    (folder / "plan.json").write_text(json.dumps(
+        {**plan, "changes": [{"op": "create", "name": "p1"}]}))
+    assert state.plan_kind(steward.project_dir, "d1") == expected
+    assert expected in commands.APPLY_KINDS and expected in changes.KIND_LABELS
+
+
 class FakeLogs:
     def __init__(self, fail=False):
         self.fail = fail

@@ -177,7 +177,7 @@ def test_mode_engine_and_owner_flags_are_still_checked(steward, command, reason)
      {"approve"}),
     ("sh scripts/run agentcore.deploy apply --project-dir <project> --deployment d1 "
      "--answer act-2",
-     {"enforce", "switch_to_enforce", "switch_to_log_only", "rollback", "remove"}),
+     set(commands.APPLY_KINDS)),
     ("sh scripts/run agentcore.deploy accept --project-dir <project> --answer act-3",
      {"accept"}),
 ])
