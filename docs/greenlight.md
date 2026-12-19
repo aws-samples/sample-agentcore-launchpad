@@ -119,13 +119,38 @@ the plugin folder** (a new release, an edited file), so the check runs again.
 
 **Upgrading from a preview build of this feature.** Builds before the review kept one
 project folder per scope directly under `data/greenlight-steward/`
-(`<account>-<region>-<scope>/`). This build uses
-`data/greenlight-steward/projects/<account>-<region>-<scope>-<owner>/`, so an old folder
-is no longer used, and policies it deployed belong to a plugin project id the new
-folders do not know (they show as another project's policies). Before upgrading, run
-Remove (or Rollback) for every gateway the old build deployed to, then upgrade, then
-delete the old folders (`data/greenlight-steward/<account>-<region>-*`) and their
-`aws-config` files. On a host that never ran the old build there is nothing to do.
+(`<account>-<region>-<scope>/`, each with its own `aws-config`). This build uses
+`data/greenlight-steward/projects/<account>-<region>-<scope>-<owner>/` and
+`data/greenlight-steward/private/`, and never reads or removes the old folders. Policies
+an old folder deployed belong to a plugin project id the new folders do not know, so the
+new build shows them as another project's policies. Nothing cleans this up
+automatically. On a host that ran the old build:
+
+1. **Before upgrading**, in the old build, run Remove (or Rollback) for every gateway it
+   deployed to, so no policy of an old project stays on a gateway.
+2. Upgrade and restart the backend.
+3. As the backend's service user, from the repository root, list the old folders. They
+   are the direct children of `data/greenlight-steward/` other than `projects` and
+   `private`:
+
+   ```
+   find data/greenlight-steward -mindepth 1 -maxdepth 1 -type d ! -name projects ! -name private
+   ```
+
+4. Check that each one is an old project folder (it holds `.greenlight/` and
+   `aws-config`), then delete those folders, and only those:
+
+   ```
+   find data/greenlight-steward -mindepth 1 -maxdepth 1 -type d ! -name projects ! -name private -exec rm -r -- {} +
+   ```
+
+   Do not delete `projects/` or `private/`: they hold the current conversations' plugin
+   state and the private AWS config.
+
+If you skipped step 1, the old project's policies stay on the gateway after the
+folders are gone. Remove them on the governance page (they are named with the old
+project's `pb_<id>_` prefix), or, before deleting the folders, run the old build again
+and Remove from there. On a host that never ran the old build there is nothing to do.
 
 ## Preview limits
 
