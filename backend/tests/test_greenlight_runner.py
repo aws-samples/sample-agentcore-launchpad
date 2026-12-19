@@ -461,3 +461,38 @@ def test_the_gateways_own_log_group_may_be_picked(steward):
     state.check(steward.project_dir, SCOPE)
 
 
+class FakeLogs:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def describe_delivery_sources(self, **kw):
+        if self.fail:
+            raise RuntimeError("AccessDenied")
+        gw = SCOPE.gateway_arn
+        return {"deliverySources": [
+            {"name": "src-app", "resourceArns": [gw], "logType": "APPLICATION_LOGS"},
+            {"name": "src-traces", "resourceArns": [gw], "logType": "TRACES"},
+            {"name": "src-other", "resourceArns": ["arn:x"], "logType": "APPLICATION_LOGS"}]}
+
+    def describe_deliveries(self, **kw):
+        base = f"arn:aws:logs:{REGION}:{ACCOUNT}:delivery-destination:"
+        return {"deliveries": [
+            {"deliverySourceName": "src-app", "deliveryDestinationArn": base + "dest-a"},
+            {"deliverySourceName": "src-app", "deliveryDestinationArn": base + "dest-x"},
+            {"deliverySourceName": "src-other", "deliveryDestinationArn": base + "dest-o"}]}
+
+    def get_delivery_destination(self, name):
+        arns = {
+            "dest-a": f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:/custom/orders-gw:*",
+            "dest-x": f"arn:aws:logs:{REGION}:999999999999:log-group:/elsewhere",
+        }
+        return {"deliveryDestination": {"deliveryDestinationConfiguration": {
+            "destinationResourceArn": arns.get(name, "arn:aws:s3:::b")}}}
+
+
+def test_the_gateways_delivered_log_groups_join_the_scope():
+    ws = SimpleNamespace(account_id=ACCOUNT, region=REGION, client=lambda name: FakeLogs())
+    assert scopes.delivered_log_groups(ws, SCOPE.gateway_arn) == ("/custom/orders-gw",)
+    failing = SimpleNamespace(account_id=ACCOUNT, region=REGION,
+                              client=lambda name: FakeLogs(fail=True))
+    assert scopes.delivered_log_groups(failing, SCOPE.gateway_arn) == ()

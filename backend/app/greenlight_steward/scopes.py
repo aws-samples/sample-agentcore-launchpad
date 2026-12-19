@@ -286,6 +286,7 @@ def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> Greenligh
         raise _unavailable("no_results_bucket", "This workspace has no artifacts bucket; "
                            "set results_bucket in the Greenlight settings")
     targets = policy_api.list_gateway_target_details(control, gateway_id)
+    log_groups = delivered_log_groups(ws, str(gateway["gatewayArn"]))
     return GreenlightScope(
         kind="gateway",
         key=gateway_id,
@@ -296,5 +297,56 @@ def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> Greenligh
         results_bucket=location[0],
         results_prefix=location[1],
         gateway_role_arn=str(gateway.get("roleArn") or ""),
+        extra_log_groups=log_groups,
+        name=str(gateway.get("name") or ""),
         target_function_arns=_target_functions(targets),
     )
+
+
+def delivered_log_groups(ws: Any, gateway_arn: str) -> tuple[str, ...]:
+    """The CloudWatch Logs groups the gateway's APPLICATION_LOGS are delivered to, in
+    the workspace's own account and Region: DescribeDeliverySources (the gateway's),
+    DescribeDeliveries (theirs) and GetDeliveryDestination (each one's log group).
+    Best effort: a read that fails leaves only the conventional name
+    (``GreenlightScope.log_groups``); the scope never widens past exact names."""
+    client_of = getattr(ws, "client", None)
+    if client_of is None:
+        return ()
+    try:
+        logs = client_of("logs")
+        sources: set[str] = set()
+        token = None
+        while True:
+            page = logs.describe_delivery_sources(**({"nextToken": token} if token else {}))
+            for source in page.get("deliverySources") or []:
+                if (gateway_arn in (source.get("resourceArns") or [])
+                        and source.get("logType") == "APPLICATION_LOGS"):
+                    sources.add(str(source.get("name")))
+            token = page.get("nextToken")
+            if not token:
+                break
+        if not sources:
+            return ()
+        destinations: set[str] = set()
+        token = None
+        while True:
+            page = logs.describe_deliveries(**({"nextToken": token} if token else {}))
+            for delivery in page.get("deliveries") or []:
+                if delivery.get("deliverySourceName") in sources:
+                    arn = str(delivery.get("deliveryDestinationArn") or "")
+                    destinations.add(arn.rsplit(":delivery-destination:", 1)[-1])
+            token = page.get("nextToken")
+            if not token:
+                break
+        prefix = f"arn:aws:logs:{ws.region}:{ws.account_id}:log-group:"
+        found: list[str] = []
+        for name in sorted(destinations):
+            config = (logs.get_delivery_destination(name=name).get("deliveryDestination")
+                      or {}).get("deliveryDestinationConfiguration") or {}
+            arn = str(config.get("destinationResourceArn") or "")
+            if arn.startswith(prefix):
+                group = arn[len(prefix):]
+                found.append(group[:-2] if group.endswith(":*") else group)
+        return tuple(sorted(set(found)))
+    except Exception:  # noqa: BLE001 — best effort: the conventional name still applies
+        return ()
