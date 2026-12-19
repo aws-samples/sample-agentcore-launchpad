@@ -1524,9 +1524,12 @@ class _HarnessControl:
             pass
 
     def __init__(self, statuses=("DELETING", None), missing=False, targets=None,
-                 target_delete="ok", target_statuses=("DELETING", None)):
+                 target_delete="ok", target_statuses=("DELETING", None),
+                 delete_denied=False):
         self.statuses = list(statuses)  # None ⇒ ResourceNotFound
         self.missing = missing
+        # AgentCore's answer to DeleteHarness on a harness that is already gone
+        self.delete_denied = delete_denied
         self.calls: list[tuple] = []
         self.targets = list(targets or [])  # [{name, targetId}]
         self.target_delete = target_delete  # ok | denied | notfound
@@ -1535,6 +1538,8 @@ class _HarnessControl:
 
     def delete_harness(self, harnessId):
         self.calls.append(("delete", harnessId))
+        if self.delete_denied:
+            raise self.exceptions.AccessDeniedException(harnessId)
         if self.missing:
             raise self.exceptions.ResourceNotFoundException(harnessId)
         return {"harness": {"harnessId": harnessId, "status": "DELETING"}}
@@ -1755,6 +1760,40 @@ def test_teardown_that_does_not_finish_stays_uninstalling_and_retryable(
         # the retry deleted the PINNED target and never resolved a name again
         assert ("delete", "t-old") in control2.target_calls
         assert all(c[0] != "list" for c in control2.target_calls)
+
+
+def test_a_retried_uninstall_takes_access_denied_on_a_deleted_harness_as_gone(
+    client, monkeypatch
+):
+    """Seen on a test event: the first attempt timed out while the harness was
+    DELETING; on the retry AgentCore answered DeleteHarness with AccessDenied because
+    the harness was already gone. GetHarness's ResourceNotFound proves it, so the
+    retry finishes; an AccessDenied on a harness that still exists stays a failure."""
+    agent_id = _active_preset(client)
+    _strict_stubs(monkeypatch, _HarnessControl(["DELETING"]), agent_id=agent_id)
+    monkeypatch.setattr(uninstall_module, "HARNESS_GONE_TIMEOUT_S", 0)
+    first = client.delete(f"/api/system-agents/{KEY}").json()["job_id"]
+    uninstall_module.execute_uninstall_job(first)
+    assert _job(first).status == "failed"
+    monkeypatch.setattr(uninstall_module, "HARNESS_GONE_TIMEOUT_S", 90)
+    # a denial while the harness still exists: still a failure, nothing marked done
+    still = _HarnessControl(["READY"], delete_denied=True)
+    _strict_stubs(monkeypatch, still, agent_id=agent_id)
+    second = client.delete(f"/api/system-agents/{KEY}").json()["job_id"]
+    uninstall_module.execute_uninstall_job(second)
+    assert _job(second).status == "failed" and _agent(agent_id).status == "uninstalling"
+    assert ("get", "h1") in still.calls
+    # the harness is gone: DeleteHarness → AccessDenied, GetHarness → ResourceNotFound
+    gone = _HarnessControl([None], delete_denied=True)
+    _strict_stubs(monkeypatch, gone, agent_id=agent_id)
+    third = client.delete(f"/api/system-agents/{KEY}").json()["job_id"]
+    uninstall_module.execute_uninstall_job(third)
+    assert _job(third).status == "succeeded" and _agent(agent_id).status == "deleted"
+    assert "already gone" in _job(third).payload["progress"]["harness"]["detail"]
+
+
+def test_the_harness_wait_outlasts_a_slow_delete():
+    assert uninstall_module.HARNESS_GONE_TIMEOUT_S >= 300
 
 
 def test_simultaneous_uninstall_requests_share_one_owner_job(client, monkeypatch):

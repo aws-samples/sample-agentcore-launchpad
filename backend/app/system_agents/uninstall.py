@@ -62,7 +62,7 @@ logger = logging.getLogger("launchpad.system_agents")
 JOB_TYPE = "uninstall_system_agent"
 # Harness / target deletion is asynchronous. Bounded waits: a timeout is a retryable
 # failure, never a success.
-HARNESS_GONE_TIMEOUT_S = 90
+HARNESS_GONE_TIMEOUT_S = 300
 TARGET_GONE_TIMEOUT_S = 60
 POLL_S = 3
 # A QUEUED job may wait this long for a retiring predecessor's lock (the previous
@@ -166,6 +166,26 @@ def _is_not_found(client: Any, exc: BaseException) -> bool:
     return type(exc).__name__ == "ResourceNotFoundException"
 
 
+def _is_access_denied(client: Any, exc: BaseException) -> bool:
+    denied = getattr(getattr(client, "exceptions", None), "AccessDeniedException", None)
+    if denied is not None and isinstance(exc, denied):
+        return True
+    code = (getattr(exc, "response", None) or {}).get("Error", {}).get("Code")
+    return type(exc).__name__ == "AccessDeniedException" or code == "AccessDeniedException"
+
+
+def _harness_gone_after_denied(client: Any, harness_id: str) -> bool:
+    """AgentCore answers DeleteHarness on an already deleted harness with
+    AccessDeniedException, not ResourceNotFound (seen on a retried uninstall whose
+    first attempt timed out while the harness was DELETING). Only GetHarness's
+    ResourceNotFound proves it gone; any other answer leaves the denial standing."""
+    try:
+        hc.get_harness(client, harness_id)
+    except Exception as exc:  # noqa: BLE001
+        return _is_not_found(client, exc)
+    return False
+
+
 def _list_all_targets(control: Any, gateway_id: str) -> list[dict[str, Any]]:
     """Every gateway target across all pages (the shared helper reads one page)."""
     items: list[dict[str, Any]] = []
@@ -248,9 +268,14 @@ def _teardown_harness(agent: Agent, workspace: WorkspaceContext, log) -> str:
         hc.delete_harness(client, agent.resource_id)
         log(f"DeleteHarness accepted for {agent.resource_id}")
     except Exception as exc:  # noqa: BLE001
-        if not _is_not_found(client, exc):
-            raise
-        return "harness already gone"
+        if _is_not_found(client, exc):
+            return "harness already gone"
+        if _is_access_denied(client, exc) and _harness_gone_after_denied(
+            client, agent.resource_id
+        ):
+            return "harness already gone (DeleteHarness → AccessDenied, GetHarness → " \
+                   "ResourceNotFound)"
+        raise
     deadline = time.monotonic() + HARNESS_GONE_TIMEOUT_S
     while True:
         try:
