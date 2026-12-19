@@ -195,6 +195,12 @@ def test_free_text_options_are_not_read_as_resource_names(command):
     parse(command)
 
 
+def test_a_heredoc_says_to_use_stdin():  # review N6
+    with pytest.raises(commands.CommandError) as err:
+        parse("authoring.gate check --input - <<'EOF'\n{\"ok\": true}\nEOF")
+    assert "stdin" in str(err.value)
+
+
 def test_project_asks_runtime_takes_the_gateways_name():  # review N4
     named = scopes.GreenlightScope(
         kind="gateway", key=GW, account=ACCOUNT, region=REGION, gateway_id=GW,

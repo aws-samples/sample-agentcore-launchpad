@@ -533,6 +533,12 @@ def parse(
     i = 0
     while i < len(rest):
         token = rest[i]
+        if token.startswith("<<"):
+            raise CommandError(
+                "bad_command",
+                "no heredoc here: put the text between the heredoc markers in the "
+                "`stdin` field and write `--input -`",
+            )
         if not token.startswith("--") or token == "--":
             raise CommandError(
                 "bad_command",
