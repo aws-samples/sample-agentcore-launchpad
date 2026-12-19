@@ -306,7 +306,7 @@ export function V3ChangeCard({
         <ShieldCheck size={14} aria-hidden="true" />
         <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
         <Chip s={SIGNAL[change.status]}>{t(`v2.greenlight.status.${change.status}`)}</Chip>
-        {change.decided_by && change.status !== "pending" && (
+        {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
           <span className="v3-greenlight-hint">{t("v2.greenlight.decidedBy", { name: change.decided_by })}</span>
         )}
       </header>

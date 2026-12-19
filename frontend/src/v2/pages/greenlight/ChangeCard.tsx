@@ -38,7 +38,7 @@ export function ChangeCard({
         <Tag tone={changeTone(change.status)} dot={isRunning(change)} testId="greenlight-change-status">
           {t(`v2.greenlight.status.${change.status}`)}
         </Tag>
-        {change.decided_by && change.status !== "pending" && (
+        {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
           <span className="v2-muted">{t("v2.greenlight.decidedBy", { name: change.decided_by })}</span>
         )}
       </div>

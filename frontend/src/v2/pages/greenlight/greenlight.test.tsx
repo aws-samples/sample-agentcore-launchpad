@@ -121,7 +121,9 @@ describe("V2 Greenlight steward page", () => {
     expect(stopped).toContain("Result unknown");
     expect(stopped).toContain('data-testid="greenlight-change-unknown"');
     expect(stopped).toContain('data-testid="greenlight-change-result"');
-    const stale = card(change({ status: "stale", code: undefined }));
+    const stale = card(change({ status: "stale", code: undefined, decided_by: "admin" }));
+    expect(stale).toContain("Not run: the plan changed when it was confirmed.");
+    expect(stale).not.toContain("admin");
     expect(stale).toContain("No longer valid");
     expect(stale).toContain('data-testid="greenlight-change-stale"');
     expect(stale).not.toContain('data-testid="greenlight-change-confirm"');
