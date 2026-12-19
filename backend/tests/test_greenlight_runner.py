@@ -536,7 +536,24 @@ class FakeLogs:
 
 def test_the_gateways_delivered_log_groups_join_the_scope():
     ws = SimpleNamespace(account_id=ACCOUNT, region=REGION, client=lambda name: FakeLogs())
-    assert scopes.delivered_log_groups(ws, SCOPE.gateway_arn) == ("/custom/orders-gw",)
+    assert scopes.delivered_log_groups(ws, SCOPE.gateway_arn) == (("/custom/orders-gw",), True)
+
+
+def test_a_failed_delivery_read_is_logged_and_said_apart(steward, caplog):  # review 2 L3
     failing = SimpleNamespace(account_id=ACCOUNT, region=REGION,
                               client=lambda name: FakeLogs(fail=True))
-    assert scopes.delivered_log_groups(failing, SCOPE.gateway_arn) == ()
+    with caplog.at_level("WARNING", logger="launchpad.greenlight"):
+        assert scopes.delivered_log_groups(failing, SCOPE.gateway_arn) == ((), False)
+    assert "could not read the log deliveries" in caplog.text and ACCOUNT not in caplog.text
+    import dataclasses
+    save_settings(steward, target={"gatewayId": GW, "arn": SCOPE.gateway_arn,
+                                   "logGroup": "/custom/orders-gw"})
+    unread = dataclasses.replace(SCOPE, deliveries_read=False)
+    with pytest.raises(commands.CommandError) as err:
+        state.check(steward.project_dir, unread)
+    assert err.value.reason == "deliveries_unread"
+    with pytest.raises(commands.CommandError) as err:
+        state.check(steward.project_dir, SCOPE)
+    assert err.value.reason == "project_out_of_scope"
+    read = dataclasses.replace(SCOPE, extra_log_groups=("/custom/orders-gw",))
+    state.check(steward.project_dir, read)

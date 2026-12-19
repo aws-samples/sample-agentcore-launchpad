@@ -106,6 +106,12 @@ def check(project: Path, scope: GreenlightScope, *, chosen: bool = True) -> None
             raise _refuse("the project's saved policy engine is not this conversation's")
         log_group = target.get("logGroup")
         if log_group not in (None, "") and not scope.log_group_ok(str(log_group)):
+            if not scope.deliveries_read:
+                # the read failed this time; the group may well be the gateway's
+                raise CommandError(
+                    "deliveries_unread",
+                    "the gateway's log deliveries could not be read just now, so its saved "
+                    "log group cannot be checked: try again in a moment")
             raise _refuse("the project's saved log group is not this conversation's")
 
 

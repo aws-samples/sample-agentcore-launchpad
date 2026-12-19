@@ -45,8 +45,11 @@ confirmation:
   `/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/<gateway id>` plus every
   group its APPLICATION_LOGS are delivered to in the workspace's account and Region
   (read with `DescribeDeliverySources`, `DescribeDeliveries` and
-  `GetDeliveryDestination` when the conversation opens; if that read fails only the
-  conventional name applies). If the gateway's engine changes, the conversation is
+  `GetDeliveryDestination` each time the scope is resolved: opening a conversation,
+  every turn and every confirmation, so an account with many deliveries pays a few
+  paginated reads each time). If that read fails, a warning is logged and only the
+  conventional name applies for that request; a saved log group the read would have
+  found is then reported as "could not be checked, try again", not as out of scope. If the gateway's engine changes, the conversation is
   refused, and you open a new one.
 - **The refund lab** (in the lab project): the workshop's gateway and engine, plus the
   lab's own `rw90-…` roles, functions, buckets, runtime, knowledge base and AWS Context

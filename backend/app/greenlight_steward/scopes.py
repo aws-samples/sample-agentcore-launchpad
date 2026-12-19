@@ -19,10 +19,13 @@ Two providers:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from app.core.errors import AppError
+
+logger = logging.getLogger("launchpad.greenlight")
 
 ScopeKind = Literal["refund_lab", "gateway"]
 # where a gateway's APPLICATION_LOGS land when its delivery uses the conventional name
@@ -61,6 +64,9 @@ class GreenlightScope:
     extra_log_groups: tuple[str, ...] = ()
     # the gateway's name (GetGateway's `name`), which some plugin questions take
     name: str = ""
+    # False when this resolution could not read the gateway's log deliveries, so
+    # ``extra_log_groups`` may lack a group it really delivers to (state.check says so)
+    deliveries_read: bool = True
 
     # ---- derived names ----
     @property
@@ -286,7 +292,7 @@ def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> Greenligh
         raise _unavailable("no_results_bucket", "This workspace has no artifacts bucket; "
                            "set results_bucket in the Greenlight settings")
     targets = policy_api.list_gateway_target_details(control, gateway_id)
-    log_groups = delivered_log_groups(ws, str(gateway["gatewayArn"]))
+    log_groups, deliveries_read = delivered_log_groups(ws, str(gateway["gatewayArn"]))
     return GreenlightScope(
         kind="gateway",
         key=gateway_id,
@@ -298,20 +304,24 @@ def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> Greenligh
         results_prefix=location[1],
         gateway_role_arn=str(gateway.get("roleArn") or ""),
         extra_log_groups=log_groups,
+        deliveries_read=deliveries_read,
         name=str(gateway.get("name") or ""),
         target_function_arns=_target_functions(targets),
     )
 
 
-def delivered_log_groups(ws: Any, gateway_arn: str) -> tuple[str, ...]:
+def delivered_log_groups(ws: Any, gateway_arn: str) -> tuple[tuple[str, ...], bool]:
     """The CloudWatch Logs groups the gateway's APPLICATION_LOGS are delivered to, in
     the workspace's own account and Region: DescribeDeliverySources (the gateway's),
     DescribeDeliveries (theirs) and GetDeliveryDestination (each one's log group).
-    Best effort: a read that fails leaves only the conventional name
-    (``GreenlightScope.log_groups``); the scope never widens past exact names."""
+    Read each time a gateway scope is resolved (opening a conversation, every turn and
+    every confirmation), so a delivery added or removed since applies at once. Returns
+    ``(log groups, read)``; a read that fails logs a warning and leaves only the
+    conventional name (``GreenlightScope.log_groups``), with ``read`` False. The scope
+    never widens past exact names."""
     client_of = getattr(ws, "client", None)
     if client_of is None:
-        return ()
+        return (), True
     try:
         logs = client_of("logs")
         sources: set[str] = set()
@@ -326,7 +336,7 @@ def delivered_log_groups(ws: Any, gateway_arn: str) -> tuple[str, ...]:
             if not token:
                 break
         if not sources:
-            return ()
+            return (), True
         destinations: set[str] = set()
         token = None
         while True:
@@ -347,6 +357,12 @@ def delivered_log_groups(ws: Any, gateway_arn: str) -> tuple[str, ...]:
             if arn.startswith(prefix):
                 group = arn[len(prefix):]
                 found.append(group[:-2] if group.endswith(":*") else group)
-        return tuple(sorted(set(found)))
-    except Exception:  # noqa: BLE001 — best effort: the conventional name still applies
-        return ()
+        return tuple(sorted(set(found))), True
+    except Exception as exc:  # noqa: BLE001 — best effort: the conventional name applies
+        # the error's type and AWS code only: no credentials, no request details
+        code = (getattr(exc, "response", None) or {}).get("Error", {}).get("Code")
+        logger.warning("greenlight: could not read the log deliveries of gateway %s (%s%s); "
+                       "only its conventional log group is in scope this time",
+                       gateway_arn.rsplit("/", 1)[-1], type(exc).__name__,
+                       f" {code}" if code else "")
+        return (), False
