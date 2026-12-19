@@ -429,6 +429,16 @@ def _walk(scope: GreenlightScope, value: Any, profile: str, path: str, depth: in
                     if name and name != scope.results_bucket:
                         raise _out(f"{here} names bucket {name}")
                 out[key] = _walk(scope, item, profile, here, depth + 1, True)
+            elif low == "location" and isinstance(item, str) and item.startswith("s3://"):
+                # an S3 location names a folder of the scope's results bucket only
+                bucket = item.removeprefix("s3://").split("/", 1)[0]
+                if bucket != scope.results_bucket:
+                    raise _out(f"{here} names bucket {bucket}")
+                out[key] = _walk(scope, item, profile, here, depth + 1, True)
+            elif low == "loggroup" and item not in (None, ""):
+                if not isinstance(item, str) or not scope.log_group_ok(item):
+                    raise _out(f"{here} names log group {item}")
+                out[key] = item
             elif low in _SIDE_PROFILE_KEYS:
                 if item not in ("", None, profile):
                     raise CommandError("out_of_scope", f"{here} must be {profile} or empty")
@@ -600,6 +610,11 @@ def parse(
             raise CommandError("bad_command", "stdin nests too deep") from exc
         except ValueError as exc:
             raise CommandError("bad_command", "stdin must be JSON") from exc
+        if (module, action) == ("project.sources", "survey") and isinstance(data, dict) \
+                and data.get("locations"):
+            # Launchpad offers no evidence sources: no S3 location to preview either
+            raise CommandError("not_available", "project.sources survey takes no locations "
+                               "here: Launchpad reads only this gateway's own traces")
         data = _walk(scope, data, profile, "input", 0)
         if (module, action) == ("project.config", "save"):
             data = _pin_settings(scope, data, profile)

@@ -167,6 +167,32 @@ def test_a_bucket_member_names_only_the_results_bucket(stdin):  # live test, ite
         parse("services.check ask --input -", json.dumps(stdin))
 
 
+@pytest.mark.parametrize("stdin", [
+    {"location": "s3://other-logs/AWSLogs/"},
+    {"x": [{"location": "s3://other-logs/"}]},
+    {"logGroup": "/aws/other/agent"},
+    {"target": {"logGroup": ["/aws/other"]}},
+])
+def test_s3_locations_and_log_groups_name_only_the_scope(stdin):  # review 2 L1
+    with pytest.raises(commands.CommandError):
+        parse("services.check ask --input -", json.dumps(stdin))
+
+
+def test_the_scopes_own_location_and_log_group_pass():
+    parse("services.check ask --input -", json.dumps({
+        "location": f"s3://{BUCKET}/{PREFIX}simulations/", "logGroup": LOGS,
+        "other": {"location": "requirements/rule.md"}}))
+
+
+def test_survey_takes_no_locations():  # review 2 L1
+    with pytest.raises(commands.CommandError) as err:
+        parse("project.sources survey --project-dir <project> --source both --input -",
+              json.dumps({"locations": [{"profile": "p", "location": f"s3://{BUCKET}/x/"}]}))
+    assert err.value.reason == "not_available"
+    parse("project.sources survey --project-dir <project> --source both --input -",
+          json.dumps({"locations": []}))
+
+
 def test_the_results_bucket_and_an_empty_one_pass():
     parse("services.check ask --input -", json.dumps({"bucket": BUCKET, "bucketName": ""}))
 

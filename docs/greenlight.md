@@ -283,8 +283,12 @@ does not do yet.
   `--gateway` / `--gateway-arn` the scope's gateway (`project.asks runtime` may also
   name it by its name), `--log-group` one of the scope's log groups, `--source` /
   `--fetch` a path inside the project folder. `cloudwatch.events fetch` takes no
-  `--source-id`, and evidence sources are not offered at all (below), so there is no
-  other way to name a log group or a bucket.
+  `--source-id`, and evidence sources are not offered at all (below): no action reads
+  the content of another log group or bucket. `project.sources survey` still lists
+  their metadata (other gateways that share tools with this one, their log group names
+  and whether they are active), as `agentcore.gateways list` lists the account's
+  gateways; it takes no `locations` here. In stdin, an `s3://` `location`, a `bucket` /
+  `resultsBucket` and a `logGroup` must be the scope's own.
 - **Every other value, and every string in the stdin JSON.** An ARN in any value must
   be the scope's own, and control characters and text that is not valid Unicode are
   refused. Region names, 12-digit accounts and AgentCore-style resource ids are checked
