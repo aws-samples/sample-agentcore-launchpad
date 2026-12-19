@@ -512,3 +512,17 @@ def test_only_word_suffixes_make_a_key_structured(key, structured):  # review 2 
             parse("services.check ask --input -", stdin)
     else:
         parse("services.check ask --input -", stdin)
+
+
+def test_an_unchecked_log_group_says_the_deliveries_were_not_read():  # live retest
+    import dataclasses
+    command = "cloudwatch.events has-events --log-group /custom/orders-gw"
+    with pytest.raises(commands.CommandError) as err:
+        parse(command, scope=dataclasses.replace(SCOPE, deliveries_read=False))
+    assert err.value.reason == "deliveries_unread"
+    with pytest.raises(commands.CommandError) as err:
+        parse(command)  # read fine: the group is simply not the gateway's
+    assert err.value.reason == "out_of_scope"
+    parse(command, scope=dataclasses.replace(SCOPE, extra_log_groups=("/custom/orders-gw",)))
+    parse(f"cloudwatch.events has-events --log-group {LOGS}",
+          scope=dataclasses.replace(SCOPE, deliveries_read=False))

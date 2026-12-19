@@ -394,6 +394,12 @@ def _value(
     if flag == "--destination-arn" and not scope.arn_ok(value):
         raise _out(f"--destination-arn {value}")
     if flag == "--log-group" and not scope.log_group_ok(value):
+        if not scope.deliveries_read:
+            # as state.check: the gateway's deliveries were not read this time
+            raise CommandError(
+                "deliveries_unread",
+                "the gateway's log deliveries could not be read just now, so --log-group "
+                f"{value} cannot be checked: try again in a moment")
         raise _out(f"--log-group {value}")
     if flag == "--bucket" and value != scope.results_bucket:
         raise _out(f"--bucket {value}")
