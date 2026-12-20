@@ -185,6 +185,14 @@ class Settings(BaseSettings):
     # The IAM default quota is 1000 roles per account, consumed one per agent.
     agent_role_count_warn_threshold: int = Field(default=800, gt=0)
 
+    # How long a deploy waits for a Harness to leave CREATING/UPDATING (READY). An
+    # UpdateHarness that re-provisions the backing runtime took ~6 min on 2026-12-20
+    # (v3 accepted 07:51:06, READY 07:57:21 — past the old 300 s wait, which then
+    # failed an agent AWS went on to finish); the runtime wait allows 20 min for the
+    # same service. Past it the deploy fails as `HarnessPublishTimeout`, which the
+    # agent detail re-checks against AWS (deployer/harness_reconcile.py).
+    harness_ready_timeout_s: int = Field(default=1200, gt=0)
+
     # Container image supply chain (T10). The gate runs after the push, before the
     # image can back a runtime. The threshold and the off switch are configurable
     # on purpose: an un-overridable gate strands every agent the first time a base

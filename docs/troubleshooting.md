@@ -53,6 +53,15 @@ entry below was observed during implementation — none is speculative.
   (includes `pip install` of ARM64 wheels), container ≈ 2–4 min (CodeBuild
   docker build + push). Watch progress via `GET /api/jobs/{id}` or the agent's
   `deployment.stages`.
+- **A harness publish can take several minutes.** Re-publishing a harness
+  re-provisions its backing runtime; one live `UpdateHarness` took ~6 min to reach
+  `READY`, so the deploy waits `harness_ready_timeout_s` (default 1200 s) and keeps
+  the agent `deploying` meanwhile. If AWS is still `UPDATING` after that, the agent
+  fails with `HarnessPublishTimeout … AWS may still finish it`. That is not an AWS
+  failure: loading or refreshing the agent re-reads the harness — `READY` resumes
+  the deploy from the stage after `deploy` (registry record, version stamp) and
+  marks the agent active, a `*_FAILED` status keeps it failed with AWS's reason, and
+  a harness still `UPDATING` stays as it was until the next refresh.
 - **Container images need a non-root user.** The Claude CLI's
   `bypassPermissions` mode refuses to run as root, so the 方式A image builds
   and runs as a non-root user — keep that if you customize the Dockerfile.

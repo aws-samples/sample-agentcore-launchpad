@@ -43,6 +43,13 @@ English: [troubleshooting.md](troubleshooting.md)
 - **部署耗时因方式而异:** harness ≈ 30 秒(无构建),zip ≈ 1–3 分钟(含 ARM64
   wheels 的 `pip install`),container ≈ 2–4 分钟(CodeBuild docker build + push)。
   通过 `GET /api/jobs/{id}` 或 Agent 的 `deployment.stages` 查看进度。
+- **Harness 发布可能需要数分钟。** 重新发布 harness 会重建其底层 runtime;一次实测
+  的 `UpdateHarness` 约 6 分钟才到 `READY`,因此部署会等待 `harness_ready_timeout_s`
+  （默认 1200 秒），期间 Agent 保持 `deploying`。超过后 AWS 仍是 `UPDATING`，Agent
+  会以 `HarnessPublishTimeout … AWS may still finish it` 失败。这不是 AWS 报告的失败：
+  加载或刷新 Agent 时会重新读取该 harness——`READY` 则从 `deploy` 之后的阶段继续部署
+  （注册表记录、版本戳）并把 Agent 置为 active；`*_FAILED` 则保持失败并显示 AWS 给出的
+  原因；仍是 `UPDATING` 则保持原状，等下一次刷新。
 - **容器镜像需要非 root 用户。** Claude CLI 的 `bypassPermissions` 模式拒绝以
   root 运行,因此方式A镜像以非 root 用户构建并运行——你自定义 Dockerfile 时请保留
   这一点。

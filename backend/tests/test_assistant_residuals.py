@@ -596,7 +596,7 @@ def test_pinned_verification_refuses_live_auth_or_skill_drift_before_the_write(m
 
     monkeypatch.setattr(harness_deployer, "control_client", lambda w: Control())
     monkeypatch.setattr(harness_deployer.hc, "wait_harness_ready",
-                        lambda c, h: {"arn": "arn:h1", "harnessVersion": "1"})
+                        lambda c, h, **kw: {"arn": "arn:h1", "harnessVersion": "1"})
     monkeypatch.setattr(harness_deployer.agent_iam, "retry_iam_propagation", lambda fn, log: fn())
     db = SessionLocal()
     try:

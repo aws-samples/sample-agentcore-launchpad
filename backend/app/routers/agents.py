@@ -26,6 +26,7 @@ from app.deployer import byoc as byoc_method
 from app.deployer import container as container_method
 from app.deployer import harness as harness_method
 from app.deployer import zip_runtime as zip_method
+from app.deployer.harness_reconcile import reconcile_publish_timeout
 from app.deployer.pipeline import create_deployment, network_gate, start_deploy_async
 from app.deployer.runtime_config import (
     carry_runtime_config,
@@ -854,6 +855,9 @@ def get_agent(
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
         raise NotFoundError("agent.not_found", "agent not found")
+    # a harness deploy that failed only because its wait ran out is settled from AWS
+    # on every load / refresh (a no-op for any other agent)
+    reconcile_publish_timeout(db, agent)
     deployments = (
         db.query(Deployment)
         .filter(Deployment.agent_id == agent_id)

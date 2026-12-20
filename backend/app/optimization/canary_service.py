@@ -1398,7 +1398,7 @@ def _rollback_harness(canary_id: str, row: RuntimeCanary, progress: Progress) ->
     progress(f"re-publishing Harness v{v_control} as the production version…")
     config = hc.get_harness(control, harness_id, version=v_control)
     hc.update_harness(control, canary_harness.rollback_params(config, harness_id))
-    ready = hc.wait_harness_ready(control, harness_id, timeout_s=600)
+    ready = hc.wait_harness_ready(control, harness_id)
     v_restored = str(ready.get("harnessVersion") or "")
     db = SessionLocal()
     try:
