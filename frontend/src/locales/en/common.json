@@ -3602,7 +3602,7 @@
     "greenlight_steward.preview_unavailable": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
     "greenlight_steward.scope_changed": "The gateway's policy engine changed since this conversation opened. Open a new conversation for it.",
     "greenlight_change.state_changed": "The project's plans or policy sets changed after this change was requested, so it was not run. Ask the steward to propose it again.",
-    "greenlight_steward.plugin_unverified": "The installed AWS Greenlight for Agents plugin is not the release this console was reviewed for. The operator installs release 0.2.1."
+    "greenlight_steward.plugin_unverified": "The installed AWS Greenlight for Agents plugin is not the release this console was reviewed for. The operator installs release 0.2.2."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",

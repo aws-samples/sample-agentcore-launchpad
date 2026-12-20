@@ -2,7 +2,7 @@
 accepts (review B1).
 
 ``settings_problem`` is Launchpad's own reading of the plugin's published settings
-format for an AgentCore gateway target (release 0.2.1: the top-level keys it takes,
+format for an AgentCore gateway target (release 0.2.2: the top-level keys it takes,
 the target's required fields, ``gatewayRole`` as ``{"gatewayId", "arn"}`` for the
 target's own gateway, a policy engine ARN in the project's account and Region, a log
 group name, a results bucket and key prefix). It is written here from that format,

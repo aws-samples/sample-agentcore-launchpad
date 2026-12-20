@@ -131,7 +131,7 @@ _SPEC: dict[str, str] = {
     "project.asks text": "--input",
     "project.asks answered": "--project-dir --input",
     "project.asks results-bucket": "--account --profile --region --bucket* --project-dir",
-    "project.checks run": "--project-dir --input --engine",
+    "project.checks run": "--project-dir --input --engine --refused-policies",
     "project.config show": "--project-dir",
     "project.config save": "--project-dir --input --onboarding!",
     "project.deployments list": "--project-dir",
@@ -172,7 +172,7 @@ _SPEC: dict[str, str] = {
     "services.traffic_evidence mine": "--project-dir --tool*",
     "services.traffic_evidence preconditions": "--project-dir --tool*",
     "services.traffic_evidence check": "--project-dir --input",
-    "simulation.simulate run": "--project-dir --engine",
+    "simulation.simulate run": "--project-dir --engine --refused-policies",
     "simulation.simulate evidence": "--project-dir --policy",
     "simulation.simulate questions": "--project-dir --input",
     "verification.properties record": "--project-dir --input",
@@ -239,6 +239,9 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _MODES = frozenset({"log_only", "log-only", "enforce"})
 _PLAN_MODES = frozenset({"enforce", "log-only", "log-only-engine", "per-policy"})
 _SIMULATION_ENGINES = frozenset({"greenlight"})
+# the one choice the plugin takes for ``--refused-policies``: replay the rest of the set
+# without the policies SimulatePolicies refused (the user's pick, recorded beforehand)
+_REFUSED_POLICIES = frozenset({"leave-out"})
 # options whose value is a path inside the project folder, as the plugin reads it
 _PROJECT_PATHS = frozenset({"--source", "--fetch", "--read"})
 # options whose value names a resource, Region or account; every other option's value
@@ -407,6 +410,8 @@ def _value(
         raise CommandError("out_of_scope", f"--key-prefix must be {scope.results_prefix}")
     if flag == "--engine" and value not in _SIMULATION_ENGINES:
         raise CommandError("bad_command", f"--engine {value} is not a simulation engine")
+    if flag == "--refused-policies" and value not in _REFUSED_POLICIES:
+        raise CommandError("bad_command", f"--refused-policies {value} is not a choice")
     if flag == "--target-mode" and value.lower() not in _MODES:
         raise CommandError("bad_command", f"--target-mode {value} is not a mode")
     if flag == "--mode" and value not in _PLAN_MODES:
@@ -477,6 +482,11 @@ def _pin_settings(scope: GreenlightScope, data: Any, profile: str) -> Any:
         raise CommandError("bad_command", "project.config save takes a JSON object")
     if data.get("targetType") not in (None, "agentcore"):
         raise CommandError("out_of_scope", "the target type is an AgentCore gateway")
+    if "endpointsAcknowledged" in data:
+        # acknowledged network endpoints are the owner's answer in the plugin's access
+        # analysis, which the steward does not offer; the plugin refuses it here too
+        raise CommandError("not_available", "endpointsAcknowledged is not saved here: "
+                           "Launchpad's steward does not run access analysis")
     target = data.get("target")
     if target is not None and not isinstance(target, dict):
         raise CommandError("bad_command", "target must be an object")
@@ -719,8 +729,11 @@ TOOLS: list[dict[str, Any]] = [
                     **_COMMAND_PROPS,
                     "kind": {
                         "type": "string",
-                        "description": "What you take the change to be. Launchpad reads "
-                        "the kind it shows from the plan itself.",
+                        "description": "The change the USER picked (Enforce, Log only, "
+                        "Rollback ...). Required for an apply: Launchpad refuses it when "
+                        "the plan is another kind, or when a newer plan of another kind "
+                        "exists (plan again, in the mode they picked, and read the whole "
+                        "output). The card shows the kind read from the plan itself.",
                         "enum": list(CHANGE_KINDS),
                     },
                     "summary": {

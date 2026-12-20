@@ -103,6 +103,11 @@ def test_skill_cd_prefix_is_accepted(steward):
     ("sh scripts/run sample.new_agent deploy --project-dir <project>", "not_available"),
     ("sh scripts/run strands_box.deploy apply --project-dir <project>", "not_available"),
     ("sh scripts/run access_analysis.stack check --project-dir <project>", "not_available"),
+    # 0.2.2's owner-answer actions: the steward runs no access analysis
+    ("sh scripts/run access_analysis.endpoints acknowledge --project-dir <project> "
+     "--answer act-4", "not_available"),
+    ("sh scripts/run access_analysis.endpoints stop-acknowledging --project-dir <project>",
+     "not_available"),
     ("sh scripts/run environment.prerequisites create-results-bucket --profile p", "not_available"),
     ("sh scripts/run agentcore.deploy export --project-dir <project> --mode enforce",
      "not_available"),
@@ -150,6 +155,10 @@ def test_lab_resources_are_in_scope(steward):
     "sh scripts/run project.runs start --project-dir <project> --target-mode=log-only",
     "sh scripts/run simulation.simulate run --project-dir <project> --engine greenlight",
     "sh scripts/run project.checks run --project-dir <project> --engine greenlight",
+    # 0.2.2: the user's choice to replay the rest without the policies the service refused
+    "sh scripts/run project.checks run --project-dir <project> --refused-policies leave-out",
+    "sh scripts/run simulation.simulate run --project-dir <project> "
+    "--refused-policies leave-out",
 ])
 def test_mode_and_engine_flags_are_not_resource_names(steward, command):
     parse(steward, command)
@@ -160,7 +169,16 @@ def test_mode_and_engine_flags_are_not_resource_names(steward, command):
      "bad_command"),
     ("sh scripts/run simulation.simulate run --project-dir <project> --engine other",
      "bad_command"),
-    # 0.2.1 has no such option on project.checks
+    # the one choice the plugin takes is `leave-out`; its prefixes and spellings are refused
+    ("sh scripts/run project.checks run --project-dir <project> --refused-policies all",
+     "bad_command"),
+    ("sh scripts/run simulation.simulate run --project-dir <project> "
+     "--refused-policies leaveOut", "bad_command"),
+    ("sh scripts/run project.checks run --project-dir <project> --refused leave-out",
+     "unknown_option"),
+    ("sh scripts/run agentcore.deploy plan --project-dir <project> --mode enforce "
+     "--refused-policies leave-out", "unknown_option"),
+    # the plugin has no such option on project.checks
     ("sh scripts/run project.checks run --project-dir <project> --bucket-owner 999999999999",
      "unknown_option"),
     ("sh scripts/run agentcore.deploy plan --project-dir <project> --policy-engine-mode "
@@ -207,6 +225,24 @@ def test_stdin_json_pins_profile_and_checks_bucket_and_arns(steward):
                 {"enforceProfile": "admin"}):
         with pytest.raises(commands.CommandError):
             parse(steward, "sh scripts/run project.config save --input -", json.dumps(bad))
+
+
+def test_a_save_never_carries_acknowledged_endpoints(steward):
+    # 0.2.2 keeps the owner's acknowledged network endpoints in the project's settings;
+    # only its access analysis, which the steward does not run, writes them
+    entry = {"service": f"com.amazonaws.{REGION}.sts", "endpointId": "vpce-0abc",
+             "runtimeArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/r-abcdefghij",
+             "account": ACCOUNT, "region": REGION, "vpcId": "vpc-0abc",
+             "acknowledgedAt": "2026-12-20T00:00:00+00:00",
+             "answer": "action://runs/0001-x#act-0001"}
+    for given in ([entry], []):  # an entry, and the removal of them
+        with pytest.raises(commands.CommandError):
+            parse(steward, "sh scripts/run project.config save --input -",
+                  json.dumps({"region": REGION, "endpointsAcknowledged": given}))
+    with pytest.raises(commands.CommandError) as err:
+        parse(steward, "sh scripts/run project.config save --input -",
+              json.dumps({"region": REGION, "endpointsAcknowledged": []}))
+    assert err.value.reason == "not_available"
 
 
 def test_read_targets():

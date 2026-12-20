@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -206,9 +207,24 @@ def plan_kind(project: Path, deployment: str) -> str:
     raise CommandError("plan_unknown", f"plan {deployment} is a {kind!r} plan")
 
 
+def engine_change(plan: dict[str, Any]) -> dict[str, str | None]:
+    """The policy engine's mode a plan moves it to, as the plugin recorded it: the
+    last ``engineMode`` change (its ``from`` and ``to``), and ``engineAfter``."""
+    found: dict[str, Any] = {}
+    for change in plan.get("changes") or []:
+        if isinstance(change, dict) and change.get("op") == "engineMode":
+            found = change
+    after = plan.get("engineAfter")
+    return {
+        "from": str(found["from"]) if found.get("from") else None,
+        "to": str(found["to"]) if found.get("to") else None,
+        "after": str(after) if after else None,
+    }
+
+
 def plan_summary(project: Path, deployment: str) -> dict[str, Any]:
-    """What the card shows of a deployment plan: its kind, mode and each change's
-    operation and name, as the plugin recorded them (read, never re-derived)."""
+    """What the card shows of a deployment plan: its kind, mode, engine and each
+    change's operation and name, as the plugin recorded them (read, never re-derived)."""
     plan = _plan(project, deployment) or {}
     changes = []
     for change in (plan.get("changes") or [])[:200]:
@@ -217,4 +233,58 @@ def plan_summary(project: Path, deployment: str) -> dict[str, Any]:
         changes.append({k: change.get(k) for k in ("op", "name", "policy", "to", "from")
                         if change.get(k) is not None})
     return {"deployment": deployment, "kind": plan.get("kind"), "mode": plan.get("mode"),
-            "stop_enforcing": bool(plan.get("stopEnforcing")), "changes": changes}
+            "stop_enforcing": bool(plan.get("stopEnforcing")),
+            "engine": engine_change(plan), "changes": changes}
+
+
+_SEQUENCE = re.compile(r"^([0-9]+)-")
+
+
+def _effect(plan: dict[str, Any], kind: str) -> tuple[str, Any, bool]:
+    """What applying a plan does to the target, as far as the user's pick goes: its
+    kind, its mode and whether it stops enforcing."""
+    return kind, plan.get("mode"), bool(plan.get("stopEnforcing"))
+
+
+def newer_plan_that_differs(project: Path, deployment: str) -> tuple[str, str] | None:
+    """A plan made after ``deployment`` (plan ids start with their number) that does
+    something else: another kind, mode or stop-enforcing. ``(its id, its kind)`` for
+    the newest such one, else ``None``.
+
+    A deployment is chosen by the user's pick at the time it is planned; planning
+    again in another mode (Log only, then Enforce) leaves the earlier plan in the
+    project, and only the newer one carries out the later pick. Applying the earlier
+    one then does what the user chose before."""
+    match = _SEQUENCE.match(deployment)
+    if not match:
+        return None
+    for folder in _state_dirs(project):
+        root = folder / "deployments"
+        own = root / deployment / "plan.json"
+        if not own.is_file() or own.is_symlink():
+            continue
+        plan = _read_json(own)
+        if not isinstance(plan, dict):
+            return None
+        try:
+            mine = _effect(plan, plan_kind(project, deployment))
+        except CommandError:
+            return None
+        sequence = int(match.group(1))
+        newer: list[tuple[int, str, str]] = []
+        for path in root.iterdir():
+            later = _SEQUENCE.match(path.name)
+            if (not later or int(later.group(1)) <= sequence or path.is_symlink()
+                    or not (path / "plan.json").is_file()):
+                continue
+            other = _read_json(path / "plan.json")
+            if not isinstance(other, dict):
+                continue
+            try:
+                kind = plan_kind(project, path.name)
+            except CommandError:
+                continue
+            if _effect(other, kind) != mine:
+                newer.append((int(later.group(1)), path.name, kind))
+        return max(newer)[1:] if newer else None
+    return None

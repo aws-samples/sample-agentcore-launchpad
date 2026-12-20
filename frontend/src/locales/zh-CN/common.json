@@ -3602,7 +3602,7 @@
     "greenlight_steward.preview_unavailable": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
     "greenlight_steward.scope_changed": "自本会话打开以来，该网关的策略引擎已变化。请为它新开一个会话。",
     "greenlight_change.state_changed": "请求这项变更之后，项目中的计划或策略集已经改变，所以没有运行。请让助手重新提出。",
-    "greenlight_steward.plugin_unverified": "已安装的 AWS Greenlight for Agents 插件不是本控制台审查过的版本。请运维方安装 0.2.1 版本。"
+    "greenlight_steward.plugin_unverified": "已安装的 AWS Greenlight for Agents 插件不是本控制台审查过的版本。请运维方安装 0.2.2 版本。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",

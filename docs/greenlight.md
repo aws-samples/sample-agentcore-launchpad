@@ -10,7 +10,7 @@ confirms it in the console with a one-time code that the model never sees.
 It is **off by default** and stays off until an operator installs the plugin and names
 it in the settings. Nothing in this repository contains the plugin or the dogwood CLI.
 AWS Greenlight for Agents is a **preview** service: its plugin, its commands and the way
-it is distributed can change, and this guide follows plugin release **0.2.1**, the one
+it is distributed can change, and this guide follows plugin release **0.2.2**, the one
 Launchpad's checks were written and reviewed for. Read [Security boundary and enabling
 prerequisites](#security-boundary-and-enabling-prerequisites) before you turn it on
 anywhere but a workshop account.
@@ -63,14 +63,14 @@ boundary](#security-boundary-and-enabling-prerequisites).
 ## Enabling it
 
 1. **Fetch the plugin yourself.** Its licence (`LicenseRef-AWS-Intellectual-Property`)
-   forbids redistribution, so Launchpad cannot ship it. Install release **0.2.1** as the
+   forbids redistribution, so Launchpad cannot ship it. Install release **0.2.2** as the
    [AWS Greenlight for Agents documentation](https://docs.aws.amazon.com/greenlight/)
    describes (a preview: the download and install steps can change), verify its
    checksum, and extract it outside this repository, for example to
-   `/opt/greenlight/greenlight-for-agents/0.2.1/`. The backend needs its
+   `/opt/greenlight/greenlight-for-agents/0.2.2/`. The backend needs its
    `skills/agent-policies` folder (`VERSION`, `SKILL.md`, `references/`, `scripts/`).
    Make it readable by the backend's service user; it can be read-only, because the
-   plugin writes nothing there. The backend checks that `VERSION` is `0.2.1` and that
+   plugin writes nothing there. The backend checks that `VERSION` is `0.2.2` and that
    the `scripts/` tree is the reviewed one (its SHA-256, `binding.PLUGIN_SCRIPTS_SHA256`);
    another release is refused (below).
 2. **Build the dogwood CLI** 1.1.x: `cargo +1.97.1 install --locked --root <root>
@@ -91,12 +91,12 @@ boundary](#security-boundary-and-enabling-prerequisites).
    | `results_bucket`, `results_prefix` | the results location (below) |
    | `regions` | the Regions the preview may be used in (default `["us-east-1"]`) |
    | `accounts` | optional: the accounts known to be on the preview allowlist |
-   | `allow_unverified_plugin` | `true` runs a plugin release other than 0.2.1 (default `false`). The page shows a warning while it is set; the command checks were not written for that release |
+   | `allow_unverified_plugin` | `true` runs a plugin release other than 0.2.2 (default `false`). The page shows a warning while it is set; the command checks were not written for that release |
 
    Example:
 
    ```
-   LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"/opt/greenlight/greenlight-for-agents/0.2.1/skills/agent-policies","dogwood":"/opt/policy-builder-deps/bin/dogwood"}'
+   LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"/opt/greenlight/greenlight-for-agents/0.2.2/skills/agent-policies","dogwood":"/opt/policy-builder-deps/bin/dogwood"}'
    ```
 
 5. **Model access.** The preset's execution role has no `aws-marketplace` permission, so
@@ -161,7 +161,7 @@ AWS Greenlight for Agents is a preview: it answers only in its preview Regions a
 for allowlisted accounts. Launchpad says so **before** a call fails:
 
 - **Region**: no AWS call. The workspace's Region must be in `regions` (default
-  `us-east-1`; plugin 0.2.1 itself knows more launch Regions, so widen the list only
+  `us-east-1`; plugin 0.2.2 itself knows more launch Regions, so widen the list only
   where the service actually answers for you).
 - **Account**: there is no API that tells whether an account is allowlisted. If you know,
   list the allowlisted accounts in `accounts`, and any other account is refused up front.
@@ -250,7 +250,7 @@ Not yet checked:
   not supported in this release.
 - Regions other than us-east-1, and credentials expiring during a long `apply`.
 - The command checks of [Security boundary](#security-boundary-and-enabling-prerequisites)
-  were written against plugin 0.2.1's option definitions and checked offline; the
+  were written against plugin 0.2.2's option definitions and checked offline; the
   stricter checks have not yet run in a real account.
 
 ## Security boundary and enabling prerequisites
@@ -262,7 +262,7 @@ does not do yet.
 
 ### How a command is checked
 
-`app/greenlight_steward/commands.py`, for plugin release 0.2.1:
+`app/greenlight_steward/commands.py`, for plugin release 0.2.2:
 
 - **An exact allowlist of actions** (`ACTIONS`): each `(module, action)` the steward's
   flow needs, and nothing else. Refused: the sample agent, Strands Box, access analysis,
@@ -271,15 +271,22 @@ does not do yet.
   the network audit, `scripts/tool` (the bare AWS CLI and dogwood), and the
   `services.analyze` / `services.verify` actions, which the skill's instructions do not
   use (Analyze and Verify run inside `project.checks run`). Any action a later release
-  adds is refused until it is reviewed. In 0.2.1 the only actions that write to AWS are
+  adds is refused until it is reviewed. In 0.2.2 the only actions that write to AWS are
   `agentcore.deploy apply` and `accept` (confirmed by the user, below) and
   `environment.prerequisites results-bucket`, which writes one probe object under the
   scope's own results prefix (its `--bucket` and `--key-prefix` are fixed).
+- **Access analysis stays out.** Plugin 0.2.2 adds `access_analysis.endpoints
+  acknowledge` and `stop-acknowledging`, which record the owner's answer about which
+  network endpoints an agent may reach and make the network check list them as
+  acknowledged. They are not on the allowlist, and `project.config save` refuses
+  `endpointsAcknowledged` (the plugin refuses it there too).
 - **Exact options per action.** An unknown option, a short option, a positional
   argument, an option given twice (unless it repeats by design), a value on an option
   that takes none and a bare `--` are refused. The plugin's parser accepts unique
   prefixes of its long options, so `--project` would reach `--project-dir`: every
-  prefix is an unknown option here.
+  prefix is an unknown option here. `--refused-policies` (on `project.checks run` and
+  `simulation.simulate run`) takes only `leave-out`: the user's choice to replay the
+  rest of a set without the policies the Simulate service refused to replay.
 - **Fixed values.** `--project-dir` is the conversation's project folder, `--profile`
   the private profile (added when an action takes it and the command left it out),
   `--region` and `--account` the scope's, `--input` only `-` (stdin, never a file),
@@ -323,9 +330,19 @@ does not do yet.
   only, Switch to enforce, Switch to log only, Rollback, Remove, Accept) is read from
   the project, for an apply from the deployment plan the plugin wrote (its kind, mode
   and whether it stops enforcing), not taken from the model. The card shows the exact
-  command, its stdin and the plan's changes (operation and name). A deployment given by
-  an id prefix (`--deployment 0003`) is written out in full, as the plugin resolves
-  it.
+  command, its stdin, the plan's deployment id, mode and engine change (for example
+  `engine LOG_ONLY → ENFORCE`) and the plan's changes (operation and name). A deployment
+  given by an id prefix (`--deployment 0003`) is written out in full, as the plugin
+  resolves it.
+- **An apply must be the plan the user picked.** Planning again in another mode (Log
+  only, then Enforce) leaves the earlier plan in the project, and a model that does not
+  read the whole planning output can name the earlier one. `greenlight_request_change`
+  therefore needs the `kind` the user chose for an apply, and refuses the request, with
+  nothing shown to the user, when the plan is another kind than that (`plan_mismatch`),
+  or when a newer plan of another kind, mode or stop-enforcing exists in the project
+  (`plan_superseded`: ask for the newer one, or plan again). Finishing or undoing a
+  stopped apply (`--resume`, `--undo`) is not a new pick. The refusal tells the model
+  to plan again rather than rewrite `kind` to fit.
 - The request records a digest of the project's plans and policy sets. A confirmation
   is refused (`409 greenlight_change.state_changed`) when they changed since, and when
   the plan now has another kind; the change then reads `stale` ("No longer valid"),
@@ -356,7 +373,7 @@ does not do yet.
 - Output is read in a bounded buffer (4 MiB) and credential-shaped strings (access key
   ids, secret keys, session tokens, private key blocks) are masked before anything
   reaches the model or the ledger.
-- The plugin release is pinned: `VERSION` 0.2.1 and the SHA-256 of its `scripts/` tree.
+- The plugin release is pinned: `VERSION` 0.2.2 and the SHA-256 of its `scripts/` tree.
 
 ### Left for later (and what each needs)
 
@@ -405,7 +422,7 @@ when all of these hold:
    never expire. In that case do not enable Greenlight, or exchange them for STS
    temporary credentials before they reach the plugin.
 5. The workspace is a same-account workspace (spoke workspaces are not supported).
-6. The installed plugin is release 0.2.1 (`plugin.verified` true) and
+6. The installed plugin is release 0.2.2 (`plugin.verified` true) and
    `allow_unverified_plugin` is off.
 7. Only members you would let change the gateway's policies hold `perm:project.use` in
    the projects that can open the gateway (they can run every non-confirmed action).

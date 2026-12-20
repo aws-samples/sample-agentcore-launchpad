@@ -37,7 +37,7 @@ const FACTS = {
 
 const PLUGIN = {
   installed: true, version: "0.3.0", verified: false, usable: false, reason: "version" as const,
-  expected_version: "0.2.1", allow_unverified: false,
+  expected_version: "0.2.2", allow_unverified: false,
 };
 
 describe("V2 Greenlight steward page", () => {
@@ -108,10 +108,12 @@ describe("V2 Greenlight steward page", () => {
     const html = card(change({
       stdin: '{"keep": true}',
       plan: { deployment: "d1", kind: "deploy", mode: "enforce",
+        engine: { from: "LOG_ONLY", to: "ENFORCE", after: "ENFORCE" },
         changes: [{ op: "create", name: "pb_refund_limit" }, { op: "engineMode", to: "ENFORCE" },
           { op: "delete", name: "pb_old", from: { hash: "sha256:feedbeef00", enforcementMode: "ENFORCE" } }] },
     }));
     expect(html).toContain('data-testid="greenlight-change-stdin">{&quot;keep&quot;: true}<');
+    expect(html).toContain("deployment d1 · mode enforce · engine LOG_ONLY → ENFORCE");
     expect(html).toContain("create name=pb_refund_limit");
     expect(html).toContain("engineMode to=ENFORCE");
     expect(html).toContain("delete name=pb_old from=ENFORCE (feedbeef)");
@@ -141,7 +143,7 @@ describe("V2 Greenlight steward page", () => {
     expect(allowed).toContain('data-testid="greenlight-plugin-allowed"');
     expect(allowed).toContain('data-testid="greenlight-pick-gateway"');
     const fine = renderToStaticMarkup(
-      <GreenlightGate status={{ ...base, plugin: { ...PLUGIN, version: "0.2.1", verified: true, usable: true, reason: null } }} project="p" />,
+      <GreenlightGate status={{ ...base, plugin: { ...PLUGIN, version: "0.2.2", verified: true, usable: true, reason: null } }} project="p" />,
     );
     expect(fine).not.toContain("greenlight-plugin-");
   });

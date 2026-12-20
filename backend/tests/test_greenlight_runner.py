@@ -179,13 +179,13 @@ def _conversation(db, steward):
         return service.open_conversation(db, "default", steward, "u1", "user:1")
 
 
-def _apply(db, steward, conv, kind="rollback"):
+def _apply(db, steward, conv, kind="enforce"):
     cmd = command(steward, "agentcore.deploy apply --project-dir <project> --deployment d1 "
                   "--answer act-2")
     with project_context(PROJECT):
         return changes.request(db, steward, workspace_id="default", conversation_id=conv.id,
                                owner_principal="user:1", kind=kind, command=cmd,
-                               summary="the model says rollback")
+                               summary="what the model says")
 
 
 class Recorder:
@@ -201,17 +201,167 @@ class Recorder:
         return self.outcome
 
 
-def test_the_card_shows_the_plans_kind_not_the_models(steward):
-    write_plan(steward, "engine", [{"op": "engineMode", "to": "ENFORCE"}])
+def test_the_card_shows_the_plans_kind_mode_and_engine(steward):
+    write_plan(steward, "engine", [{"op": "engineMode", "from": "LOG_ONLY", "to": "ENFORCE"}])
     db = SessionLocal()
     try:
         conv = _conversation(db, steward)
-        row, result = _apply(db, steward, conv, kind="rollback")
+        row, result = _apply(db, steward, conv, kind="switch_to_enforce")
         assert row.kind == "switch_to_enforce" and result["kind"] == "Switch to enforce"
-        assert "not Rollback" in result["note"]
         card = changes.projection(row, with_code=True)
-        assert card["plan"]["changes"] == [{"op": "engineMode", "to": "ENFORCE"}]
+        assert card["plan"]["changes"] == [
+            {"op": "engineMode", "from": "LOG_ONLY", "to": "ENFORCE"}]
+        assert card["plan"]["mode"] == "enforce" and card["plan"]["deployment"] == "d1"
+        assert card["plan"]["engine"] == {"from": "LOG_ONLY", "to": "ENFORCE", "after": None}
         assert card["stdin"] is None and card["code"]
+    finally:
+        db.close()
+
+
+def _plan_files(steward, plans):
+    """``{id: plan}`` written as the plugin's plan files in the project folder."""
+    for name, plan in plans.items():
+        folder = steward.project_dir / ".greenlight" / "deployments" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+
+LOG_ONLY_PLAN = {"kind": "deploy", "mode": "log-only", "engineAfter": "LOG_ONLY",
+                 "changes": [{"op": "create", "name": "pb_refund_limit"}]}
+ENFORCE_PLAN = {"kind": "deploy", "mode": "enforce", "engineAfter": "ENFORCE", "changes": [
+    {"op": "create", "name": "pb_refund_limit"},
+    {"op": "engineMode", "from": "LOG_ONLY", "to": "ENFORCE"}]}
+
+
+def _request_apply(db, steward, conv, deployment, kind, extra=""):
+    cmd = command(steward, f"agentcore.deploy apply --project-dir <project> --deployment "
+                  f"{deployment} --answer act-2{extra}")
+    with project_context(PROJECT):
+        return changes.request(db, steward, workspace_id="default", conversation_id=conv.id,
+                               owner_principal="user:1", kind=kind, command=cmd,
+                               summary="what the model says")
+
+
+def _rows(db):
+    return db.query(GreenlightChange).count()
+
+
+def test_an_apply_of_the_plan_the_user_did_not_pick_is_never_proposed(steward):
+    """The learner picked Enforce after a Log-only plan; the model applied the Log-only
+    plan (0001) because it never saw the new plan's number (0002)."""
+    _plan_files(steward, {"0001-deploy-v1": LOG_ONLY_PLAN, "0002-deploy-v1": ENFORCE_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        # the model says what the user picked: Enforce; the plan it names is Log only
+        with pytest.raises(commands.CommandError) as wrong:
+            _request_apply(db, steward, conv, "0001-deploy-v1", "enforce")
+        assert wrong.value.reason == "plan_mismatch"
+        said = str(wrong.value)
+        assert "Deploy as log only" in said and "mode log-only" in said
+        assert "Do not change `kind`" in said and "head or tail" in said
+        # rewriting its claim to fit the plan does not get it through: 0002 is newer
+        with pytest.raises(commands.CommandError) as superseded:
+            _request_apply(db, steward, conv, "0001-deploy-v1", "deploy_log_only")
+        assert superseded.value.reason == "plan_superseded"
+        assert "0002-deploy-v1" in str(superseded.value) and "Enforce" in str(superseded.value)
+        assert _rows(db) == 0  # nothing reached the learner
+        # the plan the user picked goes through, and its card says what it does
+        row, result = _request_apply(db, steward, conv, "0002-deploy-v1", "enforce")
+        assert result["status"] == "awaiting_learner" and row.kind == "enforce"
+        card = changes.projection(row, with_code=True)["plan"]
+        assert card["mode"] == "enforce" and card["deployment"] == "0002-deploy-v1"
+        assert card["engine"] == {"from": "LOG_ONLY", "to": "ENFORCE", "after": "ENFORCE"}
+    finally:
+        db.close()
+
+
+def test_the_log_only_pick_after_an_enforce_plan_needs_a_fresh_plan(steward):
+    # the user looked at Enforce, then went back to Log only: the older Log-only plan is
+    # not the newest, so it is planned again, never applied from before
+    _plan_files(steward, {"0001-deploy-v1": LOG_ONLY_PLAN, "0002-deploy-v1": ENFORCE_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        with pytest.raises(commands.CommandError) as err:
+            _request_apply(db, steward, conv, "0001", "deploy_log_only")
+        assert err.value.reason == "plan_superseded"
+        _plan_files(steward, {"0003-deploy-v1": LOG_ONLY_PLAN})
+        row, _ = _request_apply(db, steward, conv, "0003-deploy-v1", "deploy_log_only")
+        assert row.kind == "deploy_log_only"
+    finally:
+        db.close()
+
+
+def test_an_apply_must_say_what_the_user_chose(steward):
+    _plan_files(steward, {"0001-deploy-v1": ENFORCE_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        with pytest.raises(commands.CommandError) as err:
+            _request_apply(db, steward, conv, "0001-deploy-v1", "")
+        assert err.value.reason == "plan_mismatch" and "`kind`" in str(err.value)
+        with pytest.raises(commands.CommandError):
+            _request_apply(db, steward, conv, "0001-deploy-v1", "something_else")
+        assert _rows(db) == 0
+    finally:
+        db.close()
+
+
+def test_a_newer_plan_that_does_the_same_does_not_block_an_apply(steward):
+    # planned twice in the same mode: either carries out the pick
+    _plan_files(steward, {"0001-deploy-v1": ENFORCE_PLAN, "0002-deploy-v1": ENFORCE_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        row, _ = _request_apply(db, steward, conv, "0001-deploy-v1", "enforce")
+        assert row.kind == "enforce"
+    finally:
+        db.close()
+
+
+def test_finishing_a_stopped_apply_is_not_a_new_pick(steward):
+    _plan_files(steward, {"0001-deploy-v1": ENFORCE_PLAN, "0002-deploy-v1": LOG_ONLY_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        row, _ = _request_apply(db, steward, conv, "0001-deploy-v1", "enforce", " --resume")
+        assert row.kind == "enforce"
+        row, _ = _request_apply(db, steward, conv, "0001-deploy-v1", "enforce", " --undo")
+        assert "--undo" in row.argv
+    finally:
+        db.close()
+
+
+def test_a_plan_made_after_the_request_makes_the_card_stale(steward, monkeypatch):
+    fake = Recorder()
+    monkeypatch.setattr(runner, "run", fake)
+    _plan_files(steward, {"0001-deploy-v1": LOG_ONLY_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        row, _ = _request_apply(db, steward, conv, "0001-deploy-v1", "deploy_log_only")
+        _plan_files(steward, {"0002-deploy-v1": ENFORCE_PLAN})  # the user picked again
+        with pytest.raises(AppError) as err:
+            changes.confirm(db, steward, row.id, "user:1", "u1", row.code, background=None)
+        assert err.value.code == "greenlight_change.state_changed" and not fake.calls
+    finally:
+        db.close()
+
+
+def test_the_handler_gives_the_model_the_refusal_as_a_tool_result(steward):
+    _plan_files(steward, {"0001-deploy-v1": LOG_ONLY_PLAN, "0002-deploy-v1": ENFORCE_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        handler = service.ToolHandler(db, steward, conv, run=Recorder())
+        with project_context(PROJECT):
+            result = handler.handle(commands.REQUEST_TOOL, json.dumps({
+                "command": "sh scripts/run agentcore.deploy apply --project-dir <project> "
+                           "--deployment 0001-deploy-v1 --answer act-2",
+                "kind": "enforce", "summary": "enforce"}))
+        assert result["reason"] == "plan_mismatch" and "0001-deploy-v1" in result["error"]
+        assert not handler.requested and _rows(db) == 0
     finally:
         db.close()
 
@@ -481,7 +631,7 @@ def test_a_deployment_prefix_is_written_out_in_full(steward):
         with project_context(PROJECT):
             row, _ = changes.request(db, steward, workspace_id="default",
                                      conversation_id=conv.id, owner_principal="user:1",
-                                     kind="", command=cmd, summary="")
+                                     kind="enforce", command=cmd, summary="")
         assert "0003-deploy-v2" in row.argv and row.plan["deployment"] == "0003-deploy-v2"
         assert row.kind == "enforce"
     finally:

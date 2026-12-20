@@ -18,7 +18,8 @@ import {
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
 import {
-  codeMatches, hasOutcome, isPending, isRunning, planLines, resultText, type GreenlightLiveRow,
+  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText,
+  type GreenlightLiveRow,
 } from "../../lib/greenlight";
 import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
 import { useProject } from "../../workspace/project-context";
@@ -327,6 +328,7 @@ export function V3ChangeCard({
       {change.plan && (
         <>
           <div className="label">{t("v2.greenlight.planLabel")}</div>
+          <div data-testid="v3-greenlight-change-plan-head"><strong>{planHead(change.plan)}</strong></div>
           <pre data-testid="v3-greenlight-change-plan">{planLines(change.plan).join("\n")}</pre>
         </>
       )}

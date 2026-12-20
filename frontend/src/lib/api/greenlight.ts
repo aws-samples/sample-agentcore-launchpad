@@ -82,6 +82,8 @@ export interface GreenlightPlan {
   kind: string | null;
   mode: string | null;
   stop_enforcing?: boolean;
+  /** the policy engine's mode as the plan moves it (absent on a change recorded before 0.2.2 support) */
+  engine?: { from: string | null; to: string | null; after: string | null };
   changes: Array<Record<string, unknown>>;
 }
 

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import {
-  changeTone, codeMatches, hasOutcome, isPending, isRunning, planLines, resultText,
+  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText,
 } from "../../../lib/greenlight";
 import { Alert, Button, Tag } from "../../ui";
 
@@ -59,6 +59,7 @@ export function ChangeCard({
       {change.plan && (
         <>
           <div className="v2-muted">{t("v2.greenlight.planLabel")}</div>
+          <div className="mono" data-testid="greenlight-change-plan-head"><strong>{planHead(change.plan)}</strong></div>
           <pre className="mono command" data-testid="greenlight-change-plan">{planLines(change.plan).join("\n")}</pre>
         </>
       )}

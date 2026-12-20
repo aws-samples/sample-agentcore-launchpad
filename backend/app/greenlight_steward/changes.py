@@ -21,6 +21,7 @@ import secrets
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import update
@@ -98,6 +99,55 @@ def derive_kind(steward: binding.Steward, command: commands.Command) -> str:
     return kind
 
 
+def _plan_words(project: Path, deployment: str, kind: str) -> str:
+    """One plan as the refusal says it: its id, kind, mode and engine."""
+    plan = state.plan_summary(project, deployment)
+    engine = plan["engine"]
+    parts = [f"mode {plan['mode'] or 'none'}"]
+    if engine["from"] or engine["to"]:
+        parts.append(f"engine {engine['from'] or '?'} to {engine['to'] or '?'}")
+    elif engine["after"]:
+        parts.append(f"engine {engine['after']} after")
+    return f"plan {deployment} is {KIND_LABELS.get(kind, kind)} ({', '.join(parts)})"
+
+
+def _refuse_wrong_plan(project: Path, command: commands.Command, deployment: str,
+                       derived: str, claimed: str) -> None:
+    """An apply is a pick the user made (Log only, Enforce, Rollback ...) carried out by
+    the plan made for it. Refuse to ask the learner to confirm a plan that is not the
+    one they picked: a plan of another kind than the model says the user chose, or one
+    the project has since planned something else after (the user picked again). The
+    refusal tells the model to plan again, never to rewrite its claim to fit."""
+    if not claimed:
+        raise commands.CommandError(
+            "plan_mismatch",
+            "say which change the user chose in `kind` (what they picked, not what the "
+            f"plan is): Launchpad compares it with {deployment}. Nothing was proposed.")
+    if claimed not in KIND_LABELS:
+        raise commands.CommandError("plan_mismatch", f"{claimed!r} is not a kind of change")
+    redo = ("Do not change `kind` to fit the plan: the user's pick is what counts. Plan "
+            "again in the mode they picked, read the plan's whole output (never cut it "
+            "with head or tail, or you miss the new deployment id), and ask for that "
+            "deployment. Nothing was proposed.")
+    if claimed != derived:
+        raise commands.CommandError(
+            "plan_mismatch",
+            f"you said the user chose {KIND_LABELS[claimed]}, but "
+            f"{_plan_words(project, deployment, derived)}. {redo}")
+    if "--resume" in command.argv or "--undo" in command.argv:
+        return  # finishing or undoing an apply that stopped is not a new pick
+    newer = state.newer_plan_that_differs(project, deployment)
+    if newer is not None:
+        newer_id, newer_kind = newer
+        raise commands.CommandError(
+            "plan_superseded",
+            f"{_plan_words(project, deployment, derived)}, but {newer_id} was planned "
+            f"after it and is {KIND_LABELS.get(newer_kind, newer_kind)}: the user "
+            "has picked again since. If they picked the newer one, ask for "
+            f"{newer_id}; if they picked this one, plan it again so it is the newest. "
+            "Nothing was proposed.")
+
+
 def request(
     db: Session,
     steward: binding.Steward,
@@ -121,6 +171,8 @@ def request(
     command = full_deployment(steward, command)
     derived = derive_kind(steward, command)
     deployment = command.option("--deployment")
+    if (command.module, command.action) == ("agentcore.deploy", "apply"):
+        _refuse_wrong_plan(project, command, deployment or "", derived, kind)
     db.execute(
         update(GreenlightChange)
         .where(GreenlightChange.conversation_id == conversation_id,
