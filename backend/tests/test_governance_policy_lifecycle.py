@@ -1,8 +1,10 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import botocore.session
 import pytest
 from botocore.exceptions import ClientError
+from botocore.validate import validate_parameters
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError
@@ -19,6 +21,21 @@ from app.services import governance
 from app.services.agentcore import policy as policy_api
 
 from .conftest import ws_ctx
+
+_CONTROL_MODEL = botocore.session.get_session().get_service_model("bedrock-agentcore-control")
+
+
+def validate_like_botocore(operation: str, kwargs: dict) -> None:
+    """Raise ``ParamValidationError`` exactly as the real client does before sending —
+    the fake used to accept anything, so an empty ``description`` that UpdatePolicy
+    rejects client-side (min length 1) passed every rollback test. The fakes' short ids
+    (``pe-1``) are padded to the real 12-character minimum; everything else is checked
+    as sent."""
+    checked = {
+        key: value.ljust(12, "x") if key in ("policyEngineId", "policyId") else value
+        for key, value in kwargs.items()
+    }
+    validate_parameters(checked, _CONTROL_MODEL.operation_model(operation).input_shape)
 
 
 class FakeControl:
@@ -44,6 +61,7 @@ class FakeControl:
         self.engines = {}
         self.policies = {}
         self.update_calls = []
+        self.update_params: list[dict] = []  # UpdatePolicy kwargs, as sent
         self.fail_log_only_policy_id = None
 
     def _tick(self):
@@ -117,6 +135,7 @@ class FakeControl:
         }
 
     def create_policy(self, **kwargs):
+        validate_like_botocore("CreatePolicy", kwargs)
         policy_id = f"p-{len(self.policies) + 1}"
         detail = {
             "policyId": policy_id,
@@ -148,6 +167,8 @@ class FakeControl:
         return dict(detail)
 
     def update_policy(self, **kwargs):
+        validate_like_botocore("UpdatePolicy", kwargs)
+        self.update_params.append(dict(kwargs))
         policy_id = kwargs["policyId"]
         mode = kwargs.get("enforcementMode")
         if mode == "LOG_ONLY" and policy_id == self.fail_log_only_policy_id:
@@ -695,6 +716,66 @@ def test_standalone_policy_promote_can_rollback_from_audit_snapshot():
         assert row.status == "succeeded"
         assert row.requested["snapshot_audit_id"] == promote["id"]
         assert control.policies[policy_id]["enforcementMode"] == "LOG_ONLY"
+        # The policy was created without a description, so its snapshot says "" and the
+        # restore sends none (UpdatePolicy rejects an empty one client-side).
+        assert row.requested["snapshot_policy"]["description"] == ""
+        assert "description" not in control.update_params[-1]
+        assert control.update_params[-1]["enforcementMode"] == "LOG_ONLY"
+    finally:
+        db.close()
+
+
+def test_rollback_restores_a_snapshot_description():
+    control = FakeControl()
+    iam = FakeIam()
+    db = SessionLocal()
+    try:
+        attach = governance.queue_engine_attach(
+            db, control, ws_ctx(), "gw-1",
+            EngineRequest(
+                expected_gateway_updated_at=control.gateway["updatedAt"],
+                mode="LOG_ONLY",
+                authorization_model="allowlist",
+            ),
+        )
+        governance.run_policy_change(attach["id"], control=control, iam=iam)
+        create = governance.queue_policy_create(
+            db, control, ws_ctx(), "gw-1",
+            PolicyCreateRequest(
+                expected_gateway_updated_at=control.gateway["updatedAt"],
+                name="allow_payments",
+                statement="permit(principal, action, resource);",
+                description="Payments allow-list",
+                authorization_model="allowlist",
+            ),
+        )
+        governance.run_policy_change(create["id"], control=control, iam=iam)
+        policy_id = _refresh(db, create["id"]).after["policy"]["id"]
+        promote = governance.queue_policy_transition(
+            db, control, ws_ctx(), "gw-1", policy_id,
+            PolicyTransitionRequest(
+                expected_gateway_updated_at=control.gateway["updatedAt"],
+                expected_policy_updated_at=control.policies[policy_id]["updatedAt"],
+                confirmation_name="payments-gw",
+                override_reason="approved low-traffic rollout",
+            ),
+            rollback=False,
+            evidence_count=0,
+        )
+        governance.run_policy_change(promote["id"], control=control, iam=iam)
+        rollback = governance.queue_policy_transition(
+            db, control, ws_ctx(), "gw-1", policy_id,
+            PolicyTransitionRequest(
+                expected_gateway_updated_at=control.gateway["updatedAt"],
+                expected_policy_updated_at=control.policies[policy_id]["updatedAt"],
+                audit_id=promote["id"],
+            ),
+            rollback=True,
+            evidence_count=0,
+        )
+        governance.run_policy_change(rollback["id"], control=control, iam=iam)
+        assert _refresh(db, rollback["id"]).status == "succeeded"
+        assert control.update_params[-1]["description"] == {"optionalValue": "Payments allow-list"}
     finally:
         db.close()
 

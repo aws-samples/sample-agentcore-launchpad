@@ -2336,7 +2336,9 @@ def _execute_policy_rollback(
         policy_id=current["policyId"],
         statement=snapshot["statement"],
         enforcement_mode=snapshot["enforcement_mode"],
-        description=snapshot.get("description"),
+        # A policy created without a description snapshots as "" (`_policy_snapshot`),
+        # which UpdatePolicy rejects (min length 1): send nothing instead.
+        description=snapshot.get("description") or None,
     )
     settled = policy_api.wait_policy_active(
         control,

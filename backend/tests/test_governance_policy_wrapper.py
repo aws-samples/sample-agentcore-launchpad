@@ -316,6 +316,18 @@ def test_create_policy_is_always_log_only():
     )
 
 
+def test_update_policy_sends_a_description_only_when_there_is_one():
+    """Description has min length 1: `{"optionalValue": ""}` fails botocore's client-side
+    validation, so an empty description is skipped (create_policy skips it too) and a
+    real one is wrapped."""
+    control = MagicMock()
+    for empty in (None, ""):
+        policy.update_policy(control, engine_id="pe-1", policy_id="p-1", description=empty)
+        assert "description" not in control.update_policy.call_args.kwargs
+    policy.update_policy(control, engine_id="pe-1", policy_id="p-1", description="why")
+    assert control.update_policy.call_args.kwargs["description"] == {"optionalValue": "why"}
+
+
 def test_short_client_tokens_are_normalized_for_agentcore():
     control = MagicMock()
     short_token = "a" * 32

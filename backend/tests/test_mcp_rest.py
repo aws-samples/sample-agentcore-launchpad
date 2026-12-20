@@ -175,7 +175,8 @@ def test_scaffold_stops_at_the_first_refused_step():
     control = FakeControl()
     _engine(control)
     results = governance.apply_mcp_scaffold(
-        ws_ctx(RESOURCES), "gw-1", [{"name": "x", "action": "create", "statement": "permit;"}],
+        ws_ctx(RESOURCES), "gw-1", [{"name": "x", "action": "create",
+                    "statement": "permit(principal, action, resource);"}],
         target_name="crm", acknowledged_gateway_ids=[], control=control, iam=FakeIam(),
         mode={"mode": "ENFORCE", "confirmation_name": "wrong"},
     )
