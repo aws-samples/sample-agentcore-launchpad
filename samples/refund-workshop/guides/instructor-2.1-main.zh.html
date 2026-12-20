@@ -71,7 +71,7 @@ umask 077
 <p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库，把 <code>LAB_REV</code> 设为上述 main 提交。先核对 <code>backend/</code> 和 <code>frontend/</code> 的树值，再导出到空目录。这两个树值取自合入 PR #442 的 main 提交。PR #439 和 PR #438 的合并提交早于它，树值不同，不能用。不符说明该提交的产品代码与本册核验的不同，停止安装。</p>
 <pre><code class="language-bash">LAB_REV=${LAB_REV:?LAB_REV}
 git -C "$TRUSTED_LAUNCHPAD_REPO" cat-file -e "$LAB_REV^{commit}"
-test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "048b14b33d079eef582ec7422da841fb861977ff"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "c189ce6bda1f475e67a24f9f83f207ffd6e673e7"
 test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:frontend")" = "63bc89b6d0c2835a4a5a5f8c69df7d85204ced62"
 LAB_SRC=$(mktemp -d)
 git -C "$TRUSTED_LAUNCHPAD_REPO" archive "$LAB_REV" | tar -x -C "$LAB_SRC"
@@ -457,7 +457,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <tbody>
 <tr>
 <td><code>backend/</code> 树</td>
-<td><code>048b14b33d079eef582ec7422da841fb861977ff</code></td>
+<td><code>c189ce6bda1f475e67a24f9f83f207ffd6e673e7</code></td>
 </tr>
 <tr>
 <td><code>frontend/</code> 树</td>

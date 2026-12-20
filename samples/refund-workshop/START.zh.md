@@ -53,7 +53,7 @@ sha256sum "$out/refund-recipe.json" "$out/refund-template.zip"
 
 | 对象 | 值 |
 |---|---|
-| `backend/` 树 | `048b14b33d079eef582ec7422da841fb861977ff` |
+| `backend/` 树 | `c189ce6bda1f475e67a24f9f83f207ffd6e673e7` |
 | `frontend/` 树 | `63bc89b6d0c2835a4a5a5f8c69df7d85204ced62` |
 | `refund-recipe.json` | `3df785cc7cd1928651aa1ff60321ee82fc655b01473c9822e98bbd08b6488a89` |
 | `refund-template.zip` | `aefedba0faf52d544673fc8fd89a64667e216a82889a5befc5feb83257bdf261` |
