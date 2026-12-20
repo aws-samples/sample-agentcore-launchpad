@@ -37,8 +37,8 @@ PREVIEW_REGIONS: tuple[str, ...] = ("us-east-1",)
 # The plugin release the command gate (``commands.ACTIONS``) was written and reviewed
 # for: its ``VERSION`` and the sha256 of its ``scripts/`` tree (``scripts_digest``).
 # Another release is refused unless the operator sets ``allow_unverified_plugin``.
-PLUGIN_VERSION = "0.2.1"
-PLUGIN_SCRIPTS_SHA256 = "aec7f0d791a17ab40117196e99f8e1c86aa939fc15e85dc64849e4e825155629"
+PLUGIN_VERSION = "0.2.2"
+PLUGIN_SCRIPTS_SHA256 = "46e0753f0d0a2aac6b1df9f12a527c0f912fac3a17431bafd0310d9b2d707644"
 
 
 class StewardConfig(BaseModel):

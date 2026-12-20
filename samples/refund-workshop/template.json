@@ -42,7 +42,7 @@
     "bedrock-agentcore": "1.30.0",
     "mcp": "1.30.0",
     "mcp-proxy-for-aws": "1.8.0",
-    "greenlight-for-agents": "0.2.1",
+    "greenlight-for-agents": "0.2.2",
     "dogwood-cli": "1.1.0"
   },
   "greenlight": {

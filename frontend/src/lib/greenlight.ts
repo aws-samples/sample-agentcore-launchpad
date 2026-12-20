@@ -104,6 +104,21 @@ export function resultText(result: unknown, max = 8000): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+/**
+ * What a plan is, before its changes: the deployment, its mode, whether it stops
+ * enforcing, and the engine's mode as it moves. Read from the plan itself, so a plan
+ * that is not the one the learner picked reads wrong at a glance.
+ */
+export function planHead(plan: GreenlightChange["plan"]): string {
+  if (!plan) return "";
+  const parts = [`deployment ${plan.deployment}`, `mode ${plan.mode ?? "-"}`];
+  if (plan.stop_enforcing) parts.push("stops enforcing");
+  const engine = plan.engine;
+  if (engine?.from || engine?.to) parts.push(`engine ${engine.from ?? "?"} → ${engine.to ?? "?"}`);
+  else if (engine?.after) parts.push(`engine ${engine.after}`);
+  return parts.join(" · ");
+}
+
 /** One line per change of an apply's plan: its operation and what it names. */
 export function planLines(plan: GreenlightChange["plan"]): string[] {
   if (!plan) return [];

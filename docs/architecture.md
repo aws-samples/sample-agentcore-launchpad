@@ -7202,7 +7202,7 @@ the user's turns with three `inline_function` overrides (`greenlight_read`,
 `greenlight_run`, `greenlight_request_change`), answered by the backend on the same
 Harness session:
 - plugin instruction files;
-- `sh scripts/run` actions on an exact per-action allowlist of plugin 0.2.1's actions
+- `sh scripts/run` actions on an exact per-action allowlist of plugin 0.2.2's actions
   and options (`commands.ACTIONS`; the release is pinned by `VERSION` and the SHA-256 of
   its `scripts/` tree), every value checked against the scope, executed in the plugin
   folder in its own process group under the console's identity for the workspace (a

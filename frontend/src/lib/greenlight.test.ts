@@ -7,6 +7,7 @@ import {
   codeMatches,
   hasOutcome,
   isPending,
+  planHead,
   planLines,
   resultText,
   rowsFromTranscript,
@@ -81,6 +82,16 @@ describe("greenlight changes", () => {
       changes: [{ op: "delete", policy: "p0" }, { op: "engineMode", from: "LOG_ONLY", to: "ENFORCE" }] }))
       .toEqual(["delete policy=p0", "engineMode from=LOG_ONLY to=ENFORCE"]);
     expect(planLines(null)).toEqual([]);
+    expect(planHead(null)).toBe("");
+    // the plan's mode and engine head the card, so a Log-only plan cannot pass as Enforce
+    expect(planHead({ deployment: "0002-deploy-v1", kind: "deploy", mode: "enforce",
+      engine: { from: "LOG_ONLY", to: "ENFORCE", after: "ENFORCE" }, changes: [] }))
+      .toBe("deployment 0002-deploy-v1 · mode enforce · engine LOG_ONLY → ENFORCE");
+    expect(planHead({ deployment: "0001-deploy-v1", kind: "deploy", mode: "log-only",
+      stop_enforcing: true, engine: { from: null, to: null, after: "LOG_ONLY" }, changes: [] }))
+      .toBe("deployment 0001-deploy-v1 · mode log-only · stops enforcing · engine LOG_ONLY");
+    expect(planHead({ deployment: "d1", kind: "deploy", mode: null, changes: [] }))
+      .toBe("deployment d1 · mode -");
     // a delete's `from` is an object in the plugin's plan (seen live: `from=[object Object]`)
     expect(planLines({ deployment: "d2", kind: "remove", mode: null, changes: [
       { op: "delete", name: "pb_limit", from: { hash: "sha256:0123456789abcdef", enforcementMode: "ENFORCE" } },
