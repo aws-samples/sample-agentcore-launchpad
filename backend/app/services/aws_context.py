@@ -275,6 +275,11 @@ def _dynamo_tables(ctx: WorkspaceContext, arn: str, mapping: dict, conn: dict) -
     return sorted(tables)
 
 
+def unique(notes: list[str]) -> list[str]:
+    """``notes`` without repeats, in the order they first appeared."""
+    return list(dict.fromkeys(notes))
+
+
 def resolve_sources(
     ctx: WorkspaceContext, detail: dict[str, Any], *, gateway: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -319,7 +324,9 @@ def resolve_sources(
                     sources.append(source)
         else:
             skipped.append(f"{label}: {kind} sources read as the signed-in user, no grant")
-    return sources[:20], skipped[:20]
+    # one note per connection and reason: a connection mapped table by table (eight
+    # mappings of one Glue connection) would otherwise repeat the same line eight times
+    return sources[:20], unique(skipped)[:20]
 
 
 def mapped_connection_ids(detail: dict[str, Any]) -> list[str]:

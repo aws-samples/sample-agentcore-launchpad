@@ -58,10 +58,9 @@ function endStreaming(rows: GreenlightLiveRow[]): GreenlightLiveRow[] {
   return rows.map((r) => (r.streaming ? { ...r, streaming: false } : r));
 }
 
-const ORDER: Record<GreenlightChangeStatus, number> = {
-  pending: 0, running: 1, unknown: 2, failed: 3, executed: 4, rejected: 5, stale: 6,
-  expired: 7, superseded: 8,
-};
+/** Changes that still need the learner's eye: awaiting confirmation, running, or stopped
+ * with an unknown outcome. They stay on top; every settled change follows by age. */
+const NEEDS_ATTENTION: ReadonlySet<GreenlightChangeStatus> = new Set(["pending", "running", "unknown"]);
 
 /** Insert or replace one change; open ones first, then newest first. */
 export function upsertChange(list: GreenlightChange[], change: GreenlightChange): GreenlightChange[] {
@@ -69,9 +68,16 @@ export function upsertChange(list: GreenlightChange[], change: GreenlightChange)
   return sortChanges([...rest, change]);
 }
 
+/**
+ * Open changes first, then newest first whatever the outcome: a failed attempt must
+ * not sit above the newer card that ran after it (the status is not an age).
+ */
 export function sortChanges(list: GreenlightChange[]): GreenlightChange[] {
+  const rank = (c: GreenlightChange) => (NEEDS_ATTENTION.has(c.status) ? 0 : 1);
   return [...list].sort((a, b) =>
-    ORDER[a.status] - ORDER[b.status] || (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+    rank(a) - rank(b)
+    || (b.created_at ?? "").localeCompare(a.created_at ?? "")
+    || b.id.localeCompare(a.id));
 }
 
 export type ChangeTone = "blue" | "green" | "orange" | "red" | "gray";
@@ -149,4 +155,33 @@ export function planValue(value: unknown): string {
 /** Whether a change has an outcome to show (it ran, or its run was stopped). */
 export function hasOutcome(change: GreenlightChange): boolean {
   return change.status === "executed" || change.status === "failed" || change.status === "unknown";
+}
+
+/** What became of the plugin's run once an apply ended, as the backend recorded it. */
+export interface GreenlightRun {
+  closed: boolean;
+  id?: string | null;
+  status?: string | null;
+  reason?: string;
+  message?: string;
+}
+
+/** The run record an applied change carries (none for an Approve or a change that has not ended). */
+export function changeRun(change: GreenlightChange): GreenlightRun | null {
+  const result = change.result;
+  if (!result || typeof result !== "object") return null;
+  const run = (result as { run?: unknown }).run;
+  if (!run || typeof run !== "object" || typeof (run as GreenlightRun).closed !== "boolean") return null;
+  return run as GreenlightRun;
+}
+
+/** The i18n key and values of the line a card shows about its run (none when unknown). */
+export function runNote(change: GreenlightChange): { key: string; values: Record<string, string> } | null {
+  const run = changeRun(change);
+  if (!run) return null;
+  if (run.closed) {
+    return { key: "v2.greenlight.runClosed", values: { id: run.id ?? "", status: run.status ?? "complete" } };
+  }
+  if (run.reason === "not_applied") return { key: "v2.greenlight.runOpenRetry", values: {} };
+  return { key: "v2.greenlight.runOpenBlocked", values: { reason: run.reason ?? "unknown" } };
 }

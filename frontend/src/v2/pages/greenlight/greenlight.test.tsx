@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../../../i18n";
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import type { GreenlightPreview } from "../../../lib/api/greenlight";
+import { sortChanges } from "../../../lib/greenlight";
 import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
 import { GreenlightThread } from "./Thread";
@@ -73,6 +74,40 @@ describe("V2 Greenlight steward page", () => {
     expect(running).toContain("Running on the console");
     expect(running).not.toContain("greenlight-change-result");
     expect(card(change({ status: "rejected", code: undefined }))).toContain("Rejected");
+  });
+
+  it("an applied card says what became of its run, and what to do when it stays open", () => {
+    const ran = (run: unknown) => card(change({
+      status: "executed", code: undefined, decided_by: "admin", exit_code: 0,
+      result: { exitCode: 0, result: {}, run },
+    }));
+    const closed = ran({ closed: true, id: "0004-enforce", status: "complete" });
+    expect(closed).toContain('data-testid="greenlight-change-run"');
+    expect(closed).toContain("run 0004-enforce was completed for you");
+    const open = ran({ closed: false, reason: "deploy_unfinished" });
+    expect(open).toContain("could not complete the run (deploy_unfinished)");
+    expect(open).toContain("Tell the steward in the chat to close it");
+    const failed = card(change({
+      status: "failed", code: undefined, exit_code: 1,
+      result: { exitCode: 1, result: {}, run: { closed: false, reason: "not_applied" } },
+    }));
+    expect(failed).toContain("The run stays open so this change can be retried");
+    // an Approve, or a card from before this note, has no run line
+    expect(card(change({ status: "executed", code: undefined, result: { exitCode: 0, result: {} } })))
+      .not.toContain("greenlight-change-run");
+  });
+
+  it("the change list renders in the order it is given, so the page shows the newest first", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightChanges
+        changes={sortChanges([
+          change({ id: "failed1", status: "failed", code: undefined, created_at: "2026-12-20T07:38:00+00:00" }),
+          change({ id: "ran1", status: "executed", code: undefined, created_at: "2026-12-20T07:41:00+00:00" }),
+        ])}
+        acting={null} cardError={null} onConfirm={() => undefined} onReject={() => undefined}
+      />,
+    );
+    expect(html.indexOf("greenlight-change-ran1")).toBeLessThan(html.indexOf("greenlight-change-failed1"));
   });
 
   it("a confirm in flight disables both buttons and shows its error", () => {

@@ -18,7 +18,7 @@ import {
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
 import {
-  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText,
+  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText, runNote,
   type GreenlightLiveRow,
 } from "../../lib/greenlight";
 import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
@@ -300,6 +300,7 @@ export function V3ChangeCard({
   const [typed, setTyped] = useState("");
   const pending = isPending(change);
   const result = resultText(change.result);
+  const run = runNote(change);
   const inputId = `v3-greenlight-code-${change.id}`;
   return (
     <article className="v3-greenlight-change" data-status={change.status} data-testid={`v3-greenlight-change-${change.id}`}>
@@ -374,6 +375,11 @@ export function V3ChangeCard({
       )}
       {change.status === "unknown" && (
         <Notice s="act"><span data-testid="v3-greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Notice>
+      )}
+      {run && (
+        <Notice s={run.key === "v2.greenlight.runClosed" ? undefined : "act"}>
+          <span data-testid="v3-greenlight-change-run">{t(run.key, run.values)}</span>
+        </Notice>
       )}
       {hasOutcome(change) && (
         <div data-testid="v3-greenlight-change-result">

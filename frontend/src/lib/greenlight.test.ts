@@ -54,9 +54,21 @@ describe("greenlight changes", () => {
       change({ id: "new", status: "rejected", created_at: "2026-12-18T11:00:00+00:00" }),
       change({ id: "open" }),
     ]);
-    expect(list.map((c) => c.id)).toEqual(["open", "old", "new"]);
+    expect(list.map((c) => c.id)).toEqual(["open", "new", "old"]);
     const after = upsertChange(list, change({ id: "open", status: "running", code: undefined }));
-    expect(after.map((c) => [c.id, c.status])).toEqual([["open", "running"], ["old", "executed"], ["new", "rejected"]]);
+    expect(after.map((c) => [c.id, c.status])).toEqual([["open", "running"], ["new", "rejected"], ["old", "executed"]]);
+  });
+
+  it("a failed card sits below the newer card that ran after it, not above", () => {
+    // the lab 5 spike: Switch to enforce failed (PassRole), then ran after the fix
+    const failed = change({ id: "f", status: "failed", label: "Switch to enforce",
+      created_at: "2026-12-20T07:38:00+00:00" });
+    const ran = change({ id: "r", status: "executed", label: "Switch to enforce",
+      created_at: "2026-12-20T07:41:00+00:00" });
+    expect(sortChanges([failed, ran]).map((c) => c.id)).toEqual(["r", "f"]);
+    expect(sortChanges([ran, failed]).map((c) => c.id)).toEqual(["r", "f"]);
+    // a card arriving later (upsert) lands on top of the older failed one
+    expect(upsertChange([failed], ran).map((c) => c.id)).toEqual(["r", "f"]);
   });
 
   it("offers Confirm only with the code typed, case-insensitively", () => {

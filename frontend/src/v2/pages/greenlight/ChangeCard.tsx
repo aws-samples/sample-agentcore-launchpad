@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import {
-  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText,
+  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText, runNote,
 } from "../../../lib/greenlight";
 import { Alert, Button, Tag } from "../../ui";
 
@@ -30,6 +30,7 @@ export function ChangeCard({
   const pending = isPending(change);
   const matches = codeMatches(typed, change.code);
   const result = resultText(change.result);
+  const run = runNote(change);
   const inputId = `greenlight-code-${change.id}`;
   return (
     <div className={`v2-greenlight-change ${change.status}`} data-testid={`greenlight-change-${change.id}`}>
@@ -102,6 +103,11 @@ export function ChangeCard({
       )}
       {change.status === "unknown" && (
         <Alert tone="warn"><span data-testid="greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Alert>
+      )}
+      {run && (
+        <Alert tone={run.key === "v2.greenlight.runClosed" ? "info" : "warn"}>
+          <span data-testid="greenlight-change-run">{t(run.key, run.values)}</span>
+        </Alert>
       )}
       {hasOutcome(change) && (
         <div className="result" data-testid="greenlight-change-result">

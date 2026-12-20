@@ -54,10 +54,12 @@ class ConfirmIn(BaseModel):
 
 
 def _pending(db: Session, conversation_id: str) -> list[dict[str, Any]]:
+    """The conversation's changes, newest first (the console shows them in this order,
+    so a failed attempt never reads as newer than the card that ran after it)."""
     rows = (
         db.query(GreenlightChange)
         .filter(GreenlightChange.conversation_id == conversation_id)
-        .order_by(GreenlightChange.created_at)
+        .order_by(GreenlightChange.created_at.desc(), GreenlightChange.id.desc())
         .all()
     )
     return [changes.projection(r, with_code=True) for r in rows]

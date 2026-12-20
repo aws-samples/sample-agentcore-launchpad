@@ -427,3 +427,24 @@ def test_managed_role_only_reads_explicit_local_connector_tables(monkeypatch):
     mapping.pop("pathSegments")
     conn["accessConfig"] = {"iamRole": {"roleArn": "managed"}}
     assert statements() == []
+
+
+def test_an_administrators_only_gateway_refuses_every_binding(cloud):
+    """The detail page shows "Create an agent with it" disabled ("Set Project access
+    first") while Project access is Administrators only, because the backend refuses
+    the save, whoever asks, and refuses an invoke of an agent bound there. If this
+    changes, the page's `newAgentState` must change with it."""
+    ws = cloud.ws
+    with SessionLocal() as db:
+        created = cg.manage(db, ws, AC, cmd("create"))
+        assert created["visibility"] == "admins"
+        for project in (None, "any-project"):
+            with project_context(project), pytest.raises(AppError) as refused:
+                cg.bind(db, ws, spec(agent_context={"agent_context_id": AC}),
+                        per_agent_roles=True)
+            assert refused.value.status_code == 404
+        # once the access is set, the same save passes
+        cg.manage(db, ws, AC, cmd("access", created["revision"], visibility="all"))
+        bound = cg.bind(db, ws, spec(agent_context={"agent_context_id": AC}),
+                        per_agent_roles=True)
+        assert bound.agent_context.via == "gateway"

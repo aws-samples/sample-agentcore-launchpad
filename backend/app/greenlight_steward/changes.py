@@ -28,7 +28,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
-from app.models.greenlight import GreenlightChange
+from app.models.greenlight import GreenlightChange, GreenlightConversation
 
 from . import binding, commands, runner, state
 
@@ -347,6 +347,75 @@ def confirm(
     return row
 
 
+CLOSE_RUN = "sh scripts/run project.runs complete --project-dir <project>"
+CLOSE_RUN_TIMEOUT_S = 120
+
+
+def _other_pending(session: Session, change_id: str) -> bool:
+    """Whether some other change on the same gateway scope, for the same owner (so the
+    same project folder and run), still waits for the user's confirmation."""
+    row = session.get(GreenlightChange, change_id)
+    conversation = session.get(GreenlightConversation, row.conversation_id) if row else None
+    if row is None or conversation is None:
+        return True
+    return session.query(GreenlightChange.id).join(
+        GreenlightConversation, GreenlightConversation.id == GreenlightChange.conversation_id
+    ).filter(
+        GreenlightChange.id != change_id,
+        GreenlightChange.status.in_(OPEN),
+        GreenlightChange.owner_principal == row.owner_principal,
+        GreenlightConversation.scope_kind == conversation.scope_kind,
+        GreenlightConversation.scope_ref == conversation.scope_ref,
+    ).first() is not None
+
+
+def settle_run(
+    steward: binding.Steward, checked: commands.Command, status: str, change_id: str,
+    session_factory: Callable[[], Session],
+) -> dict[str, Any] | None:
+    """What became of the plugin's run once an apply ended (``None`` for anything else).
+
+    The run an apply belongs to stays open until ``project.runs complete``, which the
+    skill leaves to the model's next turn. But the model learns an apply ran only when
+    the learner writes again, so a conversation that ends at the card leaves the run
+    open, and the next ``enforce`` / ``remove`` (in any chat) is refused with
+    ``run_in_progress``. So an apply that RAN (exit 0) and leaves nothing else waiting
+    for the learner's confirmation completes its run here, with the plugin's own
+    ``project.runs complete``: it changes nothing on the gateway, refuses a run that
+    changes a policy set (``needs_approval``: approving is the user's step), refuses an
+    apply that stopped partway, and ends a run whose last deploy failed ``failed``. The
+    outcome is recorded on the change, so the card and the report to the model say it.
+    An apply that failed or was stopped leaves its run open for a retry: the card says
+    so."""
+    if (checked.module, checked.action) != ("agentcore.deploy", "apply"):
+        return None
+    if status != "executed":
+        return {"closed": False, "reason": "not_applied"}
+    try:
+        session = session_factory()
+        try:
+            waiting = _other_pending(session, change_id)
+        finally:
+            session.close()
+        if waiting:
+            return {"closed": False, "reason": "change_waiting"}
+        command = commands.parse(
+            CLOSE_RUN, None, scope=commands.Scope.of(steward),
+            project_dir=str(steward.project_dir), profile=binding.PROFILE)
+        outcome = runner.run(steward, command, timeout=CLOSE_RUN_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 — the change itself stays as it ended
+        logger.exception("greenlight change %s: its run was not closed", change_id)
+        return {"closed": False, "reason": "not_runnable", "message": type(exc).__name__}
+    body = outcome.as_result().get("result")
+    body = body if isinstance(body, dict) else {}
+    if outcome.exit_code == 0:
+        return {"closed": True, "id": body.get("run"), "status": body.get("status")}
+    reason = str(body.get("reason") or "error")
+    if reason == "no_open_run":
+        return None  # the model closed it first
+    return {"closed": False, "reason": reason, "message": str(body.get("error") or "")[:300]}
+
+
 def _finisher(
     change_id: str, steward: binding.Steward, checked: commands.Command
 ) -> Callable[[], None]:
@@ -360,8 +429,11 @@ def _finisher(
             outcome = runner.run(steward, checked)
             status = ("unknown" if outcome.timed_out
                       else "executed" if outcome.exit_code == 0 else "failed")
-            values = {"exit_code": outcome.exit_code, "result": outcome.as_result(),
-                      "status": status}
+            result = outcome.as_result()
+            run = settle_run(steward, checked, status, change_id, SessionLocal)
+            if run is not None:
+                result = {**result, "run": run}
+            values = {"exit_code": outcome.exit_code, "result": result, "status": status}
         except BaseException as exc:  # noqa: BLE001 — recorded, then re-raised
             logger.exception("greenlight change %s did not finish", change_id)
             values = {"status": "failed", "result": {"exitCode": None, "result": {
@@ -409,6 +481,24 @@ def unreported(db: Session, conversation_id: str) -> list[GreenlightChange]:
     )
 
 
+def run_words(row: GreenlightChange) -> str:
+    """What the report to the model says of the plugin's run once an apply ended."""
+    run = (row.result or {}).get("run") if isinstance(row.result, dict) else None
+    if not isinstance(run, dict):
+        return ""
+    if run.get("closed"):
+        return (f" Launchpad then completed the run ({run.get('id') or 'the open run'}, "
+                f"{run.get('status') or 'complete'}), as the skill's last step: do not run "
+                "`project.runs complete` for it again.")
+    if run.get("reason") == "not_applied":
+        return (" The run is still open so the apply can be retried or undone; when the "
+                "user is done with it, close it (`project.runs complete`, or `project.runs "
+                "abandon` to discard it) so it does not block the next change.")
+    return (f" Launchpad could not complete the run ({run.get('reason') or 'unknown'}): "
+            "it is still open. Say so, and complete it (`project.runs complete`) or "
+            "discard it (`project.runs abandon`) when the user agrees.")
+
+
 def report_note(rows: list[GreenlightChange]) -> str:
     """The Launchpad note that opens the next turn: how each change ended."""
     lines = []
@@ -419,6 +509,7 @@ def report_note(rows: list[GreenlightChange]) -> str:
                 f"- {label} ({row.id}) was confirmed by the user {row.decided_by} and "
                 f"ran; exit code {row.exit_code}; result: "
                 f"{json.dumps(row.result, ensure_ascii=False)[:20000]}"
+                f"{run_words(row)}"
             )
         elif row.status == "unknown":
             lines.append(

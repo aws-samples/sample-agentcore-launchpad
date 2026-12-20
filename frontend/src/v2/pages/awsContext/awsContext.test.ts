@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentContextDoneEvent } from "../../../lib/api/awsContext";
+import type { AgentContextDoneEvent, ContextGateway } from "../../../lib/api/awsContext";
 import {
   answerOf,
   applyEvent,
@@ -139,5 +139,29 @@ describe("AWS Context evidence", () => {
     const result = { ...done, sources: [{ ...done.sources[0], id: "glueTable:employees" }] };
     expect(rankedSources(result)[0].cited).toBe(false);
     expect(uncitedReferences(result)).toContain("glueTable:employees");
+  });
+});
+
+describe("Create an agent with a Context", () => {
+  const gateway = (over: Partial<ContextGateway> = {}): ContextGateway => ({
+    revision: 1, gateway_id: "gw-0123456789", target_id: "t", owned: true, disabled: false,
+    verified: true, visibility: "all", tools: ["AgenticRetrieveStream"], require_user: false, ...over,
+  });
+
+  it("is offered with Project access set, and disabled with its reason while Administrators only", async () => {
+    const { newAgentState } = await import("./attach");
+    expect(newAgentState(undefined)).toBe("open"); // a Context without a Gateway binds directly
+    expect(newAgentState(gateway())).toBe("open");
+    expect(newAgentState(gateway({ visibility: "selected" }))).toBe("open");
+    // the spike: verified, but Project access "Administrators only" hid the button for good
+    expect(newAgentState(gateway({ visibility: "admins" }))).toBe("needs_access");
+  });
+
+  it("stays hidden while the Gateway is unverified, suspended or waiting for user identity", async () => {
+    const { newAgentState } = await import("./attach");
+    expect(newAgentState(gateway({ verified: false }))).toBe("hidden");
+    expect(newAgentState(gateway({ disabled: true }))).toBe("hidden");
+    expect(newAgentState(gateway({ require_user: true }))).toBe("hidden");
+    expect(newAgentState(gateway({ visibility: "admins", verified: false }))).toBe("hidden");
   });
 });

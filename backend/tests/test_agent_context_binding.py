@@ -468,3 +468,44 @@ def test_save_resolves_the_sources_the_agent_must_read(monkeypatch):
     rebound = aws_context.bind_agent_context(ctx, forged, per_agent_roles=True).agent_context
     assert all("FORGED" not in s.arn for s in rebound.sources)
 
+
+
+def test_a_connection_mapped_table_by_table_is_noted_once(monkeypatch):
+    """Lab 5 spike: one Glue connection with a data access role, eight table mappings, and
+    the gateway's access note said "…: read by its data access role" eight times."""
+    tables = [f"arn:aws:glue:us-west-2:111122223333:table/anyretail/t{i}" for i in range(8)]
+    detail = {"id": AC, "status": "ACTIVE", "connectionMappings": [
+        *({"connectionId": "arn:conn/roled", "type": "GLUE_DATA_CATALOG",
+           "pathSegments": [{"level": "glueTable", "id": arn}]} for arn in tables),
+        {"connectionId": "arn:conn/other", "type": "GLUE_DATA_CATALOG"},
+        {"connectionId": "arn:conn/gone", "type": "GLUE_DATA_CATALOG"},
+        {"connectionId": "arn:conn/gone", "type": "GLUE_DATA_CATALOG"},
+    ]}
+    role = {"iamRole": {"roleArn": "arn:r"}}
+    connections = {
+        "arn:conn/roled": {"name": "anyretail-glue", "accessConfig": role,
+                           "dataSource": {"type": "GLUE_DATA_CATALOG"}},
+        "arn:conn/other": {"name": "other-glue", "accessConfig": role,
+                           "dataSource": {"type": "GLUE_DATA_CATALOG"}},
+        "arn:conn/gone": client_error("ResourceNotFoundException"),
+    }
+    monkeypatch.setattr(aws_context, "_client",
+                        lambda ctx, streaming=False: Control(detail, connections))
+    sources, skipped = aws_context.resolve_sources(ws_ctx(), detail, gateway=True)
+    assert sources == []
+    assert skipped == [
+        "anyretail-glue: read by its data access role",
+        "other-glue: read by its data access role",
+        "gone: connection unreadable (ClientError)",
+    ]
+
+
+def test_a_gateway_saved_with_repeated_notes_shows_each_once():
+    from app.services import context_gateway
+
+    row = SimpleNamespace(revision=1, gateway_id="gw-1234567890", target_id="t", owner_key="k",
+                          settings={"skipped": ["a: read by its data access role"] * 8
+                                    + ["b: no Glue database in scope, no grant"]})
+    assert context_gateway.summary(row, admin=True)["skipped"] == [
+        "a: read by its data access role", "b: no Glue database in scope, no grant"]
+    assert row.settings["skipped"].count("a: read by its data access role") == 8  # row untouched

@@ -1,5 +1,5 @@
 import { type AgentContextChoice, DEFAULT_AGENT_CONTEXT_TOOLS } from "../../../lib/agent-spec";
-import { AGENT_CONTEXT_ID_RE } from "../../../lib/api/awsContext";
+import { AGENT_CONTEXT_ID_RE, type ContextGateway } from "../../../lib/api/awsContext";
 
 /**
  * "Create an agent" / "Bind to an agent" from an Agent Context's detail page: a new
@@ -36,3 +36,20 @@ export const newAgentLink = (ac: { id: string; name: string }, method: "harness"
 /** An existing agent's re-publish editor. */
 export const editAgentLink = (agentId: string, ac: { id: string; name: string }): string =>
   `/v2/agents?view=edit&id=${encodeURIComponent(agentId)}&${prefillQuery(ac)}`;
+
+/**
+ * What the detail page offers for "Create an agent with it". A Context with a Gateway is
+ * bound through it, and the backend refuses every binding (and every invoke of one)
+ * while the Gateway's Project access is "Administrators only", an administrator's
+ * save included. So that state shows the button disabled with the reason, rather than
+ * hiding it (the spike's learners had no button and no clue) or offering a save that
+ * fails. Anything else the Gateway is missing (verification, suspended, user identity
+ * pending) keeps it hidden, as before.
+ */
+export type NewAgentState = "open" | "needs_access" | "hidden";
+
+export function newAgentState(gateway: ContextGateway | null | undefined): NewAgentState {
+  if (!gateway) return "open";
+  if (!gateway.verified || gateway.disabled || gateway.require_user) return "hidden";
+  return gateway.visibility === "admins" ? "needs_access" : "open";
+}

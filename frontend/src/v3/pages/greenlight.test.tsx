@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../i18n";
 import type { GreenlightChange, GreenlightPreview } from "../../lib/api/greenlight";
+import { sortChanges } from "../../lib/greenlight";
 import { hostedGroups, v3TwinOf } from "../nav";
 import {
   V3ChangeCard,
@@ -61,6 +62,33 @@ describe("V3 Greenlight page", () => {
     expect(html).toContain("decided by admin");
     expect(html).toContain("Result (exit code 0)");
     expect(html).toContain("ENFORCE");
+  });
+
+  it("an applied card says what became of its run", () => {
+    const ran = (run: unknown) => card(change({
+      status: "executed", code: undefined, decided_by: "admin", exit_code: 0,
+      result: { exitCode: 0, result: {}, run },
+    }));
+    expect(ran({ closed: true, id: "0004-enforce", status: "complete" }))
+      .toContain("run 0004-enforce was completed for you");
+    const open = ran({ closed: false, reason: "change_waiting" });
+    expect(open).toContain('data-testid="v3-greenlight-change-run"');
+    expect(open).toContain("could not complete the run (change_waiting)");
+    expect(card(change({ status: "executed", code: undefined, result: { exitCode: 0, result: {} } })))
+      .not.toContain("v3-greenlight-change-run");
+  });
+
+  it("the change list shows the newest card first, a failed attempt below the one that ran after it", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightChanges
+        changes={sortChanges([
+          change({ id: "failed1", status: "failed", code: undefined, created_at: "2026-12-20T07:38:00+00:00" }),
+          change({ id: "ran1", status: "executed", code: undefined, created_at: "2026-12-20T07:41:00+00:00" }),
+        ])}
+        acting={null} cardError={null} onConfirm={() => undefined} onReject={() => undefined}
+      />,
+    );
+    expect(html.indexOf("v3-greenlight-change-ran1")).toBeLessThan(html.indexOf("v3-greenlight-change-failed1"));
   });
 
   it("an apply card shows stdin, the plan and a stopped run; an unreviewed plugin is refused", () => {
