@@ -248,8 +248,14 @@ def _effect(plan: dict[str, Any], kind: str) -> tuple[str, Any, bool]:
 
 def newer_plan_that_differs(project: Path, deployment: str) -> tuple[str, str] | None:
     """A plan made after ``deployment`` (plan ids start with their number) that does
-    something else: another kind, mode or stop-enforcing. ``(its id, its kind)`` for
-    the newest such one, else ``None``.
+    something else: another kind, mode or stop-enforcing. ``None`` when there is none
+    (then the plan is current as far as the user's pick goes).
+
+    Otherwise ``(id, kind)`` of the plan to tell the model to ask for: the newest later
+    plan of the *same kind* as ``deployment`` (the kind the user chose), even when its
+    effect matches an older one, because that is the plan the user's pick lands on
+    (Enforce, Log only, Enforce: for 0001 it is 0003, not the Log only 0002 that only
+    caused the refusal). With no later plan of that kind, the newest later plan.
 
     A deployment is chosen by the user's pick at the time it is planned; planning
     again in another mode (Log only, then Enforce) leaves the earlier plan in the
@@ -267,11 +273,13 @@ def newer_plan_that_differs(project: Path, deployment: str) -> tuple[str, str] |
         if not isinstance(plan, dict):
             return None
         try:
-            mine = _effect(plan, plan_kind(project, deployment))
+            my_kind = plan_kind(project, deployment)
         except CommandError:
             return None
+        mine = _effect(plan, my_kind)
         sequence = int(match.group(1))
         newer: list[tuple[int, str, str]] = []
+        same_kind: list[tuple[int, str, str]] = []
         for path in root.iterdir():
             later = _SEQUENCE.match(path.name)
             if (not later or int(later.group(1)) <= sequence or path.is_symlink()
@@ -284,7 +292,12 @@ def newer_plan_that_differs(project: Path, deployment: str) -> tuple[str, str] |
                 kind = plan_kind(project, path.name)
             except CommandError:
                 continue
+            found = (int(later.group(1)), path.name, kind)
+            if kind == my_kind:
+                same_kind.append(found)
             if _effect(other, kind) != mine:
-                newer.append((int(later.group(1)), path.name, kind))
-        return max(newer)[1:] if newer else None
+                newer.append(found)
+        if not newer:
+            return None
+        return max(same_kind or newer)[1:]
     return None

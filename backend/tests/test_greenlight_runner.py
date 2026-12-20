@@ -320,6 +320,33 @@ def test_a_newer_plan_that_does_the_same_does_not_block_an_apply(steward):
         db.close()
 
 
+def test_the_hint_names_the_newest_plan_of_the_kind_the_user_chose(steward):
+    """Enforce, Log only, Enforce: the first Enforce plan is refused because of the Log
+    only one, but the plan to ask for is the newest Enforce (0003), not 0002: asking for
+    0002 with kind enforce is refused again."""
+    _plan_files(steward, {"0001-deploy-v1": ENFORCE_PLAN, "0002-deploy-v1": LOG_ONLY_PLAN,
+                          "0003-deploy-v1": ENFORCE_PLAN})
+    db = SessionLocal()
+    try:
+        conv = _conversation(db, steward)
+        with pytest.raises(commands.CommandError) as err:
+            _request_apply(db, steward, conv, "0001-deploy-v1", "enforce")
+        assert err.value.reason == "plan_superseded"
+        said = str(err.value)
+        assert "ask for 0003-deploy-v1" in said and "0002-deploy-v1" not in said
+        assert _rows(db) == 0  # still refused, no card
+        # with no later plan of the user's kind, the newest plan overall is named
+        with pytest.raises(commands.CommandError) as other:
+            _request_apply(db, steward, conv, "0002-deploy-v1", "deploy_log_only")
+        assert other.value.reason == "plan_superseded"
+        assert "ask for 0003-deploy-v1" in str(other.value)
+        # the plan it names goes through
+        row, _ = _request_apply(db, steward, conv, "0003-deploy-v1", "enforce")
+        assert row.kind == "enforce"
+    finally:
+        db.close()
+
+
 def test_finishing_a_stopped_apply_is_not_a_new_pick(steward):
     _plan_files(steward, {"0001-deploy-v1": ENFORCE_PLAN, "0002-deploy-v1": LOG_ONLY_PLAN})
     db = SessionLocal()
