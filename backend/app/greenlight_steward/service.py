@@ -181,6 +181,7 @@ class ToolHandler:
                     }
                 result = self._run(self.steward, command).as_result()
                 note_access(self.steward, command, result)
+                note_open_run(result)
                 return result
             if name == commands.REQUEST_TOOL:
                 command = self._parse(data)
@@ -205,6 +206,25 @@ GREENLIGHT_CALL_MODULES = frozenset({
     "project.checks", "simulation.simulate", "verification.properties", "services.check",
 })
 _DENIED_REASONS = frozenset({"access_denied", "not_allowlisted", "account_not_allowlisted"})
+
+
+RUN_OPEN_NOTE = (
+    "An earlier run is still open, usually because its last change ran after the "
+    "learner's turn ended, so nobody completed it. Nothing was read or changed on the "
+    "gateway. Tell the learner which run it is (`project.runs show`) and, from "
+    "`project.deployments list`, whether its last deployment applied. Then offer to "
+    "close it: `project.runs complete` when that deployment applied, `project.runs "
+    "abandon --reason <why>` to discard it otherwise. Closing a run changes nothing on "
+    "the gateway; run the one the learner picks, then start the new run."
+)
+
+
+def note_open_run(result: dict) -> None:
+    """Add what to do about ``run_in_progress`` (the plugin's wording only says to
+    complete or abandon the run, not who closes it or when)."""
+    body = result.get("result") if isinstance(result.get("result"), dict) else {}
+    if result.get("exitCode") != 0 and body.get("reason") == "run_in_progress":
+        result["launchpad_note"] = RUN_OPEN_NOTE
 
 
 def note_access(steward: binding.Steward, command: commands.Command, result: dict) -> None:

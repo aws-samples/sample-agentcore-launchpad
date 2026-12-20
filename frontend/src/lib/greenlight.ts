@@ -156,3 +156,32 @@ export function planValue(value: unknown): string {
 export function hasOutcome(change: GreenlightChange): boolean {
   return change.status === "executed" || change.status === "failed" || change.status === "unknown";
 }
+
+/** What became of the plugin's run once an apply ended, as the backend recorded it. */
+export interface GreenlightRun {
+  closed: boolean;
+  id?: string | null;
+  status?: string | null;
+  reason?: string;
+  message?: string;
+}
+
+/** The run record an applied change carries (none for an Approve or a change that has not ended). */
+export function changeRun(change: GreenlightChange): GreenlightRun | null {
+  const result = change.result;
+  if (!result || typeof result !== "object") return null;
+  const run = (result as { run?: unknown }).run;
+  if (!run || typeof run !== "object" || typeof (run as GreenlightRun).closed !== "boolean") return null;
+  return run as GreenlightRun;
+}
+
+/** The i18n key and values of the line a card shows about its run (none when unknown). */
+export function runNote(change: GreenlightChange): { key: string; values: Record<string, string> } | null {
+  const run = changeRun(change);
+  if (!run) return null;
+  if (run.closed) {
+    return { key: "v2.greenlight.runClosed", values: { id: run.id ?? "", status: run.status ?? "complete" } };
+  }
+  if (run.reason === "not_applied") return { key: "v2.greenlight.runOpenRetry", values: {} };
+  return { key: "v2.greenlight.runOpenBlocked", values: { reason: run.reason ?? "unknown" } };
+}

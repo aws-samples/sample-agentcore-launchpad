@@ -76,6 +76,27 @@ describe("V2 Greenlight steward page", () => {
     expect(card(change({ status: "rejected", code: undefined }))).toContain("Rejected");
   });
 
+  it("an applied card says what became of its run, and what to do when it stays open", () => {
+    const ran = (run: unknown) => card(change({
+      status: "executed", code: undefined, decided_by: "admin", exit_code: 0,
+      result: { exitCode: 0, result: {}, run },
+    }));
+    const closed = ran({ closed: true, id: "0004-enforce", status: "complete" });
+    expect(closed).toContain('data-testid="greenlight-change-run"');
+    expect(closed).toContain("run 0004-enforce was completed for you");
+    const open = ran({ closed: false, reason: "deploy_unfinished" });
+    expect(open).toContain("could not complete the run (deploy_unfinished)");
+    expect(open).toContain("Tell the steward in the chat to close it");
+    const failed = card(change({
+      status: "failed", code: undefined, exit_code: 1,
+      result: { exitCode: 1, result: {}, run: { closed: false, reason: "not_applied" } },
+    }));
+    expect(failed).toContain("The run stays open so this change can be retried");
+    // an Approve, or a card from before this note, has no run line
+    expect(card(change({ status: "executed", code: undefined, result: { exitCode: 0, result: {} } })))
+      .not.toContain("greenlight-change-run");
+  });
+
   it("the change list renders in the order it is given, so the page shows the newest first", () => {
     const html = renderToStaticMarkup(
       <GreenlightChanges
