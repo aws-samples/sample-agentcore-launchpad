@@ -51,7 +51,7 @@ article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline
 <h1>一分之差，退款能否通过？</h1><p>青桔试验店　·　90 分钟实操　·　合成订单　·　仅限获准的独立实验账号</p></div>
 <div class="track"><div><strong>30′</strong><small>查店规</small></div><div><strong>25′</strong><small>建智能体</small></div><div><strong>35′</strong><small>验限额</small></div></div></div></header>
 <div class="wrap"><nav aria-label="目录"><b>本册目录</b><a class="root" href="#instructor">讲师指导</a><a class="sub" href="#instructor-1">开课决策与分发</a><a class="sub" href="#instructor-2">从主线源码安装</a><a class="sub" href="#instructor-3">讲师预置与权限</a><a class="sub" href="#instructor-4">启动隔离课堂与验收四项修复</a><a class="sub" href="#instructor-5">按时间带课</a><a class="sub" href="#instructor-6">新账号的 Greenlight 审阅和证据</a><a class="sub" href="#instructor-7">课后退出、恢复和保留</a><a class="root" href="#capture">补录取景</a><a class="root" href="#validation">验证记录</a><a class="root" href="#refund-acceptance">完整验收附录</a></nav><main><article id="instructor"><section><h2 class="title">讲师手册｜从可信源码准备一人一套的课堂</h2>
-<p><strong>2.1 主线版 · 新账号实测修订 · 2026 年 12 月 20 日</strong>　课堂代码是合入 Greenlight 插件 0.2.2 适配（PR #442）之后的 main 提交，含讲师脚本修复 #429 和 #430、执行角色权限边界 #434、us-east-1 与 us-west-2 双区域支持 #432、共享生产控制台 #435、知识库页面区域文案 #436、学员签名 MCP 客户端 #433、学员只读自查 #437、连接 ARN 比对修复 #438，随 #439 合入的 Greenlight 助手，以及 #442 把助手和课堂配方对准官方插件 0.2.2（本课不使用助手，插件版本以配方记录的 0.2.2 为准，见验证记录）。本册不印提交号，按下文的树值和文件哈希核对。这是教学配套，未制作正式发行版。2026 年 12 月 17 日在一个新账号上做过一次端到端实测，同日讲师在该账号代学员把第一段在 Console 里做了一次，截图放进了四个取景框。课堂向导部署出的 Agent 仍不在其中，详见验证记录。仅供获准的独立实验账号。原 Dev 和这次实测的环境都不要用来重演或练习清理。</p>
+<p><strong>2.1 主线版 · 新账号实测修订 · 2026 年 12 月 20 日</strong>　课堂代码是合入 PR #445（实验 5 数据集和做法一、做法二命名）之后的 main 提交，含讲师脚本修复 #429 和 #430、执行角色权限边界 #434、us-east-1 与 us-west-2 双区域支持 #432、共享生产控制台 #435、知识库页面区域文案 #436、学员签名 MCP 客户端 #433、学员只读自查 #437、连接 ARN 比对修复 #438，随 #439 合入的 Greenlight 助手，#442 把助手和课堂配方对准官方插件 0.2.2（本课不使用助手，插件版本以配方记录的 0.2.2 为准，见验证记录），#443 修复 Harness 转换和控制台重新发布转换后智能体的几处问题（本课不使用，只改变 <code>backend/</code> 和 <code>frontend/</code> 的树值，见验证记录），以及 #445 把控制台里的 Greenlight 提示改称做法二（只改文字，见验证记录）。本册不印提交号，按下文的树值和文件哈希核对。这是教学配套，未制作正式发行版。2026 年 12 月 17 日在一个新账号上做过一次端到端实测，同日讲师在该账号代学员把第一段在 Console 里做了一次，截图放进了四个取景框。课堂向导部署出的 Agent 仍不在其中，详见验证记录。仅供获准的独立实验账号。原 Dev 和这次实测的环境都不要用来重演或练习清理。</p>
 <h3 id="instructor-1">开课决策与分发</h3>
 <ul>
 <li><strong>分给学员</strong>　只发 <code>learner-kit.zip</code> 和独立校验值。包内有可直接打开的学员 HTML、2.1 配方、签名 MCP 客户端、两份初始资料的阅读副本、增量文件、规则、空白记分表和原 Dev 证据。学员不需要安装补丁，只在第三段用包内的 <code>refund_client.py</code> 发出三次退款请求。第二段部署后和第三段，学员在装有 AWS CLI v2 的终端里用自己的凭证做只读自查，讲师课中不代查。</li>
@@ -61,18 +61,18 @@ article a[href^="https:"]{color:#00574c;text-decoration:underline;text-underline
 <li><strong>保持隔离</strong>　默认 Dev 工作区内选择分配的非 default 业务项目，项目必须为 shared 模式。这只描述项目 IAM 模式，每名学员仍有独立账号和独立执行角色。isolated 模式边界缺少本实验的 Gateway 读取权限，不得为了跑课放宽其他项目权限。</li>
 </ul>
 <h3 id="instructor-2">从主线源码安装</h3>
-<p><a href="https://github.com/aws-samples/sample-agentcore-launchpad/pull/438" referrerpolicy="no-referrer" rel="noopener noreferrer">查看 PR #438（连接 ARN 比对修复，已合入）</a>　·　课堂代码取合入 Greenlight 插件 0.2.2 适配（PR #442）之后的 main 提交，即 PR #442 页面显示的合并提交，或其后 <code>backend/</code> 和 <code>frontend/</code> 树值仍与下文相同的 main 提交。源码 ZIP 为 <code>https://github.com/aws-samples/sample-agentcore-launchpad/archive/&lt;该提交&gt;.zip</code></p>
+<p><a href="https://github.com/aws-samples/sample-agentcore-launchpad/pull/438" referrerpolicy="no-referrer" rel="noopener noreferrer">查看 PR #438（连接 ARN 比对修复，已合入）</a>　·　课堂代码取合入 PR #445（实验 5 数据集和做法一、做法二命名）之后的 main 提交，即 PR #445 页面显示的合并提交，或其后 <code>backend/</code> 和 <code>frontend/</code> 树值仍与下文相同的 main 提交。源码 ZIP 为 <code>https://github.com/aws-samples/sample-agentcore-launchpad/archive/&lt;该提交&gt;.zip</code></p>
 <p><strong>无需安装旧补丁。</strong> 主线已包含 Strands Harness、课堂绑定及讲师脚本。只使用上述 main 提交，不要跟随之后可能变化的 main 分支或依赖标签。教学材料可离线阅读，源码链接由讲师在获准联网时按需打开。仅安装本讲义的脚本与依赖锁无法启动完整产品。</p>
 <p>先通过独立渠道取得讲师包的 SHA-256 并核对。将 <code>KIT</code> 指向本次讲师包解压根目录的绝对路径。在受控机器上用 Bash 执行下列步骤。如果使用下载的源码 ZIP，先解压到新的空目录，将 <code>LAB_SRC</code> 设为解压后同时包含 <code>backend/</code>、<code>frontend/</code>、<code>samples/</code> 的目录，跳过第二个代码块，仍须完成第三个代码块的源码核验。</p>
 <pre><code class="language-bash">set -euo pipefail
 umask 077
 (cd "$KIT" &amp;&amp; sha256sum -c SHA256SUMS)
 </code></pre>
-<p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库，把 <code>LAB_REV</code> 设为上述 main 提交。先核对 <code>backend/</code> 和 <code>frontend/</code> 的树值，再导出到空目录。这两个树值取自合入 PR #442 的 main 提交。PR #439 和 PR #438 的合并提交早于它，树值不同，不能用。不符说明该提交的产品代码与本册核验的不同，停止安装。</p>
+<p><strong>仅本地 Git 方式</strong>　将 <code>TRUSTED_LAUNCHPAD_REPO</code> 设为含该提交的可信本地仓库，把 <code>LAB_REV</code> 设为上述 main 提交。先核对 <code>backend/</code> 和 <code>frontend/</code> 的树值，再导出到空目录。这两个树值取自合入 PR #445 的 main 提交。PR #443、PR #442、PR #439 和 PR #438 的合并提交早于它，<code>backend/</code> 或 <code>frontend/</code> 树值不同，不能用。不符说明该提交的产品代码与本册核验的不同，停止安装。</p>
 <pre><code class="language-bash">LAB_REV=${LAB_REV:?LAB_REV}
 git -C "$TRUSTED_LAUNCHPAD_REPO" cat-file -e "$LAB_REV^{commit}"
-test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "c189ce6bda1f475e67a24f9f83f207ffd6e673e7"
-test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:frontend")" = "63bc89b6d0c2835a4a5a5f8c69df7d85204ced62"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:backend")" = "539e366cc82eecc7e0f0b2e3c152ca7783293c5a"
+test "$(git -C "$TRUSTED_LAUNCHPAD_REPO" rev-parse "$LAB_REV:frontend")" = "5e71d7898c24b275ae88e26ab639da3a9dc0a5f8"
 LAB_SRC=$(mktemp -d)
 git -C "$TRUSTED_LAUNCHPAD_REPO" archive "$LAB_REV" | tar -x -C "$LAB_SRC"
 </code></pre>
@@ -337,7 +337,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <p><strong>脱敏</strong>　Console 两张裁掉顶栏，正文只有课程内容，未遮盖。Launchpad 一张只保留详情区，ID、ARN、连接名和知识库 ARN 用实色块盖住。录到此处即停。</p>
 </aside>
 </section><footer><span>青桔试验店　/　2.1 主线版　/　新账号实测修订</span><a href="#top">返回目录 ↑</a></footer></article><article id="validation"><section><h2 class="title">验证记录｜2.1 主线版</h2>
-<p><strong>修订日　2026 年 12 月 20 日（UTC）</strong>　本记录先列新账号端到端实测摘要、本修订（对准官方插件 0.2.2，锚定值刷新到 PR #442 之后的 main）、PR #439 修订（锚定值刷新到 PR #439 之后的 main）、PR #438 修订的连接 ARN 比对修复、PR #437 修订的学员自查核验和 PR #433 修订的离线复核，再原样保留 12 月 16 日在 <code>2d061d94</code> 上的离线核验和原 Dev 实测。</p>
+<p><strong>修订日　2026 年 12 月 20 日（UTC）</strong>　本记录先列新账号端到端实测摘要、本修订（PR #445：实验 5 数据集和做法命名，叠在 PR #443 之上，锚定值刷新到 PR #445 之后的 main）、PR #442 修订（对准官方插件 0.2.2）、PR #439 修订（锚定值刷新到 PR #439 之后的 main）、PR #438 修订的连接 ARN 比对修复、PR #437 修订的学员自查核验和 PR #433 修订的离线复核，再原样保留 12 月 16 日在 <code>2d061d94</code> 上的离线核验和原 Dev 实测。</p>
 <h3 id="validation-1">新账号端到端实测｜2026 年 12 月 17 日</h3>
 <p>在一个新的非生产账号（us-west-2）上，用讲师脚本重建环境后端到端走了一遍。课堂基线是 <code>2d061d94</code>。操作者是自动化程序，没有人的阅读和点击时间，所以下列用时只说明系统等待有多长。账号、资源名和原始标识只保存在私有证据中，不在本册出现。</p>
 <p><strong>替代路径</strong>　对话链路用的是一个独立测试 Runtime。它用主线 Strands Harness 的原生知识库工具 <code>kb_search</code> 直接查同一个知识库，不是课堂向导部署出的 Agent，也不经 Agent Context 的 <code>context___AgenticRetrieveStream</code>。对话经 Launchpad 的对话接口发出。退款用例由对话触发，没有使用本册要求的学员 IAM 签名 MCP 客户端直连网关。</p>
@@ -445,13 +445,48 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <li>修复后的 <code>prepare</code> 新建路径。#429 和 #430 的修复在同一账号上只做过只读验证：修复前的脚本停住，修复后通过。</li>
 <li>IAM 签名客户端直连网关时第三次请求的 JSON-RPC <code>-32002</code>。对话路径上看不到协议错误码。</li>
 </ul>
-<h3 id="validation-2">PR #442 修订：对准官方插件 0.2.2｜2026 年 12 月 20 日</h3>
-<p>课堂代码是合入 PR #442 的 main 提交。PR #442 把 Launchpad 里的 Greenlight 助手改为对准官方插件 0.2.2，后端的版本和脚本校验、命令白名单、变更确认以及前端的变更卡随之改动，所以 <code>backend/</code> 和 <code>frontend/</code> 的树值变了。助手仍默认关闭，本课不使用它。课堂绑定、<code>refund_workshop.py</code>、讲师脚本、学员包和课堂输入都没有改，前后端的依赖声明与锁也没有改。样例目录里进入哈希清单的只有一处：<code>template.json</code> 记录的 Greenlight for Agents 版本由 0.2.1 改为 0.2.2。因此样例的 <code>SHA256SUMS</code>、配方、模板包和 <code>MAIN.SHA256</code> 都随之更新，下表是新值。讲师脚本之外的说明文件 <code>instructor/greenlight-steward.md</code> 同步到 0.2.2，它不在 <code>MAIN.SHA256</code> 的 34 个文件之内。</p>
+<h3 id="validation-2">PR #445 修订：实验 5 数据集与做法命名｜2026 年 12 月 20 日</h3>
+<p>课堂代码是合入 PR #445 的 main 提交。PR #445 叠在 PR #443 之上，PR #443 先合入，所以下表的树值同时包含这两个 PR 的改动。PR #443 修复 Harness 转换（允许列表里含通配符时的锚点）和控制台重新发布转换后智能体时丢失环境变量的问题，改动在 <code>backend/</code> 的转换服务与路由和 <code>frontend/</code> 的智能体规格，本课都不使用，所以 <code>backend/</code> 树值和 <code>frontend/</code> 树值因它而变，样例目录没有变。PR #445 做两件事。其一，把工作坊实验 5（安源零售）的合成数据集放进仓库，位置是 <code>samples/anyretail-workshop/</code>，共 10 个 CSV 和 5 份制度文档，附 <code>SHA256SUMS</code>。其二，把 Greenlight 助手的说明和控制台提示对齐到讲义的命名：做法一是控制台里的助手，做法二是学员电脑上的插件。控制台里“此控制台未开启 Greenlight”的提示原来指向“方案一”，现在指向做法二，所以 <code>frontend/</code> 树值又变了一次；<code>backend/</code> 树值不受它影响。本课不读取实验 5 的数据集，也不使用助手，课堂绑定、<code>refund_workshop.py</code>、讲师脚本、学员包和课堂输入都没有改，前后端的依赖声明与锁也没有改。样例目录里进入哈希清单的 30 个文件都没有改，新增的 <code>samples/anyretail-workshop/</code> 和被改的 <code>instructor/greenlight-steward.md</code> 都不在 <code>MAIN.SHA256</code> 的 34 个文件之内。因此样例的 <code>SHA256SUMS</code>、配方、模板包和 <code>MAIN.SHA256</code> 都不变，下表只有 <code>backend/</code> 和 <code>frontend/</code> 两个树是新值。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
 <tr>
 <th>对象</th>
 <th>本修订的值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>backend/</code> 树</td>
+<td><code>539e366cc82eecc7e0f0b2e3c152ca7783293c5a</code></td>
+</tr>
+<tr>
+<td><code>frontend/</code> 树</td>
+<td><code>5e71d7898c24b275ae88e26ab639da3a9dc0a5f8</code></td>
+</tr>
+<tr>
+<td><code>refund-recipe.json</code></td>
+<td><code>3df785cc7cd1928651aa1ff60321ee82fc655b01473c9822e98bbd08b6488a89</code>，未变</td>
+</tr>
+<tr>
+<td><code>refund-template.zip</code></td>
+<td><code>aefedba0faf52d544673fc8fd89a64667e216a82889a5befc5feb83257bdf261</code>，未变</td>
+</tr>
+<tr>
+<td><code>MAIN.SHA256</code></td>
+<td><code>6867f53a81d0844e87da542a78ce040dce97bbb95d8428a82d6b8fb332bc5060</code>，未变</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>离线复核</strong>　从该提交导出的文件树上重新生成清单和模板：34 个文件的 <code>MAIN.SHA256</code>、导出的配方和离线模板都与上一修订逐字节相同，学员包、<code>merge-evidence.md</code> 和 <code>refund-acceptance.zh.md</code> 不变。样例目录的 <code>check_template.py</code> 通过。</p>
+<p><strong>未验证</strong>　课堂流程没有在该提交上重新实测，上文各节的实测和测试记录对应各自的提交，不能直接算作本提交的结果。Greenlight 助手没有在课堂中使用或验证。</p>
+<h3 id="validation-3">PR #442 修订：对准官方插件 0.2.2｜2026 年 12 月 20 日</h3>
+<p>下文是 PR #442 修订的记录，原样保留，其中的树值和哈希对应 PR #442。课堂代码是合入 PR #445 的 main 提交，不是该版本。</p>
+<p>课堂代码是合入 PR #442 的 main 提交。PR #442 把 Launchpad 里的 Greenlight 助手改为对准官方插件 0.2.2，后端的版本和脚本校验、命令白名单、变更确认以及前端的变更卡随之改动，所以 <code>backend/</code> 和 <code>frontend/</code> 的树值变了。助手仍默认关闭，本课不使用它。课堂绑定、<code>refund_workshop.py</code>、讲师脚本、学员包和课堂输入都没有改，前后端的依赖声明与锁也没有改。样例目录里进入哈希清单的只有一处：<code>template.json</code> 记录的 Greenlight for Agents 版本由 0.2.1 改为 0.2.2。因此样例的 <code>SHA256SUMS</code>、配方、模板包和 <code>MAIN.SHA256</code> 都随之更新，下表是新值。讲师脚本之外的说明文件 <code>instructor/greenlight-steward.md</code> 同步到 0.2.2，它不在 <code>MAIN.SHA256</code> 的 34 个文件之内。</p>
+<div class="grid" tabindex="0"><table>
+<thead>
+<tr>
+<th>对象</th>
+<th>PR #442 修订的值</th>
 </tr>
 </thead>
 <tbody>
@@ -480,7 +515,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <p><strong>离线复核</strong>　从该提交导出的文件树上重新生成清单和模板：34 个文件的 <code>MAIN.SHA256</code> 与上一修订相比只有 <code>template.json</code> 和 <code>SHA256SUMS</code> 两行不同。导出的配方与上一修订相比只有一行不同，即 Greenlight for Agents 版本由 0.2.1 变为 0.2.2。学员包、<code>merge-evidence.md</code> 和 <code>refund-acceptance.zh.md</code> 不变。样例目录的 <code>check_template.py</code> 通过。</p>
 <p><strong>插件版本的口径</strong>　上文新账号实测表里的“官方插件 0.2.1”，是当时实测实际使用的版本，保持原样，没有改写。本课的配方现在记录 0.2.2，但课堂流程没有在 0.2.2 上重新实测。</p>
 <p><strong>未验证</strong>　课堂流程没有在该提交上重新实测，学员第二、三段的操作和用时没有在插件 0.2.2 上重做。Greenlight 助手没有在课堂中使用或验证。</p>
-<h3 id="validation-3">PR #439 修订：锚定值刷新到 Greenlight 合并后的 main｜2026 年 12 月 19 日</h3>
+<h3 id="validation-4">PR #439 修订：锚定值刷新到 Greenlight 合并后的 main｜2026 年 12 月 19 日</h3>
 <p>下文是 PR #439 修订的记录，原样保留，其中的树值和哈希对应 PR #439。课堂代码是合入 PR #442 的 main 提交，不是该版本。</p>
 <p>课堂代码是合入 PR #439（Greenlight）的 main 提交。PR #439 把 AWS Greenlight for Agents 助手加到产品里：后端新增 <code>greenlight_steward</code> 模块、系统预设和路由，前端新增 <code>/v2/greenlight</code> 页面，默认关闭，需运维在配置里写入 <code>greenlight_steward</code> 才启用。它不改课堂绑定、<code>refund_workshop.py</code>、讲师脚本、学员包和课堂输入，也没有改前后端的依赖声明与锁。样例目录只多了一个新文件 <code>instructor/greenlight-steward.md</code>，说明用助手代替学员本机插件的第二种做法。该文件不在 <code>MAIN.SHA256</code> 的 34 个文件之内，样例 <code>README.md</code> 和 <code>SHA256SUMS</code> 不变。本课仍使用官方插件，两册正文不变，只更新下表锚定值和装机命令里的两个树值。</p>
 <div class="grid" tabindex="0"><table>
@@ -515,7 +550,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </table></div>
 <p><strong>离线复核</strong>　从该 main 提交导出的文件树上重新生成清单和模板：34 个文件的 <code>MAIN.SHA256</code> 与上一修订逐字节相同，不带 <code>--recipe</code> 和带 <code>--recipe</code> 导出的模板与配方也逐字节相同，学员包、<code>merge-evidence.md</code> 和 <code>refund-acceptance.zh.md</code> 不变。</p>
 <p><strong>未验证</strong>　课堂流程没有在该提交上重新实测，上文各节的实测和测试记录对应各自的提交，不能直接算作本提交的结果。Greenlight 助手没有在课堂中使用或验证。</p>
-<h3 id="validation-4">PR #438 修订：连接 ARN 比对修复｜2026 年 12 月 18 日</h3>
+<h3 id="validation-5">PR #438 修订：连接 ARN 比对修复｜2026 年 12 月 18 日</h3>
 <p>下文是 PR #438 修订的记录，原样保留，其中的树值对应 PR #438。课堂代码是合入 PR #438 的 main 提交，不是当前版本。</p>
 <p><strong>现象</strong>　在 us-east-1 的一次活动测试中，学员在课堂向导里部署退款 Agent，<code>POST /api/agents</code> 返回 422 <code>agent.workshop_mismatch</code>。Agent Context 在 AWS Context Console 里创建和用 API 创建，结果相同。</p>
 <p><strong>原因</strong>　部署前的绑定检查要求 Context 恰好映射资源卡上的那个连接。比较的一边是 <code>GetAgentContext</code> 回读的 <code>connectionMappings[].connectionId</code>，另一边是讲师绑定里以 <code>conn-</code> 开头的连接 ID。AWS Context 的 API 参考写明，映射里的 <code>connectionId</code> 可以是 ID 或完整 ARN，提交 ID 时服务在当前账号和区域把它解析成 ARN。实际回读的是完整 ARN <code>arn:aws:context:&lt;区域&gt;:&lt;账号&gt;:connection/&lt;ID&gt;</code>，创建映射时传的是 ID 也一样，所以两边永远不相等。<code>ListConnections</code> 和 <code>GetConnection</code> 返回的 <code>id</code> 是裸 ID，<code>arn</code> 是同一个 ARN。这三种形式在 12 月 17 日实测用过的账号（us-west-2）上用只读调用核实过，对象是讲师代做的 <code>refund-lab-07</code> 和它绑定的连接。</p>
@@ -568,7 +603,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </table></div>
 <p><strong>测试</strong>　在无凭证的环境中进行。未改代码时，回读为本账号本区域 ARN 的部署检查在两个区域都以 <code>agent.workshop_mismatch</code> 失败，<code>cleanup</code> 遇到以 ARN 挂着本实验连接的学员 Context 时没有停下。改后通过。新测试还确认：其他账号、其他区域、其他分区、其他服务、其他资源类型的 ARN，ARN 里的 ID 不同或格式不对，以及没有映射或映射了多个连接，都被拒绝。后端课堂绑定测试 220 项通过、1 项跳过，样例全部 281 项测试通过。<code>check_template.py</code>、<code>check_submission.py</code>（默认区域与 <code>us-east-1</code>）、<code>check_evidence.py</code> 和 <code>export_template.py</code> 的输出与本册所印相同，讲师手册里印的每条离线核对命令都在本修订的文件树上运行过。全仓库 <code>make verify</code> 通过，后端 12544 项通过、4 项跳过，前端 2074 项通过。</p>
 <p><strong>仍未验证</strong>　修复后的部署没有在任何账号上重新实测，课堂向导部署出的 Agent 仍在上文“仍未验证”之列。活动方报告，测试中把这一处比较临时改成只看 ARN 末段后部署成功，那次改法比本修订宽松。<code>cleanup</code> 的修复只有离线测试。</p>
-<h3 id="validation-5">PR #437 修订：学员只读自查｜2026 年 12 月 18 日</h3>
+<h3 id="validation-6">PR #437 修订：学员只读自查｜2026 年 12 月 18 日</h3>
 <p>下文是 PR #437 修订的记录，原样保留，其中的哈希对应 PR #437。课堂代码是合入 PR #437 的 main 提交。本修订按“讲师不参与实验过程中的操作”改写两册：实验中原由讲师做的核对和判分改为学员用自己的只读权限自查，判分改为学员对照手册里的证据表。讲师手册列出学员只读权限和一份占位策略，<code>check_evidence.py</code> 改为课堂之外的可选离线工具。另补了签名客户端按 <code>outcome</code> 判断能否重跑的规则，以及在共享生产控制台上开课的形态。改动的文件是两册、样例 <code>README.md</code> 和 <code>SHA256SUMS</code>。产品代码、讲师脚本、<code>refund_client.py</code> 和课堂输入不变，<code>backend/</code> 树 <code>c0f5acca38b097c0e3f50a984a9e764aebd33c03</code> 和 <code>frontend/</code> 树 <code>15a8252116aeca71b0bb560ebf4423161cb995cc</code> 与 PR #433 相同。<code>MAIN.SHA256</code> 仍列出 34 个文件。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -601,7 +636,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 <p><strong>策略模拟</strong>　用 <code>iam simulate-custom-policy</code> 对讲师手册的占位策略（代入该账号的实际值）做了 83 项模拟，全部符合预期：手册命令用到的 20 项操作和资源都允许；同一批资源上的 39 项写入或越权操作（改网关和目标、建改删策略、改引擎、改和调用 Runtime、改 IAM 角色和 PassRole、写日志、删日志组、改保留期、Logs Insights 查询、写和删账本与收据、改桶、直接调用模拟函数等）都拒绝；本实验内超出范围的 9 项（读 <code>calls/</code> 对象内容、读知识库源文件、列出桶根和其他前缀、读网关角色和其他角色、读替代测试 Runtime 等）都拒绝；另一个实验代号、其他区域和其他账号的同类资源 15 项都拒绝。策略模拟不访问资源，不证明真实请求的结果。</p>
 <p><strong>本修订的离线复核</strong>　在无凭证的环境中进行：样例全部 271 项测试通过。<code>check_template.py</code>、<code>check_submission.py</code>（默认区域与 <code>us-east-1</code>）、<code>check_evidence.py</code> 和 <code>export_template.py</code> 的输出与本册所印相同。讲师手册里印的每条离线核对命令都在本修订的文件树上运行过。全仓库 <code>make verify</code> 通过，后端 12449 项通过、4 项跳过，前端 2074 项通过。两册、样例 README、START.zh.md 和 PR 说明逐个扫描过，没有账号、实验代号、带实验前缀的资源名、资源 ID、ARN 里的真实值或本机路径。</p>
 <p><strong>仍未验证</strong>　学员身份按这份策略实际运行全部命令；Workshop Studio 等活动终端里的 AWS CLI 版本，本机用的是 2.41.1，最低版本没有核实；自查增加的课时，两册写的是估计值；<code>grep</code> 过滤在日志格式变化时的表现；签名客户端直连网关时 <code>outcome=ERROR</code> 加 4xx 的情况，只有离线测试。</p>
-<h3 id="validation-6">PR #433 修订的版本与离线复核｜2026 年 12 月 18 日</h3>
+<h3 id="validation-7">PR #433 修订的版本与离线复核｜2026 年 12 月 18 日</h3>
 <p>下文是 PR #433 修订的记录，原样保留，其中的哈希对应 PR #433。课堂代码是合入 PR #433 的 main 提交。PR #433 加入学员在第三段运行的签名 MCP 客户端 <code>refund_client.py</code> 及其离线测试 <code>test_refund_client.py</code>，更新样例 <code>README.md</code>、<code>SHA256SUMS</code> 和两册中与客户端有关的段落，学员包随附该客户端。产品代码、讲师脚本和课堂输入不变。客户端只做过离线测试和一次只读预检（<code>initialize</code> 与 <code>tools/list</code>），没有在实验网关上发过 <code>tools/call</code>。与它同一版本合入的还有 #435 和 #436。#435 让课堂也可以在已有的共享生产控制台（<code>LAUNCHPAD_RUN_MODE=prod</code>、正常登录）上开放，后端只在绑定完整、登录开启、每 Agent 执行角色开启、账号区域与业务项目都相符时才开放课堂，并加入讲师说明 <code>instructor/shared-console.md</code> 和后端测试。共享控制台的运行方式只有离线测试，未实测。#436 把知识库页面标题里写死的 <code>us-west-2</code> 改成当前工作区的区域，只改前端。在它们之前，#432 让实验在 us-east-1 和 us-west-2 两个区域都能运行：课堂绑定和讲师脚本只接受这两个区域，实验构造和回读的每个 ARN 都必须属于实验所在区域。#432 更新了样例 <code>README.md</code>、<code>SHA256SUMS</code>、讲师脚本 <code>instructor/lab.py</code>、<code>instructor/check_submission.py</code>、<code>instructor/role-boundary.md</code> 和相关测试，课堂输入不变。在它之前，#434 为每 Agent 执行角色加了可选的权限边界，并加入 <code>instructor/role-boundary.md</code>。新账号端到端实测仍在 us-west-2 上，us-east-1 只做过服务可用性核对和离线测试，未实测。合并前无法得知提交号，本册改用合并前就能确定的值锚定：<code>backend/</code> 树 <code>c0f5acca38b097c0e3f50a984a9e764aebd33c03</code>，<code>frontend/</code> 树 <code>15a8252116aeca71b0bb560ebf4423161cb995cc</code>，以及 <code>MAIN.SHA256</code> 列出的 34 个文件。<code>MAIN.SHA256</code> 包含样例的 <code>README.md</code> 和 <code>SHA256SUMS</code>，这两个文件先定稿，再计算依赖它们的模板和清单哈希。两册 HTML 不在 <code>MAIN.SHA256</code> 内，所以不形成循环。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -675,7 +710,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tbody>
 </table></div>
 <p>离线复核在无凭证的环境中进行：样例全部 271 项测试通过，其中签名客户端 24 项，讲师脚本测试覆盖两个区域。后端课堂绑定测试（含共享控制台）125 项通过、1 项跳过。全仓库 <code>make verify</code> 通过，后端 12449 项通过、4 项跳过，前端 2074 项通过。<code>check_template.py</code>、<code>check_submission.py</code>（默认区域与 <code>us-east-1</code>）和 <code>check_evidence.py</code> 的固定输出不变。下文 12 月 16 日的记录按原样保留，其中的哈希和测试数对应 <code>2d061d94</code>。</p>
-<h3 id="validation-7">2d061d94 的版本与证据来源｜2026 年 12 月 16 日</h3>
+<h3 id="validation-8">2d061d94 的版本与证据来源｜2026 年 12 月 16 日</h3>
 <p><strong>原核验日　2026 年 12 月 16 日（UTC）</strong>　范围限本地 Git 对象库、一次性源码副本、原 Dev 已脱敏证据与离线构建。未连接 AWS、获取凭证、操作浏览器、调用退款工具、清理资源或改写仓库。没有对上一版包做迁移或覆盖。</p>
 <p><strong>2.1 主线版</strong>　三个 PR 已依次合并。本记录固定在 #427 合并后的 main 提交，未发布标签或产品版本。本轮核查使用本地 Git 对象和已提供的合并证据，未查询远端分支的即时状态。</p>
 <div class="grid" tabindex="0"><table>
@@ -743,7 +778,7 @@ serve=(uv run --offline --frozen python "$sample/instructor/serve.py")
 </tbody>
 </table></div>
 <p><code>MAIN.SHA256</code> 可核对 26 个原始样例文件和前后端各两份依赖声明与锁。实际 Runtime 锁针对 Python 3.13 ARM64，核心版本为 strands-harness 0.8.0、strands-agents 1.68.0、bedrock-agentcore 1.30.0、MCP 1.30.0。配方记录 Greenlight for Agents 0.2.1 和 dogwood-cli 1.1.0，未在本轮安装或运行插件。</p>
-<h3 id="validation-9">2d061d94 的本地验证｜2026 年 12 月 16 日</h3>
+<h3 id="validation-10">2d061d94 的本地验证｜2026 年 12 月 16 日</h3>
 <div class="grid" tabindex="0"><table>
 <thead>
 <tr>
@@ -803,7 +838,7 @@ uv run --offline --frozen python "$sample/instructor/check_evidence.py" "$sample
 cd ../frontend
 ./node_modules/.bin/vitest run --environment node src/lib/refund-workshop.test.ts
 </code></pre>
-<h3 id="validation-11">原 Dev 的服务实测</h3>
+<h3 id="validation-12">原 Dev 的服务实测</h3>
 <p>此表汇总原先基于 <code>9b16c8ac</code> 加本地变更的单步记录及后续官方 Greenlight 实验。不能把这些时长相加当作课堂总耗时。六张脱敏图仅来自早先 Launchpad，未使用旧向导和迁移界面。</p>
 <div class="grid" tabindex="0"><table>
 <thead>
@@ -847,7 +882,7 @@ cd ../frontend
 </tbody>
 </table></div>
 <p>原 Dev 最后复核时仍为 ENFORCE，未同步改写其他部署配置。既有账目及临时资源尚无清理完成证据，包括私有存储、KB 和源、连接、Context、Runtime、网关、引擎、函数、角色及日志。保留和使用均可能产生费用。未刷新云端状态，请勿据此重复发起请求、重部署或清理。原 Dev 的完整脱敏证据作为独立附录原样收录。</p>
-<h3 id="validation-12">交付物复核</h3>
+<h3 id="validation-13">交付物复核</h3>
 <ul>
 <li>三份 HTML 均可从本地直接打开。总册与学员版内嵌六张已脱敏的 Launchpad PNG 和四个取景框里的九张脱敏截图（八张 Console、一张 Launchpad 交接页），讲师版只内嵌取景框里的九张。三份均收录四个可见取景框、完整验收附录和站内目录，不加载外部脚本、字体或图片。检查范围为静态结构、内容、图像字节和内部锚点，不含浏览器视觉走查。本修订的讲师册与总册只有一个外部链接，指向 PR #437 页面，未发起 HTTP 请求。</li>
 <li>整包、讲师包、学员包和模板包逐层核对 ZIP 成员路径、重复项、校验清单和内容，分别解压后核对 34 项主线源码清单、模板检查结果与重新导出的字节。模板包保持主线导出原样，文本扫描覆盖 URL、凭证形态、环境标识和私有路径，图片仅限十五个核准文件的精确哈希。公开依赖源、回环示例、占位符、静态程序字段名和合成数据可保留。</li>

@@ -17,6 +17,8 @@ anywhere but a workshop account.
 
 The refund workshop uses the same feature with its own scope; its instructor page is
 [`samples/refund-workshop/instructor/greenlight-steward.md`](../samples/refund-workshop/instructor/greenlight-steward.md).
+In the lab guide this steward is option 1 (做法一, the default); option 2 (做法二, optional)
+is the plugin on the learner's own computer.
 
 ## How it works
 
