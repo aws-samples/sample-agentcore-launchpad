@@ -864,7 +864,7 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
             db.commit()
             ctx.log(f"CreateHarness accepted · harnessId {harness_id}")
 
-        ready = hc.wait_harness_ready(client, harness_id)
+        ready = hc.wait_harness_ready(client, harness_id, log=ctx.log)
         row.arn = ready["arn"]
         row.version = str(ready.get("harnessVersion", row.version or "1"))
         db.commit()

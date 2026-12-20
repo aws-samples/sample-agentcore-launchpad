@@ -4,6 +4,7 @@ Every function takes an explicit client so tests inject stubs that capture
 kwargs. Payload shapes follow bedrock-agentcore-control 1.43.x.
 """
 
+import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -445,15 +446,47 @@ def event_stream_text(raw: bytes) -> str:
     return "".join(parts)
 
 
+class HarnessPublishTimeout(TimeoutError):
+    """The harness was still CREATING/UPDATING when the wait ran out. Not a failure
+    AWS reported: the publish may still finish, so the console re-checks it
+    (``deployer/harness_reconcile.py``) instead of treating it as final."""
+
+
+# the error text a deploy that timed out waiting on a harness leaves on the agent, the
+# deployment stage and the job (``f"{type(exc).__name__}: {exc}"`` in the pipeline)
+PUBLISH_TIMEOUT_MARKER = f"{HarnessPublishTimeout.__name__}:"
+# the same failure as recorded before ``HarnessPublishTimeout`` existed
+_LEGACY_TIMEOUT = re.compile(r"^TimeoutError: harness \S+ still [A-Z_]+ after \d+s$")
+
+WAIT_LOG_EVERY_S = 60
+
+
+def is_publish_timeout(error: str | None) -> bool:
+    """True when ``error`` is a deploy failure of "the harness never left UPDATING"."""
+    text = (error or "").strip()
+    return text.startswith(PUBLISH_TIMEOUT_MARKER) or bool(_LEGACY_TIMEOUT.match(text))
+
+
 def wait_harness_ready(
     client: Any,
     harness_id: str,
-    timeout_s: int = 300,
+    timeout_s: int | None = None,
     interval_s: int = 5,
     sleeper: Any = time.sleep,
+    log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Poll GetHarness until READY; raise on terminal failure or timeout."""
-    deadline = time.monotonic() + timeout_s
+    """Poll GetHarness until READY; raise on a terminal failure status, and
+    ``HarnessPublishTimeout`` when it is still in progress after ``timeout_s``
+    (default ``harness_ready_timeout_s``). ``log`` hears each status change and a
+    heartbeat every minute, so a long publish is visible in the job log."""
+    if timeout_s is None:
+        from app.core.config import get_settings
+
+        timeout_s = get_settings().harness_ready_timeout_s
+    started = time.monotonic()
+    deadline = started + timeout_s
+    last_status: str | None = None
+    last_logged = started
     while True:
         harness = get_harness(client, harness_id)
         status = harness["status"]
@@ -462,8 +495,18 @@ def wait_harness_ready(
         if status in TERMINAL_FAILURES:
             reason = harness.get("failureReason", "no failureReason provided")
             raise RuntimeError(f"harness {harness_id} entered {status}: {reason}")
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"harness {harness_id} still {status} after {timeout_s}s")
+        now = time.monotonic()
+        if log is not None and (
+            status != last_status or now - last_logged >= WAIT_LOG_EVERY_S
+        ):
+            log(f"harness {harness_id} is {status} ({int(now - started)}s)")
+            last_logged = now
+        last_status = status
+        if now > deadline:
+            raise HarnessPublishTimeout(
+                f"harness {harness_id} still {status} after {timeout_s}s — AWS may still "
+                "finish it; refresh the agent to re-check against AWS"
+            )
         sleeper(interval_s)
 
 
