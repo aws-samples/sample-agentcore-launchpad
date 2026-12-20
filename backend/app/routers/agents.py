@@ -1132,6 +1132,9 @@ def redeploy_agent(
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None or agent.status == "deleted":
         raise NotFoundError("agent.not_found", "agent not found")
+    # before any step that re-validates the spec: only the raw request body can say
+    # whether `env` was stated
+    spec = _keep_converted_env(spec, agent.spec or {})
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1142,6 +1145,21 @@ def redeploy_agent(
     return republish_agent(
         db, agent, spec, ws, actor=require_identity(request).username, viewer=viewer
     )
+
+
+def _keep_converted_env(spec: AgentSpec, stored: dict[str, Any]) -> AgentSpec:
+    """A re-publish that does not state ``env`` keeps a converted agent's stored env.
+
+    A conversion wires the exported code's ``GATEWAY_*_URL`` / ``MEMORY_*_ID`` into
+    ``spec.env`` and nothing in the console edits them, yet the redeploy replaces the
+    stored spec wholesale — a client that rebuilds the spec from a form (the V2 edit
+    page did, 2026-12-20) wrote ``env = {}`` and the twin lost its Gateway tools and
+    memory id. Only an *omitted* field is carried: an explicit ``env`` (even ``{}``) is
+    the caller's decision and wins.
+    """
+    if "env" in spec.model_fields_set or not stored.get("code_bundle") or not stored.get("env"):
+        return spec
+    return spec.model_copy(update={"env": dict(stored["env"])})
 
 
 def republish_agent(

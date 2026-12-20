@@ -313,6 +313,38 @@ def test_redeploy_of_a_converted_agent_keeps_its_baked_prompt_and_model(client, 
     assert ok.status_code == 202
 
 
+def test_redeploy_that_omits_env_keeps_a_converted_agents_wired_env(client, no_real_deploy):
+    """Live 2026-12-20: the V2 edit page re-published a converted twin without its env,
+    so the stored GATEWAY_*_URL and MEMORY_*_ID were replaced by {}. Omitting the field
+    keeps them; an explicit env (even empty) is the caller's decision."""
+    env = {"GATEWAY_GATEWAY_LAUNCHPAD_GW_A1B2C3D4E5_URL": "https://gw.example/mcp",
+           "MEMORY_MEMORY_LAUNCHPAD_MEMORY_X1_ID": "mem-1"}
+    agent_id = client.post("/api/agents", json={**CONVERTED_SPEC, "env": env}).json()["agent"]["id"]
+    _activate(agent_id)
+
+    edit = {**CONVERTED_SPEC, "memory": {"short_term": False, "long_term": False}}
+    assert "env" not in edit
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=edit).status_code == 202
+    assert client.get(f"/api/agents/{agent_id}").json()["spec"]["env"] == env
+
+    # an explicit env replaces, as before
+    _activate(agent_id)
+    assert client.post(f"/api/agents/{agent_id}/redeploy",
+                       json={**edit, "env": {"A": "1"}}).status_code == 202
+    assert client.get(f"/api/agents/{agent_id}").json()["spec"]["env"] == {"A": "1"}
+    _activate(agent_id)
+    assert client.post(f"/api/agents/{agent_id}/redeploy",
+                       json={**edit, "env": {}}).status_code == 202
+    assert client.get(f"/api/agents/{agent_id}").json()["spec"]["env"] == {}
+
+
+def test_redeploy_that_omits_env_still_clears_it_on_a_non_converted_agent(client, no_real_deploy):
+    agent_id = client.post("/api/agents", json={**SPEC, "env": {"A": "1"}}).json()["agent"]["id"]
+    _activate(agent_id)
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=SPEC).status_code == 202
+    assert client.get(f"/api/agents/{agent_id}").json()["spec"]["env"] == {}
+
+
 def test_a_converted_agents_requirement_ranges_survive_redeploy_and_bad_ones_are_422(
     client, no_real_deploy
 ):

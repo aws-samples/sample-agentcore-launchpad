@@ -1308,6 +1308,9 @@ export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): Agen
 const displayNameField = (form: AgentForm): { display_name?: string } =>
   form.displayName.trim() ? { display_name: form.displayName.trim() } : {};
 
+/** The one env key the (non-BYO) form sets: the container agent's MCP server config. */
+const FORM_OWNED_ENV_KEY = "LAUNCHPAD_MCP_SERVERS";
+
 /** The spec a create / re-publish posts for the form. */
 export const buildAgentSpec = (form: AgentForm, cat: AgentFormCatalogs): AgentSpecInput =>
   form.method === "byoc" ? buildByocSpec(form) : buildOrdinarySpec(form, cat);
@@ -1379,12 +1382,34 @@ export function republishSpec(built: AgentSpecInput, stored: unknown): AgentSpec
   const memory =
     built.memory && typeof storedShort === "boolean" ? { ...built.memory, short_term: storedShort } : built.memory;
   const tools = carryToolFields(built.tools, source.tools);
+  const env = republishEnv(built, source.env);
   return {
     ...carried,
     ...built,
     ...(memory ? { memory } : {}),
     ...(tools ? { tools } : {}),
+    ...(env ? { env } : {}),
   } as AgentSpecInput;
+}
+
+/**
+ * The env a re-publish posts. The form owns `LAUNCHPAD_MCP_SERVERS` (container) and,
+ * for a BYO agent, the whole env table; every other stored key belongs to the platform
+ * (a converted agent's `GATEWAY_*_URL` / `MEMORY_*_ID` wiring) or to a method with no
+ * env input, and the redeploy replaces the stored spec wholesale — so they are carried
+ * instead of dropped. `undefined` ⇒ nothing stored and nothing built (omit the field);
+ * an explicit `{}` ⇒ the stored env is being cleared on purpose (the server keeps a
+ * converted agent's env when the field is omitted).
+ */
+function republishEnv(built: AgentSpecInput, stored: unknown): Record<string, string> | undefined {
+  const prior =
+    stored && typeof stored === "object" && !Array.isArray(stored)
+      ? (stored as Record<string, string>)
+      : {};
+  const owned = new Set(built.method === "byoc" ? Object.keys(prior) : [FORM_OWNED_ENV_KEY]);
+  const kept = Object.fromEntries(Object.entries(prior).filter(([key]) => !owned.has(key)));
+  const env = { ...kept, ...(built.env ?? {}) };
+  return Object.keys(env).length || Object.keys(prior).length ? env : undefined;
 }
 
 /* ── validation ─────────────────────────────────────────────────────────── */
