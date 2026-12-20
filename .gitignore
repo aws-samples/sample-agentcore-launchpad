@@ -21,6 +21,7 @@
 !/samples/research-demo/
 !/samples/mcp_stdio_bridge/
 !/samples/coa-demo/
+!/samples/anyretail-workshop/
 /docs/issues/
 .playwright-cli/
 # --- python ---
