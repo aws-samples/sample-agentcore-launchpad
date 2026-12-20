@@ -96,6 +96,9 @@ def summary(row, *, admin=False):
     if not admin:
         for key in ("projects", "skipped", "role_arn", "url"):
             data.pop(key, None)
+    elif data.get("skipped"):
+        # rows saved before the notes were de-duplicated per connection
+        data["skipped"] = aws_context.unique(data["skipped"])
     return data
 
 
