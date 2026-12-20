@@ -18,6 +18,16 @@ records / extraction jobs merges them in, every item then carrying ``source``
 ``source=shared`` reads the shared memory explicitly. An actor of another project in
 the shared memory answers 404. A shared project — every single-project workspace —
 sees no ``source`` keys and exactly the responses it saw before.
+
+**The project boundary on the shared memory.** The bootstrap memory is shared by every
+project of a workspace and partitioned only by actor (``<agent>__<human>``), so each
+actor-, namespace- and session-keyed read is checked against ``ProjectAgents``, the
+project allow-set (this project's agents, deleted ones included, plus the platform
+presets). In a workspace bound to several projects another project's actor is not
+listed and every read keyed by it, or by a namespace carrying it, answers the same 404
+(``memory.actor_not_found``) — for administrators too, who switch project to look at
+another. An actor that names no agent of the workspace is refused as well; a
+single-project workspace changes nothing.
 """
 
 import logging
@@ -30,12 +40,12 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError, mapped_aws_error
-from app.core.project_scope import current_project
+from app.core.project_scope import current_project, project_context
 from app.models.ledger import Agent, ChatMessage, ChatSession
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import memory_console, memory_ownership, project_memory
-from app.services.agent_access import HiddenAgents
-from app.services.memory import is_eval_actor
+from app.services.agent_access import HiddenAgents, ProjectAgents
+from app.services.memory import SCOPE_SEP, is_eval_actor
 from app.services.visibility import Viewer, require_viewer
 
 logger = logging.getLogger(__name__)
@@ -155,32 +165,89 @@ def _agent_names(
     environment, and an id that resolves elsewhere stays nameless rather than
     leaking a foreign agent's name. A deleted agent keeps its row (soft delete),
     so its name still resolves and the flag tells it from a live namesake.
+
+    The ids were already admitted by the project boundary (``_Reach``), so the lookup
+    runs unscoped: under the request's project filter a platform preset (no project)
+    or any other admitted id would miss and read as "deleted".
     """
     ids = [i for i in dict.fromkeys(agent_ids) if i]
     if not ids:
         return {}
-    rows = (
-        db.query(Agent.id, Agent.name, Agent.status)
-        .filter(Agent.workspace_id == ws.id, Agent.id.in_(ids))
-        .all()
-    )
+    with project_context(None):
+        rows = (
+            db.query(Agent.id, Agent.name, Agent.status)
+            .filter(Agent.workspace_id == ws.id, Agent.id.in_(ids))
+            .all()
+        )
     return {row[0]: (row[1], row[2] == "deleted") for row in rows}
 
 
-def _hidden(db: Session, ws: WorkspaceScope, viewer: Viewer) -> HiddenAgents:
-    """Agents workspace isolation hides from the caller (empty, no query, unless the
-    viewer filters). Their actors (`<agent>__<human>`) are dropped from lists and
+class _Reach:
+    """What the caller may not reach in the shared memory: the agents workspace
+    isolation hides (``HiddenAgents``) *and* every agent outside the current project
+    (``ProjectAgents``, a project allow-set — a deny-set built under the project filter
+    never holds another project's agents).
+
+    Exposes the ``HiddenAgents`` surface the handlers already use. Falsy when neither
+    hides anything (shared workspace, one project), so callers skip the filtering."""
+
+    def __init__(self, hidden: HiddenAgents, project: ProjectAgents):
+        self._hidden = hidden
+        self._project = project
+
+    def __bool__(self) -> bool:
+        return bool(self._hidden) or bool(self._project)
+
+    def hides_actor(self, actor_id: str | None) -> bool:
+        """An actor of a hidden agent or of another project. ``None`` names no actor."""
+        if not actor_id:
+            return False
+        return self._hidden.hides_actor(actor_id) or (
+            bool(self._project) and not self._project.allows_actor(actor_id)
+        )
+
+    def hides_namespace(self, namespace: str | None) -> bool:
+        """A long-term namespace carrying such an actor in any path segment."""
+        if not namespace:
+            return False
+        return self._hidden.hides_namespace(namespace) or (
+            bool(self._project)
+            and any(self.hides_actor(part) for part in namespace.split("/") if SCOPE_SEP in part)
+        )
+
+    def hides_session(self, session_id: str | None) -> bool:
+        return self._hidden.hides_session(session_id)
+
+    def names_no_project_actor(self, namespace: str | None) -> bool:
+        """An *explicit* namespace the caller typed in: with the project boundary on it
+        must name one of this project's actors, or a prefix like ``/facts`` would read
+        every project's records at once (ListMemoryRecords matches by prefix)."""
+        if not self._project or not namespace:
+            return False
+        return not any(
+            SCOPE_SEP in part and self._project.allows_actor(part)
+            for part in namespace.split("/")
+        )
+
+
+def _hidden(db: Session, ws: WorkspaceScope, viewer: Viewer) -> _Reach:
+    """Agents workspace isolation hides from the caller, plus agents outside the
+    current project. Their actors (`<agent>__<human>`) are dropped from lists and
     every read keyed by such an actor — or a namespace carrying it — answers 404."""
-    return HiddenAgents(db, viewer, ws.id)
+    return _Reach(HiddenAgents(db, viewer, ws.id), ProjectAgents(db, ws.id))
 
 
-def _require_actor_visible(hidden: HiddenAgents, actor_id: str | None) -> None:
+def _require_actor_visible(hidden: _Reach, actor_id: str | None) -> None:
     if hidden.hides_actor(actor_id):
         raise NotFoundError("memory.actor_not_found", "memory actor not found")
 
 
-def _require_namespace_visible(hidden: HiddenAgents, namespace: str | None) -> None:
-    if hidden.hides_namespace(namespace):
+def _require_namespace_visible(
+    hidden: _Reach, namespace: str | None, *, explicit: bool = False
+) -> None:
+    if hidden.hides_namespace(namespace) or (
+        explicit and namespace and hidden.names_no_project_actor(namespace)
+    ):
         raise NotFoundError("memory.actor_not_found", "memory actor not found")
 
 
@@ -400,7 +467,7 @@ def events(
     return {**page, "source": SOURCE_SHARED}
 
 
-def _require_session_visible(hidden: HiddenAgents, session_id: str) -> None:
+def _require_session_visible(hidden: _Reach, session_id: str) -> None:
     if hidden.hides_session(session_id):
         raise _actor_not_found()
 
@@ -468,7 +535,7 @@ def _session_records(
     max_results: int | None,
     source: Source | None,
     record_type: RecordType | None,
-    hidden: HiddenAgents,
+    hidden: _Reach,
 ) -> dict[str, Any]:
     if not actor_id:
         raise AppError(
@@ -537,7 +604,7 @@ def records(
 ) -> dict[str, Any]:
     hidden = _hidden(db, ws, viewer)
     _require_actor_visible(hidden, actor_id)
-    _require_namespace_visible(hidden, namespace)
+    _require_namespace_visible(hidden, namespace, explicit=True)
     if session_id is not None:
         _require_session_visible(hidden, session_id)
         return _session_records(
@@ -575,7 +642,7 @@ def search_records(
 ) -> dict[str, Any]:
     hidden = _hidden(db, ws, viewer)
     _require_actor_visible(hidden, req.actor_id)
-    _require_namespace_visible(hidden, req.namespace)
+    _require_namespace_visible(hidden, req.namespace, explicit=True)
     resolved = _resolve_namespace(ws, req.namespace, req.actor_id, req.strategy_id)
     _require_namespace_visible(hidden, resolved)
     options = {"record_type": req.record_type} if req.record_type else {}
