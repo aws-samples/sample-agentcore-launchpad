@@ -1581,13 +1581,16 @@ def test_twin_gateway_client_drops_config_bundle_baggage():
     start = grafted.index("_LAUNCHPAD_BUNDLE_BAGGAGE = ")
     end = grafted.rindex("context.detach(token)\n") + len("context.detach(token)\n")
     seen: list[dict] = []
+    forwarded: list[tuple] = []
 
     class FakeMCPClient:
+        # Strands >= 1.68 signatures (the contract test below pins them to the real class)
         def start(self):
             seen.append(dict(baggage.get_all()))
 
-        def _invoke_on_background_thread(self, coro):
+        def _invoke_on_background_thread(self, coro, cancel_signal=None, cancellation_state=None):
             seen.append(dict(baggage.get_all()))
+            forwarded.append((cancel_signal, cancellation_state))
             return coro
 
     namespace = {"MCPClient": FakeMCPClient}
@@ -1601,11 +1604,172 @@ def test_twin_gateway_client_drops_config_bundle_baggage():
     try:
         client.start()
         assert client._invoke_on_background_thread("coro") == "coro"
+        assert client._invoke_on_background_thread(
+            "coro", cancel_signal="sig", cancellation_state="state"
+        ) == "coro"
         after = dict(baggage.get_all())
     finally:
         context.detach(token)
-    assert seen == [{"keep": "me"}, {"keep": "me"}]
+    assert seen == [{"keep": "me"}] * 3
+    assert forwarded == [(None, None), ("sig", "state")]
     assert after["aws.agentcore.configbundle_arn"] == "arn:bundle"  # caller untouched
+
+
+# The override block a twin converted before the Strands 1.68 pin (#408) carries in its
+# stored mcp_client/client.py: `_invoke_on_background_thread(self, coro)` only.
+PRE_1_68_NO_BUNDLE_BLOCK = '''
+
+_LAUNCHPAD_BUNDLE_BAGGAGE = ("aws.agentcore.configbundle_arn", "aws.agentcore.configbundle_version")
+
+
+def _launchpad_attach_without_bundle_baggage():
+    from opentelemetry import baggage, context
+
+    current = context.get_current()
+    for key in _LAUNCHPAD_BUNDLE_BAGGAGE:
+        current = baggage.remove_baggage(key, context=current)
+    return context.attach(current)
+
+
+class _LaunchpadMCPClient(MCPClient):
+    """Gateway MCP client whose calls never carry the caller's config-bundle baggage.
+
+    ``start()`` spawns the session thread and every call is handed to it with the
+    caller's OTel context, so both run with those baggage keys removed.
+    """
+
+    def start(self):
+        from opentelemetry import context
+
+        token = _launchpad_attach_without_bundle_baggage()
+        try:
+            return super().start()
+        finally:
+            context.detach(token)
+
+    def _invoke_on_background_thread(self, coro):
+        from opentelemetry import context
+
+        token = _launchpad_attach_without_bundle_baggage()
+        try:
+            return super()._invoke_on_background_thread(coro)
+        finally:
+            context.detach(token)
+'''
+
+
+def _exec_no_bundle_client(client_py: str):
+    """The grafted override class, executed over the real installed ``MCPClient``."""
+    from strands.tools.mcp.mcp_client import MCPClient
+
+    assert hc._NO_BUNDLE_CLIENT_SOURCE in client_py  # the exact source twins carry
+    namespace: dict = {"MCPClient": MCPClient}
+    exec(compile(hc._NO_BUNDLE_CLIENT_SOURCE, "client.py", "exec"), namespace)  # noqa: S102
+    return namespace[hc.GW_NO_BUNDLE_CLIENT]
+
+
+def test_twin_gateway_client_signature_tracks_installed_strands():
+    """The override is grafted into every twin with a Gateway and wraps a *private*
+    Strands method. #408 moved the pin to 1.68, whose call_tool_* pass
+    cancel_signal/cancellation_state; the one-argument override turned every Gateway
+    tool call into a TypeError while the hand-written fake in the baggage test
+    (same old signature) kept CI green. Bind the real parameters here."""
+    import inspect
+
+    from strands.tools.mcp.mcp_client import MCPClient
+
+    cls = _exec_no_bundle_client(hc.graft_lazy_gateway_token(MCP_CLIENT_PY))
+    for name in ("start", "_invoke_on_background_thread"):
+        base = inspect.signature(getattr(MCPClient, name))
+        override = inspect.signature(getattr(cls, name))
+        # Everything a caller can pass to the base must bind on the override.
+        args = [object()] * sum(
+            1 for n, p in base.parameters.items()
+            if n != "self" and p.default is p.empty and p.kind is p.POSITIONAL_OR_KEYWORD
+        )
+        kwargs = {
+            n: object() for n, p in base.parameters.items()
+            if n != "self" and p.default is not p.empty and p.kind is not p.VAR_KEYWORD
+        }
+        override.bind(object(), *args, **kwargs)
+
+
+def test_twin_gateway_client_calls_a_real_mcp_tool_through_installed_strands(tmp_path):
+    """Contract test against the real installed Strands ``MCPClient``: list the tools of
+    a FastMCP stdio server and call one through ``MCPAgentTool.stream`` — the path that
+    failed live with ``unexpected keyword argument 'cancel_signal'``."""
+    import asyncio
+    import sys
+
+    from mcp import StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    server = tmp_path / "server.py"
+    server.write_text(
+        "from mcp.server.fastmcp import FastMCP\n"
+        "m = FastMCP('hr')\n"
+        "@m.tool()\n"
+        "def get_leave_balance(employee_id: str) -> str:\n"
+        "    return f'{employee_id}: 12 days'\n"
+        "m.run()\n"
+    )
+    params = StdioServerParameters(command=sys.executable, args=[str(server)])
+    cls = _exec_no_bundle_client(hc.graft_lazy_gateway_token(MCP_CLIENT_PY))
+    client = cls(lambda: stdio_client(params))
+    client.start()
+    try:
+        tool = client.list_tools_sync()[0]
+
+        async def call():
+            events = []
+            async for event in tool.stream(
+                {"toolUseId": "t1", "name": tool.tool_name, "input": {"employee_id": "E1"}}, {}
+            ):
+                events.append(event)
+            return events[-1]
+
+        result = asyncio.run(call())
+    finally:
+        client.stop(None, None, None)
+    outcome = result.tool_result  # the final ToolResultEvent
+    assert outcome["status"] == "success", outcome
+    assert "E1: 12 days" in outcome["content"][0]["text"]
+
+
+def test_refresh_replaces_a_pre_1_68_override_and_leaves_the_rest_of_the_file():
+    """A twin's stored client.py still holds the one-argument override. The package
+    stage refreshes it (graft_lazy_gateway_token is a no-op once the class exists)."""
+    current = hc.graft_lazy_gateway_token(MCP_CLIENT_PY)
+    stale = current.replace(hc._NO_BUNDLE_CLIENT_SOURCE, PRE_1_68_NO_BUNDLE_BLOCK)
+    assert stale != current
+    assert "def _invoke_on_background_thread(self, coro):" in stale
+    assert hc.graft_lazy_gateway_token(stale) == stale  # the graft alone never heals it
+
+    refreshed = hc.refresh_no_bundle_client(stale)
+    assert refreshed == current
+    compile(refreshed, "client.py", "exec")
+    assert hc.refresh_no_bundle_client(refreshed) == refreshed  # idempotent
+
+
+def test_refresh_ignores_a_client_without_the_override():
+    assert hc.refresh_no_bundle_client(MCP_CLIENT_PY) == MCP_CLIENT_PY
+
+
+def test_package_stage_refreshes_a_stored_twin_client(tmp_path):
+    """Every rebuild (redeploy, resumed job, canary mint) writes the bundle through
+    write_bundle_files, so a stale twin heals without re-converting."""
+    from app.deployer.zip_runtime import write_bundle_files
+    from app.schemas.agent import AgentSpec
+
+    current = hc.graft_lazy_gateway_token(MCP_CLIENT_PY)
+    stale = current.replace(hc._NO_BUNDLE_CLIENT_SOURCE, PRE_1_68_NO_BUNDLE_BLOCK)
+    spec = AgentSpec(
+        name="twin-rt", method="zip_runtime", system_prompt="x",
+        code_bundle={"main.py": "print(1)\n", "mcp_client/client.py": stale},
+    )
+    assert write_bundle_files(spec, tmp_path) == 1
+    assert (tmp_path / "mcp_client" / "client.py").read_text() == current
+    assert spec.code_bundle["mcp_client/client.py"] == stale  # stored spec untouched
 
 
 # ─── AWS_IAM Gateways (e.g. a Registry-attached remote MCP behind its own Gateway) ─

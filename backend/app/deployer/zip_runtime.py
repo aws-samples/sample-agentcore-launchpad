@@ -44,6 +44,7 @@ from app.services import context_layer as context_layer_service
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
+from app.services.harness_convert import refresh_no_bundle_client
 from app.services.requirements_txt import (
     RESOLVE_FIX_HINTS,
     conflicting_requirements,
@@ -456,6 +457,10 @@ def write_bundle_files(spec: AgentSpec, pkg_dir: Path) -> int:
     for rel, content in (spec.code_bundle or {}).items():
         if rel == "main.py":
             continue  # build_zip already wrote the entrypoint
+        if rel == "mcp_client/client.py":
+            # A twin's stored client.py is frozen at conversion time; keep its
+            # Launchpad MCPClient subclass current with the Strands this build pins.
+            content = refresh_no_bundle_client(content)
         dest = pkg_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8")
