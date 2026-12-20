@@ -1881,3 +1881,129 @@ def test_conversion_of_a_harness_with_an_iam_gateway_restores_its_tools():
     assert f"{hc.GW_NO_BUNDLE_CLIENT}(lambda: {hc.GW_SIGV4_TRANSPORT}(" in client
     assert [t.config["gateway_id"] for t in spec.tools if t.type == "gateway"] == [
         "web-search-gw-k1l2m3n4o5"]
+
+
+# ─── glob allowlists: the lazy-token anchor must survive nested calls ────────
+GLOB_ALLOWED = ["@launchpad_gw/servicenow___*", "@launchpad_kb_gw", "skills"]
+
+
+from strands.tools.mcp.mcp_client import MCPClient  # noqa: E402
+
+
+def _gateway_filter_client(client_py: str, monkeypatch, alias_getter: str):
+    """Exec the grafted client module and return the MCPClient its getter builds."""
+    monkeypatch.setenv("GATEWAY_GATEWAY_LAUNCHPAD_GW_A1B2C3D4E5_URL", "https://gw.example/mcp")
+    namespace: dict = {"__name__": "client_under_test"}
+    exec(compile(client_py, "client.py", "exec"), namespace)  # noqa: S102
+    return namespace[alias_getter]()
+
+
+def _passes(client, tool_name: str) -> bool:
+    mcp_tool = type("T", (), {"name": tool_name})()
+    return client._should_include_tool_with_filters(
+        type("A", (), {"mcp_tool": mcp_tool})(), client._tool_filters,
+    )
+
+
+def test_glob_allowlist_gateway_client_takes_the_lazy_token_graft(monkeypatch):
+    """Live 2026-12-20: a Harness whose allowedTools hold a glob could not be converted
+    (502 'graft anchor missing'). The rebuilt client carries
+    ``tool_filters={'allowed': [re.compile(...)]}`` inside ``MCPClient(...)``, and the
+    anchor used to stop at the first ``)`` of ``re.compile(``."""
+    rebuilt = hc.graft_missing_gateway_clients(
+        _narrowed_files(), [_gw_tool("launchpad_gw", GW_ARN)], GLOB_ALLOWED,
+    )["mcp_client/client.py"]
+    assert "re.compile(" in rebuilt
+
+    lazy = hc.graft_lazy_gateway_token(rebuilt)
+    compile(lazy, "client.py", "exec")
+    assert hc.GW_LAZY_TOKEN_MARK in lazy and f"class {hc.GW_NO_BUNDLE_CLIENT}(" in lazy
+    assert "lambda: streamablehttp_client(url, headers=headers)" not in lazy
+    assert "_token = _get_bearer_token_launchpad_gw()" in lazy
+    assert hc.graft_lazy_gateway_token(lazy) == lazy  # idempotent
+
+    client = _gateway_filter_client(lazy, monkeypatch, "get_launchpad_gw_mcp_client")
+    assert isinstance(client, MCPClient)
+    assert client._prefix == "launchpad_gw"
+    # the filter still selects exactly what the allowlist named
+    assert _passes(client, "servicenow___get_incident")
+    assert _passes(client, "servicenow___create_incident")
+    assert not _passes(client, "anyhr-leave___get_leave_balance")
+    assert not _passes(client, "xservicenow___get_incident")
+
+
+def test_mixed_exact_and_glob_allowlist_keeps_both_selectors(monkeypatch):
+    allowed = ["@launchpad_gw/servicenow___*", "@launchpad_gw/anyhr-leave___get_leave_balance"]
+    lazy = hc.graft_lazy_gateway_token(hc.graft_missing_gateway_clients(
+        _narrowed_files(), [_gw_tool("launchpad_gw", GW_ARN)], allowed,
+    )["mcp_client/client.py"])
+    client = _gateway_filter_client(lazy, monkeypatch, "get_launchpad_gw_mcp_client")
+    assert _passes(client, "servicenow___get_incident")
+    assert _passes(client, "anyhr-leave___get_leave_balance")
+    assert not _passes(client, "anyhr-leave___list_leave_requests")
+
+
+@pytest.mark.parametrize("tail", [
+    ', prefix="gw", tool_filters={"allowed": [re.compile("a(b)c")]}',
+    ', prefix="gw", tool_filters={"allowed": [re.compile(r")(")]}',  # parens inside a string
+    ', prefix="gw",  # note: ) in a comment\n        tool_filters={"allowed": ["x"]}',
+    ', prefix="gw", tool_filters={"allowed": [str(("a", "b")[0])]}',
+])
+def test_lazy_token_anchor_handles_nested_parentheses(tail):
+    """The tail of the exported call may hold any nested call, string or comment."""
+    marker = ', prefix="launchpad_gw")'
+    assert marker in MCP_CLIENT_PY
+    grafted = hc.graft_lazy_gateway_token(MCP_CLIENT_PY.replace(marker, tail + ")"))
+    compile(grafted, "client.py", "exec")
+    assert hc.GW_LAZY_TOKEN_MARK in grafted
+    assert f"{hc.GW_LAZY_TOKEN_MARK}{tail})" in grafted
+
+
+def test_lazy_token_graft_refuses_a_partial_rewrite():
+    """One client rewritten and another left eager must not ship silently: before the
+    guard, a recognised client made the whole graft look successful."""
+    odd = (
+        "def get_odd_mcp_client(url):\n"
+        "    token = _get_bearer_token_launchpad_gw()\n"
+        '    headers = {"Authorization": f"Bearer {token}"} if token else {}\n'
+        "    return MCPClient(lambda: streamablehttp_client(url, headers=headers)) or None\n\n"
+    )
+    source = MCP_CLIENT_PY.replace("def get_all_gateway_mcp_clients", odd
+                                   + "def get_all_gateway_mcp_clients")
+    with pytest.raises(hc.ConversionError, match="partial"):
+        hc.graft_lazy_gateway_token(source)
+
+
+def test_lazy_token_anchor_still_fails_on_an_unclosed_call():
+    broken = MCP_CLIENT_PY.replace('prefix="launchpad_gw")', 'prefix="launchpad_gw"')
+    with pytest.raises(hc.ConversionError, match="graft anchor missing"):
+        hc.graft_lazy_gateway_token(broken)
+
+
+def test_conversion_of_a_glob_allowlist_harness_restores_its_gateway_tools():
+    """End to end through build_conversion_spec with the lab's allowlist shape: the
+    twin deploys with its Gateway client rebuilt, filtered, and lazily tokened."""
+    workspace = ws_ctx({
+        "gateway_id": "launchpad-gw-a1b2c3d4e5",
+        "gateway_url": "https://launchpad-gw-a1b2c3d4e5.gateway.example/mcp",
+        "kb_gateway_arn": KB_GW_ARN,
+    })
+    source = _source_agent()
+    source.spec = {**source.spec, "memory": {"short_term": False, "long_term": False},
+                   "tools": [{"type": "gateway", "name": "servicenow",
+                              "config": {"gateway_id": "launchpad-gw-a1b2c3d4e5"}}]}
+    spec = hc.build_conversion_spec(
+        source, _narrowed_files(), ["bedrock-agentcore==1.17.*"], "itdesk-rt", workspace,
+        harness={"tools": [_gw_tool("launchpad_gw", GW_ARN),
+                           _gw_tool("launchpad_kb_gw", KB_GW_ARN)],
+                 "allowedTools": GLOB_ALLOWED},
+    )
+    main, client = spec.code_bundle["main.py"], spec.code_bundle["mcp_client/client.py"]
+    compile(client, "client.py", "exec")
+    assert hc.GW_SOFTFAIL_START in main
+    assert hc.GW_LAZY_TOKEN_MARK in client
+    assert "re.compile(" in client
+    # every Gateway client is lazy, including the one carrying the glob filter
+    assert "lambda: streamablehttp_client(url, headers=headers)" not in client
+    assert client.count(f"return {hc.GW_NO_BUNDLE_CLIENT}({hc.GW_LAZY_TOKEN_MARK}") == 2
+    assert spec.env["GATEWAY_GATEWAY_LAUNCHPAD_GW_A1B2C3D4E5_URL"].startswith("https://")

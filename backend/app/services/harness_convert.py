@@ -166,9 +166,40 @@ _GW_EAGER_TOKEN_RE = re.compile(
     r"(?P=indent)headers = \{\"Authorization\": f\"Bearer \{token\}\"\}"
     r" if token else \{\}[ \t]*\n"
     r"(?P=indent)return MCPClient\("
-    r"lambda: streamablehttp_client\(url, headers=headers\)(?P<rest>[^)]*)\)[ \t]*$",
+    r"lambda: streamablehttp_client\(url, headers=headers\)",
     re.MULTILINE,
 )
+
+
+def _call_close_index(source: str, start: int) -> int | None:
+    """Index of the ``)`` that closes a call whose ``(`` ends just before ``start``.
+
+    A balanced scan that skips string literals and comments, so the tail of the
+    ``MCPClient(...)`` call may hold nested calls and parentheses inside strings
+    (``tool_filters={'allowed': [re.compile('(?s:x.*)\\Z')]}``). ``None`` when the call
+    never closes.
+    """
+    depth, i, n = 1, start, len(source)
+    while i < n:
+        ch = source[i]
+        if ch == "#":
+            i = source.find("\n", i)
+            if i < 0:
+                return None
+        elif ch in "'\"":
+            quote = source[i:i + 3] if source[i:i + 3] in ("'''", '"""') else ch
+            i += len(quote)
+            while i < n and not source.startswith(quote, i):
+                i += 2 if source[i] == "\\" else 1
+            i += len(quote) - 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
 
 # The export's module-scope MCP-client construction — the import-time crash site
 # the v1 conversion caveat was protecting against. The CLI emits one line per kind
@@ -809,7 +840,7 @@ def graft_lazy_gateway_token(client_py: str) -> str:
         # longer recognise" still fails loudly below.
         return client_py
 
-    def _replace(match: re.Match[str]) -> str:
+    def _replacement(match: re.Match[str], rest: str) -> str:
         indent = match.group("indent")
         return (
             f"{indent}def {GW_LAZY_TOKEN_MARK}():\n"
@@ -823,10 +854,22 @@ def graft_lazy_gateway_token(client_py: str) -> str:
             f" if _token else {{}},\n"
             f"{indent}    )\n"
             f"\n"
-            f"{indent}return {GW_NO_BUNDLE_CLIENT}({GW_LAZY_TOKEN_MARK}{match.group('rest')})"
+            f"{indent}return {GW_NO_BUNDLE_CLIENT}({GW_LAZY_TOKEN_MARK}{rest})"
         )
 
-    grafted, count = _GW_EAGER_TOKEN_RE.subn(_replace, client_py)
+    # The call's tail (prefix=..., tool_filters=...) can hold nested calls such as
+    # ``re.compile(...)`` for a glob allowlist, so the closing paren is found by a
+    # balanced scan rather than a regex.
+    parts: list[str] = []
+    cursor = count = 0
+    for match in _GW_EAGER_TOKEN_RE.finditer(client_py):
+        close = _call_close_index(client_py, match.end())
+        if close is None or client_py[close + 1:].split("\n", 1)[0].strip():
+            continue
+        parts += [client_py[cursor:match.start()],
+                  _replacement(match, client_py[match.end():close])]
+        cursor, count = close + 1, count + 1
+    grafted = "".join(parts) + client_py[cursor:]
     # AWS_IAM clients fetch nothing, but they need the same baggage-free wrapper.
     grafted, signed = _GW_SIGV4_CLIENT_RE.subn(
         lambda m: f"{m.group('indent')}return {GW_NO_BUNDLE_CLIENT}(lambda: "
@@ -837,6 +880,13 @@ def graft_lazy_gateway_token(client_py: str) -> str:
             "graft anchor missing: eager 'token = _get_bearer_token_*()' + "
             "MCPClient(lambda: streamablehttp_client(url, headers=headers)) shape not "
             "found in mcp_client/client.py (agentcore CLI codegen changed?)"
+        )
+    if "lambda: streamablehttp_client(url, headers=headers)" in grafted:
+        # One client matched and another did not: shipping that would keep the eager
+        # import-time token fetch for the unmatched one.
+        raise ConversionError(
+            "graft anchor partial: an eager Gateway token fetch in mcp_client/client.py "
+            "was not rewritten (agentcore CLI codegen changed?)"
         )
     if _MCP_CLIENT_IMPORT not in grafted:
         raise ConversionError(
