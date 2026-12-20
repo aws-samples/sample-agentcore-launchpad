@@ -12288,6 +12288,7 @@
         "ontologies": "本体",
         "unreadable": "无法读取",
         "newAgent": "用它创建 Agent",
+        "newAgentNeedsAccess": "请先设置项目访问范围：为“仅管理员”时，没有任何项目能用这个 Context 创建 Agent，管理员也不例外。请在下方 Gateway 卡片的“访问与身份”中选择“全部项目”或“指定项目”。",
         "agents": "已绑定的 Agent",
         "agentsSub": "本工作区中读取这个 Agent Context 的 Agent",
         "noAgents": "还没有 Agent 绑定这个 Agent Context。",

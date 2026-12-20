@@ -36,7 +36,8 @@ import "./chat/chat.css";
 import { ModuleDemoButton } from "./videos/ModuleDemo";
 import { Inspector, type Selection } from "./awsContext/Inspector";
 import "./awsContext/playground.css";
-import { editAgentLink, newAgentLink } from "./awsContext/attach";
+import { editAgentLink } from "./awsContext/attach";
+import { NewAgentAction, NewAgentHint } from "./awsContext/NewAgentAction";
 import { GatewayPanel } from "./awsContext/ContextGateway";
 import {
   answerOf,
@@ -163,14 +164,11 @@ function AgentContextDetailView({ id, go }: { id: string; go: Go }) {
               <MessagesSquare size={14} aria-hidden="true" />
               {t("v2.awsContext.ask")}
             </Button>
-            {ac && ac.status === "ACTIVE" && (!gateway || available) && (
-              <Link className="v2-btn primary" to={newAgentLink({ id: ac.id, name: ac.name })} data-testid="aws-context-new-agent">
-                {t("v2.awsContext.detail.newAgent")}
-              </Link>
-            )}
+            {ac && <NewAgentAction ac={ac} gateway={gateway} />}
           </>
         }
       />
+      {ac && <NewAgentHint ac={ac} gateway={gateway} />}
       {detail.loading && !ac && <Spin />}
       {detail.error && (
         <Alert tone="error" action={<Button size="sm" onClick={detail.reload}>{t("v2.common.retry")}</Button>}>

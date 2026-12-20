@@ -12288,6 +12288,7 @@
         "ontologies": "Ontologies",
         "unreadable": "Not readable",
         "newAgent": "Create an agent with it",
+        "newAgentNeedsAccess": "Set Project access first: while it is “Administrators only”, no project can create an agent with this Context, an administrator included. Choose All projects or Selected projects under Access and identity in the Gateway card below.",
         "agents": "Bound agents",
         "agentsSub": "Agents in this workspace that read this Agent Context",
         "noAgents": "No agent is bound to this Agent Context yet.",
