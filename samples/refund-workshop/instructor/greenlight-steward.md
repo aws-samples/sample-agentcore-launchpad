@@ -1,12 +1,13 @@
-# Greenlight steward (refund lab, part 3, option 2)
+# Greenlight steward (refund lab, part 3, option 1)
 
 A system preset that runs AWS Greenlight for Agents for the learner inside Launchpad,
 so the learner needs no coding assistant of their own. The learner stays the policy
 owner: the model proposes, and Approve, Enforce and Switch to enforce run only when
 the learner confirms each one in the console.
 
-Status: the lab's default is still option 1 (learners run the plugin on their own
-computer). The steward becomes the default only after it passes a test event.
+Naming in the lab guide (lab 4, part 3): **option 1** (做法一) is this console steward
+and is the default; **option 2** (做法二) is the plugin on the learner's own computer,
+which is optional. This page covers option 1 only; option 2 does not use the steward.
 
 The learner's page is `/v2/greenlight` inside the Refund lab project. Every steward
 route needs `perm:project.use`; confirming a change in the refund lab additionally

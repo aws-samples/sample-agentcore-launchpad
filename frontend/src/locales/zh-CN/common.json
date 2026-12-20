@@ -13103,7 +13103,7 @@
     "greenlight": {
       "title": "Greenlight 助手",
       "desc": "你是策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
-      "disabled": "此控制台未开启 Greenlight：运维人员尚未安装 AWS Greenlight for Agents 插件。退款实验请按讲义的方案一操作。",
+      "disabled": "此控制台未开启 Greenlight：运维人员尚未安装 AWS Greenlight for Agents 插件。退款实验请按讲义的做法二（在自己电脑上用插件）操作。",
       "notInstalled": "请管理员先在“系统预置”中安装 Greenlight 助手。",
       "openPresets": "打开系统预置",
       "threadTitle": "对话",
