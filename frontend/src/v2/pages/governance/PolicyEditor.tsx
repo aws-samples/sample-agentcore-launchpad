@@ -40,7 +40,7 @@ import {
 } from "../../ui";
 import { useCopy, useGovernanceOperation } from "./common";
 import { GuardrailComposer, GuardrailValidationView } from "./GuardrailComposer";
-import { OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
+import { MutationError, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
 
 type ConfirmAction = "save" | "promote" | "rollback";
 const MODELS: GovernanceAuthorizationModel[] = ["allowlist", "preserve_traffic", "custom", "guardrail"];
@@ -90,6 +90,9 @@ export function PolicyEditor({
   const [overrideReason, setOverrideReason] = useState("");
   const [sharedAcknowledged, setSharedAcknowledged] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // The last refused save / promote / rollback. A toast fades in 3 s and the confirm
+  // dialog closes, so the refusal (a 403 for a member, say) stays on the page instead.
+  const [mutationError, setMutationError] = useState<unknown>(null);
   const prefilled = useRef(false);
 
   const load = useCallback(async () => {
@@ -235,6 +238,7 @@ export function PolicyEditor({
   const submitConfirmed = async () => {
     if (!gateway || !confirmAction) return;
     setBusy(confirmAction);
+    setMutationError(null);
     try {
       const envelope = {
         expected_gateway_updated_at: gateway.updated_at,
@@ -272,10 +276,10 @@ export function PolicyEditor({
       }
       setOperation(result);
       toast("success", t("governance.messages.requestAccepted"));
-    } catch (mutationError) {
-      if (mutationError instanceof ApiError && mutationError.code === "governance.guardrail_invalid") {
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === "governance.guardrail_invalid") {
         // the server's guardrail checks, shown next to the statement they refer to
-        const detail = (mutationError.detail ?? {}) as { errors?: GuardrailIssue[]; warnings?: GuardrailIssue[] };
+        const detail = (caught.detail ?? {}) as { errors?: GuardrailIssue[]; warnings?: GuardrailIssue[] };
         setValidation({
           guardrail: true,
           effect: null,
@@ -287,7 +291,7 @@ export function PolicyEditor({
           validation_mode: "IGNORE_ALL_FINDINGS",
         });
       }
-      toast("error", governanceError(mutationError));
+      setMutationError(caught);
     } finally {
       setBusy(null);
       setConfirmAction(null);
@@ -359,6 +363,7 @@ export function PolicyEditor({
       />
 
       {error && <Alert tone="error">{error}</Alert>}
+      <MutationError error={mutationError} testId="v2-governance-policy-error" />
       {!gateway.managed && <Alert tone="warn">{t("governance.policyEditor.unmanaged")}</Alert>}
       {target && !existingPolicy && (
         <Alert>

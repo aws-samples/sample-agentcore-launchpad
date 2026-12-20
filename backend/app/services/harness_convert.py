@@ -113,23 +113,28 @@ class _LaunchpadMCPClient(MCPClient):
 
     ``start()`` spawns the session thread and every call is handed to it with the
     caller's OTel context, so both run with those baggage keys removed.
+
+    Both overrides forward ``*args, **kwargs`` untouched: ``_invoke_on_background_thread``
+    is a private Strands method whose signature moves between releases (1.68 added
+    ``cancel_signal`` / ``cancellation_state``), and a narrower override turns every
+    tool call into a ``TypeError`` the model sees as a failed tool.
     """
 
-    def start(self):
+    def start(self, *args, **kwargs):
         from opentelemetry import context
 
         token = _launchpad_attach_without_bundle_baggage()
         try:
-            return super().start()
+            return super().start(*args, **kwargs)
         finally:
             context.detach(token)
 
-    def _invoke_on_background_thread(self, coro):
+    def _invoke_on_background_thread(self, coro, *args, **kwargs):
         from opentelemetry import context
 
         token = _launchpad_attach_without_bundle_baggage()
         try:
-            return super()._invoke_on_background_thread(coro)
+            return super()._invoke_on_background_thread(coro, *args, **kwargs)
         finally:
             context.detach(token)
 '''
@@ -839,6 +844,38 @@ def graft_lazy_gateway_token(client_py: str) -> str:
             "not found in mcp_client/client.py (agentcore CLI codegen changed?)"
         )
     return grafted.replace(_MCP_CLIENT_IMPORT, _MCP_CLIENT_IMPORT + _NO_BUNDLE_CLIENT_SOURCE, 1)
+
+
+_STALE_NO_BUNDLE_CLIENT_RE = re.compile(
+    r"\n\n_LAUNCHPAD_BUNDLE_BAGGAGE = [\s\S]*?^class _LaunchpadMCPClient\(MCPClient\):\n"
+    r"(?:[ \t]+.*\n|[ \t]*\n)*",
+    re.MULTILINE,
+)
+
+
+def refresh_no_bundle_client(client_py: str) -> str:
+    """Swap an already-grafted ``_LaunchpadMCPClient`` block for the current source.
+
+    A twin keeps its exported ``mcp_client/client.py`` in ``spec.code_bundle`` and every
+    rebuild (redeploy, resumed job, canary mint) ships it verbatim, while
+    ``graft_lazy_gateway_token`` is a no-op once the class is present. A twin converted
+    while the override had a pre-Strands-1.68 signature would therefore keep failing
+    every Gateway tool call after the platform moved on. The package stage calls this
+    on each build so the block always matches this release; only the block between the
+    ``MCPClient`` import and the end of the class is replaced, the rest of the file is
+    untouched. A no-op for files without the class or already current.
+    """
+    if f"class {GW_NO_BUNDLE_CLIENT}(" not in client_py:
+        return client_py
+    block = _NO_BUNDLE_CLIENT_SOURCE
+    if block in client_py:
+        return client_py
+    def _swap(match: re.Match[str]) -> str:
+        # The pattern also swallows the blank lines after the class; give them back.
+        trailing = len(match.group(0)) - len(match.group(0).rstrip("\n"))
+        return block + "\n" * max(trailing - 1, 0)
+
+    return _STALE_NO_BUNDLE_CLIENT_RE.sub(_swap, client_py, count=1)
 
 
 GW_CLIENTS_MARK = "# <launchpad-gateway-clients:v1>"

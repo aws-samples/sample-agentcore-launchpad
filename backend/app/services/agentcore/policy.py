@@ -497,7 +497,11 @@ def update_policy(
         params["definition"] = policy_definition(statement, guardrail=guardrail)
     if enforcement_mode is not None:
         params["enforcementMode"] = enforcement_mode
-    if description is not None:
+    if description:
+        # PATCH semantics: omitted keeps the stored description. An empty string is
+        # skipped like create_policy skips it — Description has min length 1, so
+        # {"optionalValue": ""} fails client-side validation. (The model unsets a
+        # description with an empty wrapper, `description={}`; nothing here does that.)
         params["description"] = {"optionalValue": description}
     return client.update_policy(**params)
 
