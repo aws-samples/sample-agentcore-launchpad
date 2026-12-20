@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../../../i18n";
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import type { GreenlightPreview } from "../../../lib/api/greenlight";
+import { sortChanges } from "../../../lib/greenlight";
 import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
 import { GreenlightThread } from "./Thread";
@@ -73,6 +74,19 @@ describe("V2 Greenlight steward page", () => {
     expect(running).toContain("Running on the console");
     expect(running).not.toContain("greenlight-change-result");
     expect(card(change({ status: "rejected", code: undefined }))).toContain("Rejected");
+  });
+
+  it("the change list renders in the order it is given, so the page shows the newest first", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightChanges
+        changes={sortChanges([
+          change({ id: "failed1", status: "failed", code: undefined, created_at: "2026-12-20T07:38:00+00:00" }),
+          change({ id: "ran1", status: "executed", code: undefined, created_at: "2026-12-20T07:41:00+00:00" }),
+        ])}
+        acting={null} cardError={null} onConfirm={() => undefined} onReject={() => undefined}
+      />,
+    );
+    expect(html.indexOf("greenlight-change-ran1")).toBeLessThan(html.indexOf("greenlight-change-failed1"));
   });
 
   it("a confirm in flight disables both buttons and shows its error", () => {
