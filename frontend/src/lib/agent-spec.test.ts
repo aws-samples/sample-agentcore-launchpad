@@ -177,6 +177,51 @@ describe("republish carry-through", () => {
     expect(spec.source_harness).toEqual(converted.source_harness);
   });
 
+  describe("env", () => {
+    const TWIN_ENV = {
+      GATEWAY_GATEWAY_LAUNCHPAD_GW_A1B2C3D4E5_URL: "https://gw.example/mcp",
+      MEMORY_MEMORY_LAUNCHPAD_MEMORY_X1_ID: "mem-1",
+    };
+    const loadContainer = (stored: object) => formFromStoredSpec("container", "auth-agent", stored).form;
+    const twin = { ...STORED, env: TWIN_ENV, code_bundle: { "main.py": "x" } };
+
+    it("keeps a converted agent's wired env when an unrelated field is edited", () => {
+      // Live 2026-12-20: 编辑配置 → 保存并重新部署 wrote env = {} into snapshot #2 and the
+      // twin lost its Gateway URL and memory id (the form sets no env of its own).
+      const form = { ...load(twin), systemPrompt: "p2" };
+      expect(republishSpec(buildAgentSpec(form, CATALOGS), twin).env).toEqual(TWIN_ENV);
+    });
+
+    it("updates the key the form owns and keeps the rest", () => {
+      const stored = { ...twin, method: "container", env: { ...TWIN_ENV, LAUNCHPAD_MCP_SERVERS: '{"a":1}' } };
+      const form = { ...loadContainer(stored), mcpServers: '{"b":2}' };
+      expect(republishSpec(buildAgentSpec(form, CATALOGS), stored).env).toEqual({
+        ...TWIN_ENV,
+        LAUNCHPAD_MCP_SERVERS: '{"b":2}',
+      });
+    });
+
+    it("clearing the form's key removes only that key", () => {
+      const stored = { ...twin, method: "container", env: { ...TWIN_ENV, LAUNCHPAD_MCP_SERVERS: '{"a":1}' } };
+      const form = { ...loadContainer(stored), mcpServers: "" };
+      expect(republishSpec(buildAgentSpec(form, CATALOGS), stored).env).toEqual(TWIN_ENV);
+      // nothing else stored: an explicit empty env, not an omitted one (omitted ⇒ keep)
+      const only = { ...stored, env: { LAUNCHPAD_MCP_SERVERS: '{"a":1}' } };
+      expect(republishSpec(buildAgentSpec({ ...loadContainer(only), mcpServers: "" }, CATALOGS), only).env).toEqual({});
+    });
+
+    it("a BYO agent's env table stays the whole truth (rows removed ⇒ cleared)", () => {
+      const stored = { ...STORED, method: "byoc", byoc: { artifact_kind: "code_zip", upload_id: "u1" }, env: { A: "1", B: "2" } };
+      const form = formFromStoredSpec("byoc", "auth-agent", stored).form;
+      expect(republishSpec(buildAgentSpec({ ...form, byocEnvRows: [{ key: "A", value: "9" }] }, CATALOGS), stored).env).toEqual({ A: "9" });
+      expect(republishSpec(buildAgentSpec({ ...form, byocEnvRows: [] }, CATALOGS), stored).env).toEqual({});
+    });
+
+    it("sends no env for an agent that never had one", () => {
+      expect(republishSpec(buildAgentSpec(load(STORED), CATALOGS), STORED)).not.toHaveProperty("env");
+    });
+  });
+
   it("fills in auth only for a built tool that does not state it", () => {
     const built = { name: "auth-agent", method: "zip_runtime" as const, system_prompt: "p", tools: [{ type: "rest", name: "crm" }] };
     expect(republishSpec(built, STORED).tools?.[0].auth).toEqual(CRM.auth);
