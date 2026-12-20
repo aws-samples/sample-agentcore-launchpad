@@ -355,6 +355,24 @@ does not do yet.
   change reads `unknown`: the user is told to read the gateway and its policies back
   before anything else. A change left `running` by a backend restart also reads
   `unknown`.
+- **The plugin's run is closed after an apply that ran.** An apply belongs to a plugin
+  run (`project.runs`), which stays open until `project.runs complete`; while one is
+  open, the next Enforce or Remove (in any chat) is refused with `run_in_progress`. The
+  steward learns that an apply ran only when the user writes again, so a conversation
+  that ends at the card used to leave the run open. Now, when an apply exits 0 and no
+  other change of the same owner and gateway waits for confirmation, Launchpad runs the
+  plugin's own `project.runs complete`. It changes nothing on the gateway, the plugin
+  refuses it for a run that changes a policy set (Approve is the user's step, so an
+  approve is never closed this way) and for an apply that stopped partway, and a run
+  whose last deploy failed ends `failed`. The outcome is stored on the change
+  (`result.run`), shown on the card, and told to the model. A failed or stopped apply
+  keeps its run open for a retry; the card says to ask the steward to close it. The
+  `run_in_progress` answer the model gets carries a note on how to close an older open
+  run (`project.runs complete`, or `project.runs abandon`). Nothing here runs a gated
+  change, and no confirmation is skipped.
+- The conversation's changes are listed newest first (`pending_changes` in
+  `GET /api/greenlight-steward/conversations/{id}`, and both consoles), with a card that
+  still waits, runs or has an unknown outcome kept on top.
 
 ### The plugin process
 
