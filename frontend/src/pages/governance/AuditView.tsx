@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Btn, Chip, ConfirmDialog, DataTable, Panel, useToast } from "../../components";
+import { ApiErrorDetail } from "../../components/ApiErrorDetail";
 import {
   api,
   type GovernanceAuditResponse,
@@ -26,6 +27,8 @@ interface Props {
 export function AuditView({ gatewayId, onNavigate }: Props) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
+  // A refused rollback stays beside the button: a toast fades before it is read.
+  const [rollbackFailure, setRollbackFailure] = useState<unknown>(null);
   const [gateway, setGateway] = useState<GovernanceGatewayDetail | null>(null);
   const [data, setData] = useState<GovernanceAuditResponse | null>(null);
   const [selected, setSelected] = useState<GovernancePolicyChange | null>(null);
@@ -99,6 +102,7 @@ export function AuditView({ gatewayId, onNavigate }: Props) {
 
   const rollback = async () => {
     if (!gateway || !selected?.policy_id || !rollbackReady) return;
+    setRollbackFailure(null);
     try {
       const [liveGateway, livePolicies] = await Promise.all([
         api.getGovernanceGateway(gateway.id),
@@ -128,7 +132,7 @@ export function AuditView({ gatewayId, onNavigate }: Props) {
       setOperation(next);
       toast(t("governance.messages.requestAccepted"), "good");
     } catch (rollbackError) {
-      toast(governanceError(rollbackError), "crit");
+      setRollbackFailure(rollbackError);
     } finally {
       setConfirmRollback(false);
     }
@@ -304,6 +308,12 @@ export function AuditView({ gatewayId, onNavigate }: Props) {
                   {!hasRollbackSnapshot ? (
                     <div className="gov-inline-error">
                       {t("governance.audit.rollbackUnavailable")}
+                    </div>
+                  ) : null}
+                  {rollbackFailure != null ? (
+                    <div className="gov-alert gov-alert-error">
+                      <TriangleAlert size={15} aria-hidden="true" />
+                      <ApiErrorDetail error={rollbackFailure} data-testid="gov-audit-rollback-error" />
                     </div>
                   ) : null}
                   <Btn

@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Btn, Chip, ConfirmDialog, Panel, useToast } from "../../components";
+import { ApiErrorDetail } from "../../components/ApiErrorDetail";
 import {
   api,
   type GovernanceAuthorizationModel,
@@ -64,6 +65,8 @@ export function PolicyEditorView({ gatewayId, policyId, onNavigate }: Props) {
   const [naturalLanguage, setNaturalLanguage] = useState("");
   const [generation, setGeneration] = useState<GovernanceGeneration | null>(null);
   const [operation, setOperation] = useState<GovernanceOperation | null>(null);
+  // The last refused save / promote / rollback stays on the page (a toast fades first).
+  const [mutationFailure, setMutationFailure] = useState<unknown>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [confirmationName, setConfirmationName] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
@@ -230,6 +233,7 @@ export function PolicyEditorView({ gatewayId, policyId, onNavigate }: Props) {
   const submitConfirmed = async () => {
     if (!gateway || !confirmAction) return;
     setBusy(confirmAction);
+    setMutationFailure(null);
     try {
       const envelope = {
         expected_gateway_updated_at: gateway.updated_at,
@@ -284,7 +288,7 @@ export function PolicyEditorView({ gatewayId, policyId, onNavigate }: Props) {
       setOperation(result);
       toast(t("governance.messages.requestAccepted"), "good");
     } catch (mutationError) {
-      toast(governanceError(mutationError), "crit");
+      setMutationFailure(mutationError);
     } finally {
       setBusy(null);
       setConfirmAction(null);
@@ -377,6 +381,12 @@ export function PolicyEditorView({ gatewayId, policyId, onNavigate }: Props) {
         <div className="gov-alert gov-alert-error">
           <TriangleAlert size={15} aria-hidden="true" />
           {t("governance.policyEditor.partialState")}
+        </div>
+      ) : null}
+      {mutationFailure != null ? (
+        <div className="gov-alert gov-alert-error">
+          <TriangleAlert size={15} aria-hidden="true" />
+          <ApiErrorDetail error={mutationFailure} data-testid="gov-policy-error" />
         </div>
       ) : null}
 

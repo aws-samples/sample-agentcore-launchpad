@@ -20,7 +20,7 @@ import {
   Table,
 } from "../../ui";
 import { useGovernanceOperation } from "./common";
-import { JsonBlock, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
+import { JsonBlock, MutationError, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
 
 /** A journal entry can be rolled back only from a policy snapshot (or a candidate it created). */
 function hasRollbackSnapshot(change: GovernancePolicyChange): boolean {
@@ -44,6 +44,9 @@ function AuditDrawer({
 }) {
   const { t } = useTranslation();
   const toast = useV2Toast();
+  // A refused rollback (403 for a member, a stale token, ...) stays in the drawer: a
+  // toast fades in 3 s and the confirm closes with it.
+  const [rollbackError, setRollbackError] = useState<unknown>(null);
   const [confirmationName, setConfirmationName] = useState("");
   const [sharedAcknowledged, setSharedAcknowledged] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -57,6 +60,7 @@ function AuditDrawer({
   const rollback = async () => {
     if (!ready || !change.policy_id) return;
     setBusy(true);
+    setRollbackError(null);
     try {
       // the optimistic-concurrency tokens must be the live ones, not the page's snapshot
       const [liveGateway, livePolicies] = await Promise.all([
@@ -78,7 +82,7 @@ function AuditDrawer({
       );
       toast("success", t("governance.messages.requestAccepted"));
     } catch (error) {
-      toast("error", governanceError(error));
+      setRollbackError(error);
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -144,6 +148,7 @@ function AuditDrawer({
           </Field>
         </div>
       )}
+      <MutationError error={rollbackError} testId="v2-governance-audit-rollback-error" />
       <Confirm
         open={confirming}
         title={t("v2.governance.confirmTitle.rollback")}

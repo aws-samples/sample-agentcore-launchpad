@@ -2,13 +2,13 @@
 // console: status classification, operation/gateway predicates and the Cedar
 // draft templates. No React, no components.
 import {
-  ApiError,
   type GovernanceGatewayAction,
   type GovernanceGatewayDetail,
   type GovernanceGatewaySummary,
   type GovernanceOperation,
   type GovernancePolicyTestIdentity,
 } from "./api";
+import { errorText } from "./errors";
 
 export type GovernanceStatusLevel = "good" | "crit" | "warn" | "muted";
 
@@ -44,10 +44,13 @@ export function governanceStatusLevel(status: string | null | undefined): Govern
   return "muted";
 }
 
+/**
+ * A governance failure as the console says it: the localized `apiErrors.<code>` copy
+ * (plus AWS's own text for `aws.*`), re-read in the current language. No `code:` prefix;
+ * the code stays in `ApiError.code` and in the error's details.
+ */
 export function governanceError(error: unknown): string {
-  if (error instanceof ApiError) return `${error.code}: ${error.message}`;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  return errorText(error);
 }
 
 export function isGatewayReady(gateway: GovernanceGatewaySummary): boolean {

@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 
+import { ApiErrorDetail } from "../../../components/ApiErrorDetail";
 import type { GovernanceGatewayDetail, GovernanceOperation } from "../../../lib/api";
 import { Alert, Tag } from "../../ui";
 import { govTone } from "./common";
@@ -20,6 +21,21 @@ function failureReasons(operation: GovernanceOperation): string[] {
   const failure = (operation.after as { failure?: { status_reasons?: unknown } } | null)?.failure;
   const reasons = failure?.status_reasons;
   return Array.isArray(reasons) ? reasons.map(String) : [];
+}
+
+/**
+ * The refusal of a save / promote / rollback, kept on the page until the next attempt.
+ * A toast fades in 3 s and the confirm dialog closes with the request, so a 403 for a
+ * member (`auth.infra_admin_required`) used to read as "nothing happened". The headline
+ * is the localized `apiErrors.<code>` copy; the code and request id sit in the details.
+ */
+export function MutationError({ error, testId }: { error: unknown; testId: string }) {
+  if (error == null) return null;
+  return (
+    <Alert tone="error">
+      <ApiErrorDetail error={error} data-testid={testId} />
+    </Alert>
+  );
 }
 
 /** Status line of the last governance operation of this page. */
