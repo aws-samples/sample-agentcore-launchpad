@@ -13103,7 +13103,7 @@
     "greenlight": {
       "title": "Greenlight steward",
       "desc": "You are the policy owner: the steward runs AWS Greenlight for Agents and proposes; nothing changes on the gateway until you confirm it here.",
-      "disabled": "Greenlight is off on this console: the operator has not installed the AWS Greenlight for Agents plugin. In the refund lab, follow the lab guide's option 1.",
+      "disabled": "Greenlight is off on this console: the operator has not installed the AWS Greenlight for Agents plugin. In the refund lab, follow the lab guide's option 2 (the plugin on your own computer).",
       "notInstalled": "An administrator installs the Greenlight steward preset first (System presets).",
       "openPresets": "Open System presets",
       "threadTitle": "Conversation",
