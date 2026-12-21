@@ -4458,7 +4458,12 @@ backend surface.
   and the Agent-DLC term cards (`terms.ts`) link the steps that use each term.
   `/v3/create` opens on the **chooser** (three questions → a recommended method with
   why / trade-off / alternative, table-driven in `pages/create/chooser.ts`). MCP
-  servers and system presets are not on the storyline.
+  servers and system presets are not on the storyline. The launch page's "Other ways to
+  build" panel (`pages/create/OtherWays.tsx`) lists the other Strands / SDK / bring-your-own-code
+  / MCP routes, the assistant, Agent IDE and import; it no longer links the Strands Studio
+  canvas or the system presets, and the chooser's "Start from something ready" panel
+  (`pages/create/NewAgentChooser.tsx`) keeps only the template marketplace card, without the
+  system presets card. Both stay reachable at `/create/studio` and `/agents/new`.
 - **Call it from your backend (invoke access).** The agent's "Access & integration"
   tab has a card with what a backend needs to call the agent on AgentCore directly
   (`GET /api/agents/{id}/invoke-access`): the Runtime or Harness ARN per endpoint

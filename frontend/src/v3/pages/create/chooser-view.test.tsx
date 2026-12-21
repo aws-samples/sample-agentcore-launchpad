@@ -28,8 +28,7 @@ describe("Chooser", () => {
     expect(html).toContain("Skip, show all ways");
     expect(html).toContain("v3-chooser-readout pending");
     expect(html).not.toContain("Create with");
-    // presets and the marketplace sit below, outside the questions
-    expect(html).toContain('href="/agents/new"');
+    // the marketplace sits below, outside the questions
     expect(html).toContain('href="/v3/fleet?view=market"');
   });
 
@@ -49,6 +48,21 @@ describe("Chooser", () => {
     expect(html).toContain("is not a build method of its own");
     expect(html).not.toContain('class="lit"');
     expect(html).toContain("Does not change the pick");
+  });
+});
+
+describe("the chooser's ready-made starts", () => {
+  it("offer only the template marketplace, without the system presets card, in en and zh-CN", async () => {
+    for (const lng of ["en", "zh-CN"] as const) {
+      await i18n.changeLanguage(lng);
+      const html = render();
+      const ready = html.slice(html.indexOf('aria-labelledby="v3-chooser-ready"'));
+      expect(ready.match(/class="v3-way"/g)).toHaveLength(1);
+      expect(ready).toContain('href="/v3/fleet?view=market"');
+      expect(html).not.toContain('href="/agents/new"');
+      expect(html).not.toMatch(/System presets|系统预置/);
+    }
+    await i18n.changeLanguage("en");
   });
 });
 

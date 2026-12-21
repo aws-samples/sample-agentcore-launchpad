@@ -248,7 +248,6 @@ export function Chooser({ onSkip, initial = {} }: { onSkip: () => void; initial?
         <div className="v3-panel-head" id="v3-chooser-ready">{t(`${P}.ready`)}</div>
         <p className="v3-chooser-ready-sub">{t(`${P}.readySub`)}</p>
         <div className="v3-grid c2">
-          <ReadyCard to="/agents/new" icon={<Layers size={16} />} title={t(`${P}.presets`)} desc={t(`${P}.presetsSub`)} />
           <ReadyCard to="/v3/fleet?view=market" icon={<Store size={16} />} title={t(`${P}.market`)} desc={t(`${P}.marketSub`)} />
         </div>
       </section>
