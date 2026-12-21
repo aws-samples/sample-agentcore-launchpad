@@ -227,7 +227,7 @@ export function chooserKeys(): string[] {
   const p = "v3.create.chooser";
   const keys = [
     ...["title", "sub", "skip", "reopen", "reopenSub", "pending", "pendingSub", "recommended", "why", "cost", "alternative", "useThis", "notNeeded",
-      "compare", "compareSub", "compareNone", "ready", "readySub", "presets", "presetsSub", "market", "marketSub", "sdk", "sdkSub",
+      "compare", "compareSub", "compareNone", "ready", "readySub", "market", "marketSub", "sdk", "sdkSub",
       "capHead", "capBuilder", "capBuilderSub", "level.yes", "level.partial", "level.no", "kbPreset"].map((k) => `${p}.${k}`),
     ...QUESTIONS.map((q) => `${p}.q.${q}`),
     ...HAVE.flatMap((v) => [`${p}.have.${v}`, `${p}.have.${v}Sub`]),
