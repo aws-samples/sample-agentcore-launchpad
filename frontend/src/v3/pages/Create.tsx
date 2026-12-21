@@ -1,5 +1,5 @@
-import { ArrowRight, Boxes, Code2, Compass, Download, Layers, Plug, Rocket, Sparkles, SquareTerminal, Workflow } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, Compass, Layers, Rocket } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -34,6 +34,7 @@ import { Select } from "../select";
 import { Chooser } from "./create/NewAgentChooser";
 import { BLANK, readSkipped, scenarioHref, writeSkipped } from "./create/chooser";
 import { useAgentProjectPick } from "../../lib/useAgentProjectPick";
+import { OtherWays } from "./create/OtherWays";
 import { ProjectField } from "./create/ProjectField";
 import { ScenarioGallery } from "./create/ScenarioGallery";
 
@@ -49,19 +50,6 @@ function browserStore(): Storage | null {
 /** The slug follows the display name until the member edits it by hand. */
 function followSlug(displayName: string, current: string): string {
   return slugFromDisplayName(displayName) ?? (/^agent-[a-z0-9]{6}$/.test(current) ? current : randomAgentSlug());
-}
-
-function WayCard({ to, icon, title, desc }: { to: string; icon: ReactNode; title: string; desc: string }) {
-  return (
-    <Link to={to} className="v3-way">
-      <span className="icon" aria-hidden="true">{icon}</span>
-      <span className="text">
-        <b>{title}</b>
-        <small>{desc}</small>
-      </span>
-      <ArrowRight size={14} className="go" aria-hidden="true" />
-    </Link>
-  );
 }
 
 /**
@@ -347,20 +335,7 @@ export function V3Create() {
           </Panel>
         </div>
 
-        <Panel title={t("v3.create.otherWays")}>
-          <div style={{ display: "grid", gap: 8 }}>
-            <WayCard to="/v2/agents?view=new&method=zip_runtime" icon={<Workflow size={16} />} title={t("v3.create.wayStrands")} desc={t("v3.create.wayStrandsSub")} />
-            <WayCard to="/v2/agents?view=new&method=container" icon={<Boxes size={16} />} title={t("v3.create.waySdk")} desc={t("v3.create.waySdkSub")} />
-            <WayCard to="/v2/agents?view=new&method=byoc" icon={<Code2 size={16} />} title={t("v3.create.wayByoc")} desc={t("v3.create.wayByocSub")} />
-            <WayCard to="/v2/agents?view=new&method=byoc&protocol=mcp" icon={<Plug size={16} />} title={t("v3.create.wayMcp")} desc={t("v3.create.wayMcpSub")} />
-            <div style={{ height: 1, background: "var(--v3-line)", margin: "6px 0" }} aria-hidden="true" />
-            <WayCard to="/v3/assistant" icon={<Sparkles size={16} />} title={t("v3.create.wayAssistant")} desc={t("v3.create.wayAssistantSub")} />
-            <WayCard to="/v2/coding" icon={<SquareTerminal size={16} />} title={t("v3.create.wayIde")} desc={t("v3.create.wayIdeSub")} />
-            <WayCard to="/create/studio" icon={<Workflow size={16} />} title={t("v3.create.wayStudio")} desc={t("v3.create.wayStudioSub")} />
-            <WayCard to="/agents/import" icon={<Download size={16} />} title={t("v3.create.wayImport")} desc={t("v3.create.wayImportSub")} />
-            <WayCard to="/agents/new" icon={<Layers size={16} />} title={t("v3.create.wayPresets")} desc={t("v3.create.wayPresetsSub")} />
-          </div>
-        </Panel>
+        <OtherWays />
       </div>
       </>}
     </div>

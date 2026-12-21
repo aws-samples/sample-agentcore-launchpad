@@ -14451,12 +14451,8 @@
       "wayAssistantSub": "Talk a requirement through into a proposal and an agent",
       "wayIde": "Build in Agent IDE",
       "wayIdeSub": "A coding assistant writes, runs and tests the code in an AgentCore microVM; Launchpad deploys it as an agent",
-      "wayStudio": "Strands Studio canvas",
-      "wayStudioSub": "Draw the flow; the code is generated",
       "wayImport": "Import a runtime",
       "wayImportSub": "Adopt a Runtime or Harness already running in this account",
-      "wayPresets": "System presets",
-      "wayPresetsSub": "Platform-managed agents an administrator installs",
       "wayMcp": "MCP server",
       "wayMcpSub": "Host your MCP server on AgentCore Runtime and put its tools on the Gateway",
       "chooser": {
