@@ -13,6 +13,7 @@ import {
   planLines,
   readOnlyKey,
   reopenTarget,
+  resetNotes,
   resultText,
   rowsFromTranscript,
   sortChanges,
@@ -196,5 +197,34 @@ describe("greenlight history", () => {
     expect(text).toBe(formatStarted("2026-12-18T10:00:00+00:00"));
     expect(text).not.toBe("");
     expect(formatStarted(null)).toBe("");
+  });
+});
+
+describe("greenlight Remove: the gateway started over", () => {
+  const removed = (reset: unknown) => change({
+    kind: "remove", status: "executed", code: undefined,
+    result: { exitCode: 0, result: {}, gateway_reset: reset },
+  });
+
+  it("says the gateway started over and that its dashboard was deleted", () => {
+    const notes = resetNotes(removed({ archived: ["a"], conversations: 2,
+      dashboard: { name: "PolicyBuilder-gw", deleted: true } }));
+    expect(notes.map((n) => [n.key, n.failed])).toEqual([
+      ["v2.greenlight.resetDone", false], ["v2.greenlight.resetDashboardDeleted", false]]);
+    expect(notes[1].values).toEqual({ name: "PolicyBuilder-gw" });
+  });
+
+  it("shows a dashboard that could not be deleted as a warning, not an error of the Remove", () => {
+    const notes = resetNotes(removed({ archived: [], conversations: 0,
+      dashboard: { name: "PolicyBuilder-gw", deleted: false, error: "ClientError AccessDenied" } }));
+    expect(notes.map((n) => [n.key, n.failed])).toEqual([
+      ["v2.greenlight.resetDone", false], ["v2.greenlight.resetDashboardFailed", true]]);
+    expect(notes[1].values.error).toBe("ClientError AccessDenied");
+  });
+
+  it("says nothing for a dashboard that was already gone, or for any other change", () => {
+    expect(resetNotes(removed({ dashboard: { name: "PolicyBuilder-gw", deleted: false } })).length).toBe(1);
+    expect(resetNotes(change({ status: "executed", result: { exitCode: 0, result: {} } }))).toEqual([]);
+    expect(resetNotes(change({ result: null }))).toEqual([]);
   });
 });

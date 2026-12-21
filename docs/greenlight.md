@@ -227,7 +227,8 @@ where it stopped.
   `GetMemoryRecord` and `ListMemoryRecords` on `memory/<steward memory id>` only. **A permissions
   boundary on that role must allow the same actions on `memory/launchpad_greenlight_memory-*`**,
   or the harness cannot load or write the history (see the workshop page).
-- `scripts/teardown.py` deletes `launchpad_greenlight_memory-*` with the shared memory.
+- Uninstalling the preset leaves the Memory (its events expire on their own, and it is reused by a
+  reinstall); `scripts/teardown.py` deletes `launchpad_greenlight_memory-*` with the shared memory.
 
 ## A gateway that starts over
 
@@ -245,11 +246,18 @@ After a **full Remove has run** (the change ran with exit code 0, and its plan i
    again. They are moved, not deleted, and purged after 90 days with the conversation retention;
 2. marks every conversation on that gateway that began before the reset **read-only**, with the
    notice "This gateway has started over; this conversation is read-only". Conversations opened
-   afterwards are not affected.
+   afterwards are not affected;
+3. **deletes the CloudWatch dashboard** the plugin made for the gateway, `PolicyBuilder-<gateway
+   id>` (that one name, `DeleteDashboards` as the console identity; the IAM table below already
+   lists `cloudwatch:DeleteDashboards` on `dashboard/PolicyBuilder-*`, and the steward's own role
+   needs nothing). A dashboard that is already gone is not an error. If the delete fails, the
+   Remove still counts as done: the failure is recorded on the change's result and shown on the
+   card, and the dashboard can be deleted by hand.
 
-A partial removal, a failed or stopped apply, and every other kind of change leave the folders
-and the conversations alone. The outcome is recorded on the Remove card's result
-(`gateway_reset`: the archived folder names and how many conversations were marked). Nothing in
+A partial removal, a failed or stopped apply, and every other kind of change leave the folders,
+the conversations and the dashboard alone. The outcome is recorded on the Remove card's result
+(`gateway_reset`: the archived folder names, how many conversations were marked, and the
+dashboard's `{name, deleted, error?}`). Nothing in
 the plugin folder, and no plugin file, is touched.
 
 ## Preview limits

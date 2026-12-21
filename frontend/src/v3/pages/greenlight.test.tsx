@@ -217,6 +217,17 @@ describe("V3 Greenlight history", () => {
     expect(html).not.toContain('data-testid="v3-greenlight-history-delete-theirs"');
   });
 
+  it("a Remove card says the gateway started over, and warns when its dashboard was not deleted", () => {
+    const removed = (dashboard: unknown) => card(change({
+      kind: "remove", status: "executed", code: undefined, exit_code: 0,
+      result: { exitCode: 0, result: {}, gateway_reset: { archived: ["x"], conversations: 1, dashboard } },
+    }));
+    expect(removed({ name: "PolicyBuilder-gw", deleted: true })).toContain("dashboard PolicyBuilder-gw was deleted");
+    const failed = removed({ name: "PolicyBuilder-gw", deleted: false, error: "ClientError AccessDenied" });
+    expect(failed).toContain('data-testid="v3-greenlight-change-reset-failed"');
+    expect(failed).toContain("could not be deleted (ClientError AccessDenied)");
+  });
+
   it("marks a conversation whose gateway started over", () => {
     const html = renderToStaticMarkup(
       <V3GreenlightHistory

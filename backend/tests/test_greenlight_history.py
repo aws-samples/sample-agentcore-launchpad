@@ -675,6 +675,29 @@ def test_the_retention_job_is_one_of_the_schedulers_tasks():
 # ---------------------------------------------------------------------------
 
 
+class Dashboards:
+    """``reset.delete_dashboard`` double: the dashboard names asked for, in order."""
+
+    def __init__(self, fail=None):
+        self.asked = []
+        self.fail = fail
+
+    def __call__(self, steward, cloudwatch=None):
+        name = steward.scope.dashboard
+        self.asked.append(name)
+        if self.fail:
+            return {"name": name, "deleted": False, "error": self.fail}
+        return {"name": name, "deleted": True}
+
+
+@pytest.fixture(autouse=True)
+def dashboards(monkeypatch):
+    """No test here reaches CloudWatch: the dashboard delete is a recorder."""
+    double = Dashboards()
+    monkeypatch.setattr(reset, "delete_dashboard", double)
+    return double
+
+
 def owner_steward(steward, owner):
     return dataclasses.replace(steward, owner=owner)
 
@@ -728,7 +751,7 @@ def full_remove(db, steward, monkeypatch, *, plan_changes=None, outcome=None, ki
 
 @pytest.mark.parametrize("kind", ["remove", "reset"])
 def test_after_a_full_remove_the_folders_move_and_the_gateways_conversations_turn_read_only(
-        db, steward, monkeypatch, kind):
+        db, steward, monkeypatch, kind, dashboards):
     mine = make_folder(steward, ME)
     theirs = make_folder(steward, OTHER)
     earlier = conversation(db, steward, owner=OTHER, name="u2", title="before",
@@ -743,6 +766,10 @@ def test_after_a_full_remove_the_folders_move_and_the_gateways_conversations_tur
     assert len(list((mine.parent / "archive").iterdir())) == 2
     assert done.result["gateway_reset"]["conversations"] >= 2
     assert len(done.result["gateway_reset"]["archived"]) == 2
+    # the one dashboard the plugin made for this gateway goes with it, by exact name
+    assert dashboards.asked == [f"PolicyBuilder-{GW}"]
+    assert done.result["gateway_reset"]["dashboard"] == {"name": f"PolicyBuilder-{GW}",
+                                                         "deleted": True}
     db.expire_all()
     with project_context(PROJECT):
         assert db.get(GreenlightConversation, earlier.id).reset_at is not None
@@ -772,19 +799,20 @@ def test_a_conversation_started_after_the_reset_is_not_read_only(db, steward, mo
     ("a failed apply", {"outcome": runner.Outcome(1, "", json.dumps({"error": "x"}))}),
 ])
 def test_a_partial_removal_or_a_failed_apply_leaves_the_folders_and_conversations_alone(
-        db, steward, monkeypatch, label, kwargs):
+        db, steward, monkeypatch, label, kwargs, dashboards):
     folder = make_folder(steward, ME)
     earlier = conversation(db, steward, owner=OTHER, name="u2",
                            at=datetime.now(UTC) - timedelta(hours=1))
     conv, done, _ = full_remove(db, steward, monkeypatch, **kwargs)
     assert folder.exists() and not (folder.parent / "archive").exists(), label
     assert "gateway_reset" not in (done.result or {})
+    assert dashboards.asked == []  # nor is the gateway's dashboard touched
     db.expire_all()
     with project_context(PROJECT):
         assert db.get(GreenlightConversation, earlier.id).reset_at is None
 
 
-def test_an_enforce_apply_never_resets_the_gateway(db, steward, monkeypatch):
+def test_an_enforce_apply_never_resets_the_gateway(db, steward, monkeypatch, dashboards):
     folder = make_folder(steward, ME)
     monkeypatch.setattr(runner, "run", lambda st, cmd, **kw: runner.Outcome(0, "{}", ""))
     write_plan(steward, kind="deploy", changes_=[{"op": "create", "name": "p1"}])
@@ -793,7 +821,57 @@ def test_an_enforce_apply_never_resets_the_gateway(db, steward, monkeypatch):
     done = changes.confirm(db, steward, row.id, ME, "u1", row.code, background=None)
     db.refresh(done)
     assert done.status == "executed" and folder.exists()
-    assert "gateway_reset" not in done.result
+    assert "gateway_reset" not in done.result and dashboards.asked == []
+
+
+def test_a_dashboard_that_cannot_be_deleted_is_recorded_and_the_remove_still_counts(
+        db, steward, monkeypatch, dashboards):
+    dashboards.fail = "ClientError AccessDenied"
+    folder = make_folder(steward, ME)
+    conv, done, _ = full_remove(db, steward, monkeypatch)
+    assert done.status == "executed" and done.exit_code == 0
+    reset_record = done.result["gateway_reset"]
+    assert reset_record["dashboard"] == {"name": f"PolicyBuilder-{GW}", "deleted": False,
+                                         "error": "ClientError AccessDenied"}
+    # the folders still moved and the conversations still turned read-only
+    assert not folder.exists() and reset_record["conversations"] >= 1
+
+
+class FakeCloudWatch:
+    def __init__(self, error=None):
+        self.calls = []
+        self.error = error
+
+    def delete_dashboards(self, **kw):
+        self.calls.append(kw)
+        if self.error:
+            raise self.error
+
+
+def aws_error(code):
+    err = RuntimeError(code)
+    err.response = {"Error": {"Code": code}}
+    return err
+
+
+def test_the_dashboard_delete_names_only_this_gateways_dashboard(steward, monkeypatch):
+    monkeypatch.undo()  # the real function, with a CloudWatch double
+    cloudwatch = FakeCloudWatch()
+    out = reset.delete_dashboard(steward, cloudwatch)
+    assert cloudwatch.calls == [{"DashboardNames": [f"PolicyBuilder-{GW}"]}]
+    assert out == {"name": f"PolicyBuilder-{GW}", "deleted": True}
+
+
+def test_a_dashboard_that_is_already_gone_is_not_an_error(steward, monkeypatch):
+    monkeypatch.undo()
+    out = reset.delete_dashboard(steward, FakeCloudWatch(aws_error("ResourceNotFound")))
+    assert out == {"name": f"PolicyBuilder-{GW}", "deleted": False}
+
+
+def test_a_refused_dashboard_delete_says_what_was_refused_without_raising(steward, monkeypatch):
+    monkeypatch.undo()
+    out = reset.delete_dashboard(steward, FakeCloudWatch(aws_error("AccessDenied")))
+    assert out["deleted"] is False and out["error"] == "RuntimeError AccessDenied"
 
 
 def test_a_remove_plan_is_a_full_removal_only_when_nothing_is_created_or_updated():

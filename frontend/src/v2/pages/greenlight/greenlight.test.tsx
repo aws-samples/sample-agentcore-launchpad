@@ -356,6 +356,21 @@ describe("V2 Greenlight history", () => {
     expect(html.match(/data-testid="greenlight-tool-failed"/g)).toHaveLength(1);
   });
 
+  it("a Remove card says the gateway started over, and warns when its dashboard was not deleted", () => {
+    const removed = (dashboard: unknown) => card(change({
+      kind: "remove", status: "executed", code: undefined, exit_code: 0,
+      result: { exitCode: 0, result: {}, gateway_reset: { archived: ["x"], conversations: 1, dashboard } },
+    }));
+    const ok = removed({ name: "PolicyBuilder-gw", deleted: true });
+    expect(ok).toContain("This gateway started over");
+    expect(ok).toContain("dashboard PolicyBuilder-gw was deleted");
+    expect(ok).not.toContain("greenlight-change-reset-failed");
+    const failed = removed({ name: "PolicyBuilder-gw", deleted: false, error: "ClientError AccessDenied" });
+    expect(failed).toContain('data-testid="greenlight-change-reset-failed"');
+    expect(failed).toContain("could not be deleted (ClientError AccessDenied)");
+    expect(failed).toContain("The Remove is done");
+  });
+
   it("lists every change on the gateway with a link to its conversation", () => {
     const scoped = (over: Partial<GreenlightScopeChange> = {}): GreenlightScopeChange => ({
       ...change({ id: "x1", status: "executed", code: undefined }),

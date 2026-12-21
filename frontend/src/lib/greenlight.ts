@@ -250,3 +250,37 @@ export function reopenTarget(
 ): string | null {
   return alreadyDecided || urlConversation ? null : resume;
 }
+
+/** One line a Remove card shows about the gateway starting over. */
+export interface GreenlightResetNote {
+  key: string;
+  values: Record<string, string>;
+  /** the line is a problem (the dashboard could not be deleted): shown as a warning */
+  failed: boolean;
+}
+
+/**
+ * What a full Remove did besides removing the policies, as the backend recorded it on the
+ * change's result (`gateway_reset`): the gateway started over, and its CloudWatch dashboard
+ * was deleted — or could not be, which never undoes the Remove.
+ */
+export function resetNotes(change: GreenlightChange): GreenlightResetNote[] {
+  const result = change.result;
+  if (!result || typeof result !== "object") return [];
+  const reset = (result as { gateway_reset?: unknown }).gateway_reset;
+  if (!reset || typeof reset !== "object") return [];
+  const notes: GreenlightResetNote[] = [
+    { key: "v2.greenlight.resetDone", values: {}, failed: false },
+  ];
+  const dashboard = (reset as { dashboard?: { name?: string; deleted?: boolean; error?: string } }).dashboard;
+  if (dashboard?.error) {
+    notes.push({
+      key: "v2.greenlight.resetDashboardFailed",
+      values: { name: dashboard.name ?? "", error: dashboard.error },
+      failed: true,
+    });
+  } else if (dashboard?.deleted) {
+    notes.push({ key: "v2.greenlight.resetDashboardDeleted", values: { name: dashboard.name ?? "" }, failed: false });
+  }
+  return notes;
+}

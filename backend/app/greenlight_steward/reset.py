@@ -16,8 +16,13 @@ the policy set in place), Launchpad therefore:
 * stamps every conversation on that gateway that began before the reset (``reset_at``):
   each can only be read back from then on.
 
+* deletes the one CloudWatch dashboard the plugin made for the gateway
+  (``PolicyBuilder-<gateway id>``, ``GreenlightScope.dashboard``; never another name), with the
+  console's own identity. A dashboard that cannot be deleted is recorded on the change's
+  result and shown on its card; the Remove still counts as done.
+
 A partial removal (the plan still creates or updates policies) or an apply that failed
-leaves the folders and the conversations alone. The helpers are idempotent.
+leaves the folders, the conversations and the dashboard alone. The helpers are idempotent.
 """
 
 from __future__ import annotations
@@ -141,13 +146,37 @@ def mark_reset(
     return int(count or 0)
 
 
+def delete_dashboard(steward: binding.Steward, cloudwatch: Any = None) -> dict[str, Any]:
+    """Delete ``PolicyBuilder-<gateway id>`` (the scope's own dashboard, by exact name) as
+    the console. ``{"name", "deleted"}``; ``deleted`` is false when it was already gone, and
+    a failure comes back as ``{"name", "deleted": False, "error"}`` (the error's type and
+    AWS code only), never raised: the Remove has run."""
+    name = steward.scope.dashboard
+    out: dict[str, Any] = {"name": name, "deleted": False}
+    try:
+        if cloudwatch is None:
+            from app.services.workspace import context_for_workspace
+
+            cloudwatch = context_for_workspace(steward.workspace_id).client("cloudwatch")
+        cloudwatch.delete_dashboards(DashboardNames=[name])
+        out["deleted"] = True
+    except Exception as exc:  # noqa: BLE001
+        code = str((getattr(exc, "response", None) or {}).get("Error", {}).get("Code") or "")
+        if code in ("ResourceNotFound", "ResourceNotFoundException", "DashboardNotFoundError"):
+            return out  # nothing to delete
+        out["error"] = f"{type(exc).__name__}{' ' + code if code else ''}"
+        logger.warning("greenlight: dashboard %s was not deleted (%s)", name, out["error"])
+    return out
+
+
 def after_full_remove(
     steward: binding.Steward, db: Session, *, at: datetime | None = None,
+    cloudwatch: Any = None,
 ) -> dict[str, Any]:
     """Everything a full Remove sets in motion; the record kept on the change's result.
     The folders move first (they are what makes the next conversation start at version
     0), then the conversations are stamped; a failure in either is reported, not raised
-    (the Remove itself has already run)."""
+    (the Remove itself has already run). The gateway's dashboard is deleted last."""
     moment = at or datetime.now(UTC)
     scope = steward.scope
     out: dict[str, Any] = {"archived": [], "conversations": 0}
@@ -164,6 +193,7 @@ def after_full_remove(
         logger.exception("greenlight: conversations of %s were not marked", scope.key)
         out["error"] = (out.get("error", "") + f" conversations not marked: {type(exc).__name__}"
                         ).strip()
+    out["dashboard"] = delete_dashboard(steward, cloudwatch)
     return out
 
 

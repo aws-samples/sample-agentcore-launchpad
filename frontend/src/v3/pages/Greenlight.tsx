@@ -19,7 +19,7 @@ import {
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
 import {
-  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, readOnlyKey, resultText, runNote,
+  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, readOnlyKey, resetNotes, resultText, runNote,
   type GreenlightLiveRow,
 } from "../../lib/greenlight";
 import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
@@ -428,6 +428,13 @@ export function V3ChangeCard({
           <span data-testid="v3-greenlight-change-run">{t(run.key, run.values)}</span>
         </Notice>
       )}
+      {resetNotes(change).map((note) => (
+        <Notice key={note.key} s={note.failed ? "act" : undefined}>
+          <span data-testid={note.failed ? "v3-greenlight-change-reset-failed" : "v3-greenlight-change-reset"}>
+            {t(note.key, note.values)}
+          </span>
+        </Notice>
+      ))}
       {hasOutcome(change) && (
         <div data-testid="v3-greenlight-change-result">
           <div className="label">{t("v2.greenlight.resultLabel", { code: change.exit_code ?? "-" })}</div>

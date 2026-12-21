@@ -7274,7 +7274,9 @@ Memory events; change cards and audit records stay (changes carry their own scop
 to ask "Approve as version N?" from the version saved in its project folder. After a full
 Remove runs (exit 0, a `remove` / `reset` plan that creates or updates nothing), every
 owner's folder for that gateway moves to `projects/archive/<name>-<UTC timestamp>` (purged
-after 90 days) and every earlier conversation on the gateway becomes read-only.
+after 90 days), every earlier conversation on the gateway becomes read-only, and the
+gateway's `PolicyBuilder-<gateway id>` CloudWatch dashboard is deleted (a failure is recorded on the
+change's result, never undoing the Remove).
 
 Results go to the artifacts bucket under `greenlight/<scope>/` unless the settings name
 another location. The preview's Regions and an optional account allowlist are checked

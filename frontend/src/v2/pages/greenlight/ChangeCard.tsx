@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import {
-  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText, runNote,
+  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resetNotes, resultText, runNote,
 } from "../../../lib/greenlight";
 import { Alert, Button, Tag } from "../../ui";
 
@@ -114,6 +114,13 @@ export function ChangeCard({
           <span data-testid="greenlight-change-run">{t(run.key, run.values)}</span>
         </Alert>
       )}
+      {resetNotes(change).map((note) => (
+        <Alert key={note.key} tone={note.failed ? "warn" : "info"}>
+          <span data-testid={note.failed ? "greenlight-change-reset-failed" : "greenlight-change-reset"}>
+            {t(note.key, note.values)}
+          </span>
+        </Alert>
+      ))}
       {hasOutcome(change) && (
         <div className="result" data-testid="greenlight-change-result">
           <div className="v2-muted">

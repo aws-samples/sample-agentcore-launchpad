@@ -85,6 +85,14 @@ the plugin's project folders of every learner for that gateway move to
 the next chat asks "Approve as version 1" again (`docs/greenlight.md`, "A gateway that starts
 over"). Do not delete `projects/archive/`; it is purged after 90 days.
 
+The same Remove also **deletes the lab gateway's `PolicyBuilder-<gateway id>` dashboard**
+(`cloudwatch:DeleteDashboards`, that one name, as the console identity, i.e. the participant
+policy: check that it allows `DeleteDashboards` on
+`arn:aws:cloudwatch::<account>:dashboard/PolicyBuilder-*`, as `PutDashboard` already is). If
+that is refused the Remove still counts as done and the Remove card says the dashboard could not
+be deleted, with the reason. The learner's wrap-up no longer needs `aws cloudwatch
+delete-dashboards` in a terminal; the instructor guide's step can be dropped.
+
 ## Results bucket
 
 The plugin needs a results bucket and the participant cannot create
