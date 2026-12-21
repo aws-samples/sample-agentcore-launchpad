@@ -1915,6 +1915,25 @@ determining/mismatched 策略 id 以及 `aws.agentcore.policy.log_only_matched_p
 tracing 已经配置好:`ready` 要求存在预期的 TRACES 源、XRAY 目的地以及把两者连起来的
 delivery。这次探测是只读的;GET 路由绝不修复 AWS 资源。
 
+**没有 trace 投递时，决策标签页读 Gateway 自己的应用日志。** 当 `span_channel_status` 为
+`missing`（退款实验的 shop Gateway 就是这样）时，`_with_spans` 改由
+`app/services/governance_applogs.py` 接手:只读的 `logs:FilterLogEvents`，读该 Gateway
+的 APPLICATION_LOGS 日志组——先按它的投递解析（`DescribeDeliverySources` →
+`DescribeDeliveries` → `GetDeliveryDestination`;实验的日志组以实验命名，不是 Gateway
+id），否则取 `/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/<gateway id>`——
+并列出每次 `tools/call` 的时间、工具、判定、命中的策略与原因。不创建任何资源，也不改动
+Gateway。响应用 `decisions_source`（`traces` 或 `application_logs`，界面显示「来自网关应用
+日志」）说明来源，`span_channel_status` 保持原值，所以「tracing 未配置」这一事实仍可见。每次
+调用会记一条 `Started processing request`（工具名，取自 Java-map 形式的 `requestBody`;参数
+绝不复制）和一条 `Policy evaluation completed` / `Policy evaluation denied request`
+（`policy.decision`、`determiningPolicies`、DENY 才有的 `reason`、`principal`），以顶层
+`request_id` 联接。没有策略引擎的 Gateway 不会记录决策（`app_logs_unavailable_reason:
+no_policy_engine`）;日志组缺失或读取被拒同样只是响应上的一个原因而不是错误，指标计数不受
+影响。行带 `trace_id` 但没有会话链接:没有 trace 投递，它指向的 span 并不存在。读取有上限
+（12 页、3 个日志组、200 行），超出时 `truncated` 为真。spoke 角色模板已授予
+`logs:FilterLogEvents` 和那三个投递读取权限（`Observability` 语句，`Resource: "*"`）;运行
+Launchpad 的角色若有权限边界，也必须放行它们。
+
 span 通道是需要主动开启的那一半，而且是**按 Gateway** 的:只有在挂接的 Gateway 上启用了
 trace 投递之后，AgentCore 才会发出 Policy 决策 span。那是一条 CloudWatch vended-log
 delivery（源 `logType=TRACES` → `XRAY` 目的地 → delivery），不是一个 Gateway 设置，所以启用

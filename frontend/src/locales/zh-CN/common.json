@@ -1624,6 +1624,14 @@
       "listingRowsNote": "标为「列举时被扣下」的行表示该工具从未提供给模型，而不是某次调用被拦截。只有被拒的工具会这样列出；放行的工具体现在上方计数里。",
       "spansUnavailable": "逐条明细不可用（{{reason}}）——上方计数不受影响。",
       "spanChannelMissing": "Gateway tracing 尚未配置（{{reason}}）。请为该 Gateway 配置 trace delivery，再重新产生调用；启用 tracing 不会补写旧调用。",
+      "sourceAppLogs": "来自网关应用日志",
+      "appLogsNote": "Gateway tracing 尚未配置（{{reason}}），因此逐条记录改读网关自己的应用日志：时间、工具、判定和命中的策略。这些记录没有 Trace / 会话链接。需要时请为该 Gateway 配置 trace delivery；启用 tracing 不会补写旧调用。",
+      "appLogsReason": {
+        "no_policy_engine": "该 Gateway 没有挂载策略引擎，因此不会记录决策。",
+        "log_group_missing": "没有找到该 Gateway 的应用日志组。为它配置 APPLICATION_LOGS 投递后，这里才能列出每次调用。",
+        "AccessDeniedException": "Launchpad 无权读取该 Gateway 的应用日志（logs:FilterLogEvents）。上方计数不受影响。",
+        "other": "无法读取该 Gateway 的应用日志（{{reason}}）。上方计数不受影响。"
+      },
       "spanChannelUnknown": "无法确认 Gateway tracing 配置（{{reason}}）。请检查 CloudWatch Logs delivery 配置与权限。",
       "aggregateNote": "各项拆分并不是总数的分解：AWS 只对存在判定策略的决策发布策略维度，只对按工具授权发布工具维度。下方逐条明细来自 Policy span，且经过采样，因此不必与这些计数吻合。"
     },
@@ -9677,7 +9685,7 @@
         "reason": "原因",
         "policy": "策略",
         "identity": "身份",
-        "openPolicies": "查看 Gateway 策略",
+        "openDecisions": "查看该网关的决策记录",
         "openGovernance": "打开网关治理",
         "outputTitle": "护栏阻断了工具结果",
         "blocked": "已阻断",

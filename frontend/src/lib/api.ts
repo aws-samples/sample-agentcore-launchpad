@@ -229,6 +229,10 @@ export interface ChatHistoryMessage {
   role: string;
   text: string;
   name: string | null;
+  /** ISO time the row was saved */
+  at?: string | null;
+  /** a restored `policy` row: the one Gateway the agent attaches (its card's link) */
+  gateway_id?: string | null;
   attachments?: ChatAttachmentMetadata[];
   /** T35: `rule:<id>` when a curated answer, not the model, produced this reply */
   answered_by?: string | null;
@@ -2662,6 +2666,8 @@ export interface GovernancePolicyDecision {
     score: number | null;
     log_only: boolean;
   }[];
+  /** the Gateway request id; present on rows read from its application logs */
+  request_id?: string;
   source: "aws";
 }
 
@@ -2705,7 +2711,13 @@ export interface GovernanceDecisionResponse {
    *  `evidence_count: 0` means a readable channel and a quiet window. */
   available: boolean;
   unavailable_reason: string | null;
-  source: "metrics" | "spans" | "metrics+spans";
+  source: "metrics" | "spans" | "metrics+spans" | "metrics+logs";
+  /** Where `decisions` come from: the trace spans, or — when the Gateway has no trace
+   *  delivery — its own APPLICATION_LOGS (read-only fallback). */
+  decisions_source?: "traces" | "application_logs";
+  /** Why the application-logs fallback has no rows: `no_policy_engine`,
+   *  `log_group_missing`, or the AWS error code (e.g. `AccessDeniedException`). */
+  app_logs_unavailable_reason?: string | null;
   evidence_count: number;
   /** Subset of `evidence_count` in LOG_ONLY mode — what the cutover gate needs. */
   log_only_count: number;

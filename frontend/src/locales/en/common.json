@@ -1624,6 +1624,14 @@
       "listingRowsNote": "Rows marked “withheld at tool listing” mean the tool was never offered to the model, not that a call was blocked. Only denials are listed this way; allowed tools appear in the counts above.",
       "spansUnavailable": "Per-decision detail unavailable ({{reason}}) — the counts above are unaffected.",
       "spanChannelMissing": "Gateway tracing is not configured ({{reason}}). Configure trace delivery for this Gateway, then generate new traffic; tracing is not retroactive.",
+      "sourceAppLogs": "From gateway application logs",
+      "appLogsNote": "Gateway tracing is not configured ({{reason}}), so each call is read from the gateway's own application logs: time, tool, decision and matched policy. These rows have no trace or session link. To get both, configure trace delivery for this Gateway; tracing is not retroactive.",
+      "appLogsReason": {
+        "no_policy_engine": "This Gateway has no policy engine attached, so it logs no decisions.",
+        "log_group_missing": "No application log group was found for this Gateway. Set up APPLICATION_LOGS delivery for it to list each call here.",
+        "AccessDeniedException": "Launchpad is not allowed to read this Gateway's application logs (logs:FilterLogEvents). The counts above are unaffected.",
+        "other": "The Gateway's application logs could not be read ({{reason}}). The counts above are unaffected."
+      },
       "spanChannelUnknown": "Gateway tracing configuration could not be verified ({{reason}}). Check the CloudWatch Logs delivery configuration and permissions.",
       "aggregateNote": "Breakdowns are not a decomposition of the total: AWS publishes the policy dimension only for decisions that had a determining policy, and the tool dimension only for per-tool authorization. Per-decision rows below come from Policy spans, which are sampled, so they need not add up to these counts."
     },
@@ -9677,7 +9685,7 @@
         "reason": "Reason",
         "policy": "Policy",
         "identity": "Identity",
-        "openPolicies": "View gateway policies",
+        "openDecisions": "View this gateway's decisions",
         "openGovernance": "Open Gateway governance",
         "outputTitle": "Guardrail blocked the tool result",
         "blocked": "Blocked",

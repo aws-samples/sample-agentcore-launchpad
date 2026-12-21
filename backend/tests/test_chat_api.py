@@ -360,6 +360,35 @@ def test_chat_history_records_policy_denials(client, monkeypatch):
     ]
 
 
+def test_restored_policy_card_carries_the_agents_gateway(client, monkeypatch):
+    """History rebuilds the red card from tool + reason only, so the router adds the
+    one Gateway the agent attaches — the card's link needs it."""
+    agent_id = make_active_agent(name="chat-hist-policy-gw")
+    db = SessionLocal()
+    row = db.get(Agent, agent_id)
+    row.spec = {"name": row.name, "tools": [
+        {"type": "gateway", "name": "shop", "config": {"gateway_id": "shopgw-1"}}]}
+    db.commit()
+    db.close()
+
+    def events(*_a, **_k):
+        yield {"event": "policy_denied", "data": {
+            "tool": "shop___refund", "reason": "Policy evaluation denied due to cap-1",
+            "policy_id": "cap-1", "gateway_id": None,
+        }}
+        yield from delta_events("blocked")
+
+    monkeypatch.setattr(chat_service, "invoke_agent_events", events)
+    client.post(f"/api/chat/{agent_id}", json={"prompt": "refund", "session_id": "q" * 40})
+    history = client.get(
+        f"/api/chat/{agent_id}/history", params={"session_id": "q" * 40}
+    ).json()["messages"]
+    by_role = {m["role"]: m for m in history}
+    assert by_role["policy"]["gateway_id"] == "shopgw-1"
+    assert by_role["policy"]["at"]
+    assert "gateway_id" not in by_role["agent"]
+
+
 def test_v1_and_console_share_invoke_chain():
     """Code-level proof: both surfaces call the same chain functions."""
     import inspect

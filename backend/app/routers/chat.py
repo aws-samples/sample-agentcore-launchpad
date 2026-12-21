@@ -33,7 +33,7 @@ from app.services import feedback as feedback_service
 from app.services import inbound_auth as inbound_auth_service
 from app.services import memory as memory_service
 from app.services.attachments import prepare_attachments
-from app.services.chat import StopSignal, chat_stream, sse_encode
+from app.services.chat import StopSignal, chat_stream, spec_gateway_id, sse_encode
 from app.services.chat_ledger import fold_structured, persist_events, visible_rows
 from app.services.invoke import (
     CONSOLE_TOOL_APPROVALS,
@@ -709,7 +709,9 @@ def session_history(
 
     Each item carries its `id`; answers also carry the caller's thumbs `verdict`
     (`up` / `down` / null), so a reloaded thread restores the thumb state."""
-    _agent_in(db, ws, agent_id, viewer)
+    agent = _agent_in(db, ws, agent_id, viewer)
+    # a restored policy-denial card links to the Gateway the agent attaches
+    denial_gateway = spec_gateway_id(agent.spec, ws.context)
     rows = (
         db.query(ChatMessage)
         .filter(
@@ -742,6 +744,7 @@ def session_history(
                 "attachments": r.attachments or [],
                 "answered_by": r.answered_by,
                 "at": r.created_at.isoformat() if r.created_at else None,
+                **({"gateway_id": denial_gateway} if r.role == "policy" and denial_gateway else {}),
                 # SB-1: an output_schema agent's parsed answer, as the turn streamed it
                 **({"structured": structured} if structured is not None else {}),
             }

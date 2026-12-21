@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { livePolicyDeny, policyDenyHref, policyIdFrom, restoredPolicyDeny } from "./policy-deny";
+import { livePolicyDeny, policyDenyHref, policyIdFrom, rangeAround, restoredPolicyDeny } from "./policy-deny";
 
 const DEFAULT_REASON = "No policy applies to the request (denied by default).";
 const POLICY_REASON = "Policy evaluation denied due to launchpad_payout_admin_only-qtv_30w04g";
@@ -14,22 +14,30 @@ describe("policyIdFrom", () => {
   });
 });
 
+const NOW = Date.parse("2026-12-21T08:00:00Z");
+
 describe("livePolicyDeny", () => {
-  it("maps the SSE payload and deep-links the gateway's policies", () => {
-    const deny = livePolicyDeny({
-      tool: "hr-database___create_payout",
-      reason: DEFAULT_REASON,
-      policy_id: null,
-      gateway_id: "launchpad-gw-abc",
-    });
+  it("maps the SSE payload and deep-links the gateway's decisions tab", () => {
+    const deny = livePolicyDeny(
+      {
+        tool: "hr-database___create_payout",
+        reason: DEFAULT_REASON,
+        policy_id: null,
+        gateway_id: "launchpad-gw-abc",
+      },
+      NOW,
+    );
     expect(deny).toEqual({
       tool: "hr-database___create_payout",
       reason: DEFAULT_REASON,
       policyId: null,
       gatewayId: "launchpad-gw-abc",
       stage: "input",
+      at: NOW,
     });
-    expect(policyDenyHref(deny)).toBe("/v2/governance?view=gateway&gateway=launchpad-gw-abc&section=policies");
+    expect(policyDenyHref(deny, NOW + 30_000)).toBe(
+      "/v2/governance?view=gateway&gateway=launchpad-gw-abc&section=decisions&range=1h",
+    );
   });
 
   it("falls back to the landing page without a gateway", () => {
@@ -48,8 +56,34 @@ describe("restoredPolicyDeny", () => {
       policyId: "launchpad_payout_admin_only-qtv_30w04g",
       gatewayId: null,
       stage: "input",
+      at: null,
     });
     expect(policyDenyHref(deny)).toBe("/v2/governance");
+  });
+
+  it("links to the agent's gateway, over a window that reaches the saved call", () => {
+    const deny = restoredPolicyDeny({
+      text: POLICY_REASON,
+      name: "shop___refund",
+      gateway_id: "shopgw-1",
+      at: "2026-12-21T04:30:00Z", // 3.5 h before NOW
+    });
+    expect(deny.gatewayId).toBe("shopgw-1");
+    expect(policyDenyHref(deny, NOW)).toBe(
+      "/v2/governance?view=gateway&gateway=shopgw-1&section=decisions&range=6h",
+    );
+  });
+});
+
+describe("rangeAround", () => {
+  it("picks the narrowest Decisions window that still holds the call", () => {
+    const at = (hoursAgo: number) => NOW - hoursAgo * 3_600_000;
+    expect(rangeAround(at(0), NOW)).toBe("1h");
+    expect(rangeAround(at(0.99), NOW)).toBe("1h");
+    expect(rangeAround(at(1), NOW)).toBe("6h");
+    expect(rangeAround(at(7), NOW)).toBe("24h");
+    expect(rangeAround(at(30), NOW)).toBe("7d");
+    expect(rangeAround(null, NOW)).toBe("1h");
   });
 });
 
