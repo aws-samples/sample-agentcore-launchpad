@@ -417,6 +417,12 @@ def _system_update(db: Session) -> Any:
     return system_update.tick(db)
 
 
+def _greenlight_retention(db: Session) -> Any:
+    from app.greenlight_steward import retention
+
+    return retention.run(db)
+
+
 TASKS = (
     ("dlc.watch", run_due_watches, TICK_SECONDS),
     ("dlc.alerts", evaluate_alerts, int(ALERT_EVERY.total_seconds())),
@@ -434,6 +440,9 @@ TASKS = (
     # online update (OU-1): a due restart writes apply.request; the updater's
     # apply.result is read back
     ("system.update", _system_update, TICK_SECONDS),
+    # the Greenlight steward's conversations 90 days after their last activity, with their
+    # Memory events, and the project folders a full Remove archived
+    ("greenlight.retention", _greenlight_retention, int(SWEEP_EVERY.total_seconds())),
 )
 
 

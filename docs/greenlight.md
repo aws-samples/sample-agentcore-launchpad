@@ -24,7 +24,7 @@ is the plugin on the learner's own computer.
 
 | Part | Where | Identity |
 |---|---|---|
-| The model loop (`greenlight-steward`, default `global.openai.gpt-6.1-sol`, no shell, no file tools, no memory) | AgentCore Harness | the preset's own execution role: model invoke, read of its versioned skill prefix, telemetry. No Greenlight, IAM, dashboard or AgentCore-control permission |
+| The model loop (`greenlight-steward`, default `global.openai.gpt-6.1-sol`, no shell, no file tools; short-term memory in its own Memory, below) | AgentCore Harness | the preset's own execution role: model invoke, read of its versioned skill prefix, telemetry, and `CreateEvent` / `GetEvent` / `ListEvents` / `DeleteEvent` / `ListSessions` / `ListActors` and the record reads on its own Memory only. No Greenlight, IAM, dashboard or AgentCore-control permission |
 | Reading the plugin's `SKILL.md` and `references/*.md` | Launchpad backend (inline function `greenlight_read`) | none (local files) |
 | Every Greenlight action (`sh scripts/run …`) | Launchpad backend, as a subprocess in the plugin folder (inline function `greenlight_run`) | the console's identity for the conversation's workspace: the hub's own credentials, or the spoke role it assumes for a cross-account workspace. The plugin signs with the private profile `launchpad-greenlight`, whose `credential_process` is `app.greenlight_steward.credentials` |
 | Approve, Enforce, Switch to enforce, Rollback, Remove, Accept | Launchpad backend, only after `POST /api/greenlight-steward/changes/{id}/confirm` with the change's code, by the conversation's owner | the same console identity; the `greenlight_changes` ledger row records who confirmed, when, the exact command and what it returned |
@@ -150,12 +150,117 @@ automatically. On a host that ran the old build:
    ```
 
    Do not delete `projects/` or `private/`: they hold the current conversations' plugin
-   state and the private AWS config.
+   state and the private AWS config. (`projects/archive/` is Launchpad's own: see [A gateway
+   that starts over](#a-gateway-that-starts-over).)
 
 If you skipped step 1, the old project's policies stay on the gateway after the
 folders are gone. Remove them on the governance page (they are named with the old
 project's `pb_<id>_` prefix), or, before deleting the folders, run the old build again
 and Remove from there. On a host that never ran the old build there is nothing to do.
+
+## Conversation history
+
+The page lists the conversations on **its gateway**, newest activity first, to everyone who
+can use the steward there (within the current project). Each entry shows when it started,
+**who started it** and a status. Its title is the first user question and cannot be edited.
+
+| Status | Derived from the conversation's changes |
+|---|---|
+| Awaiting confirmation (待确认) | a change still waits for the user's confirmation (inside its 30 minutes) |
+| Completed (已完成) | otherwise, the last change that ran closed the plugin's run (`result.run.closed`) |
+| In progress (进行中) | anything else. There is no "abandoned" state |
+
+**Read-only.** A conversation can be read, not continued, when its gateway started over
+(below) or when somebody else started it: no new turn runs and no card is confirmed. **Completed
+is a label, not a lock**: your own completed conversation stays open, because an apply that
+closes the plugin's run only changes its status, and the lab does Approve, a policy-level
+Enforce and Switch to enforce in one chat. The page still reopens by itself only an awaiting or
+in-progress conversation of yours (below), never a completed one.
+
+**Opening the page.** A `?conversation=` in the URL wins. Otherwise the page reopens your own
+most recent conversation on this gateway that is awaiting confirmation or in progress and had
+activity in the last 24 hours; otherwise it starts fresh. **New chat** is always there.
+
+**Changes.** The right panel shows the current conversation's changes, plus **All changes on
+this gateway**: every conversation's changes, newest first, each card with **View
+conversation**. A card whose conversation was deleted stays, without the link.
+
+**Tool calls** are stored in the transcript, one row per call: its name and whether it worked,
+never its output. A reopened conversation looks like the live thread; a conversation from
+before this feature shows text only.
+
+**Delete and retention.** The member who started a conversation can delete it; that also
+deletes its Memory events. Every conversation, including the ones from before this feature, is
+deleted **90 days after its last activity** (an hourly scheduler task, `greenlight.retention`).
+Change cards and the audit records stay.
+
+### Conversation memory
+
+A Runtime session is reclaimed after the default 15 minutes idle (8 hours at the longest) and
+the model's context goes with it. So the steward's turns are written to a **Memory of its own**,
+`launchpad_greenlight_memory` in the workspace's account and Region: short-term events only, no
+long-term strategy, events kept 90 days. It is never the workspace-shared Memory (that one
+carries long-term strategies and keeps events 30 days). The Harness loads the stored history
+when the same session id is invoked again, so a conversation reopened from the history goes on
+where it stopped.
+
+- **Created by the preset's install or repair job.** An administrator installs or updates the
+  preset as before (System presets; the update appears as the preset's skill version 0.3.0); the
+  job creates the Memory if the workspace has none, records its id in the workspace resource map
+  (`greenlight_memory_id`, `greenlight_memory_arn`), and scopes the execution role's memory grant
+  to exactly it. A workshop's pre-class install gets it the same way.
+- **What the Memory holds.** The Harness writes the model's whole context there (messages,
+  tool calls and their results), not just the text the page shows, so it can rebuild the
+  session. The transcript in the ledger keeps only a tool's name and whether it worked. The
+  events go when the conversation is deleted, and at the latest after 90 days.
+- **A conversation that began before the Memory** has no events there. It can be continued; once
+  its session is reclaimed the page says "The assistant doesn't remember the earlier part of this
+  conversation".
+- **If the Memory is missing or cannot be used** (it could not be created, the role or a
+  permissions boundary denies it, it was deleted) the steward still works: the harness is deployed
+  with memory disabled, conversations just cannot resume after a reclaim, and the page shows a
+  non-blocking notice. Deleting a conversation whose Memory is gone still succeeds; any other
+  failure to delete its events keeps the conversation so it can be retried.
+- **Permissions.** The console identity needs `bedrock-agentcore:CreateMemory`, `GetMemory`,
+  `ListMemories`, `UpdateMemory` and `TagResource` (control plane) and `ListEvents` / `DeleteEvent`
+  (data plane) for the steward's Memory; the workshop participant policy and the spoke role
+  already allow `bedrock-agentcore:*`. The execution role gets `CreateEvent`, `GetEvent`,
+  `ListEvents`, `DeleteEvent`, `ListSessions`, `ListActors`, `RetrieveMemoryRecords`,
+  `GetMemoryRecord` and `ListMemoryRecords` on `memory/<steward memory id>` only. **A permissions
+  boundary on that role must allow the same actions on `memory/launchpad_greenlight_memory-*`**,
+  or the harness cannot load or write the history (see the workshop page).
+- Uninstalling the preset leaves the Memory (its events expire on their own, and it is reused by a
+  reinstall); `scripts/teardown.py` deletes `launchpad_greenlight_memory-*` with the shared memory.
+
+## A gateway that starts over
+
+The plugin decides whether to ask "Approve as version N?" from the version it saved in the
+**project folder** (`data/greenlight-steward/projects/<account>-<region>-<gateway>-<owner>/`).
+A full Remove deletes every policy of the project from the gateway but used to leave that
+folder, so the next conversation asked for "version 2" on a gateway with no policy.
+
+After a **full Remove has run** (the change ran with exit code 0, and its plan is a `remove` or
+`reset` plan that creates or updates nothing; checked against real 0.2.2 plans: a Remove is one `engineMode` and a `delete` per policy, a `reset` has no changes), Launchpad:
+
+1. **moves** the project folders of **every owner** on that gateway (not only the member who ran
+   Remove) to `data/greenlight-steward/projects/archive/<folder name>-<UTC timestamp>` (for
+   example `…-20261221T030405Z`), so the next conversation starts from version 0 and asks Approve
+   again. They are moved, not deleted, and purged after 90 days with the conversation retention;
+2. marks every conversation on that gateway that began before the reset **read-only**, with the
+   notice "This gateway has started over; this conversation is read-only". Conversations opened
+   afterwards are not affected;
+3. **deletes the CloudWatch dashboard** the plugin made for the gateway, `PolicyBuilder-<gateway
+   id>` (that one name, `DeleteDashboards` as the console identity; the IAM table below already
+   lists `cloudwatch:DeleteDashboards` on `dashboard/PolicyBuilder-*`, and the steward's own role
+   needs nothing). A dashboard that is already gone is not an error. If the delete fails, the
+   Remove still counts as done: the failure is recorded on the change's result and shown on the
+   card, and the dashboard can be deleted by hand.
+
+A partial removal, a failed or stopped apply, and every other kind of change leave the folders,
+the conversations and the dashboard alone. The outcome is recorded on the Remove card's result
+(`gateway_reset`: the archived folder names, how many conversations were marked, and the
+dashboard's `{name, deleted, error?}`). Nothing in
+the plugin folder, and no plugin file, is touched.
 
 ## Preview limits
 
@@ -224,12 +329,14 @@ source IPs or VPC endpoints refuses the FAS write.
 
 | Route | Permission |
 |---|---|
-| status, gateway scope, conversations, turns, read a change, reject | `perm:project.use` |
+| status, gateway scope, the history and the all-changes list, open a conversation (read-only unless it is yours), turns, read a change, reject, delete your own conversation | `perm:project.use` |
 | confirm a change on a **managed gateway** | `perm:project.use` for the route, then `infra` in the handler, like Gateway governance's own policy writes: `project.write` while the workspace holds one project, an administrator once it holds several (one project's writer never changes the gateway another project runs on) |
 | confirm a change in the **refund lab** | `perm:project.use` for the route, then the lab project's `project.write` (the lab's gateway is bound to that project only) |
 
-Conversations and changes belong to the member who opened them. A change runs once,
-within 30 minutes, for its owner, with its code. A newer request supersedes an open one.
+A conversation is **continued** and its changes are **confirmed** only by the member who
+started it; anyone who can use the steward on that gateway can read it (see
+[Conversation history](#conversation-history)). A change runs once, within 30 minutes, for
+its owner, with its code, which no one else is sent. A newer request supersedes an open one.
 
 ## What has been checked in an AWS account
 

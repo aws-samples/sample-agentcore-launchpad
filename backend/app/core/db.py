@@ -495,12 +495,28 @@ def _migrate(bind) -> None:
         ("greenlight_changes", "state_digest",
          "ALTER TABLE greenlight_changes ADD COLUMN state_digest VARCHAR(80)"),
         ("greenlight_changes", "plan", "ALTER TABLE greenlight_changes ADD COLUMN plan JSON"),
+        # the Greenlight steward's conversation history (title, activity, reset, Memory)
+        ("greenlight_conversations", "title",
+         "ALTER TABLE greenlight_conversations ADD COLUMN title VARCHAR(200)"),
+        ("greenlight_conversations", "last_activity_at",
+         "ALTER TABLE greenlight_conversations ADD COLUMN last_activity_at DATETIME"),
+        ("greenlight_conversations", "reset_at",
+         "ALTER TABLE greenlight_conversations ADD COLUMN reset_at DATETIME"),
+        ("greenlight_conversations", "memory_id",
+         "ALTER TABLE greenlight_conversations ADD COLUMN memory_id VARCHAR(128)"),
+        ("greenlight_conversations", "memory_actor",
+         "ALTER TABLE greenlight_conversations ADD COLUMN memory_actor VARCHAR(200)"),
+        ("greenlight_changes", "scope_kind",
+         "ALTER TABLE greenlight_changes ADD COLUMN scope_kind VARCHAR(16)"),
+        ("greenlight_changes", "scope_ref",
+         "ALTER TABLE greenlight_changes ADD COLUMN scope_ref VARCHAR(128)"),
     ):
         if table in inspector.get_table_names():
             existing = {c["name"] for c in inspector.get_columns(table)}
             if column not in existing:
                 with bind.begin() as conn:
                     conn.execute(text(ddl))
+    _backfill_greenlight_change_scope(bind)
     _migrate_inbound_auth_columns(bind)
     _migrate_identity_provider_columns(bind)
     _migrate_oauth_session_columns(bind)
@@ -530,6 +546,28 @@ def _migrate(bind) -> None:
     _migrate_sso_saml_scim_columns(bind)
     _migrate_agent_teardown_pending(bind)
     _migrate_storage_bucket_columns(bind)
+
+
+def _backfill_greenlight_change_scope(bind) -> None:
+    """A change recorded before the history list carries no scope: take its
+    conversation's (idempotent; a change whose conversation is gone stays unscoped)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(bind)
+    tables = inspector.get_table_names()
+    if "greenlight_changes" not in tables or "greenlight_conversations" not in tables:
+        return
+    if "scope_kind" not in {c["name"] for c in inspector.get_columns("greenlight_changes")}:
+        return
+    with bind.begin() as conn:
+        conn.execute(text(
+            "UPDATE greenlight_changes SET "
+            "scope_kind = (SELECT c.scope_kind FROM greenlight_conversations c "
+            "WHERE c.id = greenlight_changes.conversation_id), "
+            "scope_ref = (SELECT c.scope_ref FROM greenlight_conversations c "
+            "WHERE c.id = greenlight_changes.conversation_id) "
+            "WHERE scope_kind IS NULL AND EXISTS (SELECT 1 FROM greenlight_conversations c "
+            "WHERE c.id = greenlight_changes.conversation_id)"))
 
 
 def _migrate_department_settings(bind) -> None:

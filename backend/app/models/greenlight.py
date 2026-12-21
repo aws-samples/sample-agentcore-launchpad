@@ -2,7 +2,8 @@
 
 * ``greenlight_conversations`` — one member's conversation with the steward preset
   about one scope (the refund lab, or one managed gateway): the Harness session it
-  continues, and a bounded transcript for the console.
+  continues, and a bounded transcript for the console (text and, since the history
+  list, one row per tool call: its name and whether it worked, never its output).
 * ``greenlight_changes`` — every change the model asked the learner to confirm
   (Approve, Enforce, Switch to enforce, Rollback, Remove, Accept): the exact checked
   command, what the model said it does, a one-time code, and who confirmed or rejected
@@ -36,12 +37,27 @@ class GreenlightConversation(ProjectOwned, Base):
     scope_kind: Mapped[str] = mapped_column(String(16), default="refund_lab")
     scope_ref: Mapped[str] = mapped_column(String(128), default="")
     scope_engine: Mapped[str] = mapped_column(String(128), default="")
-    # [{role: user|assistant|launchpad, text, at}] — display only; the Harness session
-    # carries the model's context
+    # [{role: user|assistant|tool|launchpad, text, at[, ok]}] — display only; the Harness
+    # session (and, after it is reclaimed, the dedicated Memory) carries the model's context
     transcript: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     busy: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # the first user question, shown as the history entry's title (not editable); NULL on
+    # a conversation from before the history list (the transcript's first row stands in)
+    title: Mapped[str | None] = mapped_column(String(200), default=None)
+    # the last turn, change request or decision (``updated_at`` is the turn claim's clock);
+    # NULL on an older row (``updated_at`` stands in). Retention counts from here.
+    last_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None)
+    # the gateway started over (a full Remove archived its project folders) after this
+    # conversation began: it can only be read back (decision 15)
+    reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # the dedicated Memory this conversation's turns are written to, and the actor id they
+    # are written under (``greenlight_steward.memory``): where a delete removes the events
+    # from. NULL = the conversation has no Memory events (before the Memory, or none).
+    memory_id: Mapped[str | None] = mapped_column(String(128), default=None)
+    memory_actor: Mapped[str | None] = mapped_column(String(200), default=None)
 
 
 class GreenlightChange(ProjectOwned, Base):
@@ -71,4 +87,8 @@ class GreenlightChange(ProjectOwned, Base):
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     # whether the next turn already told the model how the change ended
     reported: Mapped[bool] = mapped_column(default=False)
+    # the scope of the conversation that produced it, kept here so the gateway's "all
+    # changes" list still has the card after that conversation was deleted
+    scope_kind: Mapped[str | None] = mapped_column(String(16), default=None)
+    scope_ref: Mapped[str | None] = mapped_column(String(128), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

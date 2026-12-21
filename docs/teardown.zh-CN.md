@@ -39,7 +39,7 @@ launchpad-gw / -kb-gw / -coa-gw 的网关 target          # 网关的依赖方
       → 凭据提供方                                       # launchpad-office-facts-key（API key）、launchpad-gw-m2m（OAuth2）
         → 控制台工作负载身份                              # launchpad-console-*（COA 上下文层）
          → 逐 Agent IAM 角色                             # launchpad-agent-* 且带 launchpad:agent-id 标签
-            → AgentCore memory  (launchpad_memory-*)
+            → AgentCore memory  (launchpad_memory-*、launchpad_greenlight_memory-*)
                → AgentCore registry (launchpad-registry)   # 先删记录
                   → Skill Lab worker runtime 及其 IAM 角色
                    → 编码运行时 launchpad_coding_runtime 及其 IAM 角色   # 先删 runtime
@@ -68,7 +68,7 @@ uv run python ../scripts/teardown.py --yes        # 删除（网关层 → 凭�
 - teardown 目标按精确名称或名称前缀发现——网关 `launchpad-gw` / `launchpad-kb-gw` /
   `launchpad-coa-gw`（COA 上下文层的托管网关）
   （按网关**名称**匹配，绝不使用 `config/launchpad.yaml` 里可能过期的 id）、凭据提供方
-  `launchpad-office-facts-key` / `launchpad-gw-m2m`、`launchpad_memory-*`、
+  `launchpad-office-facts-key` / `launchpad-gw-m2m`、`launchpad_memory-*` / `launchpad_greenlight_memory-*`、
   `launchpad-registry`、Skill Lab worker、栈 `launchpad-base`——这些名称之外的资源
   绝不触及。
 - 逐 Agent IAM 角色只在**两个条件同时成立**时才被清扫：名称以 `launchpad-agent-` 开头，

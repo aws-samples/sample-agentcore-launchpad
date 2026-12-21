@@ -53,7 +53,10 @@ export function GreenlightThread({
           ) : row.role === "tool" ? (
             <div key={i} className="v2-assistant-tool" data-testid="greenlight-tool">
               <span className="mono">⇄ {row.text}</span>
-              <Tag tone="green">{t(`v2.greenlight.tool.${row.text}`, t("v2.greenlight.toolCalled"))}</Tag>
+              <Tag tone={row.ok === false ? "red" : "green"} testId={row.ok === false ? "greenlight-tool-failed" : undefined}>
+                {t(`v2.greenlight.tool.${row.text}`, t("v2.greenlight.toolCalled"))}
+                {row.ok === false && ` · ${t("v2.greenlight.toolFailed")}`}
+              </Tag>
             </div>
           ) : row.role === "launchpad" ? (
             <div key={i} className="v2-muted v2-greenlight-note" data-testid="greenlight-note">{row.text}</div>

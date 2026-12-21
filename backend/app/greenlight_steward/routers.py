@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -25,7 +25,7 @@ from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services.chat import sse_encode
 
-from . import binding, changes, service
+from . import binding, changes, history, service
 
 router = APIRouter(prefix="/api/greenlight-steward", tags=["greenlight-steward"])
 
@@ -51,18 +51,6 @@ class TurnIn(BaseModel):
 class ConfirmIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=4, max_length=16, pattern=r"^\s*[A-Za-z0-9]{4,16}\s*$")
-
-
-def _pending(db: Session, conversation_id: str) -> list[dict[str, Any]]:
-    """The conversation's changes, newest first (the console shows them in this order,
-    so a failed attempt never reads as newer than the card that ran after it)."""
-    rows = (
-        db.query(GreenlightChange)
-        .filter(GreenlightChange.conversation_id == conversation_id)
-        .order_by(GreenlightChange.created_at.desc(), GreenlightChange.id.desc())
-        .all()
-    )
-    return [changes.projection(r, with_code=True) for r in rows]
 
 
 def _scope_out(steward: binding.Steward) -> dict[str, Any]:
@@ -125,6 +113,48 @@ def _steward_for(ws: WorkspaceScope, body: ScopeIn) -> binding.Steward:
     return binding.require(ws.context, current_project())
 
 
+def _scope_key(kind: str, gateway_id: str | None) -> tuple[str, str]:
+    """The ledger's (kind, ref) of a scope named by query: a gateway's id, or the lab."""
+    if kind == "gateway":
+        if not gateway_id:
+            raise AppError("greenlight_steward.bad_scope", "gateway_id is required",
+                           status_code=422)
+        return "gateway", gateway_id
+    return "refund_lab", ""
+
+
+@router.get("/conversations")
+def list_conversations(
+    request: Request, kind: Literal["refund_lab", "gateway"] = "refund_lab",
+    gateway_id: str | None = Query(default=None, pattern=GATEWAY_ID),
+    db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """The history of one scope: every conversation on this gateway (the current
+    project's), newest activity first, each with who started it, its derived status and
+    whether the caller may continue it; ``resume`` names the one the page reopens when
+    the URL names none. No AWS call beyond the cached Memory check (``memory``)."""
+    identity = require_identity(request)
+    binding.require_enabled()
+    scope_kind, scope_ref = _scope_key(kind, gateway_id)
+    out = history.list_conversations(db, ws.id, scope_kind, scope_ref, principal_of(identity))
+    out["memory"] = service.memory_state(db, ws.context)
+    return out
+
+
+@router.get("/changes")
+def list_changes(
+    request: Request, kind: Literal["refund_lab", "gateway"] = "refund_lab",
+    gateway_id: str | None = Query(default=None, pattern=GATEWAY_ID),
+    db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
+) -> list[dict[str, Any]]:
+    """Every change on one scope, newest first, each with the conversation that produced
+    it (the page's "all changes on this gateway" tab)."""
+    identity = require_identity(request)
+    binding.require_enabled()
+    scope_kind, scope_ref = _scope_key(kind, gateway_id)
+    return history.scope_changes(db, ws.id, scope_kind, scope_ref, principal_of(identity))
+
+
 @router.post("/conversations")
 def create_conversation(
     request: Request, body: ConversationIn | None = None, db: Session = Depends(get_db),
@@ -134,8 +164,9 @@ def create_conversation(
     steward = _steward_for(ws, (body or ConversationIn()).scope)
     binding.require_usable(steward.account, steward.region, steward.config)
     service.installed_agent(db, ws.id)
-    row = service.open_conversation(db, ws.id, steward, identity.username, principal_of(identity))
-    return service.projection(row, [])
+    principal = principal_of(identity)
+    row = service.open_conversation(db, ws.id, steward, identity.username, principal)
+    return service.projection(db, row, principal)
 
 
 def _owned(db: Session, ws: WorkspaceScope, conversation_id: str, principal: str):
@@ -149,8 +180,24 @@ def get_conversation(
 ) -> dict[str, Any]:
     identity = require_identity(request)
     binding.require_enabled()
+    principal = principal_of(identity)
+    # anyone who may use the steward here reads it; only its owner writes (the
+    # projection says which: ``read_only`` and its reason)
+    row = service.visible_conversation(db, ws.id, conversation_id)
+    return service.projection(db, row, principal)
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation(
+    conversation_id: str, request: Request, db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+) -> dict[str, Any]:
+    """Delete one's own conversation and its Memory events; its change cards and the
+    audit records stay."""
+    identity = require_identity(request)
+    binding.require_enabled()
     row = _owned(db, ws, conversation_id, principal_of(identity))
-    return service.projection(row, _pending(db, row.id))
+    return history.delete_conversation(db, row, ws.context)
 
 
 @router.post("/conversations/{conversation_id}/turns")
@@ -164,6 +211,9 @@ def post_turn(
     session = SessionLocal()
     try:
         row = _owned(session, ws, conversation_id, principal)
+        # a read-only conversation (its gateway started over) is refused here as a 409,
+        # before any stream opens
+        history.require_writable(row, principal)
         steward = service.conversation_steward(ws.context, current_project(), row)
         service.installed_agent(session, ws.id)
     except Exception:
@@ -226,10 +276,14 @@ def get_change(
 ) -> dict[str, Any]:
     identity = require_identity(request)
     binding.require_enabled()
-    row = changes.owned(db, change_id, principal_of(identity))
+    principal = principal_of(identity)
+    row = db.get(GreenlightChange, change_id)
+    if row is None or row.workspace_id != ws.id:
+        raise NotFoundError("greenlight change", change_id)
     changes.expire(db, row)
     changes.settle_stale(db, row)
-    return changes.projection(row, with_code=True)
+    # anyone who reads the conversation reads its cards; the one-time code is the owner's
+    return changes.projection(row, with_code=row.owner_principal == principal)
 
 
 @router.post("/changes/{change_id}/confirm")
@@ -244,8 +298,12 @@ def confirm_change(
     # authorize first: the scope's live GetGateway runs only for someone who may confirm
     _, conversation = _change_and_conversation(db, ws, change_id, principal)
     authorize_confirm(request, conversation)
+    if conversation.reset_at is not None:  # the gateway started over: nothing runs from here
+        history.require_writable(conversation, principal)
     _, _, steward = _change_and_steward(db, ws, change_id, principal)
     row = changes.confirm(db, steward, change_id, principal, identity.username, body.code)
+    history.touch(conversation)
+    db.commit()
     return changes.projection(row, with_code=False)
 
 
@@ -257,4 +315,8 @@ def reject_change(
     identity = require_identity(request)
     binding.require_enabled()
     row = changes.reject(db, change_id, principal_of(identity), identity.username)
+    conversation = db.get(GreenlightConversation, row.conversation_id)
+    if conversation is not None:
+        history.touch(conversation)
+        db.commit()
     return changes.projection(row, with_code=False)

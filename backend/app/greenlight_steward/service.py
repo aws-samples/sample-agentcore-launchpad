@@ -24,16 +24,18 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import project_context
-from app.models.greenlight import GreenlightConversation
+from app.models.greenlight import GreenlightChange, GreenlightConversation
 from app.services.agentcore import harness as hc
 from app.services.memory import scoped_actor
 from app.system_agents import presets as catalogue
 
-from . import binding, changes, commands, runner
+from . import binding, changes, commands, history, runner
+from . import memory as steward_memory
 
 MAX_TOOL_CALLS = 80  # per turn, across every handoff
 MAX_MESSAGE_CHARS = 20_000
-TRANSCRIPT_MAX = 400
+# text rows and, since the history list, one row per tool call
+TRANSCRIPT_MAX = 600
 HEARTBEAT_S = 10.0
 STALE_CLAIM = timedelta(minutes=45)
 
@@ -79,6 +81,7 @@ def open_conversation(
         scope_kind=scope.kind,
         scope_ref=scope.gateway_id if scope.kind == "gateway" else "",
         scope_engine=scope.engine_id,
+        last_activity_at=_now(),
     )
     db.add(row)
     db.commit()
@@ -90,6 +93,17 @@ def owned_conversation(
 ) -> GreenlightConversation:
     row = db.get(GreenlightConversation, conversation_id)
     if row is None or row.workspace_id != workspace_id or row.owner_principal != principal:
+        raise NotFoundError("greenlight conversation", conversation_id)
+    return row
+
+
+def visible_conversation(
+    db: Session, workspace_id: str, conversation_id: str
+) -> GreenlightConversation:
+    """Any conversation of this workspace the project filter lets through: whoever may use
+    the steward on its gateway reads it (read-only unless it is theirs)."""
+    row = db.get(GreenlightConversation, conversation_id)
+    if row is None or row.workspace_id != workspace_id:
         raise NotFoundError("greenlight conversation", conversation_id)
     return row
 
@@ -110,16 +124,52 @@ def conversation_steward(ws: Any, project: str | None, row: GreenlightConversati
     return steward
 
 
-def projection(row: GreenlightConversation, pending: list[dict[str, Any]]) -> dict[str, Any]:
+def change_rows(db: Session, conversation_id: str) -> list[GreenlightChange]:
+    """The conversation's changes, newest first (the console shows them in this order,
+    so a failed attempt never reads as newer than the card that ran after it)."""
+    rows = (
+        db.query(GreenlightChange)
+        .filter(GreenlightChange.conversation_id == conversation_id)
+        .order_by(GreenlightChange.created_at.desc(), GreenlightChange.id.desc())
+        .all()
+    )
+    for row in rows:
+        changes.expire(db, row)
+    return rows
+
+
+def projection(db: Session, row: GreenlightConversation, principal: str) -> dict[str, Any]:
+    """One conversation as the console reads it: the history entry's fields, the
+    transcript and its changes. The one-time code of a pending change goes only to the
+    change's owner."""
+    rows = change_rows(db, row.id)
     return {
-        "id": row.id,
-        "scope": {"kind": row.scope_kind, "gateway_id": row.scope_ref or None},
-        "owner": row.owner,
+        **history.summary(row, rows, principal),
         "busy": row.busy,
         "transcript": row.transcript or [],
-        "pending_changes": pending,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "pending_changes": [
+            changes.projection(r, with_code=r.owner_principal == principal) for r in rows
+        ],
+        "memory_backed": bool(row.memory_id),
     }
+
+
+def memory_state(db: Session, workspace: Any) -> dict[str, Any]:
+    """Whether the steward can resume a conversation after its Runtime session is
+    reclaimed, as the page's non-blocking notice reads it: its Memory exists, answers
+    ``ACTIVE``, and the deployed harness was built with it. Never raises."""
+    agent = None
+    try:
+        from app.system_agents.service import find_installed
+
+        agent = find_installed(db, workspace.id, catalogue.GREENLIGHT_STEWARD)
+    except Exception:  # noqa: BLE001
+        agent = None
+    wanted = bool(agent and ((agent.spec or {}).get("memory") or {}).get("short_term"))
+    if not wanted:
+        return {"wanted": False, "configured": False, "ready": False}
+    state = steward_memory.status(workspace)
+    return {"wanted": True, **state}
 
 
 class ToolHandler:
@@ -254,10 +304,31 @@ def _claim(db: Session, conversation_id: str) -> None:
                        status_code=409)
 
 
-def _append(row: GreenlightConversation, role: str, text: str) -> None:
+def _append(row: GreenlightConversation, role: str, text: str, **extra: Any) -> None:
     transcript = list(row.transcript or [])
-    transcript.append({"role": role, "text": text, "at": _now().isoformat()})
+    transcript.append({"role": role, "text": text, "at": _now().isoformat(), **extra})
     row.transcript = transcript[-TRANSCRIPT_MAX:]
+
+
+def tool_ok(answer: dict[str, Any]) -> bool:
+    """Whether one tool call worked, as the transcript's tool row says (its name and this,
+    never its output): no error, and a plugin action that exited 0."""
+    return "error" not in answer and answer.get("exitCode") in (None, 0)
+
+
+def _bind_memory(conversation: GreenlightConversation, agent: Any, workspace: Any,
+                 actor: str) -> None:
+    """Record where this conversation's turns are written, on its first turn: only a
+    conversation that begins with the Memory has its whole history there. One that began
+    before it (it has turns already) is never marked, so it says what it cannot recall."""
+    if conversation.memory_id or conversation.transcript:
+        return
+    if not ((getattr(agent, "spec", None) or {}).get("memory") or {}).get("short_term"):
+        return
+    found = steward_memory.memory_of(workspace) if workspace is not None else None
+    if found:
+        conversation.memory_id = found[0]
+        conversation.memory_actor = actor
 
 
 def run_turn(
@@ -278,16 +349,23 @@ def run_turn(
                        f"a message is 1-{MAX_MESSAGE_CHARS} characters", status_code=422)
     agent = installed_agent(db, conversation.workspace_id)
     binding.require_usable(steward.account, steward.region, steward.config)
+    # a read-only conversation takes no turn: its gateway started over (a completed one
+    # goes on: the next change of the lab's sequence is asked for in the same chat)
+    history.require_writable(conversation, conversation.owner_principal)
     _claim(db, conversation.id)
+    actor = scoped_actor(agent.id, conversation.owner)
     try:
         notes = []
         if not conversation.transcript:
             notes.append(opening_note(steward))
+            conversation.title = history.make_title(text)
         decided = changes.unreported(db, conversation.id)
         if decided:
             notes.append(changes.report_note(decided))
         prompt = "\n\n".join([*notes, text]) if notes else text
+        _bind_memory(conversation, agent, workspace, actor)
         _append(conversation, "user", text)
+        history.touch(conversation)
         db.commit()
     except BaseException:
         db.rollback()
@@ -310,7 +388,14 @@ def run_turn(
 
     events: queue.Queue = queue.Queue()
     parts: list[str] = []
-    actor = scoped_actor(agent.id, conversation.owner)
+    # the turn's rows in the order the user saw them: text, a tool call, more text
+    rows: list[dict[str, Any]] = []
+
+    def flush_text() -> None:
+        reply = "".join(parts).strip()
+        parts.clear()
+        if reply:
+            rows.append({"role": "assistant", "text": reply})
 
     def produce() -> None:
         with project_context(project):
@@ -339,6 +424,8 @@ def run_turn(
                 for call in handoff:
                     events.put(("event", {"event": "tool_call", "data": {"name": call["name"]}}))
                     answer = handler.handle(call["name"], call["input"])
+                    events.put(("event", {"event": "tool_result", "data": {
+                        "name": call["name"], "ok": tool_ok(answer)}}))
                     results.append({"toolResult": {
                         "toolUseId": call["id"], "status": "success",
                         "content": [{"text": json.dumps(answer, ensure_ascii=False)}],
@@ -367,18 +454,30 @@ def run_turn(
                 break
             if event["event"] == "delta":
                 parts.append(event["data"]["text"])
+            elif event["event"] == "tool_call":
+                flush_text()
+                rows.append({"role": "tool", "text": event["data"]["name"], "ok": None})
+            elif event["event"] == "tool_result":
+                for row in reversed(rows):
+                    if row["role"] == "tool" and row["ok"] is None:
+                        row["ok"] = bool(event["data"]["ok"])
+                        break
             yield event
     finally:
         db.refresh(conversation)
         for row in decided:
             row.reported = True
-        reply = "".join(parts).strip()
-        if reply:
-            _append(conversation, "assistant", reply)
+        flush_text()
+        for row in rows:
+            if row["role"] == "tool":  # a call the turn ended before it was answered
+                _append(conversation, "tool", row["text"], ok=bool(row["ok"]))
+            else:
+                _append(conversation, row["role"], row["text"])
         if failure is not None:
             _append(conversation, "launchpad", "the turn failed: " + str(failure)[:500])
         conversation.busy = False
         conversation.updated_at = _now()
+        history.touch(conversation, conversation.updated_at)
         db.commit()
     for change in handler.requested:
         yield {"event": "change", "data": change}

@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFoundError
 from app.models.greenlight import GreenlightChange, GreenlightConversation
 
-from . import binding, commands, runner, state
+from . import binding, commands, reset, runner, state
 
 logger = logging.getLogger(__name__)
 
@@ -179,10 +179,13 @@ def request(
                GreenlightChange.status.in_(OPEN))
         .values(status="superseded", decided_at=_now())
     )
+    scope = steward.scope
     row = GreenlightChange(
         workspace_id=workspace_id,
         conversation_id=conversation_id,
         owner_principal=owner_principal,
+        scope_kind=scope.kind,
+        scope_ref=scope.gateway_id if scope.kind == "gateway" else "",
         kind=derived,
         argv=list(command.argv),
         stdin=command.stdin,
@@ -416,6 +419,28 @@ def settle_run(
     return {"closed": False, "reason": reason, "message": str(body.get("error") or "")[:300]}
 
 
+def _gateway_started_over(
+    steward: binding.Steward, change_id: str, status: str, exit_code: int | None,
+    session_factory: Callable[[], Session],
+) -> dict[str, Any] | None:
+    """After a full Remove ran (exit 0): archive the gateway's project folders and mark
+    its earlier conversations read-only (``reset``). ``None`` for any other change, a
+    failed or stopped apply, and a removal that leaves policies in place."""
+    if status != "executed" or exit_code != 0:
+        return None
+    session = session_factory()
+    try:
+        row = session.get(GreenlightChange, change_id)
+        if row is None or row.kind != "remove" or not reset.removes_everything(row.plan):
+            return None
+        return reset.after_full_remove(steward, session)
+    except Exception as exc:  # noqa: BLE001 — the Remove itself has run; it stays as it ended
+        logger.exception("greenlight change %s: the gateway was not reset", change_id)
+        return {"archived": [], "conversations": 0, "error": type(exc).__name__}
+    finally:
+        session.close()
+
+
 def _finisher(
     change_id: str, steward: binding.Steward, checked: commands.Command
 ) -> Callable[[], None]:
@@ -433,6 +458,10 @@ def _finisher(
             run = settle_run(steward, checked, status, change_id, SessionLocal)
             if run is not None:
                 result = {**result, "run": run}
+            started_over = _gateway_started_over(steward, change_id, status, outcome.exit_code,
+                                                 SessionLocal)
+            if started_over is not None:
+                result = {**result, "gateway_reset": started_over}
             values = {"exit_code": outcome.exit_code, "result": result, "status": status}
         except BaseException as exc:  # noqa: BLE001 — recorded, then re-raised
             logger.exception("greenlight change %s did not finish", change_id)

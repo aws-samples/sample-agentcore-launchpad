@@ -69,11 +69,15 @@ def redact(text: str) -> str:
     return _SECRETS[3].sub(MASK, text)
 
 
-def _lock(steward: binding.Steward) -> threading.Lock:
-    """One plugin action at a time per project folder (the plugin keeps its own lock)."""
-    key = str(steward.project_dir)
+def project_lock(folder: Path) -> threading.Lock:
+    """The lock of one project folder: one plugin action at a time in it (the plugin
+    keeps its own lock), and none while the folder is archived (``reset``)."""
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(key, threading.Lock())
+        return _LOCKS.setdefault(str(folder), threading.Lock())
+
+
+def _lock(steward: binding.Steward) -> threading.Lock:
+    return project_lock(steward.project_dir)
 
 
 @dataclass(frozen=True)

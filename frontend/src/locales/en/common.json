@@ -878,7 +878,8 @@
         "noChangesForce": "no changes — RE-PUBLISH repeats the stored settings (retry a failed deploy / repair)",
         "confirmForce": "Nothing changed. This re-publishes “{{name}}” in place with exactly the stored settings and the current skill bundle (new Harness version, same ARN) — the way to retry a failed deploy or repair an out-of-band change.",
         "rowMissing": "The preset row for this agent was not found in the current workspace — reload the System presets panel."
-      }
+      },
+      "memoryDedicated": "persistent memory: a Memory of its own, short-term events only (kept 90 days; the harness resumes a reclaimed session from it · transcripts and CloudWatch logs are kept)"
     },
     "versions": {
       "title": "VERSIONS & ENDPOINTS",
@@ -2417,6 +2418,9 @@
     "greenlight_steward.not_installed": "An administrator installs the Greenlight steward preset first (System presets).",
     "greenlight_steward.busy": "The steward is still answering in this conversation. Wait for it to finish.",
     "greenlight_steward.bad_message": "Write a message of up to 20,000 characters.",
+    "greenlight_steward.read_only_reset": "This gateway has started over; this conversation is read-only.",
+    "greenlight_steward.read_only_not_owner": "This conversation was started by someone else, so you can only read it.",
+    "greenlight_steward.memory_delete_failed": "The conversation's memory could not be deleted just now, so the conversation was kept. Try again in a moment.",
     "greenlight_change.closed": "This change was already decided, or it expired. Ask the steward to propose it again.",
     "greenlight_change.bad_code": "The confirmation code does not match. Type the code shown on the change.",
     "greenlight_change.out_of_scope": "This change no longer matches this conversation's gateway and was not run. Ask the steward to plan it again.",
@@ -13134,6 +13138,7 @@
         "greenlight_run": "ran a Greenlight action",
         "greenlight_request_change": "asked you to confirm a change"
       },
+      "toolFailed": "failed",
       "composerLabel": "Message the steward",
       "composerPlaceholder": "Your rule, or your answer to the steward's question (Ctrl/⌘+Enter sends)",
       "composerNote": "The steward only proposes. Approve, Enforce and Switch to enforce wait for your confirmation on the right.",
@@ -13183,6 +13188,9 @@
       "runClosed": "The steward's run {{id}} was completed for you ({{status}}), so nothing stays open.",
       "runOpenRetry": "The run stays open so this change can be retried. When you are done with it, tell the steward in the chat to close the run: while a run is open, the next change in any chat is refused.",
       "runOpenBlocked": "Launchpad could not complete the run ({{reason}}), so it is still open. Tell the steward in the chat to close it (complete it, or discard it): while a run is open, the next change in any chat is refused.",
+      "resetDone": "This gateway started over: its earlier conversations are now read-only, and the next chat starts again from version 0.",
+      "resetDashboardDeleted": "The gateway's CloudWatch dashboard {{name}} was deleted.",
+      "resetDashboardFailed": "The gateway's CloudWatch dashboard {{name}} could not be deleted ({{error}}). The Remove is done; delete that dashboard yourself when you can.",
       "pluginUnverified": "The installed AWS Greenlight for Agents plugin ({{version}}) is not release {{expected}}, which this console's checks were written for. Install {{expected}} to use Greenlight here.",
       "pluginAllowedUnverified": "This console runs AWS Greenlight for Agents plugin {{version}}, not the reviewed release {{expected}}: the operator allowed an unverified release, and Launchpad's command checks were not written for it.",
       "factsTitle": "This scope's fixed values",
@@ -13207,6 +13215,33 @@
       "scopeKind": {
         "refund_lab": "Refund lab",
         "gateway": "Managed gateway"
+      },
+      "history": {
+        "title": "History",
+        "empty": "No conversations on this gateway yet.",
+        "untitled": "(no question yet)",
+        "you": "You",
+        "startedBy": "started by {{name}}",
+        "status": {
+          "awaiting": "Awaiting confirmation",
+          "in_progress": "In progress",
+          "completed": "Completed"
+        },
+        "readOnly": {
+          "reset": "This gateway has started over; this conversation is read-only",
+          "not_owner": "{{name}} started this conversation, so you can only read it."
+        },
+        "contextLost": "The assistant doesn't remember the earlier part of this conversation",
+        "memoryUnavailable": "Conversation memory is unavailable right now. Conversations still work, but one cannot be resumed after its session is reclaimed (about 15 minutes idle). An administrator can update the Greenlight steward in System presets.",
+        "delete": "Delete",
+        "deleteTitle": "Delete this conversation?",
+        "deleteBody": "“{{title}}” and its conversation memory are deleted. Its change cards and the audit records stay.",
+        "tabConversation": "This conversation",
+        "tabAll": "All changes on this gateway",
+        "viewConversation": "View conversation",
+        "conversationGone": "The conversation was deleted",
+        "allEmpty": "No change has been proposed on this gateway yet.",
+        "startedOver": "Gateway started over"
       }
     }
   },

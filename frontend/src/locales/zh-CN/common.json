@@ -878,7 +878,8 @@
         "noChangesForce": "无改动——“重新发布”按已存设置重复发布（重试失败的部署/修复）",
         "confirmForce": "没有任何改动。这会以完全相同的已存设置与当前技能包就地重新发布“{{name}}”（新的 Harness 版本，ARN 不变）——用于重试失败的部署或修复带外变更。",
         "rowMissing": "在当前 Workspace 中找不到该 Agent 对应的预置行——请重新加载“系统预置”面板。"
-      }
+      },
+      "memoryDedicated": "持久记忆：专用 Memory，仅短期事件（保留 90 天；会话被回收后由它恢复 · 对话记录与 CloudWatch 日志仍保留）"
     },
     "versions": {
       "title": "版本与端点",
@@ -2417,6 +2418,9 @@
     "greenlight_steward.not_installed": "请管理员先在“系统预置”中安装 Greenlight 助手。",
     "greenlight_steward.busy": "助手仍在回复本会话，请等它完成。",
     "greenlight_steward.bad_message": "消息不能超过 20,000 个字符。",
+    "greenlight_steward.read_only_reset": "这个网关已重新开始，这段对话只能回看。",
+    "greenlight_steward.read_only_not_owner": "这段对话由其他人发起，你只能回看。",
+    "greenlight_steward.memory_delete_failed": "暂时无法删除这段对话的记忆，所以对话被保留了。请稍后再试。",
     "greenlight_change.closed": "此变更已处理或已过期，请让助手重新提出。",
     "greenlight_change.bad_code": "确认码不匹配，请输入变更上显示的确认码。",
     "greenlight_change.out_of_scope": "此变更已不符合本对话的网关，未执行。请让助手重新规划。",
@@ -13134,6 +13138,7 @@
         "greenlight_run": "运行了一个 Greenlight 动作",
         "greenlight_request_change": "请你确认一个变更"
       },
+      "toolFailed": "失败",
       "composerLabel": "给助手发消息",
       "composerPlaceholder": "你的规则，或对助手提问的回答（Ctrl/⌘+Enter 发送）",
       "composerNote": "助手只提出方案。Approve、Enforce 和 Switch to enforce 要等你在右侧确认。",
@@ -13183,6 +13188,9 @@
       "runClosed": "助手的运行 {{id}} 已自动完成（{{status}}），不会遗留未结束的运行。",
       "runOpenRetry": "这次运行保持未结束，以便重试这项变更。处理完后，请在聊天里让助手结束这次运行：运行未结束时，任何聊天里的下一项变更都会被拒绝。",
       "runOpenBlocked": "Launchpad 未能自动完成这次运行（{{reason}}），它仍未结束。请在聊天里让助手结束它（完成或放弃）：运行未结束时，任何聊天里的下一项变更都会被拒绝。",
+      "resetDone": "这个网关已重新开始：之前的对话现在只能回看，下一个对话会从版本 0 重新开始。",
+      "resetDashboardDeleted": "这个网关的 CloudWatch 控制面板 {{name}} 已删除。",
+      "resetDashboardFailed": "这个网关的 CloudWatch 控制面板 {{name}} 没能删除（{{error}}）。Remove 已经完成；请在方便时自行删除这个控制面板。",
       "pluginUnverified": "已安装的 AWS Greenlight for Agents 插件（{{version}}）不是本控制台检查规则所针对的 {{expected}} 版本。安装 {{expected}} 后才能在这里使用 Greenlight。",
       "pluginAllowedUnverified": "本控制台运行的是 AWS Greenlight for Agents 插件 {{version}}，不是已审查的 {{expected}} 版本：运维方允许了未经验证的版本，Launchpad 的命令检查不是针对它写的。",
       "factsTitle": "本范围的固定值",
@@ -13207,6 +13215,33 @@
       "scopeKind": {
         "refund_lab": "退款实验",
         "gateway": "纳管网关"
+      },
+      "history": {
+        "title": "历史对话",
+        "empty": "这个网关上还没有对话。",
+        "untitled": "（还没有提问）",
+        "you": "你",
+        "startedBy": "由 {{name}} 发起",
+        "status": {
+          "awaiting": "待确认",
+          "in_progress": "进行中",
+          "completed": "已完成"
+        },
+        "readOnly": {
+          "reset": "这个网关已重新开始，这段对话只能回看",
+          "not_owner": "这段对话由 {{name}} 发起，你只能回看。"
+        },
+        "contextLost": "助手不记得这段对话之前的内容",
+        "memoryUnavailable": "对话记忆暂时不可用。对话仍可使用，但会话被回收（空闲约 15 分钟）后无法接着聊。管理员可以在系统预设里更新 Greenlight 助手。",
+        "delete": "删除",
+        "deleteTitle": "删除这段对话？",
+        "deleteBody": "“{{title}}”及其对话记忆会被删除；它的变更卡片和审计记录保留。",
+        "tabConversation": "本次对话",
+        "tabAll": "本网关全部变更",
+        "viewConversation": "查看对话",
+        "conversationGone": "这段对话已被删除",
+        "allEmpty": "这个网关上还没有提出过变更。",
+        "startedOver": "网关已重新开始"
       }
     }
   },

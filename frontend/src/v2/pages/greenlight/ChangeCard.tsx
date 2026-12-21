@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import {
-  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText, runNote,
+  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resetNotes, resultText, runNote,
 } from "../../../lib/greenlight";
 import { Alert, Button, Tag } from "../../ui";
 
@@ -16,18 +16,21 @@ export function ChangeCard({
   change,
   busy,
   error,
+  readOnly = false,
   onConfirm,
   onReject,
 }: {
   change: GreenlightChange;
   busy: "confirm" | "reject" | null;
   error: string | null;
+  /** a read-only conversation (or the "all changes" list): no Confirm / Reject */
+  readOnly?: boolean;
   onConfirm: (code: string) => void;
   onReject: () => void;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
-  const pending = isPending(change);
+  const pending = isPending(change) && !readOnly;
   const matches = codeMatches(typed, change.code);
   const result = resultText(change.result);
   const run = runNote(change);
@@ -37,7 +40,9 @@ export function ChangeCard({
       <div className="head">
         <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
         <Tag tone={changeTone(change.status)} dot={isRunning(change)} testId="greenlight-change-status">
-          {t(`v2.greenlight.status.${change.status}`)}
+          {change.status === "pending" && !change.code
+            ? t("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
+            : t(`v2.greenlight.status.${change.status}`)}
         </Tag>
         {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
           <span className="v2-muted">{t("v2.greenlight.decidedBy", { name: change.decided_by })}</span>
@@ -109,6 +114,13 @@ export function ChangeCard({
           <span data-testid="greenlight-change-run">{t(run.key, run.values)}</span>
         </Alert>
       )}
+      {resetNotes(change).map((note) => (
+        <Alert key={note.key} tone={note.failed ? "warn" : "info"}>
+          <span data-testid={note.failed ? "greenlight-change-reset-failed" : "greenlight-change-reset"}>
+            {t(note.key, note.values)}
+          </span>
+        </Alert>
+      ))}
       {hasOutcome(change) && (
         <div className="result" data-testid="greenlight-change-result">
           <div className="v2-muted">

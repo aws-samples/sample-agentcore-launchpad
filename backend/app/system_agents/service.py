@@ -401,7 +401,7 @@ def preset_status(
         "model_source": spec.get("model_source"),
         "knowledge_bases": spec.get("knowledge_bases") or [],
         "allowed_tools": spec.get("allowed_tools") or list(preset.allowed_tools),
-        "memory": "disabled",
+        "memory": "dedicated" if preset.dedicated_memory else "disabled",
         # The administrator-editable members: what is stored (``{}`` when not
         # installed) and what this build would install by default. Members read the
         # same projection; only the maintenance route (admin) can change it.

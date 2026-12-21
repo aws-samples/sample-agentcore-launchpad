@@ -5,7 +5,7 @@ a failed Switch to enforce read above the Switch that ran after it."""
 from datetime import UTC, datetime
 
 from app.core.db import SessionLocal
-from app.greenlight_steward import routers
+from app.greenlight_steward import service
 from app.models.greenlight import GreenlightChange
 from tests.test_greenlight_runner import _conversation, steward  # noqa: F401
 
@@ -29,7 +29,7 @@ def test_the_conversations_changes_come_back_newest_first(steward):
             _row(conv.id, "executed", 44, "remove"),
         ])
         db.commit()
-        listed = routers._pending(db, conv.id)
+        listed = service.projection(db, conv, "user:1")["pending_changes"]
         assert [c["summary"] for c in listed] == [
             "remove", "second attempt", "first attempt (PassRole refused)"]
         assert [c["status"] for c in listed] == ["executed", "executed", "failed"]

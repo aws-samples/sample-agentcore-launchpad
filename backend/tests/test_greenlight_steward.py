@@ -543,10 +543,14 @@ def test_steward_spec_has_no_shell_and_the_architect_is_unchanged():
                               presets.GREENLIGHT_STEWARD.default_options())
     assert spec.model_id == "global.openai.gpt-6.1-sol"
     assert spec.tools == [] and spec.allowed_tools == []
-    assert spec.memory.short_term is False and spec.memory.long_term is False
+    # short-term events only, in the steward's own Memory (history survives a reclaimed
+    # session): no long-term strategy, and the workspace-shared Memory is never named
+    assert spec.memory.short_term is True and spec.memory.long_term is False
+    assert spec.memory.memory_id is None
     arch = presets.build_spec(presets.ARCHITECT, "b", presets.ARCHITECT.default_options())
     assert [t.name for t in arch.tools] == ["aws_knowledge"]
     assert arch.allowed_tools == ["shell", "file_*", "@aws_knowledge"]
+    assert arch.memory.short_term is False and arch.memory.long_term is False
     assert presets.PRESETS == {presets.ARCHITECT.key: presets.ARCHITECT}
     assert presets.get_preset("greenlight-steward") is presets.GREENLIGHT_STEWARD
     presets.snapshot_bundle(presets.GREENLIGHT_STEWARD)  # SKILL.md name + version agree

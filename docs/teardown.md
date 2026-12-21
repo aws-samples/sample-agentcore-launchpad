@@ -42,7 +42,7 @@ Gateway targets of launchpad-gw / -kb-gw / -coa-gw   # dependents of the gateway
       → Credential providers                            # launchpad-office-facts-key (API key), launchpad-gw-m2m (OAuth2)
         → Console workload identities                   # launchpad-console-* (the COA context layer)
          → Per-agent IAM roles                          # launchpad-agent-* AND tagged launchpad:agent-id
-            → AgentCore memory  (launchpad_memory-*)
+            → AgentCore memory  (launchpad_memory-*, launchpad_greenlight_memory-*)
                → AgentCore registry (launchpad-registry)   # records deleted first
                   → Skill Lab worker runtime + its IAM role
                    → Coding runtime launchpad_coding_runtime + its IAM role   # runtime first
@@ -78,7 +78,7 @@ Notes:
   `launchpad-gw` / `launchpad-kb-gw` / `launchpad-coa-gw` (the COA context layer's
   managed gateway) (by gateway **name**, never by the ids in
   `config/launchpad.yaml`, which may be stale), credential providers
-  `launchpad-office-facts-key` / `launchpad-gw-m2m`, `launchpad_memory-*`,
+  `launchpad-office-facts-key` / `launchpad-gw-m2m`, `launchpad_memory-*` / `launchpad_greenlight_memory-*`,
   `launchpad-registry`, the Skill Lab worker, stack `launchpad-base` —
   resources outside those names are never touched.
 - Per-agent IAM roles are swept only when **both** hold: the name starts with

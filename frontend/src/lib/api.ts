@@ -315,7 +315,7 @@ export interface SystemPresetInfo {
   model_source: string | null;
   knowledge_bases: { kb_id: string; name: string; description: string }[];
   allowed_tools: string[];
-  /** persistent memory contract of the preset (`disabled`) */
+  /** persistent memory contract of the preset (`disabled`, or `dedicated`: a Memory of its own, short-term events only) */
   memory: string;
   /** the administrator-editable members as stored (`{}` when not installed) */
   settings: SystemPresetSettings | Record<string, never>;

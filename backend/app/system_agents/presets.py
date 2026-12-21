@@ -83,6 +83,11 @@ class SystemPreset:
     # Whether the Harness mounts the public AWS Knowledge MCP server (the architect's
     # one tool). A preset without it is created with no tool at all.
     knowledge_tool: bool = True
+    # The preset's turns are written to a Memory of its own (short-term events only, no
+    # strategy; ``greenlight_steward.memory``) so a conversation survives the Runtime
+    # session's reclaim. The Memory is created by the install / repair job and resolved
+    # per workspace at deploy time, so the stored spec stays the same in every workspace.
+    dedicated_memory: bool = False
 
     def default_options(self) -> "InstallOptions":
         """What a first install with an empty body gets. The architect's model is
@@ -241,7 +246,7 @@ GREENLIGHT_STEWARD = SystemPreset(
         "Greenlight action under the console's identity, scoped to that gateway, and runs "
         "Approve, Enforce and Switch to enforce only after the user confirms them."
     ),
-    skill_version="0.2.0",
+    skill_version="0.3.0",
     system_prompt=GREENLIGHT_STEWARD_SYSTEM_PROMPT,
     # nothing at create: the three inline functions are sent per invoke (service.py)
     allowed_tools=(),
@@ -251,6 +256,7 @@ GREENLIGHT_STEWARD = SystemPreset(
     max_iterations=100,
     timeout_seconds=1500,
     knowledge_tool=False,
+    dedicated_memory=True,
 )
 
 # Earlier builds' catalogue default for ``timeout_seconds``. A stored preset spec that
@@ -379,17 +385,25 @@ def build_spec(
 ) -> AgentSpec:
     """The server-owned spec for one preset in one workspace.
 
-    Memory: explicitly **disabled** (``{"disabled": {}}`` on the harness request). The
-    boolean flags cannot express "short-term only" against the real API — the shared
-    workspace memory carries long-term strategies, and the harness-managed default
-    creates one with SEMANTIC + SUMMARIZATION — so the preset opts out of persistent
-    memory altogether: a new session's requirement baseline is independent of every
-    earlier one by construction, and the execution role gets no memory grant. This
-    disables AgentCore *persistent memory* only — the Launchpad chat transcript in the
-    ledger and the CloudWatch logs are untouched. The conversation inside one runtime
-    session lives in the harness session itself (memory persists context *across*
-    sessions per the service model). Skills: the versioned S3 prefix, so the role's
-    ``SkillBundle*`` statements scope to exactly this version.
+    Memory: the architect's is explicitly **disabled** (``{"disabled": {}}`` on the
+    harness request). The boolean flags cannot express "short-term only" against the
+    real API — the shared workspace memory carries long-term strategies, and the
+    harness-managed default creates one with SEMANTIC + SUMMARIZATION — so the preset
+    opts out of persistent memory altogether: a new session's requirement baseline is
+    independent of every earlier one by construction, and the execution role gets no
+    memory grant. This disables AgentCore *persistent memory* only — the Launchpad chat
+    transcript in the ledger and the CloudWatch logs are untouched. The conversation
+    inside one runtime session lives in the harness session itself (memory persists
+    context *across* sessions per the service model).
+
+    A preset with ``dedicated_memory`` (the Greenlight steward) is the one exception: its
+    turns go to a Memory of its own, short-term events only, so a conversation can go on
+    after its Runtime session is reclaimed. The spec says so with ``short_term``; the
+    Memory itself is the workspace's (``greenlight_steward.memory``), resolved when the
+    harness is built (``deployer.harness``), which is also where its role grant is scoped.
+
+    Skills: the versioned S3 prefix, so the role's ``SkillBundle*`` statements scope to
+    exactly this version.
 
     ``options`` carries the administrator's choices (see ``InstallOptions``); the
     inference knobs are validated by ``AgentSpec`` itself, so an unsupported pairing
@@ -415,7 +429,10 @@ def build_spec(
         else [],
         skills=[preset.skill_uri(bucket, digest)],
         allowed_tools=list(preset.allowed_tools),
-        memory={"short_term": False, "long_term": False, "memory_id": None},
+        # ``short_term`` on a dedicated-memory preset is the intent only: the deployer
+        # resolves the workspace's own steward Memory (``memory_id`` stays None here) and
+        # deploys with memory disabled when it cannot be had
+        memory={"short_term": preset.dedicated_memory, "long_term": False, "memory_id": None},
         knowledge_bases=list(options.knowledge_bases),
         max_iterations=options.max_iterations or preset.max_iterations,
         timeout_seconds=options.timeout_seconds or preset.timeout_seconds,
@@ -433,6 +450,9 @@ PROMPT_DEFAULTS: dict[str, dict[str, str]] = {
     },
     "greenlight-steward": {
         "0.2.0": "f38222ba09eedfa6e4c0ed1fdc50f2f060bc568dac893e706703a09ba00a2b7a",
+        # 0.3.0: the dedicated Memory (history survives a reclaimed session); the prompt
+        # itself is unchanged
+        "0.3.0": "f38222ba09eedfa6e4c0ed1fdc50f2f060bc568dac893e706703a09ba00a2b7a",
     },
 }
 _DEFAULT_PROMPT_DIGESTS = frozenset(

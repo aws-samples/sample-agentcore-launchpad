@@ -7,11 +7,18 @@ import {
   codeMatches,
   hasOutcome,
   isPending,
+  canDecide,
+  formatStarted,
   planHead,
   planLines,
+  readOnlyKey,
+  reopenTarget,
+  resetNotes,
   resultText,
   rowsFromTranscript,
   sortChanges,
+  statusKey,
+  statusTone,
   upsertChange,
 } from "./greenlight";
 
@@ -124,5 +131,100 @@ describe("greenlight changes", () => {
     expect(resultText({ exitCode: 0 })).toContain('"exitCode": 0');
     expect(resultText("x".repeat(20), 10)).toBe(`${"x".repeat(10)}…`);
     expect(resultText(null)).toBe("");
+  });
+});
+
+describe("greenlight tool rows", () => {
+  it("a tool row waits for its answer, then says whether the call worked", () => {
+    let rows = applyTurnEvent([], { event: "tool_call", data: { name: "greenlight_run" } });
+    expect(rows).toEqual([{ role: "tool", text: "greenlight_run" }]);
+    rows = applyTurnEvent(rows, { event: "tool_call", data: { name: "greenlight_read" } });
+    rows = applyTurnEvent(rows, { event: "tool_result", data: { name: "greenlight_read", ok: true } });
+    rows = applyTurnEvent(rows, { event: "tool_result", data: { name: "greenlight_run", ok: false } });
+    expect(rows).toEqual([
+      { role: "tool", text: "greenlight_run", ok: false },
+      { role: "tool", text: "greenlight_read", ok: true },
+    ]);
+    // an answer with no call waiting changes nothing
+    expect(applyTurnEvent(rows, { event: "tool_result", data: { name: "x", ok: true } })).toEqual(rows);
+  });
+
+  it("the stored transcript replays as the live thread did, tool rows included", () => {
+    const rows = rowsFromTranscript([
+      { role: "user", text: "规则", at: "" },
+      { role: "assistant", text: "先读技能。", at: "" },
+      { role: "tool", text: "greenlight_read", ok: true, at: "" },
+      { role: "tool", text: "greenlight_run", ok: false, at: "" },
+      // an old conversation has no tool rows, and a tool row stored without its answer has no ok
+      { role: "tool", text: "greenlight_run", at: "" },
+    ]);
+    expect(rows).toEqual([
+      { role: "user", text: "规则" },
+      { role: "assistant", text: "先读技能。" },
+      { role: "tool", text: "greenlight_read", ok: true },
+      { role: "tool", text: "greenlight_run", ok: false },
+      { role: "tool", text: "greenlight_run" },
+    ]);
+  });
+});
+
+describe("greenlight history", () => {
+  it("names a status chip and a read-only line for each state", () => {
+    expect(statusTone("awaiting")).toBe("orange");
+    expect(statusTone("in_progress")).toBe("blue");
+    expect(statusTone("completed")).toBe("green");
+    expect(statusKey("awaiting")).toBe("v2.greenlight.history.status.awaiting");
+    expect(readOnlyKey("reset")).toBe("v2.greenlight.history.readOnly.reset");
+    expect(readOnlyKey("not_owner")).toBe("v2.greenlight.history.readOnly.not_owner");
+    expect(readOnlyKey(null)).toBeNull();
+  });
+
+  it("offers Confirm and Reject only in a conversation the caller can continue", () => {
+    expect(canDecide({ read_only: false })).toBe(true);
+    expect(canDecide({ read_only: true })).toBe(false);
+    expect(canDecide(null)).toBe(false);
+  });
+
+  it("reopens the server's pick once, and never over a conversation the URL names", () => {
+    expect(reopenTarget(null, "c9", false)).toBe("c9");
+    expect(reopenTarget("c1", "c9", false)).toBeNull();
+    expect(reopenTarget(null, "c9", true)).toBeNull();
+    expect(reopenTarget(null, null, false)).toBeNull();
+  });
+
+  it("reads a ledger start time (naive UTC) as UTC", () => {
+    const text = formatStarted("2026-12-18T10:00:00");
+    expect(text).toBe(formatStarted("2026-12-18T10:00:00+00:00"));
+    expect(text).not.toBe("");
+    expect(formatStarted(null)).toBe("");
+  });
+});
+
+describe("greenlight Remove: the gateway started over", () => {
+  const removed = (reset: unknown) => change({
+    kind: "remove", status: "executed", code: undefined,
+    result: { exitCode: 0, result: {}, gateway_reset: reset },
+  });
+
+  it("says the gateway started over and that its dashboard was deleted", () => {
+    const notes = resetNotes(removed({ archived: ["a"], conversations: 2,
+      dashboard: { name: "PolicyBuilder-gw", deleted: true } }));
+    expect(notes.map((n) => [n.key, n.failed])).toEqual([
+      ["v2.greenlight.resetDone", false], ["v2.greenlight.resetDashboardDeleted", false]]);
+    expect(notes[1].values).toEqual({ name: "PolicyBuilder-gw" });
+  });
+
+  it("shows a dashboard that could not be deleted as a warning, not an error of the Remove", () => {
+    const notes = resetNotes(removed({ archived: [], conversations: 0,
+      dashboard: { name: "PolicyBuilder-gw", deleted: false, error: "ClientError AccessDenied" } }));
+    expect(notes.map((n) => [n.key, n.failed])).toEqual([
+      ["v2.greenlight.resetDone", false], ["v2.greenlight.resetDashboardFailed", true]]);
+    expect(notes[1].values.error).toBe("ClientError AccessDenied");
+  });
+
+  it("says nothing for a dashboard that was already gone, or for any other change", () => {
+    expect(resetNotes(removed({ dashboard: { name: "PolicyBuilder-gw", deleted: false } })).length).toBe(1);
+    expect(resetNotes(change({ status: "executed", result: { exitCode: 0, result: {} } }))).toEqual([]);
+    expect(resetNotes(change({ result: null }))).toEqual([]);
   });
 });

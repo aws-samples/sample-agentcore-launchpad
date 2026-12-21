@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
@@ -5,6 +6,7 @@ import {
   greenlightApi,
   type GreenlightChange,
   type GreenlightPreview,
+  type GreenlightScopeChange,
   type GreenlightScopeInfo,
   type GreenlightScopeRequest,
   type GreenlightStatus,
@@ -12,8 +14,9 @@ import {
 import { useGreenlightSession } from "../../lib/useGreenlightSession";
 import { useProject } from "../../workspace/project-context";
 import { useLoad } from "../hooks";
-import { Alert, Button, Card, Descriptions, PageHeader, Spin } from "../ui";
+import { Alert, Button, Card, Descriptions, PageHeader, Spin, SubTabs } from "../ui";
 import { ChangeCard } from "./greenlight/ChangeCard";
+import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./greenlight/History";
 import { GreenlightThread } from "./greenlight/Thread";
 import "./assistant/assistant.css";
 import "./greenlight/greenlight.css";
@@ -194,22 +197,32 @@ function GreenlightWorkspace({
   const { t } = useTranslation();
   const {
     conversationId, conversation, rows, changes, input, setInput, busy, error, acting, cardError,
-    start, send, decide,
+    start, send, decide, history, allChanges, loadAllChanges, select, remove,
   } = useGreenlightSession(request, project);
+  const [tab, setTab] = useState<"conversation" | "all">("conversation");
+  const readOnly = conversation?.read_only ?? false;
+  const showTab = (next: "conversation" | "all") => {
+    setTab(next);
+    if (next === "all") void loadAllChanges();
+  };
 
   return (
     <div className="v2-greenlight-grid">
       <div>
         <Card
-          title={t("v2.greenlight.threadTitle")}
+          title={t("v2.greenlight.history.title")}
           end={
             <Button size="sm" disabled={!scope.preview.usable} onClick={start} testId="greenlight-new">
               {t("v2.greenlight.newConversation")}
             </Button>
           }
-          testId="greenlight-thread-card"
+          testId="greenlight-history-card"
         >
+          <GreenlightHistoryList history={history} currentId={conversationId} onOpen={select} onDelete={remove} />
+        </Card>
+        <Card title={t("v2.greenlight.threadTitle")} testId="greenlight-thread-card">
           {error && <div style={{ marginBottom: 12 }}><Alert tone="error">{error}</Alert></div>}
+          <GreenlightNotices conversation={conversation} history={history} />
           {!conversationId ? (
             <div className="v2-muted" data-testid="greenlight-start">{t("v2.greenlight.startHint")}</div>
           ) : !conversation ? (
@@ -219,7 +232,7 @@ function GreenlightWorkspace({
               rows={rows}
               busy={busy}
               input={input}
-              disabled={(conversation.busy && !busy) || !scope.preview.usable}
+              disabled={(conversation.busy && !busy) || !scope.preview.usable || readOnly}
               onInput={setInput}
               onSend={() => void send()}
             />
@@ -228,13 +241,29 @@ function GreenlightWorkspace({
       </div>
       <div>
         <Card title={t("v2.greenlight.changesTitle")} sub={t("v2.greenlight.changesSub")} testId="greenlight-changes">
-          <GreenlightChanges
-            changes={changes}
-            acting={acting}
-            cardError={cardError}
-            onConfirm={(c, code) => void decide(c, "confirm", code)}
-            onReject={(c) => void decide(c, "reject")}
+          <SubTabs
+            value={tab}
+            tabs={[
+              { value: "conversation", label: t("v2.greenlight.history.tabConversation") },
+              { value: "all", label: t("v2.greenlight.history.tabAll") },
+            ]}
+            onChange={showTab}
           />
+          {tab === "conversation" ? (
+            <GreenlightChanges
+              changes={changes}
+              acting={acting}
+              cardError={cardError}
+              readOnly={readOnly}
+              onConfirm={(c, code) => void decide(c, "confirm", code)}
+              onReject={(c) => void decide(c, "reject")}
+            />
+          ) : (
+            <GreenlightAllChanges
+              changes={allChanges as GreenlightScopeChange[] | null}
+              onOpen={(id) => { select(id); setTab("conversation"); }}
+            />
+          )}
         </Card>
         <GreenlightFactsCard scope={scope} />
       </div>
@@ -246,12 +275,14 @@ export function GreenlightChanges({
   changes,
   acting,
   cardError,
+  readOnly = false,
   onConfirm,
   onReject,
 }: {
   changes: GreenlightChange[];
   acting: { id: string; kind: "confirm" | "reject" } | null;
   cardError: { id: string; message: string } | null;
+  readOnly?: boolean;
   onConfirm: (change: GreenlightChange, code: string) => void;
   onReject: (change: GreenlightChange) => void;
 }) {
@@ -267,6 +298,7 @@ export function GreenlightChanges({
           change={c}
           busy={acting?.id === c.id ? acting.kind : null}
           error={cardError?.id === c.id ? cardError.message : null}
+          readOnly={readOnly}
           onConfirm={(code) => onConfirm(c, code)}
           onReject={() => onReject(c)}
         />

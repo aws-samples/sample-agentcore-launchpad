@@ -3,6 +3,12 @@
  * transcript a turn's SSE events build, the change list (a confirmed change is read
  * back until it settles), and the start / send / confirm / reject actions. The
  * conversation id lives in the page URL (`?conversation=`), so a reload reopens it.
+ *
+ * Around it, the gateway's history: every conversation on the scope (who started it,
+ * its derived status), and its "all changes" list. With no `?conversation=` in the URL
+ * the page reopens the caller's own unfinished conversation active in the last 24 hours
+ * (the server names it, `history.resume`) — once, when the page opens; otherwise it
+ * starts fresh and "New chat" is always there.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -13,6 +19,8 @@ import {
   openGreenlightTurn,
   type GreenlightChange,
   type GreenlightConversation,
+  type GreenlightHistory,
+  type GreenlightScopeChange,
   type GreenlightScopeRequest,
 } from "./api/greenlight";
 import { sseEvents } from "./assistant";
@@ -20,6 +28,7 @@ import {
   applyTurnEvent,
   GREENLIGHT_CHANGE_POLL_MS,
   isRunning,
+  reopenTarget,
   rowsFromTranscript,
   sortChanges,
   upsertChange,
@@ -41,6 +50,10 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   const [acting, setActing] = useState<GreenlightAction | null>(null);
   const [cardError, setCardError] = useState<{ id: string; message: string } | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const [history, setHistory] = useState<GreenlightHistory | null>(null);
+  const [allChanges, setAllChanges] = useState<GreenlightScopeChange[] | null>(null);
+  const resolved = useRef(false);
+  const scopeKey = request.kind === "gateway" ? `gateway:${request.gateway_id}` : "refund_lab";
 
   const load = useCallback(async (id: string) => {
     try {
@@ -53,6 +66,61 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
       setError(errorMessage(err));
     }
   }, [project]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const next = await greenlightApi.history(request, project);
+      setHistory(next);
+      return next;
+    } catch (err) {
+      setError(errorMessage(err));
+      return null;
+    }
+    // the scope, not the request object, is what a reload depends on
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey, project]);
+
+  const loadAllChanges = useCallback(async () => {
+    try {
+      setAllChanges(await greenlightApi.scopeChanges(request, project));
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey, project]);
+
+  // the conversation's own head (status, read-only) after something changed it, without
+  // touching the rows a turn is streaming
+  const refreshMeta = useCallback(async (id: string) => {
+    try {
+      const conv = await greenlightApi.conversation(id, project);
+      setConversation((cur) => (cur && cur.id === id ? { ...cur, ...conv, transcript: cur.transcript } : cur));
+    } catch {
+      /* the next load shows it */
+    }
+  }, [project]);
+
+  // the history of this scope, and the one-time reopen of the caller's unfinished chat
+  useEffect(() => {
+    resolved.current = false;
+    setHistory(null);
+    setAllChanges(null);
+    let live = true;
+    void loadHistory().then((h) => {
+      if (!live || !h) return;
+      const target = reopenTarget(params.get("conversation"), h.resume, resolved.current);
+      resolved.current = true;
+      if (target) {
+        setParams((cur) => {
+          const next = new URLSearchParams(cur);
+          next.set("conversation", target);
+          return next;
+        }, { replace: true });
+      }
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey, project]);
 
   useEffect(() => {
     if (conversationId) void load(conversationId);
@@ -78,7 +146,32 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
     return () => window.clearInterval(timer);
   }, [running, project]);
 
+  // a settled change can complete the conversation (its run closed): read its head again
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (running) {
+      wasRunning.current = true;
+      return;
+    }
+    if (!wasRunning.current || !conversationId) return;
+    wasRunning.current = false;
+    void refreshMeta(conversationId);
+    void loadHistory();
+    if (allChanges !== null) void loadAllChanges();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running]);
+
+  const select = (id: string) => {
+    resolved.current = true;
+    setParams((cur) => {
+      const next = new URLSearchParams(cur);
+      next.set("conversation", id);
+      return next;
+    });
+  };
+
   const start = async () => {
+    resolved.current = true;
     try {
       const conv = await greenlightApi.createConversation(request, project);
       setParams((cur) => {
@@ -86,6 +179,25 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
         next.set("conversation", conv.id);
         return next;
       });
+      void loadHistory();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  /** Delete one of the caller's own conversations (and its Memory events). */
+  const remove = async (id: string) => {
+    try {
+      await greenlightApi.deleteConversation(id, project);
+      if (id === conversationId) {
+        setParams((cur) => {
+          const next = new URLSearchParams(cur);
+          next.delete("conversation");
+          return next;
+        });
+      }
+      void loadHistory();
+      if (allChanges !== null) void loadAllChanges();
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -112,6 +224,9 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
     } finally {
       setBusy(false);
       setRows((cur) => applyTurnEvent(cur, { event: "done", data: { conversation_id: conversation.id } }));
+      void refreshMeta(conversation.id);
+      void loadHistory();
+      if (allChanges !== null) void loadAllChanges();
     }
   };
 
@@ -123,6 +238,8 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
         ? await greenlightApi.confirm(change.id, code, project)
         : await greenlightApi.reject(change.id, project);
       setChanges((list) => upsertChange(list, next));
+      void loadHistory();
+      if (allChanges !== null) void loadAllChanges();
     } catch (err) {
       setCardError({ id: change.id, message: errorMessage(err) });
       greenlightApi.change(change.id, project)
@@ -136,5 +253,6 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   return {
     conversationId, conversation, rows, changes, input, setInput, busy, error, acting, cardError,
     start, send, decide,
+    history, allChanges, loadAllChanges, select, remove,
   };
 }

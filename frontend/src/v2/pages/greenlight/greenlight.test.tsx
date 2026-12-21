@@ -2,11 +2,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
-import type { GreenlightChange } from "../../../lib/api/greenlight";
-import type { GreenlightPreview } from "../../../lib/api/greenlight";
+import type {
+  GreenlightChange,
+  GreenlightConversation,
+  GreenlightHistory,
+  GreenlightHistoryItem,
+  GreenlightPreview,
+  GreenlightScopeChange,
+} from "../../../lib/api/greenlight";
 import { sortChanges } from "../../../lib/greenlight";
 import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
+import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./History";
 import { GreenlightThread } from "./Thread";
 
 const change = (over: Partial<GreenlightChange> = {}): GreenlightChange => ({
@@ -260,5 +267,127 @@ describe("governance entry into Greenlight", () => {
     const notReady = renderToStaticMarkup(<GreenlightEntryButton enabled ready={false} onOpen={() => undefined} />);
     expect(notReady).toMatch(/<button[^>]*disabled=""[^>]*data-testid="v2-governance-greenlight"/);
     expect(greenlightPath("gw 1")).toBe("/v2/greenlight?gateway=gw%201");
+  });
+});
+
+const entry = (over: Partial<GreenlightHistoryItem> = {}): GreenlightHistoryItem => ({
+  id: "h1", title: "A refund never exceeds the order", owner: "ana", owned: true,
+  status: "in_progress", read_only: false, read_only_reason: null, context_lost: false,
+  scope: { kind: "gateway", gateway_id: "orders-gw-abcdefghij" },
+  created_at: "2026-12-18T10:00:00", last_activity_at: "2026-12-18T10:30:00+00:00", ...over,
+});
+const historyOf = (items: GreenlightHistoryItem[], ready = true): GreenlightHistory => ({
+  items, resume: null, memory: { wanted: true, configured: ready, ready },
+});
+const conversationOf = (over: Partial<GreenlightConversation> = {}): GreenlightConversation => ({
+  ...entry(), busy: false, transcript: [], pending_changes: [], memory_backed: true, ...over,
+});
+
+describe("V2 Greenlight history", () => {
+  beforeAll(async () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    await i18n.changeLanguage("en");
+  });
+
+  it("lists the gateway's conversations with who started them, when, and the status", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightHistoryList
+        history={historyOf([
+          entry({ id: "mine", title: "My rule", status: "awaiting" }),
+          entry({ id: "theirs", title: "Ben's rule", owned: false, owner: "ben", status: "completed" }),
+        ])}
+        currentId="mine" onOpen={() => undefined} onDelete={async () => undefined}
+      />,
+    );
+    expect(html).toContain("My rule");
+    expect(html).toContain("started by ben");
+    expect(html).toContain("Awaiting confirmation");
+    expect(html).toContain("Completed");
+    expect(html).toContain('data-testid="greenlight-history-delete-mine"');
+    expect(html).not.toContain('data-testid="greenlight-history-delete-theirs"');
+    expect(html).toMatch(/class="current"[^>]*data-testid="greenlight-history-mine"/);
+  });
+
+  it("marks a conversation whose gateway started over", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightHistoryList
+        history={historyOf([entry({ id: "old", read_only: true, read_only_reason: "reset" }), entry({ id: "new" })])}
+        currentId={null} onOpen={() => undefined} onDelete={async () => undefined}
+      />,
+    );
+    expect(html.match(/greenlight-history-reset/g)).toHaveLength(1);
+    expect(html).toContain("Gateway started over");
+  });
+
+  it("explains a read-only conversation, a forgotten start and a Memory that is down", () => {
+    const notice = (conversation: GreenlightConversation, history = historyOf([])) =>
+      renderToStaticMarkup(<GreenlightNotices conversation={conversation} history={history} />);
+    expect(notice(conversationOf({ read_only: true, read_only_reason: "reset" })))
+      .toContain("This gateway has started over; this conversation is read-only");
+    expect(notice(conversationOf({ read_only: true, read_only_reason: "not_owner", owner: "ben" })))
+      .toContain("ben started this conversation");
+    expect(notice(conversationOf({ context_lost: true })))
+      .toContain("The assistant doesn&#x27;t remember the earlier part of this conversation");
+    expect(notice(conversationOf(), historyOf([], false))).toContain("greenlight-memory-down");
+    // a completed conversation of the caller's own can still be continued: no read-only notice
+    expect(notice(conversationOf({ status: "completed" }))).not.toContain("greenlight-readonly");
+    expect(notice(conversationOf())).not.toContain("greenlight-readonly");
+  });
+
+  it("a read-only conversation's cards offer no Confirm or Reject", () => {
+    const open = renderToStaticMarkup(
+      <GreenlightChanges changes={[change()]} acting={null} cardError={null}
+        onConfirm={() => undefined} onReject={() => undefined} />,
+    );
+    expect(open).toContain("greenlight-confirm");
+    const readOnly = renderToStaticMarkup(
+      <GreenlightChanges changes={[change()]} acting={null} cardError={null} readOnly
+        onConfirm={() => undefined} onReject={() => undefined} />,
+    );
+    expect(readOnly).not.toContain("greenlight-confirm");
+    expect(readOnly).toContain("Enforce");
+  });
+
+  it("the thread marks a tool call that failed", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightThread
+        rows={[{ role: "tool", text: "greenlight_read", ok: true }, { role: "tool", text: "greenlight_run", ok: false }]}
+        busy={false} input="" onInput={() => undefined} onSend={() => undefined}
+      />,
+    );
+    expect(html.match(/data-testid="greenlight-tool-failed"/g)).toHaveLength(1);
+  });
+
+  it("a Remove card says the gateway started over, and warns when its dashboard was not deleted", () => {
+    const removed = (dashboard: unknown) => card(change({
+      kind: "remove", status: "executed", code: undefined, exit_code: 0,
+      result: { exitCode: 0, result: {}, gateway_reset: { archived: ["x"], conversations: 1, dashboard } },
+    }));
+    const ok = removed({ name: "PolicyBuilder-gw", deleted: true });
+    expect(ok).toContain("This gateway started over");
+    expect(ok).toContain("dashboard PolicyBuilder-gw was deleted");
+    expect(ok).not.toContain("greenlight-change-reset-failed");
+    const failed = removed({ name: "PolicyBuilder-gw", deleted: false, error: "ClientError AccessDenied" });
+    expect(failed).toContain('data-testid="greenlight-change-reset-failed"');
+    expect(failed).toContain("could not be deleted (ClientError AccessDenied)");
+    expect(failed).toContain("The Remove is done");
+  });
+
+  it("lists every change on the gateway with a link to its conversation", () => {
+    const scoped = (over: Partial<GreenlightScopeChange> = {}): GreenlightScopeChange => ({
+      ...change({ id: "x1", status: "executed", code: undefined }),
+      conversation: { id: "h1", exists: true, title: "My rule", owner: "ana" }, ...over,
+    });
+    const html = renderToStaticMarkup(
+      <GreenlightAllChanges
+        changes={[scoped(), scoped({ id: "x2", conversation: { id: "h2", exists: false, title: "", owner: null } })]}
+        onOpen={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="greenlight-view-x1"');
+    expect(html).toContain("View conversation");
+    expect(html).not.toContain("greenlight-view-x2");
+    expect(html).toContain("The conversation was deleted");
+    expect(html).not.toContain("greenlight-confirm");
   });
 });

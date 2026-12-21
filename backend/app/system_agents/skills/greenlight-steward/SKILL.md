@@ -1,7 +1,7 @@
 ---
 name: greenlight-steward
 description: Runs AWS Greenlight for Agents for one Launchpad-managed AgentCore Gateway (or the refund lab's) through Launchpad's three inline tools; the user confirms every Approve, Enforce and Switch to enforce in the console. Use for any request to turn a plain-language rule into Cedar policies, check them, approve them or enforce them on that gateway.
-version: 0.2.0
+version: 0.3.0
 ---
 
 # AWS Greenlight steward

@@ -742,19 +742,24 @@ def policy_document(
             f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}:memory/{selected_memory}"
             if selected_memory else "*"
         )
+        memory_actions = [
+            "bedrock-agentcore:CreateEvent",
+            "bedrock-agentcore:GetEvent",
+            "bedrock-agentcore:ListEvents",
+            "bedrock-agentcore:ListSessions",
+            "bedrock-agentcore:ListActors",
+            "bedrock-agentcore:RetrieveMemoryRecords",
+            "bedrock-agentcore:GetMemoryRecord",
+            "bedrock-agentcore:ListMemoryRecords",
+        ]
+        if system_preset:
+            # the devguide's execution-role sample for a harness on its own Memory
+            # (harness-security, "AgentCore Memory") also lists DeleteEvent
+            memory_actions.insert(1, "bedrock-agentcore:DeleteEvent")
         statements.append({
             "Sid": "AgentCoreMemory",
             "Effect": "Allow",
-            "Action": [
-                "bedrock-agentcore:CreateEvent",
-                "bedrock-agentcore:GetEvent",
-                "bedrock-agentcore:ListEvents",
-                "bedrock-agentcore:ListSessions",
-                "bedrock-agentcore:ListActors",
-                "bedrock-agentcore:RetrieveMemoryRecords",
-                "bedrock-agentcore:GetMemoryRecord",
-                "bedrock-agentcore:ListMemoryRecords",
-            ],
+            "Action": memory_actions,
             "Resource": memory_resource,
         })
 
