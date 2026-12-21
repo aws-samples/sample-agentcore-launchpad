@@ -97,13 +97,16 @@ export function DecisionsSection({
   gateway,
   policies,
   refreshTick,
+  initialRange,
 }: {
   gateway: GovernanceGatewayDetail;
   policies: GovernancePolicyListResponse | null;
   refreshTick: number;
+  /** a link's window (`?range=`), e.g. the one around a blocked call */
+  initialRange?: GovernanceEvidenceRange;
 }) {
   const { t } = useTranslation();
-  const [range, setRange] = useState<GovernanceEvidenceRange>("24h");
+  const [range, setRange] = useState<GovernanceEvidenceRange>(initialRange ?? "24h");
   const [policyId, setPolicyId] = useState("");
   const [force, setForce] = useState(0);
   const { data, loading, error, reload } = useLoad(
@@ -116,6 +119,8 @@ export function DecisionsSection({
   // decision rows carry no id of their own; the list position keys them
   const decisions = useMemo<Row[]>(() => (data?.decisions ?? []).map((d, i) => ({ ...d, _i: i })), [data]);
   const paged = usePaged(decisions, 15);
+  // no trace delivery: the rows were read from the Gateway's own application logs
+  const fromLogs = data?.decisions_source === "application_logs";
 
   const columns: Column<Row>[] = [
     {
@@ -198,7 +203,10 @@ export function DecisionsSection({
       title: t("v2.governance.dec.colTrace"),
       className: "right",
       render: (d) =>
-        d.trace_id ? (
+        d.trace_id && fromLogs ? (
+          // the spans these ids point at do not exist without trace delivery
+          <span className="mono" title={d.trace_id}>{d.trace_id.slice(0, 8)}</span>
+        ) : d.trace_id ? (
           <Link className="v2-governance-link" to={classicObservabilityToV2(`?trace=${encodeURIComponent(d.trace_id)}`)}>
             {d.trace_id.slice(0, 8)}
             <ExternalLink size={12} aria-hidden="true" />
@@ -216,7 +224,20 @@ export function DecisionsSection({
 
   const notes: string[] = [];
   if (data?.spans_unavailable_reason) notes.push(t("governance.decisions.spansUnavailable", { reason: data.spans_unavailable_reason }));
-  if (data?.span_channel_status === "missing") notes.push(t("governance.decisions.spanChannelMissing", { reason: data.span_channel_reason }));
+  if (data?.span_channel_status === "missing") {
+    notes.push(
+      t(fromLogs ? "governance.decisions.appLogsNote" : "governance.decisions.spanChannelMissing", {
+        reason: data.span_channel_reason,
+      }),
+    );
+  }
+  if (fromLogs && data?.app_logs_unavailable_reason) {
+    notes.push(
+      t(`governance.decisions.appLogsReason.${data.app_logs_unavailable_reason}`, {
+        defaultValue: t("governance.decisions.appLogsReason.other", { reason: data.app_logs_unavailable_reason }),
+      }),
+    );
+  }
   if (data?.span_channel_status === "unknown") notes.push(t("governance.decisions.spanChannelUnknown", { reason: data.span_channel_reason }));
   if (decisions.some((d) => d.evaluation === "tool_listing")) notes.push(t("governance.decisions.listingRowsNote"));
 
@@ -263,7 +284,11 @@ export function DecisionsSection({
       )}
       {data && data.available && <GuardrailCounts data={data} />}
       {data && data.available && data.evidence_count > 0 && <EvidenceAggregates data={data} />}
-      <Card title={t("v2.governance.dec.title")} sub={t("governance.decisions.awsSource")} testId="v2-governance-decisions">
+      <Card
+        title={t("v2.governance.dec.title")}
+        sub={t(fromLogs ? "governance.decisions.sourceAppLogs" : "governance.decisions.awsSource")}
+        testId="v2-governance-decisions"
+      >
         {error ? (
           <Alert tone="error" action={<LinkButton onClick={reload}>{t("v2.common.retry")}</LinkButton>}>
             {error}
@@ -272,7 +297,7 @@ export function DecisionsSection({
           <Alert tone="warn" action={<LinkButton onClick={reload}>{t("v2.common.retry")}</LinkButton>}>
             <b>{t("v2.governance.dec.unavailable")}</b> {data.unavailable_reason}
           </Alert>
-        ) : data && data.evidence_count === 0 ? (
+        ) : data && data.evidence_count === 0 && decisions.length === 0 ? (
           <Alert>
             <b>{t("v2.governance.dec.noEvidence")}</b> {t("governance.decisions.noEvidenceHint", { range: data.range })}
           </Alert>

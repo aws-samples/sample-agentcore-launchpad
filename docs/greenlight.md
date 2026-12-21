@@ -188,6 +188,7 @@ needs, for the chosen scope:
 | Gateway | `bedrock-agentcore:GetGateway`, `UpdateGateway`, `InvokeGateway`, `ManageResourceScopedPolicy`, `ListGatewayTargets`, `GetGatewayTarget` | the gateway |
 | Switch to enforce | `iam:PassRole` on the gateway's execution role, with `iam:PassedToService = bedrock-agentcore.amazonaws.com` | the gateway role |
 | Results | `s3:PutObject`, `s3:GetObject`, `s3:GetObjectVersion` on `<bucket>/<prefix>simulations/*`, `s3:ListBucket` on the bucket | the results location |
+| Gateway decisions without trace delivery | `logs:FilterLogEvents` on the gateway's APPLICATION_LOGS group, and the delivery reads listed under Onboarding reads, to find it (Gateway governance → the gateway → Decisions; read-only) | the gateway's log group |
 | Onboarding reads | `logs:DescribeDeliveries`, `logs:DescribeDeliverySources`, `logs:GetDeliveryDestination`, `logs:FilterLogEvents` on the gateway's log group, `iam:GetRole` / `GetRolePolicy` / `ListRolePolicies` / `ListAttachedRolePolicies` on the gateway role | as listed |
 
 `ManageAdminPolicy` is needed only for a policy that is not scoped to the gateway, which

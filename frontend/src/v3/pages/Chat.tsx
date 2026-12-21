@@ -130,7 +130,7 @@ function PolicyDenied({ deny }: { deny: PolicyDeny }) {
         {authRequired && username && (<><dt>{t("v2.chat.policy.identity")}</dt><dd><span className="mono">{username}</span>{role ? ` · ${role}` : ""}</dd></>)}
       </dl>
       <Link className="v3-btn sm" to={policyDenyHref(deny)} data-testid="policy-deny-link">
-        {t(deny.gatewayId ? "v2.chat.policy.openPolicies" : "v2.chat.policy.openGovernance")}
+        {t(deny.gatewayId ? "v2.chat.policy.openDecisions" : "v2.chat.policy.openGovernance")}
       </Link>
     </div>
   );

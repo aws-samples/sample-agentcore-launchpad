@@ -3604,6 +3604,30 @@ that Gateway tracing is configured: `ready` requires the expected TRACES source,
 XRAY destination, and connecting delivery. This probe is read-only; the GET route
 never repairs AWS resources.
 
+**Without trace delivery, the Decisions tab reads the Gateway's own application
+logs.** When `span_channel_status` is `missing` (the refund lab's shop Gateway is
+one), `_with_spans` hands over to `app/services/governance_applogs.py`: a read-only
+`logs:FilterLogEvents` over the Gateway's APPLICATION_LOGS group — resolved from its
+delivery (`DescribeDeliverySources` → `DescribeDeliveries` → `GetDeliveryDestination`;
+the lab's group is named after the lab, not the Gateway id), else
+`/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/<gateway id>` — and lists
+each `tools/call` with its time, tool, decision, matched policy and reason. Nothing
+is created and the Gateway is not touched. The response says which source it used
+(`decisions_source`: `traces` or `application_logs`, shown as 来自网关应用日志 / From
+gateway application logs) and keeps `span_channel_status` as it is, so the "tracing not
+configured" fact stays visible. Each call logs a `Started processing request` event
+(the tool name, read from a Java-map `requestBody`; arguments are never copied) and a
+`Policy evaluation completed` / `Policy evaluation denied request` event
+(`policy.decision`, `determiningPolicies`, `reason` on DENY, `principal`), joined on
+the top-level `request_id`. A Gateway with no policy engine logs no decisions
+(`app_logs_unavailable_reason: no_policy_engine`); a missing log group or a denied read
+is also a reason on the response, never an error, and the metric counts survive. Rows
+carry a `trace_id` but no session link: without trace delivery the spans it names do
+not exist. Reads are bounded (12 pages, 3 groups, 200 rows) and `truncated` says so.
+The spoke role templates already grant `logs:FilterLogEvents` and the three delivery
+reads (the `Observability` statement, `Resource: "*"`); a permissions boundary on the
+role running Launchpad must allow them too.
+
 The span channel is the opt-in half, and it is **per Gateway**: AgentCore emits
 Policy decision spans only after trace delivery is enabled on the attached
 Gateway. That is a CloudWatch vended-log delivery (source `logType=TRACES` →

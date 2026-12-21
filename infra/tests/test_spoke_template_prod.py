@@ -102,6 +102,19 @@ def test_deploy_invoke_observe_and_evaluate_survive(prod):
     assert {"iam:CreateRole", "iam:PassRole", "sts:GetCallerIdentity"} <= actions
 
 
+def test_gateway_decisions_can_be_read_from_the_application_logs(standard, prod):
+    """The Decisions tab of a Gateway without trace delivery reads its APPLICATION_LOGS
+    (`governance_applogs`): FilterLogEvents plus the delivery reads that find the group."""
+    needed = {
+        "logs:FilterLogEvents",
+        "logs:DescribeDeliverySources",
+        "logs:DescribeDeliveries",
+        "logs:GetDeliveryDestination",
+    }
+    assert needed <= _actions(standard)
+    assert needed <= _actions(prod)
+
+
 def test_project_boundary_statements_match_the_standard_template(standard, prod):
     """Isolated projects (projects design §10.3) work the same in a prod workspace: the
     boundary grants and the CreateRole Deny are copied verbatim."""

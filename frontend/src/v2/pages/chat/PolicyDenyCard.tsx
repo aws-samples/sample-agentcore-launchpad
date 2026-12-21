@@ -47,7 +47,7 @@ export function PolicyDenyCard({ deny }: { deny: PolicyDeny }) {
       <div className="v2-chat-auth-actions">
         <Link className="v2-btn sm" to={policyDenyHref(deny)} data-testid="policy-deny-link">
           <ExternalLink size={13} aria-hidden="true" />
-          {t(deny.gatewayId ? "v2.chat.policy.openPolicies" : "v2.chat.policy.openGovernance")}
+          {t(deny.gatewayId ? "v2.chat.policy.openDecisions" : "v2.chat.policy.openGovernance")}
         </Link>
       </div>
     </div>

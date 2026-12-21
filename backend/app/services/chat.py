@@ -380,7 +380,10 @@ def _harness_events(
                     )
             elif "contentBlockStop" in event:
                 done = results.pop(event["contentBlockStop"].get("contentBlockIndex"), None)
-                denied = _policy_denied(done, tool_names, workspace)
+                denied = _policy_denied(
+                    done, tool_names, workspace,
+                    fallback_gateway_id=spec_gateway_id(agent.spec, workspace),
+                )
                 if denied is not None:
                     yield {"event": "policy_denied", "data": denied}
                 if thinking and done is not None:
@@ -460,15 +463,35 @@ def _status_events(
             close()
 
 
+def spec_gateway_id(spec: Any, workspace: WorkspaceContext) -> str | None:
+    """The one Gateway an agent's stored spec attaches, or None when it attaches none
+    or several (a tool name alone cannot say which of several denied a call).
+
+    A ``gateway`` tool without its own ``gateway_id`` is the workspace's shared
+    Gateway. The denial card links to this Gateway's decisions.
+    """
+    ids: set[str] = set()
+    for tool in (spec.get("tools") if isinstance(spec, dict) else None) or []:
+        if not isinstance(tool, dict) or tool.get("type") != "gateway":
+            continue
+        config = tool.get("config") if isinstance(tool.get("config"), dict) else {}
+        gateway_id = str(config.get("gateway_id") or workspace.resources.get("gateway_id") or "")
+        if gateway_id:
+            ids.add(gateway_id)
+    return next(iter(ids)) if len(ids) == 1 else None
+
+
 def _policy_denied(
     result: dict[str, Any] | None, tool_names: dict[Any, str], workspace: WorkspaceContext,
+    *, fallback_gateway_id: str | None = None,
 ) -> dict[str, Any] | None:
     """The ``policy_denied`` payload for a finished toolResult the Gateway denied.
 
     Only an error result carrying the Gateway's denial signature qualifies. A tool
     reached through the signed-in user's Gateway alias is named as the catalog
     names it (``<target>___<tool>``) and linked to the workspace gateway; any other
-    alias is resolved only by the deployed Harness, so it keeps its name unlinked.
+    alias is resolved only by the deployed Harness, so it keeps its name; it links to
+    ``fallback_gateway_id`` (the one Gateway the agent's spec attaches) when there is one.
     """
     if result is None or result.get("status") != "error":
         return None
@@ -477,7 +500,7 @@ def _policy_denied(
         return None
     tool = tool_names.get(result["id"])
     tool = tool if isinstance(tool, str) else ""  # a toolResult with no toolUse seen
-    gateway_id = None
+    gateway_id = fallback_gateway_id
     prefix = f"{hc.USER_GATEWAY_ALIAS}_"
     if tool.startswith(prefix):
         tool = tool[len(prefix):]

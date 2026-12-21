@@ -177,7 +177,11 @@ export function DecisionView({ gatewayId, onNavigate }: Props) {
       <Panel
         brk
         title={t("governance.decisions.awsTitle")}
-        sub={t("governance.decisions.awsSource")}
+        sub={t(
+          data?.decisions_source === "application_logs"
+            ? "governance.decisions.sourceAppLogs"
+            : "governance.decisions.awsSource",
+        )}
         pad={false}
         end={
           <div className="gov-filter">
@@ -214,7 +218,7 @@ export function DecisionView({ gatewayId, onNavigate }: Props) {
             <span>{data.unavailable_reason}</span>
             <Btn onClick={() => void load(true)}>{t("governance.actions.retry")}</Btn>
           </div>
-        ) : data && data.evidence_count === 0 ? (
+        ) : data && data.evidence_count === 0 && data.decisions.length === 0 ? (
           <div className="gov-state">
             <strong>{t("governance.decisions.noEvidenceInWindow")}</strong>
             <span>{t("governance.decisions.noEvidenceHint", { range: data.range })}</span>
@@ -285,7 +289,9 @@ export function DecisionView({ gatewayId, onNavigate }: Props) {
                   </div>
                 </td>
                 <td>
-                  {decision.trace_id ? (
+                  {decision.trace_id && data?.decisions_source === "application_logs" ? (
+                    <span title={decision.trace_id}>{decision.trace_id.slice(0, 8)}</span>
+                  ) : decision.trace_id ? (
                     <Link
                       className="gov-text-link"
                       to={`/observability?trace=${encodeURIComponent(decision.trace_id)}`}
@@ -322,8 +328,22 @@ export function DecisionView({ gatewayId, onNavigate }: Props) {
         {data?.span_channel_status === "missing" ? (
           <div className="gov-data-foot">
             <span>
-              {t("governance.decisions.spanChannelMissing", {
-                reason: data.span_channel_reason,
+              {t(
+                data.decisions_source === "application_logs"
+                  ? "governance.decisions.appLogsNote"
+                  : "governance.decisions.spanChannelMissing",
+                { reason: data.span_channel_reason },
+              )}
+            </span>
+          </div>
+        ) : null}
+        {data?.decisions_source === "application_logs" && data.app_logs_unavailable_reason ? (
+          <div className="gov-data-foot">
+            <span>
+              {t(`governance.decisions.appLogsReason.${data.app_logs_unavailable_reason}`, {
+                defaultValue: t("governance.decisions.appLogsReason.other", {
+                  reason: data.app_logs_unavailable_reason,
+                }),
               })}
             </span>
           </div>

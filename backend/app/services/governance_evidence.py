@@ -400,8 +400,10 @@ def _with_spans(
     gateway_id: str,
     range_key: str,
     policy_id: str | None,
+    engine: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Attach per-decision rows from the span channel.
+    """Attach per-decision rows from the span channel, or from the Gateway's own
+    application logs when its trace delivery is not configured.
 
     Span failures degrade to metrics-only rather than failing the request: the
     metric aggregates are what the cutover gate reads and what already shipped, so
@@ -417,6 +419,11 @@ def _with_spans(
     result["spans_unavailable_reason"] = None
     result["span_channel_status"] = "unknown"
     result["span_channel_reason"] = "not_checked"
+    # which source the rows come from: the trace spans, or (no trace delivery) the
+    # Gateway's APPLICATION_LOGS; `app_logs_unavailable_reason` explains an empty
+    # fallback (no policy engine, no log group, no permission)
+    result["decisions_source"] = "traces"
+    result["app_logs_unavailable_reason"] = None
     if not gateway_arn:
         result["span_channel_reason"] = "gateway_arn_missing"
         return result
@@ -429,6 +436,10 @@ def _with_spans(
         )
         result["span_channel_status"] = channel["status"]
         result["span_channel_reason"] = channel["reason"]
+        if channel["status"] == "missing":
+            return _with_app_logs(
+                result, logs, gateway_arn, gateway_id, range_key, policy_id, engine
+            )
 
     try:
         spans = governance_spans.gateway_decision_rows(
@@ -445,6 +456,44 @@ def _with_spans(
     result["truncated"] = bool(result.get("truncated")) or spans["truncated"]
     if spans["decisions"]:
         result["source"] = "metrics+spans"
+    return result
+
+
+def _with_app_logs(
+    result: dict[str, Any],
+    logs: Any,
+    gateway_arn: str,
+    gateway_id: str,
+    range_key: str,
+    policy_id: str | None,
+    engine: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """The no-trace-delivery fallback: per-call rows from the Gateway's APPLICATION_LOGS.
+
+    Read-only (``logs:FilterLogEvents`` plus the three delivery reads) and never
+    fatal: a Gateway with no policy engine has no decisions to read, and a missing log
+    group or permission is a reason on the response, not an error.
+    """
+    from app.services import governance_applogs
+
+    result["decisions_source"] = "application_logs"
+    if not (engine or {}).get("arn"):
+        result["app_logs_unavailable_reason"] = "no_policy_engine"
+        return result
+    got = governance_applogs.gateway_decision_rows(
+        logs,
+        gateway_id,
+        gateway_arn,
+        range_key,
+        policy_id,
+        engine_mode=(engine or {}).get("mode"),
+    )
+    result["decisions"] = got["decisions"]
+    result["count"] = len(got["decisions"])
+    result["app_logs_unavailable_reason"] = got["unavailable_reason"]
+    result["truncated"] = bool(result.get("truncated")) or got["truncated"]
+    if got["decisions"]:
+        result["source"] = "metrics+logs"
     return result
 
 
@@ -489,6 +538,10 @@ def gateway_decisions(
             gateway_id,
             range_key,
             policy_id,
+            {
+                "arn": engine_arn,
+                "mode": (gateway.get("policyEngineConfiguration") or {}).get("mode"),
+            },
         )
 
     key = f"gov-decisions:{workspace_id}:{gateway_id}:{range_key}:{policy_id or ''}"

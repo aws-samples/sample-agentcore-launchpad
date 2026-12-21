@@ -4,7 +4,7 @@ import pytest
 
 from app.services import policy_denials
 from app.services.agentcore import harness as hc
-from app.services.chat import _policy_denied
+from app.services.chat import _policy_denied, spec_gateway_id
 from app.services.policy_denials import parse_tool_denial
 from tests.conftest import ws_ctx
 
@@ -68,6 +68,35 @@ def test_other_alias_keeps_its_name_unlinked():
     workspace = ws_ctx({"gateway_id": "launchpad-gw-abc"})
     out = _policy_denied(_result("error", POLICY_DENY), {"t-1": "launchpad_gw_x___y"}, workspace)
     assert out["tool"] == "launchpad_gw_x___y" and out["gateway_id"] is None
+
+
+def test_other_alias_links_to_the_one_gateway_the_agent_attaches():
+    workspace = ws_ctx({"gateway_id": "launchpad-gw-abc"})
+    spec = {"tools": [{"type": "gateway", "name": "shop", "config": {"gateway_id": "shopgw-1"}}]}
+    out = _policy_denied(
+        _result("error", POLICY_DENY), {"t-1": "shop_shop___refund"}, workspace,
+        fallback_gateway_id=spec_gateway_id(spec, workspace),
+    )
+    assert out["tool"] == "shop_shop___refund" and out["gateway_id"] == "shopgw-1"
+
+
+def test_spec_gateway_id_needs_exactly_one_gateway():
+    workspace = ws_ctx({"gateway_id": "launchpad-gw-abc"})
+    shared = {"type": "gateway", "name": "hr"}  # no gateway_id: the workspace's Gateway
+    own = {"type": "gateway", "name": "shop", "config": {"gateway_id": "shopgw-1"}}
+    assert spec_gateway_id({"tools": [shared]}, workspace) == "launchpad-gw-abc"
+    assert spec_gateway_id({"tools": [own, own]}, workspace) == "shopgw-1"
+    assert spec_gateway_id({"tools": [shared, own]}, workspace) is None  # two: ambiguous
+    assert spec_gateway_id({"tools": [{"type": "mcp", "name": "x"}]}, workspace) is None
+    assert spec_gateway_id({}, workspace) is None and spec_gateway_id(None, workspace) is None
+
+
+def test_the_user_alias_still_wins_over_the_spec_gateway():
+    workspace = ws_ctx({"gateway_id": "launchpad-gw-abc"})
+    names = {"t-1": f"{hc.USER_GATEWAY_ALIAS}_hr-database___create_payout"}
+    out = _policy_denied(_result("error", POLICY_DENY), names, workspace,
+                         fallback_gateway_id="shopgw-1")
+    assert out["gateway_id"] == "launchpad-gw-abc"
 
 
 @pytest.mark.parametrize("result", [

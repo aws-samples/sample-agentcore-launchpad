@@ -41,7 +41,14 @@ import {
 } from "../../ui";
 import { GreenlightEntry } from "../greenlight/GreenlightEntry";
 import { AuditSection } from "./Audit";
-import { type GatewaySection, GATEWAY_SECTIONS, targetKind, useCopy, useGovernanceOperation } from "./common";
+import {
+  evidenceRangeOf,
+  GATEWAY_SECTIONS,
+  type GatewaySection,
+  targetKind,
+  useCopy,
+  useGovernanceOperation,
+} from "./common";
 import { JsonBlock, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
 import { DecisionsSection } from "./Decisions";
 import { GuardrailsSection } from "./Guardrails";
@@ -903,7 +910,14 @@ export function GatewayDetail({ gatewayId, section }: { gatewayId: string; secti
       {section === "guardrails" && <GuardrailsSection gateway={gateway} refreshTick={refreshTick} />}
       {section === "targets" && targetsSection}
       {section === "rateLimits" && <RateLimitsSection gateway={gateway} operationBusy={operationBusy} refreshTick={refreshTick} />}
-      {section === "decisions" && <DecisionsSection gateway={gateway} policies={policies} refreshTick={refreshTick} />}
+      {section === "decisions" && (
+        <DecisionsSection
+          gateway={gateway}
+          policies={policies}
+          refreshTick={refreshTick}
+          initialRange={evidenceRangeOf(params.get("range"))}
+        />
+      )}
       {section === "audit" && <AuditSection gateway={gateway} refreshTick={refreshTick} />}
 
       <Confirm

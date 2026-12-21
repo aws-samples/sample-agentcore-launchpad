@@ -1,7 +1,12 @@
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type GovernanceGatewayTarget, type GovernanceOperation } from "../../../lib/api";
+import {
+  api,
+  type GovernanceEvidenceRange,
+  type GovernanceGatewayTarget,
+  type GovernanceOperation,
+} from "../../../lib/api";
 import type { McpGateState, McpReviewStatus } from "../../../lib/api/mcpReviews";
 import {
   GOVERNANCE_OPERATION_POLL_MS,
@@ -9,8 +14,14 @@ import {
   governanceStatusLevel,
   isOperationPending,
 } from "../../../lib/governance";
+import { RANGES } from "../../format";
 import { useV2Toast } from "../../hooks";
 import type { TagTone } from "../../ui";
+
+/** A `?range=` value as an evidence window; anything else is the default. */
+export function evidenceRangeOf(value: string | null): GovernanceEvidenceRange | undefined {
+  return (RANGES as string[]).includes(value ?? "") ? (value as GovernanceEvidenceRange) : undefined;
+}
 
 const LEVEL_TONE = { good: "green", crit: "red", warn: "orange", muted: "gray" } as const;
 
