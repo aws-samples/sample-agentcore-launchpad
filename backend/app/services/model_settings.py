@@ -71,6 +71,8 @@ ROLES: tuple[Role, ...] = (
     Role("prompt_opt_default_model_id"),
     Role("studio_fallback_model_id", needs_tools=True),
     Role("claude_sdk_model_id", families=("anthropic",)),
+    # the AWS Greenlight steward preset (an agent loop with three inline functions)
+    Role("greenlight_steward_model_id", needs_tools=True),
     # openai.* runs on the host codex CLI, everything else on the claude CLI
     Role("skill_lab_judge_model_id", families=("openai", "anthropic")),
     Role("skill_lab_target_model_id", families=("anthropic",)),

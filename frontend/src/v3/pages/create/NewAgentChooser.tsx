@@ -3,6 +3,7 @@ import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
+import { useClaudeOnlyFeatures } from "../../../lib/model-defaults";
 import type { GlossaryTerm } from "../../../v2/Glossary";
 import { Term } from "../../onboarding/Glossary";
 import { Lamp, type Signal } from "../../ui";
@@ -185,7 +186,9 @@ function ReadyCard({ to, icon, title, desc }: { to: string; icon: ReactNode; tit
 export function Chooser({ onSkip, initial = {} }: { onSkip: () => void; initial?: Answers }) {
   const { t } = useTranslation();
   const [answers, setAnswers] = useState<Answers>(initial);
-  const rec = recommend(answers);
+  // without the Claude-only features the SDK question is not asked: code goes to byoc
+  const claudeOnly = useClaudeOnlyFeatures();
+  const rec = recommend(claudeOnly ? answers : { ...answers, sdk: undefined });
   const live = relevant(answers);
   const set = (q: Question, v: string) =>
     setAnswers((prev) => ({ ...prev, [q]: v, ...(q === "have" && v !== "code" ? { sdk: undefined } : {}) }));
@@ -224,7 +227,7 @@ export function Chooser({ onSkip, initial = {} }: { onSkip: () => void; initial?
                       );
                     })}
                   </div>
-                  {q === "have" && answers.have === "code" && (
+                  {q === "have" && answers.have === "code" && claudeOnly && (
                     <label className="v3-chooser-sdk">
                       <input type="checkbox" checked={!!answers.sdk} onChange={(e) => setAnswers((prev) => ({ ...prev, sdk: e.target.checked }))} />
                       <span>

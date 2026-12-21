@@ -4829,6 +4829,8 @@ export interface ModelDefaults {
   studio_fallback_model_id: string;
   /** Claude Agent SDK (container method) default */
   claude_sdk_model_id: string;
+  /** AWS Greenlight steward preset install default */
+  greenlight_steward_model_id: string;
   /** backend `AgentSpec` DEFAULT_MODEL_ID — what a stored spec without `model_id` means */
   agent_default_model_id: string;
   codegen_model: string;

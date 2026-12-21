@@ -96,7 +96,7 @@ def status(
         # whether the operator's plugin is the reviewed release (binding.PLUGIN_VERSION)
         "plugin": {**binding.plugin_check(cfg), "expected_version": binding.PLUGIN_VERSION,
                    "allow_unverified": cfg.allow_unverified_plugin} if cfg else None,
-        "model_id": cfg.model_id if cfg else binding.DEFAULT_MODEL_ID,
+        "model_id": binding.model_id(cfg),
         "preview": binding.availability(ws.context.account_id, ws.context.region, cfg),
         "refund_lab": _scope_out(lab) if lab else None,
     }

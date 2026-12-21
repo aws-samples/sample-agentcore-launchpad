@@ -38,7 +38,7 @@ import { type AgentInfo, api, ApiError, type ByocPythonVersion, type CpuArchitec
 import { networkChoices, RUNTIME_NETWORK_PURPOSES } from "../../../lib/api/agent-network";
 import { networkProfilesApi } from "../../../lib/api/projects";
 import { useModelCatalog } from "../../../lib/model-catalog";
-import { adoptModelDefault, useModelDefaultsArrival } from "../../../lib/model-defaults";
+import { adoptModelDefault, useClaudeOnlyFeatures, useModelDefaultsArrival } from "../../../lib/model-defaults";
 import { defaultModelFor, isCustomModelId, type ModelSource } from "../../../lib/models";
 import { cpuArchitectureOf, platformVersionOf } from "../../../lib/runtime-config";
 import { useUiVersion } from "../../../lib/ui-version";
@@ -84,6 +84,8 @@ import { WizardReview } from "./WizardReview";
 import { RuntimeConfigCard } from "./RuntimeConfigCard";
 
 const METHODS: AgentMethod[] = ["harness", "zip_runtime", "container", "byoc"];
+/** Methods that drive Claude only: offered while `claude_only_features_enabled` is on. */
+const CLAUDE_ONLY_METHODS: AgentMethod[] = ["container"];
 
 /** The `problems` keys each Strands group holds — a flagged group opens itself. */
 const GROUP_PROBLEMS: Record<StrandsGroupKey, string[]> = {
@@ -182,6 +184,7 @@ function editDraft(agent: AgentInfo, params: URLSearchParams): Draft {
  */
 export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
   const { t } = useTranslation();
+  const claudeOnly = useClaudeOnlyFeatures();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -696,7 +699,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
           />
           <Card title={t("v2.agents.wizard.methodTitle")} sub={t("v2.agents.wizard.methodSubNative")}>
             <div className="v2-options">
-              {METHODS.map((m) => (
+              {METHODS.filter((m) => claudeOnly || !CLAUDE_ONLY_METHODS.includes(m)).map((m) => (
                 <OptionCard
                   key={m}
                   title={t(`v2.agents.wizard.method.${m}`)}

@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.routers.workspaces import WorkspaceScope, require_workspace
+from app.services import claude_features
 from app.services.creators import Creator
 from app.services.visibility import Viewer, require_viewer
 from app.skill_lab import artifacts as artifacts_svc
@@ -22,7 +23,12 @@ from app.skill_lab import runner
 from app.skill_lab import task_assets as asset_svc
 from app.skill_lab import tasksets as svc
 
-router = APIRouter(prefix="/api/skill-lab", tags=["skill-lab"])
+# Skill Lab is a Claude-only feature: every route answers 409 while
+# claude_only_features_enabled is off (app/services/claude_features.py).
+router = APIRouter(
+    prefix="/api/skill-lab", tags=["skill-lab"],
+    dependencies=[Depends(claude_features.require_skill_lab)],
+)
 
 WORKER_RESOURCE_KEYS = (
     "skill_lab_worker_runtime_arn",

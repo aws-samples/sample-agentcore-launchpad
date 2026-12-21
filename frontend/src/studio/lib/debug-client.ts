@@ -57,8 +57,10 @@ export interface ChatStreamCallbacks {
 export interface CodegenStatus {
   available: boolean;
   reason?: string | null;
-  backend?: string;
+  backend?: string | null;
   model?: string;
+  /** AI fix is turned off on this console (`claude_only_features_enabled`): hide it */
+  disabled?: boolean;
 }
 
 export interface CodegenValidationError {

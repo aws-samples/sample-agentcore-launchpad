@@ -482,6 +482,7 @@ Agent、评估器和预设保留创建时的模型 ID——角色只决定*新�
 | `actor_model_id` | `global.openai.gpt-6-luna` | 模拟人格评估运行中扮演用户的模型，必须支持 Converse 强制工具调用。 |
 | `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | Studio 画布中未指定模型的节点所生成的模型。后端按同一个值为该 Agent 的执行角色授权，画布也从服务端读取它，因此两边始终一致。它刻意与 Agent 默认模型分开：改它会改动所有已有流程中未指定模型的节点。 |
 | `codegen_model` | `global.anthropic.claude-sonnet-5-5` | Studio AI 修复所用的编码 Agent。仅限 Claude。 |
+| `greenlight_steward_model_id` | `global.openai.gpt-6.1-sol` | 管理员安装或修复 AWS Greenlight 助手预设时使用的模型（驱动工具调用）。`greenlight_steward` 设置里填了 `model_id` 时以它为准（[greenlight.md](greenlight.md)）。 |
 | `prompt_opt_default_model_id` | `global.anthropic.claude-opus-5-5` | 见[提示词优化](#提示词优化)。 |
 | `skill_lab_judge_model_id`、`skill_lab_target_model_id`、`skill_lab_codex_target_model_id` | 见 [Skill Lab](#skill-lab) | 评审模型为 OpenAI 或 Claude；Claude CLI 目标仅限 Claude；codex 目标为 OpenAI 或 Kimi。 |
 
@@ -645,6 +646,7 @@ uv run python scripts/e2e_agent_dlc_browser.py --ui http://localhost:5173 --lang
 | `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Strands Studio 画布上没有指定模型的节点所用的模型。 |
 | `LAUNCHPAD_PROMPT_OPT_DEFAULT_MODEL_ID` | `global.anthropic.claude-opus-5-5` | 实验 RECOMMEND 阶段在请求未指定模型时使用的反思模型（见[提示词优化](#提示词优化)）。 |
 | `LAUNCHPAD_PROMPT_OPT_MODELS` | [提示词优化](#提示词优化)里的四个 id | 控制台提供的反思模型清单，JSON 数组（`'["global.zai.glm-5.3","deepseek.v3.2"]'`）。只能用环境变量或 `launchpad.yaml` 设置，模型设置页不编辑这份清单。 |
+| `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID` | `global.openai.gpt-6.1-sol` | 安装或修复 AWS Greenlight 助手预设时使用的模型；`LAUNCHPAD_GREENLIGHT_STEWARD` 里填了 `model_id` 时以它为准。 |
 | `LAUNCHPAD_CLAUDE_SDK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Claude Agent SDK（容器）方式的默认模型。**仅限 Claude。** |
 | `LAUNCHPAD_CODEGEN_MODEL` | `global.anthropic.claude-sonnet-5-5` | Studio 的 AI Fix，运行在 Claude Agent SDK 上（见[代码生成（AI Fix）](#代码生成ai-fix)）。**仅限 Claude。** |
 | `LAUNCHPAD_SKILL_LAB_JUDGE_MODEL_ID` | `global.openai.gpt-6.1-sol` | Skill Lab 的评审。OpenAI id 走主机上的 `codex` CLI，Claude id 走主机上的 `claude` CLI。**仅限 OpenAI 或 Claude。** |
@@ -653,6 +655,22 @@ uv run python scripts/e2e_agent_dlc_browser.py --ui http://localhost:5173 --lang
 | `LAUNCHPAD_SKILL_LAB_TARGET_EFFORT` | `high` | Skill Lab 默认的目标推理强度（`low`/`medium`/`high`/`xhigh`/`max`）；任务的 `params.effort` 会覆盖它。 |
 
 这些配置项是“接下来新建的东西”的默认值。已有 Agent 保留各自的 `model_id`，已安装的架构师保留它的模型，已有评估器保留创建时的评审模型（下面的脚本可以把它们迁过去）。
+
+### 不能调用 Claude 的账号：关闭只支持 Claude 的功能
+
+有三项功能只能使用 Anthropic Claude 模型：Claude Agent SDK 创建方式（`container`，向导里的“其他 Agent SDK”）、Strands Studio 的 **AI 修复**和**技能实验室**。账号不能调用 Claude 时，改它们的模型行也没有用，所以用一个配置项把三项一起关掉：
+
+```
+LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false   # launchpad.yaml：claude_only_features_enabled: false
+```
+
+关闭后（默认值为 `true`）：
+
+- V2 的 Agent 向导、V3 的新建页和 V3 的新建 Agent 向导不再提供 Claude Agent SDK；`POST /api/agents` 带 `method: container` 时在任何作业开始前返回 `409 features.claude_only_disabled`；
+- Studio 的对话抽屉不显示 AI 修复按钮；`GET /api/generate-code/status` 返回 `{"available": false, "disabled": true}`，`POST /api/fix-code/stream` 返回 409；
+- 技能实验室从 V2 侧栏、V3 导航栏和两个 ⌘K 面板中移除；所有 `/api/skill-lab/*` 路由返回 409，直接用网址打开时页面会说明原因。
+
+`GET /api/models/defaults` 以 `claude_only_features_enabled` 带上这个开关，所以后端重启后控制台随之变化，无需重新构建前端。已有的容器 Agent 仍可查看、调用和删除。其他模型行（平台模型、评审回退、Studio 兜底、提示词优化等）也要改成账号能调用的模型；这个开关本身不改任何模型。
 
 ### 模型设置页
 

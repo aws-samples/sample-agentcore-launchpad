@@ -29,6 +29,7 @@ export const STATIC_MODEL_DEFAULTS: Readonly<ModelDefaults> = Object.freeze({
   actor_model_id: "global.openai.gpt-6-luna",
   studio_fallback_model_id: "global.anthropic.claude-sonnet-5-5",
   claude_sdk_model_id: "global.anthropic.claude-sonnet-5-5",
+  greenlight_steward_model_id: "global.openai.gpt-6.1-sol",
   agent_default_model_id: "global.moonshotai.kimi-k3",
   codegen_model: "global.anthropic.claude-sonnet-5-5",
   prompt_opt_default_model_id: "global.anthropic.claude-opus-5-5",
@@ -39,6 +40,9 @@ export const STATIC_MODEL_DEFAULTS: Readonly<ModelDefaults> = Object.freeze({
 
 let resolved: ModelDefaults | null = null;
 let inflight: Promise<ModelDefaults> | null = null;
+// `claude_only_features_enabled` of the same answer: the Claude Agent SDK method, Studio
+// AI fix and Skill Lab are shown until a server says they are off
+let claudeOnly = true;
 const listeners = new Set<(defaults: ModelDefaults) => void>();
 
 /** A server answer over the static defaults: a missing / blank / non-string key keeps
@@ -56,11 +60,21 @@ export function normalizeModelDefaults(raw: unknown): ModelDefaults {
   return out;
 }
 
+/** Whether a `GET /api/models/defaults` answer leaves the Claude-only features on:
+ *  only an explicit `false` turns them off (an older server sends no flag). */
+export function claudeOnlyFeaturesOf(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return true;
+  return (raw as Record<string, unknown>).claude_only_features_enabled !== false;
+}
+
 /** The configured defaults (one request per page load; static values on error). */
 export function loadModelDefaults(): Promise<ModelDefaults> {
   if (resolved) return Promise.resolve(resolved);
   inflight ??= api.modelDefaults().then(
-    (raw) => (resolved = normalizeModelDefaults(raw)),
+    (raw) => {
+      claudeOnly = claudeOnlyFeaturesOf(raw);
+      return (resolved = normalizeModelDefaults(raw));
+    },
     () => {
       inflight = null; // not cached: the next mount retries
       return { ...STATIC_MODEL_DEFAULTS };
@@ -92,7 +106,24 @@ export function currentModelDefaults(): ModelDefaults {
 export function resetModelDefaultsForTests(): void {
   resolved = null;
   inflight = null;
+  claudeOnly = true;
   listeners.clear();
+}
+
+/** Whether the loaded answer leaves the Claude-only features on (true until it loads). */
+export function peekClaudeOnlyFeatures(): boolean {
+  return claudeOnly;
+}
+
+/**
+ * Whether the features that run on Anthropic Claude models only — the Claude Agent SDK
+ * creation method, Strands Studio AI fix and Skill Lab — are on
+ * (`claude_only_features_enabled` of `GET /api/models/defaults`). True while loading
+ * and when the read fails, so an older server keeps them; re-renders on arrival.
+ */
+export function useClaudeOnlyFeatures(): boolean {
+  const defaults = useModelDefaults();
+  return defaults ? claudeOnly : true;
 }
 
 /** The configured defaults, or null while loading (already-loaded defaults are

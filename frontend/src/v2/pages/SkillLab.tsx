@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Navigate, useSearchParams } from "react-router-dom";
 
 import { api } from "../../lib/api";
+import { useClaudeOnlyFeatures } from "../../lib/model-defaults";
 import { jobSkillName, LIST_POLL_MS } from "../../lib/skillLab";
 import { useLoad } from "../hooks";
-import { type AttentionItem, AttentionPanel, Lamp, PageHeader, SubTabs } from "../ui";
+import { Alert, type AttentionItem, AttentionPanel, Lamp, PageHeader, SubTabs } from "../ui";
 import { JOB_ATTENTION_CAP, jobParams, jobQueue } from "./skilllab/attention";
 import { ProvisionAlert } from "./skilllab/common";
 import { EvalDetail } from "./skilllab/EvalDetail";
@@ -39,6 +40,7 @@ export function V2SkillLab() {
   // unreachable = null, and the views degrade on their own
   const statusLoad = useLoad(() => api.skillLabStatus().catch(() => null), "skill-lab-status");
   const status = statusLoad.data;
+  const claudeOnly = useClaudeOnlyFeatures();
 
   // the former AI-generation tab now lives inside the task-set tab
   if (params.get("tab") === "taskgen") {
@@ -79,6 +81,7 @@ export function V2SkillLab() {
           />
         }
       />
+      {!claudeOnly && <Alert tone="warn">{t("skillLab.claudeOnlyOff")}</Alert>}
       <ProvisionAlert status={status} />
       <JobAttention />
       {tab === "tasksets" && (

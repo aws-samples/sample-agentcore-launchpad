@@ -20,6 +20,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.codegen.service import fix_code_events, get_status
+from app.services import claude_features
 from app.utils.sse_formatter import SSEFormatter
 
 logger = logging.getLogger("launchpad.codegen")
@@ -74,6 +75,7 @@ def _sse_response(event_iterator) -> StreamingResponse:
 @router.post("/fix-code/stream")
 async def fix_code_stream(request: FixCodeRequest) -> StreamingResponse:
     """Diagnose and fix a failed local execution via the coding agent (SSE)."""
+    claude_features.require("ai_fix")
     logger.info(
         "AI fix request: %d nodes, %d edges, graph_mode=%s, error_len=%d",
         len(request.flow_data.nodes),
@@ -95,4 +97,7 @@ async def fix_code_stream(request: FixCodeRequest) -> StreamingResponse:
 @router.get("/generate-code/status")
 async def codegen_status() -> dict[str, Any]:
     """Report coding-agent backend availability (drives Fix-button enable/disable)."""
+    if not claude_features.enabled():
+        return {"backend": None, "available": False, "disabled": True,
+                "reason": "AI fix is turned off on this console (claude_only_features_enabled)"}
     return await get_status()

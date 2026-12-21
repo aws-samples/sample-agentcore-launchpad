@@ -43,11 +43,12 @@ AWS_KNOWLEDGE_MCP_URL = "https://knowledge-mcp.global.api.aws"
 AWS_KNOWLEDGE_TOOL_NAME = "aws_knowledge"
 ARCHITECT_KEY = "aws-agent-solution-architect"
 GREENLIGHT_STEWARD_KEY = "greenlight-steward"
-# GPT-6.1 Sol's global cross-Region inference profile (an AWS Marketplace model). The
-# preset's role cannot subscribe the account to it (no aws-marketplace permission), so
-# the account is subscribed before first use (docs/greenlight.md). Overridable as
-# settings.greenlight_steward.model_id.
-GREENLIGHT_STEWARD_MODEL_ID = "global.openai.gpt-6.1-sol"
+# The built-in default, GPT-6.1 Sol's global cross-Region inference profile (an AWS
+# Marketplace model). The preset's role cannot subscribe the account to it (no
+# aws-marketplace permission), so the account is subscribed before first use
+# (docs/greenlight.md). A new install takes settings.greenlight_steward.model_id, else
+# the greenlight_steward_model_id role (env LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID).
+GREENLIGHT_STEWARD_MODEL_ID = Settings.model_fields["greenlight_steward_model_id"].default
 
 
 @dataclass(frozen=True)
@@ -94,8 +95,7 @@ class SystemPreset:
         elif self.key == GREENLIGHT_STEWARD_KEY:
             from app.greenlight_steward import binding as steward_binding
 
-            cfg = steward_binding.config()
-            model_id = (cfg.model_id if cfg else "") or self.model_id
+            model_id = steward_binding.model_id()
         return InstallOptions(
             model_id=model_id,
             model_source=self.model_source,
