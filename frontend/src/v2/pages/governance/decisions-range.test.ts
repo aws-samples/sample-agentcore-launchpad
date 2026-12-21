@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { evidenceRangeOf } from "./Decisions";
+import { evidenceRangeOf } from "./common";
 
 describe("evidenceRangeOf", () => {
   it("accepts the Decisions tab's windows, so a link can open one", () => {

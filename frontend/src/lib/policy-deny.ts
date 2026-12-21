@@ -1,5 +1,6 @@
 // Governance policy-deny card (V2 Chat): a Gateway tool call a Cedar policy denied.
 import type { ChatHistoryMessage, ChatStreamPayload } from "./api";
+import { parseTimestamp } from "./timestamps";
 
 /** One denied call, from the live `policy_denied` event or a restored `policy` row. */
 export interface PolicyDeny {
@@ -47,15 +48,15 @@ export function livePolicyDeny(
 export function restoredPolicyDeny(
   row: Pick<ChatHistoryMessage, "text" | "name"> & Partial<Pick<ChatHistoryMessage, "gateway_id" | "at">>,
 ): PolicyDeny {
-  // the ledger stores UTC and serialises it without a zone: read it as UTC, not local time
-  const at = row.at ? Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(row.at) ? row.at : `${row.at}Z`) : NaN;
+  // the ledger's naive UTC times need parseTimestamp, not `Date.parse` (local time)
+  const at = parseTimestamp(row.at)?.getTime() ?? null;
   return {
     tool: row.name ?? "",
     reason: row.text,
     policyId: policyIdFrom(row.text),
     gatewayId: row.gateway_id || null,
     stage: OUTPUT_BLOCKED_RE.test(row.text) ? "output" : "input",
-    at: Number.isNaN(at) ? null : at,
+    at,
   };
 }
 

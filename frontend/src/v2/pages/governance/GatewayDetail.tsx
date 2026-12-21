@@ -41,9 +41,16 @@ import {
 } from "../../ui";
 import { GreenlightEntry } from "../greenlight/GreenlightEntry";
 import { AuditSection } from "./Audit";
-import { type GatewaySection, GATEWAY_SECTIONS, targetKind, useCopy, useGovernanceOperation } from "./common";
+import {
+  evidenceRangeOf,
+  GATEWAY_SECTIONS,
+  type GatewaySection,
+  targetKind,
+  useCopy,
+  useGovernanceOperation,
+} from "./common";
 import { JsonBlock, OperationAlert, SharedEngineAck, StatusTag } from "./widgets";
-import { DecisionsSection, evidenceRangeOf } from "./Decisions";
+import { DecisionsSection } from "./Decisions";
 import { GuardrailsSection } from "./Guardrails";
 import { PolicyTestCard } from "./PolicyTest";
 import { RateLimitsSection } from "./RateLimits";

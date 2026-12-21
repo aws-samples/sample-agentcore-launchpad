@@ -92,11 +92,6 @@ function GuardrailCounts({ data }: { data: GovernanceDecisionResponse }) {
 
 type Row = GovernancePolicyDecision & { _i: number };
 
-/** A `?range=` value as an evidence window; anything else is the default. */
-export function evidenceRangeOf(value: string | null): GovernanceEvidenceRange | undefined {
-  return (RANGES as string[]).includes(value ?? "") ? (value as GovernanceEvidenceRange) : undefined;
-}
-
 /** Policy decisions of one Gateway over a window (aggregates + per-decision span rows). */
 export function DecisionsSection({
   gateway,
