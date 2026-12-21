@@ -197,6 +197,15 @@ export const V2_PALETTE_ALIASES: V2NavItem[] = [
   { to: "/v2/eval/tasks?tab=online", labelKey: "v2.nav.onlineAlias", icon: Radar, v2: true },
 ];
 
+/** Entries of the features that run on Anthropic Claude models only (Skill Lab). They
+ *  leave both consoles' rails and ⌘K while `claude_only_features_enabled` is off. */
+export const CLAUDE_ONLY_ENTRIES: readonly string[] = ["/v2/skill-lab"];
+
+/** `hidden` plus the Claude-only entries when those features are off. */
+export function withClaudeOnlyHidden(hidden: ReadonlySet<string>, claudeOnly: boolean): ReadonlySet<string> {
+  return claudeOnly ? hidden : new Set([...hidden, ...CLAUDE_ONLY_ENTRIES]);
+}
+
 /**
  * Whether Menu settings hid an entry (`/api/nav/hidden-modules`, keyed by the V2 path
  * the V3 rail lists it by). An administrator-only entry is never hidden, as in V3; an

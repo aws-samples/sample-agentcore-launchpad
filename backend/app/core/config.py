@@ -313,6 +313,15 @@ class Settings(BaseSettings):
     studio_fallback_model_id: str = "global.anthropic.claude-sonnet-5-5"
     # Default of the Claude Agent SDK ("container") method — Claude models only.
     claude_sdk_model_id: str = "global.anthropic.claude-sonnet-5-5"
+    # Model of the AWS Greenlight steward preset (app/greenlight_steward) when an
+    # administrator installs or repairs it; ``greenlight_steward.model_id`` wins when set.
+    greenlight_steward_model_id: str = "global.openai.gpt-6.1-sol"
+    # The features that run on Anthropic Claude models only: the Claude Agent SDK
+    # ("container") creation method, Strands Studio's AI fix and Skill Lab. False
+    # (env LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false) for an account that cannot
+    # invoke Claude: the console hides them and their routes answer 409
+    # ``features.claude_only_disabled`` (app/services/claude_features.py).
+    claude_only_features_enabled: bool = True
 
     # 3rd-party recommendation providers for the experiment RECOMMEND stage
     # (app/optimization/providers). Model ids are Bedrock Converse

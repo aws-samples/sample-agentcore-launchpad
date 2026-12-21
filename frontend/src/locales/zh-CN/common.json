@@ -1915,6 +1915,7 @@
         "hint": "生成 agent 会阅读这些文档并据此出题；用到某个文档的任务会把它作为输入文件带上。"
       }
     },
+    "claudeOnlyOff": "本控制台已关闭技能实验室：它只能使用 Anthropic Claude 模型，本部署把 claude_only_features_enabled 设为了 false。",
     "unprovisioned": {
       "body": "当前工作区尚未开通技能实验室执行 worker——执行 `make bootstrap` 创建。评估与优化运行依赖它；任务集现在即可编写。",
       "venv": "本机缺少技能实验室解释器，因此任务集也无法保存——执行 `make bootstrap` 创建。"
@@ -2441,6 +2442,7 @@
     "agent.redeploy_immutable": "重新发布时名称和方式不能变——如需变更请克隆为新 Agent。",
     "agent.deploy_in_progress": "该 Agent 已有一个部署正在进行中。",
     "agent.system_managed": "这是系统托管预置——该操作不可用。管理员请在“系统预置”面板中维护。",
+    "features.claude_only_disabled": "该功能只能使用 Anthropic Claude 模型，本控制台已关闭它。",
     "agent.name_reserved": "该名称已保留给系统托管预置。",
     "system_agent.workspace_not_ready": "该 Workspace 尚不能承载系统预置——请先完成其引导。",
     "system_agent.name_collision": "已有普通 Agent 占用了保留名称；预置不会接管它。请先删除或重命名该 Agent。",
@@ -13051,6 +13053,10 @@
           "name": "Agent 默认模型",
           "desc": "新建 Agent 在原生 Bedrock 下的预选模型；通过 API 创建且未指定模型的 Agent 也使用它。"
         },
+        "greenlight_steward_model_id": {
+          "name": "Greenlight 助手",
+          "desc": "管理员安装或修复 AWS Greenlight 助手预设时使用的模型。插件设置里填了 model_id 时以它为准。"
+        },
         "claude_sdk_model_id": {
           "name": "Claude Agent SDK 默认模型",
           "desc": "“其他 Agent SDK”入口（Claude Agent SDK）的默认模型，未指定模型的容器 Agent 也使用它。仅限 Claude。"
@@ -16079,6 +16085,10 @@
         "studio_fallback_model_id": {
           "name": "Studio 回退模型",
           "desc": "Strands Studio 画布中未指定模型的节点所用的模型。"
+        },
+        "greenlight_steward_model_id": {
+          "name": "Greenlight 助手",
+          "desc": "AWS Greenlight 助手预设的模型（需支持工具调用）。"
         },
         "claude_sdk_model_id": {
           "name": "Claude Agent SDK",

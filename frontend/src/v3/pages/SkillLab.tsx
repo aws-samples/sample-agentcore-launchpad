@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api, type SkillLabJobInfo } from "../../lib/api";
+import { useClaudeOnlyFeatures } from "../../lib/model-defaults";
 import { elapsed, jobSkillName } from "../../lib/skillLab";
 import { EvalWizard } from "../../v2/pages/skilllab/EvalWizard";
 import { TaskgenDetail } from "../../v2/pages/skilllab/TaskgenDetail";
@@ -32,6 +33,7 @@ function Landing({ tab }: { tab: Tab }) {
   const navigate = useNavigate();
   const [, setParams] = useSearchParams();
   const status = useLoad(() => api.skillLabStatus().catch(() => null), "v3-sl-status");
+  const claudeOnly = useClaudeOnlyFeatures();
   const tasksets = useTasksets("v3-sl-tasksets");
   // all three lists, polled as V2 polls each (jobs finish on their own): the
   // attention strip needs every type at once
@@ -52,6 +54,7 @@ function Landing({ tab }: { tab: Tab }) {
     <div className="v3-reveal v3-sl" style={{ display: "grid", gap: 16 }}>
       <PageHead eyebrow={t("v3.skilllab.eyebrow")} title={t("skillLab.title")} sub={t("v3.skilllab.sub")} end={<NewButton tab={tab} />} />
 
+      {!claudeOnly && <Notice s="wait">{t("skillLab.claudeOnlyOff")}</Notice>}
       {st && !(st.provisioned && st.venv_ready) && (
         <Notice s="wait">
           {!st.provisioned && <div>{t("skillLab.unprovisioned.body")}</div>}

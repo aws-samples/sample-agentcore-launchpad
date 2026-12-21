@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
+import { useClaudeOnlyFeatures } from "../../../lib/model-defaults";
 import { Panel } from "../../ui";
 
 function WayCard({ to, icon, title, desc }: { to: string; icon: ReactNode; title: string; desc: string }) {
@@ -21,11 +22,15 @@ function WayCard({ to, icon, title, desc }: { to: string; icon: ReactNode; title
 /** The launch page's "Other ways to build" panel: every build route that is not the quick form. */
 export function OtherWays() {
   const { t } = useTranslation();
+  // the Claude Agent SDK route is a Claude-only feature (claude_only_features_enabled)
+  const claudeOnly = useClaudeOnlyFeatures();
   return (
     <Panel title={t("v3.create.otherWays")}>
       <div style={{ display: "grid", gap: 8 }}>
         <WayCard to="/v2/agents?view=new&method=zip_runtime" icon={<Workflow size={16} />} title={t("v3.create.wayStrands")} desc={t("v3.create.wayStrandsSub")} />
-        <WayCard to="/v2/agents?view=new&method=container" icon={<Boxes size={16} />} title={t("v3.create.waySdk")} desc={t("v3.create.waySdkSub")} />
+        {claudeOnly && (
+          <WayCard to="/v2/agents?view=new&method=container" icon={<Boxes size={16} />} title={t("v3.create.waySdk")} desc={t("v3.create.waySdkSub")} />
+        )}
         <WayCard to="/v2/agents?view=new&method=byoc" icon={<Code2 size={16} />} title={t("v3.create.wayByoc")} desc={t("v3.create.wayByocSub")} />
         <WayCard to="/v2/agents?view=new&method=byoc&protocol=mcp" icon={<Plug size={16} />} title={t("v3.create.wayMcp")} desc={t("v3.create.wayMcpSub")} />
         <div style={{ height: 1, background: "var(--v3-line)", margin: "6px 0" }} aria-hidden="true" />

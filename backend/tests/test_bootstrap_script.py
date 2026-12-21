@@ -132,6 +132,8 @@ def test_managed_cli_npm_failure_is_not_suppressed(monkeypatch):
 def test_bootstrap_summary_omits_policy_resources(monkeypatch, capsys):
     monkeypatch.setattr(bootstrap_script, "ensure_agentcore_cli", lambda: "0.21.1")
     monkeypatch.setattr(bootstrap_script, "stack_exists", lambda _region: True)
+    # hermetic: stack_outdated reads the stack's outputs from CloudFormation
+    monkeypatch.setattr(bootstrap_script, "stack_outdated", lambda _region: [])
     monkeypatch.setattr(
         bootstrap_script.bs,
         "run_bootstrap",

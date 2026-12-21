@@ -58,6 +58,7 @@ from app.services import (
     agent_templates,
     agent_tools,
     byoc_uploads,
+    claude_features,
     context_layer,
     context_layer_gateway,
     creators,
@@ -500,6 +501,8 @@ def start_create(
             {"supported": sorted(SUPPORTED_METHODS)},
             status_code=400,
         )
+    # the Claude Agent SDK method drives Claude only (claude_only_features_enabled)
+    claude_features.require_method(spec.method)
     if is_reserved_name(spec.name):
         # Reserved for a system-managed preset: an ordinary agent can never hold it,
         # so a later install cannot be confused with (or adopt) a member's agent.

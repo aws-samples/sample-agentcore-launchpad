@@ -35,9 +35,11 @@ import { isSteward } from "../lib/api/steward";
 import { systemUpdateApi } from "../lib/api/systemUpdate";
 import { navSettingsApi } from "../lib/api/navSettings";
 import type { AccessProject } from "../lib/api/projects";
+import { useClaudeOnlyFeatures } from "../lib/model-defaults";
 import { useNavMode } from "../lib/nav-mode";
 import { setUiVersion } from "../lib/ui-version";
 import { GLOSSARY_TERMS } from "../v2/Glossary";
+import { withClaudeOnlyHidden } from "../v2/nav";
 import { ModuleDemoProvider } from "../v2/pages/videos/ModuleDemo";
 import { V2ToastProvider } from "../v2/ui";
 import { groupByDepartment, scopeKey, showsProjectChip, splitByAccess, useProject } from "../workspace/project-context";
@@ -308,9 +310,13 @@ export function V3Shell({ hosted }: { hosted?: "v2" | "classic" } = {}) {
     () => (steward ? NATIVE.filter((item) => item.to === "/v3") : withoutHiddenPinned(NATIVE, hidden)),
     [steward, hidden],
   );
+  // the Claude-only features (Skill Lab) leave the rail and ⌘K when they are off; Menu
+  // settings and the Command center keep reading the stored list alone
+  const claudeOnly = useClaudeOnlyFeatures();
   const allGroups = useMemo(
-    () => withoutHidden(hostedGroups(isAdmin, perms, managesDepartment, steward), hidden),
-    [isAdmin, perms, managesDepartment, steward, hidden],
+    () => withoutHidden(hostedGroups(isAdmin, perms, managesDepartment, steward),
+      withClaudeOnlyHidden(hidden, claudeOnly)),
+    [isAdmin, perms, managesDepartment, steward, hidden, claudeOnly],
   );
   const groups = useMemo(
     () =>

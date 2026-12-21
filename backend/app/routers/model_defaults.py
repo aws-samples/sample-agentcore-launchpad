@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
-from app.services import model_settings
+from app.services import claude_features, model_settings
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 workspace_router = APIRouter(prefix="/api", tags=["models"])
@@ -30,7 +30,9 @@ workspace_router = APIRouter(prefix="/api", tags=["models"])
 
 @router.get("/defaults")
 def model_defaults() -> dict[str, Any]:
-    return model_settings.effective_defaults()
+    # plus whether the Claude-only features are on, so the console hides them
+    return {**model_settings.effective_defaults(),
+            "claude_only_features_enabled": claude_features.enabled()}
 
 
 @router.get("/settings")

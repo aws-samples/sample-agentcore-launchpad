@@ -594,6 +594,7 @@ they were created with — a role only decides what *new* ones get.
 | `actor_model_id` | `global.openai.gpt-6-luna` | The simulated user of a persona evaluation run. Must accept Converse forced tool choice. |
 | `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | What a Studio canvas node without a model generates. The backend scopes that agent's execution role to the same value and the canvas reads it from the server, so the two always agree. Deliberately separate from the agent default: moving it moves every existing flow's model-less nodes. |
 | `codegen_model` | `global.anthropic.claude-sonnet-5-5` | The coding agent behind Studio AI Fix. Claude only. |
+| `greenlight_steward_model_id` | `global.openai.gpt-6.1-sol` | The AWS Greenlight steward preset's model when an admin installs or repairs it (runs tools). `model_id` in the `greenlight_steward` setting wins when set ([greenlight.md](greenlight.md)). |
 | `prompt_opt_default_model_id` | `global.anthropic.claude-opus-5-5` | See [Prompt optimization](#prompt-optimization). |
 | `skill_lab_judge_model_id`, `skill_lab_target_model_id`, `skill_lab_codex_target_model_id` | see [Skill Lab](#skill-lab) | The judge is OpenAI or Claude; the Claude-CLI target Claude only; the codex target OpenAI or Kimi. |
 
@@ -814,6 +815,7 @@ on the host.
 | `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Model of a Strands Studio canvas node that names none. |
 | `LAUNCHPAD_PROMPT_OPT_DEFAULT_MODEL_ID` | `global.anthropic.claude-opus-5-5` | Reflection model of the experiment RECOMMEND stage when a request names none (see [Prompt optimization](#prompt-optimization)). |
 | `LAUNCHPAD_PROMPT_OPT_MODELS` | the four ids in [Prompt optimization](#prompt-optimization) | The reflection models the console offers, as a JSON list (`'["global.zai.glm-5.3","deepseek.v3.2"]'`). Env / `launchpad.yaml` only; the Models page does not edit the list. |
+| `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID` | `global.openai.gpt-6.1-sol` | Model of the AWS Greenlight steward preset when it is installed or repaired; `model_id` in `LAUNCHPAD_GREENLIGHT_STEWARD` wins when set. |
 | `LAUNCHPAD_CLAUDE_SDK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Default of the Claude Agent SDK (container) method. **Claude only.** |
 | `LAUNCHPAD_CODEGEN_MODEL` | `global.anthropic.claude-sonnet-5-5` | Studio AI Fix, which runs on the Claude Agent SDK (see [Code generation](#code-generation-ai-fix)). **Claude only.** |
 | `LAUNCHPAD_SKILL_LAB_JUDGE_MODEL_ID` | `global.openai.gpt-6.1-sol` | Skill Lab judge. An OpenAI id runs on the host `codex` CLI, a Claude id on the host `claude` CLI. **OpenAI or Claude only.** |
@@ -824,6 +826,34 @@ on the host.
 A setting is a default for what is created next. Existing agents keep their
 `model_id`, an installed architect keeps its model, and an existing evaluator
 keeps the judge it was created with (the script below can move those).
+
+### Accounts without Claude: turning off the Claude-only features
+
+Three features run on Anthropic Claude models and nothing else: the Claude Agent
+SDK creation method (`container`, the wizard's *Other Agent SDK*), Strands Studio
+**AI fix**, and **Skill Lab**. Switching their model rows cannot help an account
+that cannot invoke Claude, so one setting turns all three off:
+
+```
+LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false   # launchpad.yaml: claude_only_features_enabled: false
+```
+
+With it off (the default is `true`):
+
+- the agent wizard (V2), the V3 launch page and the V3 new-agent chooser no longer
+  offer the Claude Agent SDK; `POST /api/agents` with `method: container` answers
+  `409 features.claude_only_disabled` before any job starts;
+- Studio's chat drawer shows no AI fix button; `GET /api/generate-code/status`
+  answers `{"available": false, "disabled": true}` and `POST /api/fix-code/stream`
+  answers 409;
+- Skill Lab leaves the V2 sidebar, the V3 rail and both ⌘K palettes; every
+  `/api/skill-lab/*` route answers 409 and the page says why when opened by URL.
+
+`GET /api/models/defaults` carries the flag as `claude_only_features_enabled`, so the
+console follows a change after a backend restart without a rebuild. Container agents
+that already exist stay readable, invocable and deletable. Set the other model rows
+(platform, judge fallback, Studio fallback, prompt optimisation, …) to models the
+account can invoke as well; the switch does not change any model.
 
 ### The Models page
 

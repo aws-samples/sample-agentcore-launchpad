@@ -1915,6 +1915,7 @@
         "hint": "The agent reads these and writes questions about them; tasks that use one carry it as an input file."
       }
     },
+    "claudeOnlyOff": "Skill Lab is turned off on this console: it runs on Anthropic Claude models only, and this deployment has claude_only_features_enabled set to false.",
     "unprovisioned": {
       "body": "The Skill Lab exec worker is not provisioned in this workspace — run `make bootstrap` to create it. Evaluation and optimization runs need it; task sets can be authored now.",
       "venv": "The Skill Lab interpreter is missing on this host, so task sets cannot be saved either — `make bootstrap` creates it."
@@ -2441,6 +2442,7 @@
     "agent.redeploy_immutable": "Name and method cannot change on re-publish — clone to a new agent instead.",
     "agent.deploy_in_progress": "A deployment is already in progress for this agent.",
     "agent.system_managed": "This is a system-managed preset — the action is not available on it. Administrators maintain it from the System presets panel.",
+    "features.claude_only_disabled": "This feature runs on Anthropic Claude models only and is turned off on this console.",
     "agent.name_reserved": "This name is reserved for a system-managed preset.",
     "system_agent.workspace_not_ready": "This workspace cannot host a system preset yet — finish its bootstrap first.",
     "system_agent.name_collision": "An ordinary agent already holds the reserved name; the preset never adopts it. Delete or rename that agent first.",
@@ -13051,6 +13053,10 @@
           "name": "Agent default",
           "desc": "What a new agent on native Bedrock starts on in the wizard, and what an agent created through the API without a model gets."
         },
+        "greenlight_steward_model_id": {
+          "name": "Greenlight steward",
+          "desc": "The model of the AWS Greenlight steward preset when an administrator installs or repairs it. The plugin setting's model_id wins when set."
+        },
         "claude_sdk_model_id": {
           "name": "Claude Agent SDK default",
           "desc": "The default of the Other Agent SDK entrance (Claude Agent SDK), and of a container agent created without a model. Claude only."
@@ -16079,6 +16085,10 @@
         "studio_fallback_model_id": {
           "name": "Studio fallback",
           "desc": "Model of Strands Studio canvas nodes that carry no model."
+        },
+        "greenlight_steward_model_id": {
+          "name": "Greenlight steward",
+          "desc": "Model of the AWS Greenlight steward preset (needs tool use)."
         },
         "claude_sdk_model_id": {
           "name": "Claude Agent SDK",

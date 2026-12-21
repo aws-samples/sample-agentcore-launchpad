@@ -438,7 +438,8 @@ def test_env_keys_are_settings_field_names():
     assert agent.default == "global.moonshotai.kimi-k3"
 
 
-TOOL_ROLES = {"agent_default", "assistant", "architect", "studio_fallback", "actor"}
+TOOL_ROLES = {"agent_default", "assistant", "architect", "studio_fallback", "actor",
+              "greenlight_steward"}
 
 
 def test_deepseek_and_kimi_in_every_unrestricted_role():

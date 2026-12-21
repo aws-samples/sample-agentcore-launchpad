@@ -24,7 +24,8 @@ from app.system_agents.presets import GREENLIGHT_STEWARD_MODEL_ID
 from . import scopes
 from .scopes import GreenlightScope
 
-# The preset's catalogue default (GPT-6.1 Sol); ``StewardConfig.model_id`` overrides it.
+# The preset's catalogue default (GPT-6.1 Sol). ``StewardConfig.model_id`` wins, then the
+# ``greenlight_steward_model_id`` role (``model_id()``).
 DEFAULT_MODEL_ID = GREENLIGHT_STEWARD_MODEL_ID
 # The one AWS profile the plugin signs with (it signs only with a named profile). It
 # exists only in the config file ``runner`` writes for its own subprocesses.
@@ -46,7 +47,8 @@ class StewardConfig(BaseModel):
     plugin_dir: str = Field(min_length=1, max_length=1024)
     dogwood: str = Field(default="", max_length=1024)
     uv: str = Field(default="", max_length=1024)
-    model_id: str = Field(default=DEFAULT_MODEL_ID, pattern=r"^[a-z0-9.:-]{3,128}$")
+    # "" = the greenlight_steward_model_id role (``model_id()``)
+    model_id: str = Field(default="", pattern=r"^$|^[a-z0-9.:-]{3,128}$")
     # results location (else the workspace artifacts bucket under greenlight/<scope>/)
     results_bucket: str = Field(default="", pattern=r"^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
     results_prefix: str = Field(
@@ -74,7 +76,7 @@ class Steward:
 
     @property
     def model_id(self) -> str:
-        return self.config.model_id
+        return self.config.model_id or model_id()
 
     @property
     def region(self) -> str:
@@ -124,6 +126,14 @@ class Steward:
 
     def facts(self) -> dict[str, str]:
         return self.scope.facts(PROFILE)
+
+
+def model_id(cfg: StewardConfig | None = None) -> str:
+    """The steward's model: the plugin setting's ``model_id``, else the
+    ``greenlight_steward_model_id`` role, else the preset's catalogue default."""
+    cfg = cfg if cfg is not None else config()
+    return ((cfg.model_id if cfg else "")
+            or get_settings().greenlight_steward_model_id.strip() or DEFAULT_MODEL_ID)
 
 
 def config() -> StewardConfig | None:

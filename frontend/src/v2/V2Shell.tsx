@@ -10,6 +10,7 @@ import { Link, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/auth-context";
 import { RouteChunk } from "../layout/RouteChunk";
 import { navSettingsApi } from "../lib/api/navSettings";
+import { useClaudeOnlyFeatures } from "../lib/model-defaults";
 import { setUiVersion } from "../lib/ui-version";
 import { useNavMode } from "../lib/nav-mode";
 import { effectiveHidden } from "../v3/nav";
@@ -23,7 +24,7 @@ import { HelpMenu } from "./HelpMenu";
 import { useLoad } from "./hooks";
 import { V2Lang } from "./Lang";
 import { V2Logo } from "./Logo";
-import { isNavItemActive, navGroupsFor } from "./nav";
+import { isNavItemActive, navGroupsFor, withClaudeOnlyHidden } from "./nav";
 import { TourHost } from "./onboarding/Tour";
 import { closePalette, isPaletteToggle, isSlashOpen, openPalette, togglePalette } from "./palette";
 import { ModuleDemoProvider } from "./pages/videos/ModuleDemo";
@@ -139,7 +140,12 @@ export function V2Shell({ classic = false }: { classic?: boolean }) {
   // included. A failed read hides nothing: the sidebar must never vanish because one
   // setting did not load.
   const hiddenLoad = useLoad(() => navSettingsApi.hiddenModules(), "v2-shell-hidden");
-  const hidden = useMemo(() => new Set(effectiveHidden(hiddenLoad.data)), [hiddenLoad.data]);
+  // the Claude-only features (Skill Lab) leave the sidebar and ⌘K when they are off
+  const claudeOnly = useClaudeOnlyFeatures();
+  const hidden = useMemo(
+    () => withClaudeOnlyHidden(new Set(effectiveHidden(hiddenLoad.data)), claudeOnly),
+    [hiddenLoad.data, claudeOnly],
+  );
   const navGroups = navGroupsFor(navMode, isAdmin, hidden);
 
   // The classic console styles <body> for its dark theme; V2 overrides it

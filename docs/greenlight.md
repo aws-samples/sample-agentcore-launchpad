@@ -89,7 +89,7 @@ boundary](#security-boundary-and-enabling-prerequisites).
    | `plugin_dir` (required) | absolute path of the `skills/agent-policies` folder |
    | `dogwood` | full path of the dogwood CLI (else the plugin looks in `~/policy-builder-deps/bin`, `~/.local/bin`, PATH) |
    | `uv` | full path of uv (else PATH) |
-   | `model_id` | the preset's model (default `global.openai.gpt-6.1-sol`) |
+   | `model_id` | the preset's model (default: the `greenlight_steward_model_id` model role, `global.openai.gpt-6.1-sol`, env `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID`) |
    | `results_bucket`, `results_prefix` | the results location (below) |
    | `regions` | the Regions the preview may be used in (default `["us-east-1"]`) |
    | `accounts` | optional: the accounts known to be on the preview allowlist |

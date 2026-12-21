@@ -51,9 +51,9 @@ export function ChatDrawer({
   const [initError, setInitError] = useState<string | null>(null);
   const [lastChatError, setLastChatError] = useState<{ text: string } | null>(null);
   const [fixNotice, setFixNotice] = useState<string | null>(null);
-  const [codegen, setCodegen] = useState<{ available: boolean; reason?: string | null } | null>(
-    null,
-  );
+  const [codegen, setCodegen] = useState<
+    { available: boolean; reason?: string | null; disabled?: boolean } | null
+  >(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const sessionCodeRef = useRef(code);
@@ -96,7 +96,7 @@ export function ChatDrawer({
     getCodegenStatus()
       .then((status) => {
         if (!cancelled) {
-          setCodegen({ available: status.available, reason: status.reason });
+          setCodegen({ available: status.available, reason: status.reason, disabled: status.disabled });
         }
       })
       .catch(() => {
@@ -279,16 +279,19 @@ export function ChatDrawer({
           </Chip>
         )}
         <div className="studio-chat-actions">
-          <Btn onClick={handleAiFix} disabled={!fixEnabled} title={fixTitle}>
-            {aiFix.isFixing ? (
-              <Loader size={12} className="studio-spin" />
-            ) : (
-              <Sparkles size={12} />
-            )}{" "}
-            {codegen && !codegen.available
-              ? t("studio.fix.unavailable")
-              : t("studio.fix.button")}
-          </Btn>
+          {/* turned off on this console (a Claude-only feature): no button at all */}
+          {!codegen?.disabled && (
+            <Btn onClick={handleAiFix} disabled={!fixEnabled} title={fixTitle}>
+              {aiFix.isFixing ? (
+                <Loader size={12} className="studio-spin" />
+              ) : (
+                <Sparkles size={12} />
+              )}{" "}
+              {codegen && !codegen.available
+                ? t("studio.fix.unavailable")
+                : t("studio.fix.button")}
+            </Btn>
+          )}
           <Btn onClick={newSession} disabled={creating}>
             <RefreshCw size={12} /> {t("studio.chat.newSession")}
           </Btn>
