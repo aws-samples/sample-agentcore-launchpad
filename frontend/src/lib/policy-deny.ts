@@ -47,7 +47,8 @@ export function livePolicyDeny(
 export function restoredPolicyDeny(
   row: Pick<ChatHistoryMessage, "text" | "name"> & Partial<Pick<ChatHistoryMessage, "gateway_id" | "at">>,
 ): PolicyDeny {
-  const at = row.at ? Date.parse(row.at) : NaN;
+  // the ledger stores UTC and serialises it without a zone: read it as UTC, not local time
+  const at = row.at ? Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(row.at) ? row.at : `${row.at}Z`) : NaN;
   return {
     tool: row.name ?? "",
     reason: row.text,

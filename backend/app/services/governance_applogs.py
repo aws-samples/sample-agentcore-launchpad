@@ -69,12 +69,32 @@ def _code(exc: Exception) -> str:
     return type(exc).__name__
 
 
+# the delivery read pages through every delivery source and delivery of the account
+# (~2 s in a busy one), and a Gateway's log group changes rarely: keep a read briefly
+_GROUPS_TTL_SECONDS = 300.0
+_GROUPS: dict[str, tuple[float, list[str]]] = {}
+
+
+def reset_cache() -> None:
+    _GROUPS.clear()
+
+
 def delivered_log_groups(logs: Any, gateway_arn: str) -> list[str] | None:
     """The CloudWatch Logs groups this Gateway's APPLICATION_LOGS are delivered to.
 
     ``None`` when the delivery state cannot be read (the caller then tries the
     conventional name); ``[]`` when it was read and the Gateway delivers nowhere.
     """
+    hit = _GROUPS.get(gateway_arn)
+    if hit and time.monotonic() - hit[0] < _GROUPS_TTL_SECONDS:
+        return list(hit[1])
+    found = _read_delivered_log_groups(logs, gateway_arn)
+    if found is not None:
+        _GROUPS[gateway_arn] = (time.monotonic(), found)
+    return found
+
+
+def _read_delivered_log_groups(logs: Any, gateway_arn: str) -> list[str] | None:
     try:
         parts = gateway_arn.split(":")
         prefix = f"arn:{parts[1]}:logs:{parts[3]}:{parts[4]}:log-group:"

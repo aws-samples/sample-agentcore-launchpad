@@ -151,6 +151,11 @@ class FakeLogs:
         return {"events": self.events}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_delivery_cache():
+    al.reset_cache()
+
+
 def rows_for(logs, policy_id=None, range_key="1h"):
     return al.gateway_decision_rows(logs, GW, ARN, range_key, policy_id, engine_mode="ENFORCE")
 
@@ -292,6 +297,7 @@ def test_paging_is_bounded_and_reported_as_truncated():
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     reset_cache()
+    al.reset_cache()
     monkeypatch.setattr(
         "app.services.governance._require_gateway",
         lambda control, gateway_id: {
@@ -364,3 +370,20 @@ def test_the_filtered_range_reaches_the_log_read(monkeypatch):
     _decisions(monkeypatch, logs)
     call = logs.filter_calls[0]
     assert 3_599_000 <= call["endTime"] - call["startTime"] <= 3_601_000
+
+
+def test_the_delivery_read_is_kept_briefly_so_a_page_reload_does_not_repeat_it():
+    class Counting(FakeLogs):
+        reads = 0
+
+        def describe_delivery_sources(self, **kw):
+            Counting.reads += 1
+            return super().describe_delivery_sources(**kw)
+
+    logs = Counting(LAB)
+    rows_for(logs)
+    rows_for(logs)
+    assert Counting.reads == 1
+    al.reset_cache()
+    rows_for(logs)
+    assert Counting.reads == 2

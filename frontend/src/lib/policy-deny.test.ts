@@ -75,6 +75,16 @@ describe("restoredPolicyDeny", () => {
   });
 });
 
+describe("restoredPolicyDeny time", () => {
+  it("reads a zone-less ledger timestamp as UTC, whatever the browser's zone", () => {
+    const naive = restoredPolicyDeny({ text: POLICY_REASON, name: "x", gateway_id: "g", at: "2026-12-21T07:30:00.123456" });
+    const zoned = restoredPolicyDeny({ text: POLICY_REASON, name: "x", gateway_id: "g", at: "2026-12-21T07:30:00.123Z" });
+    expect(naive.at).toBe(Date.parse("2026-12-21T07:30:00.123Z"));
+    expect(zoned.at).toBe(naive.at);
+    expect(policyDenyHref(naive, NOW)).toContain("range=1h");
+  });
+});
+
 describe("rangeAround", () => {
   it("picks the narrowest Decisions window that still holds the call", () => {
     const at = (hoursAgo: number) => NOW - hoursAgo * 3_600_000;
