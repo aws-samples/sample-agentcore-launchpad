@@ -211,9 +211,9 @@ def post_turn(
     session = SessionLocal()
     try:
         row = _owned(session, ws, conversation_id, principal)
-        # a read-only conversation (completed, or its gateway started over) is refused
-        # here as a 409, before any stream opens
-        history.require_writable(row, service.change_rows(session, row.id), principal)
+        # a read-only conversation (its gateway started over) is refused here as a 409,
+        # before any stream opens
+        history.require_writable(row, principal)
         steward = service.conversation_steward(ws.context, current_project(), row)
         service.installed_agent(session, ws.id)
     except Exception:
@@ -299,7 +299,7 @@ def confirm_change(
     _, conversation = _change_and_conversation(db, ws, change_id, principal)
     authorize_confirm(request, conversation)
     if conversation.reset_at is not None:  # the gateway started over: nothing runs from here
-        history.require_writable(conversation, [], principal)
+        history.require_writable(conversation, principal)
     _, _, steward = _change_and_steward(db, ws, change_id, principal)
     row = changes.confirm(db, steward, change_id, principal, identity.username, body.code)
     history.touch(conversation)

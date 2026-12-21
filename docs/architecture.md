@@ -7263,7 +7263,8 @@ everyone who can use the steward there, each labelled with who started it; the t
 first user question. The status is derived from the conversation's changes (a live pending
 change: awaiting confirmation; the last change that ran closed the plugin's run
 (`result.run.closed`): completed; else in progress). A conversation is read-only when its
-gateway started over, when it is completed, or when somebody else started it; the page
+gateway started over or when somebody else started it (completed is a label, not a lock: the
+owner goes on in the same chat, as the lab's Approve / Enforce / Switch to enforce does); the page
 reopens the caller's own unfinished conversation of the last 24 hours when the URL names
 none (`GET /conversations` → `resume`). The transcript also stores one row per tool call
 (name and success only). Conversations are deleted 90 days after their last activity

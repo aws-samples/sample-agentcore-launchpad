@@ -27,6 +27,7 @@ from app.greenlight_steward import (
     retention,
     runner,
     service,
+    state,
 )
 from app.greenlight_steward import memory as steward_memory
 from app.models.greenlight import GreenlightChange, GreenlightConversation
@@ -174,29 +175,96 @@ def test_a_pending_change_beats_an_earlier_completed_run():
 
 def test_read_only_reasons_and_their_order(db, steward):
     mine = conversation(db, steward)
-    assert history.read_only_reason(mine, "in_progress", ME) is None
-    assert history.read_only_reason(mine, "awaiting", ME) is None
-    assert history.read_only_reason(mine, "completed", ME) == "completed"
-    assert history.read_only_reason(mine, "in_progress", OTHER) == "not_owner"
-    assert history.read_only_reason(mine, "completed", OTHER) == "completed"
+    assert history.read_only_reason(mine, ME) is None
+    assert history.read_only_reason(mine, OTHER) == "not_owner"
     mine.reset_at = NOW
-    assert history.read_only_reason(mine, "completed", ME) == "reset"
-    assert history.read_only_reason(mine, "in_progress", OTHER) == "reset"
+    assert history.read_only_reason(mine, ME) == "reset"
+    assert history.read_only_reason(mine, OTHER) == "reset"
 
 
-def test_a_read_only_conversation_takes_no_turn(db, steward, monkeypatch):
-    done = conversation(db, steward, title="done")
-    change(db, done, closed=True)
+def test_a_conversation_the_gateway_started_over_or_someone_elses_takes_no_turn(
+        db, steward, monkeypatch):
     started_over = conversation(db, steward, title="old", reset_at=NOW)
     agent = SimpleNamespace(id="a1", arn="arn:x", status="active")
     monkeypatch.setattr(service, "installed_agent", lambda db, ws: agent)
-    for row, reason in ((done, "completed"), (started_over, "reset")):
-        with pytest.raises(AppError) as err:
-            list(service.run_turn(db, None, steward, row, "hi", client_factory=object))
-        assert err.value.code == f"greenlight_steward.read_only_{reason}"
-        assert err.value.status_code == 409
-        db.refresh(row)
-        assert not row.busy and not row.transcript
+    with pytest.raises(AppError) as err:
+        list(service.run_turn(db, None, steward, started_over, "hi", client_factory=object))
+    assert err.value.code == "greenlight_steward.read_only_reset"
+    assert err.value.status_code == 409
+    db.refresh(started_over)
+    assert not started_over.busy and not started_over.transcript
+    with pytest.raises(AppError) as err:
+        history.require_writable(conversation(db, steward, owner=OTHER, name="u2"), ME)
+    assert err.value.code == "greenlight_steward.read_only_not_owner"
+
+
+def test_the_lab_sequence_goes_on_in_one_chat_after_an_apply_closes_the_run(
+        db, steward, monkeypatch):
+    """Lab 5: Approve, a policy-level Enforce and Switch to enforce in ONE conversation. The
+    apply closes the plugin's run, so the status reads Completed, but the owner can still
+    send turns (and the next change is asked for and confirmed in the same chat)."""
+    from tests.test_greenlight_runner import _plan_files, _request_apply
+
+    def fake_run(st, cmd, **kw):
+        if cmd.action == "complete":
+            return runner.Outcome(0, json.dumps({"run": "r1", "status": "complete"}), "")
+        return runner.Outcome(0, "{}", "")
+
+    monkeypatch.setattr(runner, "run", fake_run)
+    conv = service.open_conversation(db, "default", steward, "u1", ME)
+
+    def confirm(row):
+        done = changes.confirm(db, steward, row.id, ME, "u1", row.code, background=None)
+        db.refresh(done)
+        assert done.status == "executed", done.result
+        return done
+
+    def talk(text):
+        events, _ = _turn(db, steward, conv, lambda n: iter([
+            {"event": "delta", "data": {"text": "好。"}}]), monkeypatch)
+        assert events[-1]["event"] == "done", text
+        db.refresh(conv)
+
+    def state():
+        with project_context(PROJECT):
+            rows = service.change_rows(db, conv.id)
+            return (history.derive_status(rows), history.read_only_reason(conv, ME),
+                    service.projection(db, conv, ME)["read_only"])
+
+    talk("规则")
+    approve = changes.request(
+        db, steward, workspace_id="default", conversation_id=conv.id, owner_principal=ME,
+        kind="approve", summary="v1", command=commands.parse(
+            "sh scripts/run project.approval approve --project-dir <project> --answer a1", None,
+            scope=commands.Scope.of(steward), project_dir=str(steward.project_dir),
+            profile=binding.PROFILE))[0]
+    confirm(approve)
+    assert state() == ("in_progress", None, False)  # an approve closes no run
+
+    _plan_files(steward, {"0001-per-policy": {
+        "kind": "deploy", "mode": "per-policy", "changes": [{"op": "create", "name": "p1"}]}})
+    with project_context(PROJECT):
+        policy_level = _request_apply(db, steward, conv, "0001-per-policy",
+                                      "deploy_per_policy")[0]
+    done = confirm(policy_level)
+    assert done.result["run"]["closed"] is True
+    assert state() == ("completed", None, False)  # Completed, and still the owner's to continue
+    talk("还没结束，继续")  # the owner sends a turn after the run closed
+
+    _plan_files(steward, {"0002-switch": {
+        "kind": "engine", "mode": "enforce", "engineAfter": "ENFORCE",
+        "changes": [{"op": "engineMode", "from": "LOG_ONLY", "to": "ENFORCE"}]}})
+    with project_context(PROJECT):
+        switch = _request_apply(db, steward, conv, "0002-switch", "switch_to_enforce")[0]
+    assert switch.kind == "switch_to_enforce"
+    assert confirm(switch).result["run"]["closed"] is True
+    assert state() == ("completed", None, False)
+    talk("切换完成了吗")
+    assert [r["role"] for r in conv.transcript].count("user") == 3
+    # a Completed conversation is not the one the page reopens by itself
+    with project_context(PROJECT):
+        entry = history.summary(conv, service.change_rows(db, conv.id), ME)
+    assert entry["status"] == "completed" and history.resumable([entry]) is None
 
 
 def test_the_projection_says_whether_the_caller_may_continue_and_hides_others_codes(db, steward):
@@ -872,6 +940,83 @@ def test_a_refused_dashboard_delete_says_what_was_refused_without_raising(stewar
     monkeypatch.undo()
     out = reset.delete_dashboard(steward, FakeCloudWatch(aws_error("AccessDenied")))
     assert out["deleted"] is False and out["error"] == "RuntimeError AccessDenied"
+
+
+# Minimal shapes of plugin 0.2.2 plans from a live event (kind, mode, engineAfter and each
+# change's op and what Launchpad reads of it): a real Remove is `remove` with one engineMode
+# and a delete per policy, an Enforce is `deploy` with creates, Switch to enforce is `engine`
+# with one engineMode, and a `reset` plan has no changes. guard / unguard are the plugin's
+# temporary blocks and may appear in a Remove.
+POLICY_NAMES = ("pb_x_allow", "pb_x_high_needs_regional", "pb_x_mid_blocks_auto",
+                "pb_x_needs_positive_amount")
+REAL_REMOVE = {
+    "kind": "remove", "mode": "remove", "engineAfter": "LOG_ONLY",
+    "changes": [{"op": "engineMode", "from": "ENFORCE", "to": "LOG_ONLY"},
+                *({"op": "delete", "name": n, "from": {"enforcementMode": "ACTIVE"}}
+                  for n in POLICY_NAMES)],
+}
+REAL_ENFORCE = {
+    "kind": "deploy", "mode": "enforce", "engineAfter": "LOG_ONLY", "stopEnforcing": False,
+    "changes": [{"op": "create", "name": n} for n in POLICY_NAMES],
+}
+REAL_SWITCH = {
+    "kind": "engine", "mode": "enforce", "engineAfter": "ENFORCE",
+    "changes": [{"op": "engineMode", "from": "LOG_ONLY", "to": "ENFORCE"}],
+}
+RESET_PLAN = {"kind": "reset", "mode": "remove", "changes": []}
+REMOVE_WITH_GUARDS = {
+    **REAL_REMOVE,
+    "changes": [*REAL_REMOVE["changes"], {"op": "guard", "name": "pb_x_allow"},
+                {"op": "unguard", "name": "pb_x_allow"}],
+}
+
+
+def applied_plan(db, steward, monkeypatch, plan, claimed):
+    """Request, confirm and run an apply whose plan file is ``plan``."""
+    monkeypatch.setattr(runner, "run", lambda st, cmd, **kw: (
+        runner.Outcome(0, json.dumps({"run": "r1", "status": "complete"}), "")
+        if cmd.action == "complete" else runner.Outcome(0, "{}", "")))
+    from tests.test_greenlight_runner import _plan_files, _request_apply
+
+    _plan_files(steward, {"0003-plan": plan})
+    conv = service.open_conversation(db, "default", steward, "u1", ME)
+    with project_context(PROJECT):
+        row = _request_apply(db, steward, conv, "0003-plan", claimed)[0]
+    done = changes.confirm(db, steward, row.id, ME, "u1", row.code, background=None)
+    db.refresh(done)
+    assert done.status == "executed", done.result
+    return done
+
+
+@pytest.mark.parametrize("label,plan,claimed,archived", [
+    ("a real Remove", REAL_REMOVE, "remove", True),
+    ("a reset plan with no changes", RESET_PLAN, "remove", True),
+    ("a Remove with guard and unguard ops", REMOVE_WITH_GUARDS, "remove", True),
+    ("an Enforce (deploy, creates)", REAL_ENFORCE, "enforce", False),
+    ("a Switch to enforce (engine)", REAL_SWITCH, "switch_to_enforce", False),
+])
+def test_only_a_real_full_remove_archives_the_folders(
+        db, steward, monkeypatch, dashboards, label, plan, claimed, archived):
+    folder = make_folder(steward, ME)
+    done = applied_plan(db, steward, monkeypatch, plan, claimed)
+    assert folder.exists() is (not archived), label
+    assert ("gateway_reset" in done.result) is archived, label
+    assert dashboards.asked == ([f"PolicyBuilder-{GW}"] if archived else []), label
+    # what the rule reads is what the ledger recorded of the plan
+    assert reset.removes_everything(done.plan) is archived, label
+
+
+def test_the_rule_reads_the_summary_the_card_stores_not_the_plan_file(steward):
+    """`state.plan_summary` keeps `kind` and each change's op (and name / from / to)."""
+    from tests.test_greenlight_runner import _plan_files
+
+    _plan_files(steward, {"0003-plan": REAL_REMOVE})
+    summary = state.plan_summary(steward.project_dir, "0003-plan")
+    assert summary["kind"] == "remove"
+    assert [c["op"] for c in summary["changes"]] == ["engineMode", "delete", "delete", "delete",
+                                                      "delete"]
+    assert reset.removes_everything(summary)
+    assert state.plan_kind(steward.project_dir, "0003-plan") == "remove"
 
 
 def test_a_remove_plan_is_a_full_removal_only_when_nothing_is_created_or_updated():

@@ -2419,7 +2419,6 @@
     "greenlight_steward.busy": "The steward is still answering in this conversation. Wait for it to finish.",
     "greenlight_steward.bad_message": "Write a message of up to 20,000 characters.",
     "greenlight_steward.read_only_reset": "This gateway has started over; this conversation is read-only.",
-    "greenlight_steward.read_only_completed": "This conversation is completed and read-only. Start a new chat for another change.",
     "greenlight_steward.read_only_not_owner": "This conversation was started by someone else, so you can only read it.",
     "greenlight_steward.memory_delete_failed": "The conversation's memory could not be deleted just now, so the conversation was kept. Try again in a moment.",
     "greenlight_change.closed": "This change was already decided, or it expired. Ask the steward to propose it again.",
@@ -13230,7 +13229,6 @@
         },
         "readOnly": {
           "reset": "This gateway has started over; this conversation is read-only",
-          "completed": "This conversation is completed and read-only. Start a new chat for another change.",
           "not_owner": "{{name}} started this conversation, so you can only read it."
         },
         "contextLost": "The assistant doesn't remember the earlier part of this conversation",

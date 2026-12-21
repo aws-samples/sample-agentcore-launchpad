@@ -329,6 +329,8 @@ describe("V2 Greenlight history", () => {
     expect(notice(conversationOf({ context_lost: true })))
       .toContain("The assistant doesn&#x27;t remember the earlier part of this conversation");
     expect(notice(conversationOf(), historyOf([], false))).toContain("greenlight-memory-down");
+    // a completed conversation of the caller's own can still be continued: no read-only notice
+    expect(notice(conversationOf({ status: "completed" }))).not.toContain("greenlight-readonly");
     expect(notice(conversationOf())).not.toContain("greenlight-readonly");
   });
 

@@ -150,3 +150,18 @@ def test_the_history_routes_are_classified():
                 ("GET", "/api/greenlight-steward/changes"),
                 ("DELETE", "/api/greenlight-steward/conversations/{conversation_id}")):
         assert ROUTE_POLICY[key] == PERM_PROJECT_USE
+
+
+def test_my_own_completed_conversation_stays_continuable_and_someone_elses_is_read_only(
+        greenlight):
+    me = _member_principal()
+    mine = route_conversation(me, "qa-user", title="mine")
+    theirs = route_conversation("user:someone-else", "ana", title="hers")
+    closed = {"exitCode": 0, "result": {}, "run": {"closed": True}}
+    for conversation_id, owner in ((mine, me), (theirs, "user:someone-else")):
+        route_change(conversation_id, owner, "executed", result=closed,
+                     created_at=datetime(2026, 12, 20, tzinfo=UTC))
+    own = greenlight.client.get(f"{BASE}/conversations/{mine}", headers=HEADERS).json()
+    other = greenlight.client.get(f"{BASE}/conversations/{theirs}", headers=HEADERS).json()
+    assert own["status"] == "completed" and own["read_only"] is False
+    assert other["status"] == "completed" and other["read_only_reason"] == "not_owner"

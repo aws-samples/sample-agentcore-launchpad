@@ -349,9 +349,9 @@ def run_turn(
                        f"a message is 1-{MAX_MESSAGE_CHARS} characters", status_code=422)
     agent = installed_agent(db, conversation.workspace_id)
     binding.require_usable(steward.account, steward.region, steward.config)
-    # a read-only conversation takes no turn: the gateway started over, or it completed
-    history.require_writable(conversation, change_rows(db, conversation.id),
-                             conversation.owner_principal)
+    # a read-only conversation takes no turn: its gateway started over (a completed one
+    # goes on: the next change of the lab's sequence is asked for in the same chat)
+    history.require_writable(conversation, conversation.owner_principal)
     _claim(db, conversation.id)
     actor = scoped_actor(agent.id, conversation.owner)
     try:

@@ -2419,7 +2419,6 @@
     "greenlight_steward.busy": "助手仍在回复本会话，请等它完成。",
     "greenlight_steward.bad_message": "消息不能超过 20,000 个字符。",
     "greenlight_steward.read_only_reset": "这个网关已重新开始，这段对话只能回看。",
-    "greenlight_steward.read_only_completed": "这段对话已完成，只能回看。要再做变更，请新开一个对话。",
     "greenlight_steward.read_only_not_owner": "这段对话由其他人发起，你只能回看。",
     "greenlight_steward.memory_delete_failed": "暂时无法删除这段对话的记忆，所以对话被保留了。请稍后再试。",
     "greenlight_change.closed": "此变更已处理或已过期，请让助手重新提出。",
@@ -13230,7 +13229,6 @@
         },
         "readOnly": {
           "reset": "这个网关已重新开始，这段对话只能回看",
-          "completed": "这段对话已完成，只能回看。要再做变更，请新开一个对话。",
           "not_owner": "这段对话由 {{name}} 发起，你只能回看。"
         },
         "contextLost": "助手不记得这段对话之前的内容",

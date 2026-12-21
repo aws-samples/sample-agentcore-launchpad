@@ -47,7 +47,11 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_DIR = "archive"
 ARCHIVE_RETENTION = timedelta(days=90)
-# a plan of these kinds, with no change that leaves a policy in place, empties the set
+# a plan of these kinds, with no change that leaves a policy in place, empties the set.
+# Checked against plugin 0.2.2's own plans: a Remove is `remove` with one engineMode and a
+# delete per policy (it always removes everything the project put on the gateway), `reset`
+# has no changes, and the ops the plugin emits are create, update, delete, engineMode, guard
+# and unguard, so only create / update (and the harmless extras below) leave a policy in place
 REMOVE_PLAN_KINDS = frozenset({"remove", "reset"})
 LEAVES_POLICY = frozenset({"create", "update", "replace", "add", "upsert", "keep"})
 LOCK_WAIT_S = 120

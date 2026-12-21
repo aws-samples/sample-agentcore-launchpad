@@ -254,8 +254,8 @@ describe("V3 Greenlight history", () => {
     expect(reset).toContain('data-reason="reset"');
     expect(notice(conversationOf({ read_only: true, read_only_reason: "not_owner", owner: "ben", owned: false })))
       .toContain("ben started this conversation, so you can only read it.");
-    expect(notice(conversationOf({ read_only: true, read_only_reason: "completed", status: "completed" })))
-      .toContain("completed and read-only");
+    // a completed conversation of the caller's own is not read-only: no notice, the thread stays open
+    expect(notice(conversationOf({ status: "completed" }))).not.toContain("v3-greenlight-readonly");
     expect(notice(conversationOf())).not.toContain("v3-greenlight-readonly");
   });
 

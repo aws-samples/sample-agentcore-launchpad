@@ -121,8 +121,9 @@ export interface GreenlightTranscriptRow {
 
 /** Derived from the conversation's changes, never stored (there is no "abandoned"). */
 export type GreenlightConversationStatus = "awaiting" | "in_progress" | "completed";
-/** Why a conversation can only be read: the gateway started over, it completed, or it is someone else's. */
-export type GreenlightReadOnlyReason = "reset" | "completed" | "not_owner";
+/** Why a conversation can only be read: the gateway started over, or it is someone else's
+ *  (a completed conversation of the caller's own can still be continued). */
+export type GreenlightReadOnlyReason = "reset" | "not_owner";
 
 /** One entry of the gateway's history (and the head of an opened conversation). */
 export interface GreenlightHistoryItem {

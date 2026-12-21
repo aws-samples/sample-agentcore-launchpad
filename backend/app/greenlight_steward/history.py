@@ -11,9 +11,11 @@ be edited. The status is derived from the conversation's changes, never stored:
 * else ``in_progress``. There is no "abandoned" state.
 
 Read-only (``read_only_reason``): the gateway started over since the conversation began
-(``reset``: a full Remove archived the plugin's project folders), the conversation is
-``completed``, or somebody else started it (``not_owner``). The reasons are checked in
-that order; whichever applies, no turn runs and no card is confirmed.
+(``reset``: a full Remove archived the plugin's project folders), or somebody else started
+it (``not_owner``). The reasons are checked in that order; whichever applies, no turn runs
+and no card is confirmed. A **completed** conversation is not read-only for the one who
+started it: an apply that closes the plugin's run only changes its status, so a chat can
+go on to the next change (the lab does Approve, Enforce and Switch to enforce in one).
 """
 
 from __future__ import annotations
@@ -109,11 +111,11 @@ def derive_status(rows: list[GreenlightChange], moment: datetime | None = None) 
     return IN_PROGRESS
 
 
-def read_only_reason(row: GreenlightConversation, status: str, principal: str) -> str | None:
+def read_only_reason(row: GreenlightConversation, principal: str) -> str | None:
+    """Why ``principal`` can only read the conversation, or ``None``. The derived status
+    plays no part: completed is a label, not a lock."""
     if row.reset_at is not None:
         return "reset"
-    if status == COMPLETED:
-        return "completed"
     if row.owner_principal != principal:
         return "not_owner"
     return None
@@ -153,7 +155,7 @@ def summary(
 ) -> dict[str, Any]:
     moment = moment or now()
     status = derive_status(rows, moment)
-    reason = read_only_reason(row, status, principal)
+    reason = read_only_reason(row, principal)
     return {
         "id": row.id,
         "title": title_of(row),
@@ -246,11 +248,9 @@ def scope_changes(
 # ---------------------------------------------------------------------------
 
 
-def require_writable(row: GreenlightConversation, rows: list[GreenlightChange],
-                     principal: str) -> None:
+def require_writable(row: GreenlightConversation, principal: str) -> None:
     """No new turn in a read-only conversation (409, with the reason)."""
-    status = derive_status(rows)
-    reason = read_only_reason(row, status, principal)
+    reason = read_only_reason(row, principal)
     if reason is not None:
         raise AppError(
             _READ_ONLY_CODES[reason],
@@ -262,12 +262,10 @@ def require_writable(row: GreenlightConversation, rows: list[GreenlightChange],
 
 _READ_ONLY_CODES = {
     "reset": "greenlight_steward.read_only_reset",
-    "completed": "greenlight_steward.read_only_completed",
     "not_owner": "greenlight_steward.read_only_not_owner",
 }
 _READ_ONLY_MESSAGES = {
     "reset": "This gateway has started over; this conversation is read-only.",
-    "completed": "This conversation is completed and read-only; start a new chat.",
     "not_owner": "This conversation was started by someone else and is read-only.",
 }
 

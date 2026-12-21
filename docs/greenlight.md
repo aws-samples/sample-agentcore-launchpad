@@ -170,10 +170,12 @@ can use the steward there (within the current project). Each entry shows when it
 | Completed (已完成) | otherwise, the last change that ran closed the plugin's run (`result.run.closed`) |
 | In progress (进行中) | anything else. There is no "abandoned" state |
 
-**Read-only.** A conversation can be read, not continued, when its gateway started over (below),
-when it is completed, or when somebody else started it: no new turn runs and no card is
-confirmed. A completed conversation is read-only because the plugin's run is closed; a
-further change (for example Switch to enforce after Enforce) starts in a new chat.
+**Read-only.** A conversation can be read, not continued, when its gateway started over
+(below) or when somebody else started it: no new turn runs and no card is confirmed. **Completed
+is a label, not a lock**: your own completed conversation stays open, because an apply that
+closes the plugin's run only changes its status, and the lab does Approve, a policy-level
+Enforce and Switch to enforce in one chat. The page still reopens by itself only an awaiting or
+in-progress conversation of yours (below), never a completed one.
 
 **Opening the page.** A `?conversation=` in the URL wins. Otherwise the page reopens your own
 most recent conversation on this gateway that is awaiting confirmation or in progress and had
@@ -238,7 +240,7 @@ A full Remove deletes every policy of the project from the gateway but used to l
 folder, so the next conversation asked for "version 2" on a gateway with no policy.
 
 After a **full Remove has run** (the change ran with exit code 0, and its plan is a `remove` or
-`reset` plan that creates or updates nothing), Launchpad:
+`reset` plan that creates or updates nothing; checked against real 0.2.2 plans: a Remove is one `engineMode` and a `delete` per policy, a `reset` has no changes), Launchpad:
 
 1. **moves** the project folders of **every owner** on that gateway (not only the member who ran
    Remove) to `data/greenlight-steward/projects/archive/<folder name>-<UTC timestamp>` (for
