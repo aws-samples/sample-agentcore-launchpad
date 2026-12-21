@@ -16,18 +16,21 @@ export function ChangeCard({
   change,
   busy,
   error,
+  readOnly = false,
   onConfirm,
   onReject,
 }: {
   change: GreenlightChange;
   busy: "confirm" | "reject" | null;
   error: string | null;
+  /** a read-only conversation (or the "all changes" list): no Confirm / Reject */
+  readOnly?: boolean;
   onConfirm: (code: string) => void;
   onReject: () => void;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
-  const pending = isPending(change);
+  const pending = isPending(change) && !readOnly;
   const matches = codeMatches(typed, change.code);
   const result = resultText(change.result);
   const run = runNote(change);
@@ -37,7 +40,9 @@ export function ChangeCard({
       <div className="head">
         <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
         <Tag tone={changeTone(change.status)} dot={isRunning(change)} testId="greenlight-change-status">
-          {t(`v2.greenlight.status.${change.status}`)}
+          {change.status === "pending" && !change.code
+            ? t("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
+            : t(`v2.greenlight.status.${change.status}`)}
         </Tag>
         {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
           <span className="v2-muted">{t("v2.greenlight.decidedBy", { name: change.decided_by })}</span>

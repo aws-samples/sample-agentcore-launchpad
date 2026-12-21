@@ -13,19 +13,21 @@ import {
   type GreenlightChange,
   type GreenlightChangeStatus,
   type GreenlightPreview,
+  type GreenlightScopeChange,
   type GreenlightScopeInfo,
   type GreenlightScopeRequest,
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
 import {
-  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resultText, runNote,
+  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, readOnlyKey, resultText, runNote,
   type GreenlightLiveRow,
 } from "../../lib/greenlight";
 import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
 import { useProject } from "../../workspace/project-context";
 import { useLoad } from "../hooks";
 import { Reasoned } from "../reason";
-import { Btn, Chip, Empty, Notice, PageHead, Panel, type Signal, Skeleton } from "../ui";
+import { Btn, Chip, Empty, Filters, Notice, PageHead, Panel, type Signal, Skeleton } from "../ui";
+import { V3GreenlightHistory, V3GreenlightNotices } from "./greenlight-history";
 
 /**
  * Greenlight (V3) — AWS Greenlight for Agents for one gateway, the V3 twin of
@@ -147,46 +149,83 @@ function Scoped({ scope, request, project }: {
 }) {
   const { t } = useTranslation();
   const s = useGreenlightSession(request, project);
+  const [tab, setTab] = useState<"conversation" | "all">("conversation");
   const usable = scope.preview.usable;
+  const readOnly = s.conversation?.read_only ?? false;
+  const readOnlyText = readOnly && s.conversation
+    ? t(readOnlyKey(s.conversation.read_only_reason) ?? "", { name: s.conversation.owner })
+    : null;
+  const showAll = (next: "conversation" | "all") => {
+    setTab(next);
+    if (next === "all") void s.loadAllChanges();
+  };
   return (
     <>
       <V3PreviewNotice preview={scope.preview} />
       <div className="v3-greenlight-grid">
-        <Panel
-          title={t("v2.greenlight.threadTitle")}
-          end={
-            <Btn size="sm" disabled={!usable} disabledReason={t("v3.greenlight.reason.preview")} onClick={() => void s.start()}
-              data-testid="v3-greenlight-new">
-              <Plus size={13} /> {t("v2.greenlight.newConversation")}
-            </Btn>
-          }
-        >
-          {s.error && <Notice s="act">{s.error}</Notice>}
-          {!s.conversationId ? (
-            <p className="v3-greenlight-hint" data-testid="v3-greenlight-start">{t("v2.greenlight.startHint")}</p>
-          ) : !s.conversation ? (
-            <Skeleton />
-          ) : (
-            <V3GreenlightThread
-              rows={s.rows}
-              busy={s.busy}
-              input={s.input}
-              blocked={!usable ? t("v3.greenlight.reason.preview")
-                : s.conversation.busy && !s.busy ? t("v3.greenlight.reason.turnRunning") : null}
-              onInput={s.setInput}
-              onSend={() => void s.send()}
-            />
-          )}
-        </Panel>
+        <div className="v3-greenlight-main">
+          <Panel
+            title={t("v2.greenlight.history.title")}
+            end={
+              <Btn size="sm" disabled={!usable} disabledReason={t("v3.greenlight.reason.preview")} onClick={() => void s.start()}
+                data-testid="v3-greenlight-new">
+                <Plus size={13} /> {t("v2.greenlight.newConversation")}
+              </Btn>
+            }
+          >
+            <V3GreenlightHistory history={s.history} currentId={s.conversationId} onOpen={s.select}
+              onDelete={s.remove} />
+          </Panel>
+          <Panel title={t("v2.greenlight.threadTitle")}>
+            {s.error && <Notice s="act">{s.error}</Notice>}
+            <V3GreenlightNotices conversation={s.conversation} history={s.history} />
+            {!s.conversationId ? (
+              <p className="v3-greenlight-hint" data-testid="v3-greenlight-start">{t("v2.greenlight.startHint")}</p>
+            ) : !s.conversation ? (
+              <Skeleton />
+            ) : (
+              <V3GreenlightThread
+                rows={s.rows}
+                busy={s.busy}
+                input={s.input}
+                blocked={!usable ? t("v3.greenlight.reason.preview")
+                  : readOnlyText ? readOnlyText
+                  : s.conversation.busy && !s.busy ? t("v3.greenlight.reason.turnRunning") : null}
+                onInput={s.setInput}
+                onSend={() => void s.send()}
+              />
+            )}
+          </Panel>
+        </div>
         <div className="v3-greenlight-side">
-          <Panel title={t("v2.greenlight.changesTitle")}>
-            <V3GreenlightChanges
-              changes={s.changes}
-              acting={s.acting}
-              cardError={s.cardError}
-              onConfirm={(c, code) => void s.decide(c, "confirm", code)}
-              onReject={(c) => void s.decide(c, "reject")}
-            />
+          <Panel
+            title={t("v2.greenlight.changesTitle")}
+            end={
+              <Filters
+                value={tab}
+                options={[
+                  { value: "conversation", label: t("v2.greenlight.history.tabConversation") },
+                  { value: "all", label: t("v2.greenlight.history.tabAll") },
+                ]}
+                onChange={showAll}
+              />
+            }
+          >
+            {tab === "conversation" ? (
+              <V3GreenlightChanges
+                changes={s.changes}
+                acting={s.acting}
+                cardError={s.cardError}
+                readOnly={readOnly}
+                onConfirm={(c, code) => void s.decide(c, "confirm", code)}
+                onReject={(c) => void s.decide(c, "reject")}
+              />
+            ) : (
+              <V3GreenlightAllChanges
+                changes={s.allChanges}
+                onOpen={(id) => { s.select(id); setTab("conversation"); }}
+              />
+            )}
           </Panel>
           <V3GreenlightFacts scope={scope} />
         </div>
@@ -231,8 +270,9 @@ export function V3GreenlightThread({
               </div>
             </div>
           ) : row.role === "tool" ? (
-            <div key={i} className="v3-msg tool" data-testid="v3-greenlight-tool">
+            <div key={i} className="v3-msg tool" data-testid="v3-greenlight-tool" data-ok={row.ok === undefined ? undefined : String(row.ok)}>
               {t(`v2.greenlight.tool.${row.text}`, t("v2.greenlight.toolCalled"))}
+              {row.ok === false && <> · <span data-testid="v3-greenlight-tool-failed">{t("v2.greenlight.toolFailed")}</span></>}
             </div>
           ) : row.role === "launchpad" ? (
             <div key={i} className="v3-msg tool" data-testid="v3-greenlight-note">{row.text}</div>
@@ -287,18 +327,21 @@ export function V3ChangeCard({
   change,
   busy,
   error,
+  readOnly = false,
   onConfirm,
   onReject,
 }: {
   change: GreenlightChange;
   busy: "confirm" | "reject" | null;
   error: string | null;
+  /** a read-only conversation (or the "all changes" list): no Confirm / Reject */
+  readOnly?: boolean;
   onConfirm: (code: string) => void;
   onReject: () => void;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
-  const pending = isPending(change);
+  const pending = isPending(change) && !readOnly;
   const result = resultText(change.result);
   const run = runNote(change);
   const inputId = `v3-greenlight-code-${change.id}`;
@@ -307,7 +350,11 @@ export function V3ChangeCard({
       <header>
         <ShieldCheck size={14} aria-hidden="true" />
         <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
-        <Chip s={SIGNAL[change.status]}>{t(`v2.greenlight.status.${change.status}`)}</Chip>
+        <Chip s={SIGNAL[change.status]}>
+          {change.status === "pending" && !change.code
+            ? t("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
+            : t(`v2.greenlight.status.${change.status}`)}
+        </Chip>
         {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
           <span className="v3-greenlight-hint">{t("v2.greenlight.decidedBy", { name: change.decided_by })}</span>
         )}
@@ -395,12 +442,14 @@ export function V3GreenlightChanges({
   changes,
   acting,
   cardError,
+  readOnly = false,
   onConfirm,
   onReject,
 }: {
   changes: GreenlightChange[];
   acting: GreenlightAction | null;
   cardError: { id: string; message: string } | null;
+  readOnly?: boolean;
   onConfirm: (change: GreenlightChange, code: string) => void;
   onReject: (change: GreenlightChange) => void;
 }) {
@@ -416,9 +465,52 @@ export function V3GreenlightChanges({
           change={c}
           busy={acting?.id === c.id ? acting.kind : null}
           error={cardError?.id === c.id ? cardError.message : null}
+          readOnly={readOnly}
           onConfirm={(code) => onConfirm(c, code)}
           onReject={() => onReject(c)}
         />
+      ))}
+    </div>
+  );
+}
+
+/** Every change on this gateway, newest first; each card links to the conversation that
+ *  produced it (a deleted conversation leaves the card, not the link). */
+export function V3GreenlightAllChanges({
+  changes,
+  onOpen,
+}: {
+  changes: GreenlightScopeChange[] | null;
+  onOpen: (conversationId: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (changes === null) return <p className="v3-greenlight-hint">{t("v2.common.loading")}</p>;
+  if (changes.length === 0) {
+    return <p className="v3-greenlight-hint" data-testid="v3-greenlight-all-empty">{t("v2.greenlight.history.allEmpty")}</p>;
+  }
+  return (
+    <div className="v3-greenlight-changes" data-testid="v3-greenlight-all-changes">
+      {changes.map((c) => (
+        <div key={c.id} className="v3-greenlight-scoped">
+          <V3ChangeCard change={c} busy={null} error={null} readOnly onConfirm={() => undefined} onReject={() => undefined} />
+          <div className="v3-greenlight-origin">
+            {c.conversation.exists ? (
+              <>
+                <span className="v3-greenlight-hint">
+                  {t("v2.greenlight.history.startedBy", { name: c.conversation.owner ?? "" })}
+                </span>
+                <Btn size="sm" kind="ghost" onClick={() => onOpen(c.conversation.id)}
+                  data-testid={`v3-greenlight-view-${c.id}`}>
+                  {t("v2.greenlight.history.viewConversation")}
+                </Btn>
+              </>
+            ) : (
+              <span className="v3-greenlight-hint" data-testid={`v3-greenlight-gone-${c.id}`}>
+                {t("v2.greenlight.history.conversationGone")}
+              </span>
+            )}
+          </div>
+        </div>
       ))}
     </div>
   );

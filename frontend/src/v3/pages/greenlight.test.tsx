@@ -3,11 +3,20 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../i18n";
-import type { GreenlightChange, GreenlightPreview } from "../../lib/api/greenlight";
+import type {
+  GreenlightChange,
+  GreenlightConversation,
+  GreenlightHistory,
+  GreenlightHistoryItem,
+  GreenlightPreview,
+  GreenlightScopeChange,
+} from "../../lib/api/greenlight";
 import { sortChanges } from "../../lib/greenlight";
 import { hostedGroups, v3TwinOf } from "../nav";
+import { V3GreenlightHistory, V3GreenlightNotices } from "./greenlight-history";
 import {
   V3ChangeCard,
+  V3GreenlightAllChanges,
   V3GreenlightChanges,
   V3GreenlightFacts,
   V3GreenlightGate,
@@ -163,3 +172,169 @@ describe("V3 Greenlight page", () => {
     expect(v3TwinOf("/v2/greenlight", "?gateway=gw1")).toBe("/v3/greenlight?gateway=gw1");
   });
 });
+
+const entry = (over: Partial<GreenlightHistoryItem> = {}): GreenlightHistoryItem => ({
+  id: "h1", title: "A refund never exceeds the order", owner: "ana", owned: true,
+  status: "in_progress", read_only: false, read_only_reason: null, context_lost: false,
+  scope: { kind: "gateway", gateway_id: "orders-gw-abcdefghij" },
+  created_at: "2026-12-18T10:00:00", last_activity_at: "2026-12-18T10:30:00+00:00", ...over,
+});
+const historyOf = (items: GreenlightHistoryItem[], ready = true): GreenlightHistory => ({
+  items, resume: null, memory: { wanted: true, configured: ready, ready },
+});
+const conversationOf = (over: Partial<GreenlightConversation> = {}): GreenlightConversation => ({
+  ...entry(), busy: false, transcript: [], pending_changes: [], memory_backed: true, ...over,
+});
+const noop = async () => undefined;
+
+describe("V3 Greenlight history", () => {
+  beforeAll(async () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    await i18n.changeLanguage("en");
+  });
+
+  it("lists the gateway's conversations: title, who started it, when, and the status", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightHistory
+        history={historyOf([
+          entry({ id: "mine", title: "My rule", owned: true, status: "awaiting" }),
+          entry({ id: "theirs", title: "Ben's rule", owned: false, owner: "ben", status: "completed" }),
+          entry({ id: "going", title: "Another", status: "in_progress" }),
+        ])}
+        currentId="mine" onOpen={() => undefined} onDelete={noop}
+      />,
+    );
+    expect(html).toContain("My rule");
+    expect(html).toContain("started by ben");
+    expect(html).toContain("Awaiting confirmation");
+    expect(html).toContain("Completed");
+    expect(html).toContain("In progress");
+    expect(html.match(/>You</g)).toHaveLength(2);
+    expect(html).toContain('data-testid="v3-greenlight-history-mine"');
+    expect(html).toMatch(/data-current="true"[^>]*data-testid="v3-greenlight-history-mine"/);
+    // only a conversation of the caller's can be deleted
+    expect(html).toContain('data-testid="v3-greenlight-history-delete-mine"');
+    expect(html).not.toContain('data-testid="v3-greenlight-history-delete-theirs"');
+  });
+
+  it("marks a conversation whose gateway started over", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightHistory
+        history={historyOf([entry({ id: "old", read_only: true, read_only_reason: "reset" }), entry({ id: "new" })])}
+        currentId={null} onOpen={() => undefined} onDelete={noop}
+      />,
+    );
+    expect(html.match(/v3-greenlight-history-reset/g)).toHaveLength(1);
+    expect(html).toContain("Gateway started over");
+  });
+
+  it("says so when the gateway has no conversation yet", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightHistory history={historyOf([])} currentId={null} onOpen={() => undefined} onDelete={noop} />,
+    );
+    expect(html).toContain("No conversations on this gateway yet.");
+  });
+
+  it("explains why a conversation can only be read", () => {
+    const notice = (conversation: GreenlightConversation) =>
+      renderToStaticMarkup(<V3GreenlightNotices conversation={conversation} history={historyOf([])} />);
+    const reset = notice(conversationOf({ read_only: true, read_only_reason: "reset" }));
+    expect(reset).toContain("This gateway has started over; this conversation is read-only");
+    expect(reset).toContain('data-reason="reset"');
+    expect(notice(conversationOf({ read_only: true, read_only_reason: "not_owner", owner: "ben", owned: false })))
+      .toContain("ben started this conversation, so you can only read it.");
+    expect(notice(conversationOf({ read_only: true, read_only_reason: "completed", status: "completed" })))
+      .toContain("completed and read-only");
+    expect(notice(conversationOf())).not.toContain("v3-greenlight-readonly");
+  });
+
+  it("says what the assistant no longer remembers, and that the Memory is down, without blocking", () => {
+    const lost = renderToStaticMarkup(
+      <V3GreenlightNotices conversation={conversationOf({ context_lost: true, memory_backed: false })}
+        history={historyOf([])} />,
+    );
+    expect(lost).toContain("The assistant doesn&#x27;t remember the earlier part of this conversation");
+    expect(lost).not.toContain("v3-greenlight-memory-down");
+    const down = renderToStaticMarkup(
+      <V3GreenlightNotices conversation={conversationOf()} history={historyOf([], false)} />,
+    );
+    expect(down).toContain('data-testid="v3-greenlight-memory-down"');
+    expect(down).toContain("Conversations still work");
+  });
+
+  it("a read-only conversation's cards offer no Confirm or Reject", () => {
+    const pending = change();
+    const open = renderToStaticMarkup(
+      <V3GreenlightChanges changes={[pending]} acting={null} cardError={null}
+        onConfirm={() => undefined} onReject={() => undefined} />,
+    );
+    expect(open).toContain("v3-greenlight-confirm");
+    const readOnly = renderToStaticMarkup(
+      <V3GreenlightChanges changes={[pending]} acting={null} cardError={null} readOnly
+        onConfirm={() => undefined} onReject={() => undefined} />,
+    );
+    expect(readOnly).not.toContain("v3-greenlight-confirm");
+    expect(readOnly).not.toContain("v3-greenlight-change-code");
+    expect(readOnly).toContain("Switch to enforce");
+  });
+
+  it("the thread replays tool calls as the live thread showed them, a failed one marked", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightThread
+        rows={[
+          { role: "user", text: "规则" },
+          { role: "tool", text: "greenlight_read", ok: true },
+          { role: "tool", text: "greenlight_run", ok: false },
+        ]}
+        busy={false} input="" blocked={null} onInput={() => undefined} onSend={() => undefined}
+      />,
+    );
+    expect(html).toContain("read the skill");
+    expect(html).toContain("ran a Greenlight action");
+    expect(html.match(/data-testid="v3-greenlight-tool-failed"/g)).toHaveLength(1);
+    expect(html).toMatch(/data-testid="v3-greenlight-tool" data-ok="true"/);
+  });
+});
+
+describe("V3 Greenlight, all changes on the gateway", () => {
+  beforeAll(async () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    await i18n.changeLanguage("en");
+  });
+
+  const scoped = (over: Partial<GreenlightScopeChange> = {}): GreenlightScopeChange => ({
+    ...change({ id: "x1", status: "executed", code: undefined, decided_by: "ana" }),
+    conversation: { id: "h1", exists: true, title: "My rule", owner: "ana" }, ...over,
+  });
+
+  it("each card links to the conversation that produced it; the list has no Confirm", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightAllChanges
+        changes={[scoped(), scoped({ id: "x2", status: "pending", code: "ABC234" })]}
+        onOpen={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="v3-greenlight-view-x1"');
+    expect(html).toContain("View conversation");
+    expect(html).toContain("started by ana");
+    expect(html).not.toContain("v3-greenlight-confirm");
+  });
+
+  it("a deleted conversation leaves its card, without a link", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightAllChanges
+        changes={[scoped({ conversation: { id: "h9", exists: false, title: "", owner: null } })]}
+        onOpen={() => undefined}
+      />,
+    );
+    expect(html).toContain("The conversation was deleted");
+    expect(html).not.toContain("v3-greenlight-view-x1");
+    expect(html).toContain("v3-greenlight-change-x1");
+  });
+
+  it("says so when the gateway has no change yet", () => {
+    expect(renderToStaticMarkup(<V3GreenlightAllChanges changes={[]} onOpen={() => undefined} />))
+      .toContain("No change has been proposed on this gateway yet.");
+  });
+});
+

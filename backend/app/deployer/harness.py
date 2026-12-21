@@ -21,7 +21,12 @@ from app.deployer.network import describe as describe_network
 from app.deployer.pipeline import StageContext, StageResult, register_method
 from app.harness_tool_access import gateway_target_selectors, selected_tool_patterns
 from app.models.ledger import Agent
-from app.schemas.agent import DEFAULT_GPT_MAX_TOKENS, AgentSpec, is_openai_model_id
+from app.schemas.agent import (
+    DEFAULT_GPT_MAX_TOKENS,
+    AgentSpec,
+    MemoryConfig,
+    is_openai_model_id,
+)
 from app.services import (
     agent_iam,
     context_layer_gateway,
@@ -642,8 +647,44 @@ def _attribute_to_project(
     return out
 
 
+def _dedicated_memory_preset(agent: Agent) -> bool:
+    key = getattr(agent, "system_key", None)
+    if not key:
+        return False
+    from app.system_agents.presets import get_preset
+
+    preset = get_preset(key)
+    return bool(preset and preset.dedicated_memory)
+
+
+def _with_dedicated_memory(agent: Agent, spec: AgentSpec, workspace: WorkspaceContext) -> AgentSpec:
+    """The spec as this deploy builds the harness and its role from it.
+
+    A preset with a dedicated Memory (the Greenlight steward) stores only the intent
+    (``memory.short_term``): the Memory is the workspace's own, found in its resource
+    map once the provision stage has ensured it. With it, the harness gets that Memory
+    and the role a grant scoped to exactly it; without it (it could not be created) the
+    harness is built with memory explicitly disabled — never the service's managed
+    default — and the steward still works, only without resuming a reclaimed session."""
+    key = getattr(agent, "system_key", None)
+    if not key:
+        return spec
+    from app.greenlight_steward import memory as steward_memory
+    from app.system_agents.presets import get_preset
+
+    preset = get_preset(key)
+    if preset is None or not preset.dedicated_memory:
+        return spec
+    found = steward_memory.memory_of(workspace)
+    memory = (
+        MemoryConfig(short_term=True, long_term=False, memory_id=found[0]) if found
+        else MemoryConfig(short_term=False, long_term=False, memory_id=None)
+    )
+    return spec.model_copy(update={"memory": memory})
+
+
 def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
-    spec = AgentSpec(**agent.spec)
+    spec = _with_dedicated_memory(agent, AgentSpec(**agent.spec), ctx.workspace)
     if agent.system_key:
         from app.system_agents.service import require_dedicated_role
 
@@ -718,6 +759,15 @@ def _stage_package(ctx: StageContext, agent: Agent) -> StageResult:
 
 def _stage_provision(ctx: StageContext, agent: Agent, iam_client: Any = None) -> StageResult:
     spec = AgentSpec(**agent.spec)
+    if _dedicated_memory_preset(agent):
+        # before the role: its memory grant is scoped to this Memory. A Memory that cannot
+        # be had leaves the harness memory-disabled (``_with_dedicated_memory``)
+        from app.greenlight_steward import memory as steward_memory
+
+        steward_memory.ensure(ctx.workspace, control_client(ctx.workspace), ctx.log)
+        spec = _with_dedicated_memory(agent, spec, ctx.workspace)
+        ctx.scratch["create_params"] = _attribute_to_project(
+            ctx, agent, _build_live_params(spec, ctx.workspace, ctx.scratch.get("assistant_pin")))
     pin = ctx.scratch.get("assistant_pin")
     reviewed_gw: dict[str, str] | None = None
     if pin and spec.knowledge_bases:
@@ -808,7 +858,9 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
             params = ctx.scratch.get("create_params")
             if params is None:  # resume/update path without scratch — regenerate
                 params = _attribute_to_project(
-                    ctx, row, _build_live_params(AgentSpec(**row.spec), ctx.workspace, pin)
+                    ctx, row, _build_live_params(
+                        _with_dedicated_memory(row, AgentSpec(**row.spec), ctx.workspace),
+                        ctx.workspace, pin)
                 )
             if pin:
                 # the last check before the write: the reviewed resources still are

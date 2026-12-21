@@ -23,7 +23,8 @@ Scope (reverse creation order, dependents before the shared substrate):
      launchpad-agent-execution-role is never matched, nor is a role whose
      policies name another Region (IAM is account-global; that role serves
      another deployment's agent)
-  5. AgentCore memory  (launchpad_memory-*)
+  5. AgentCore memory  (launchpad_memory-*, and the Greenlight steward's
+     launchpad_greenlight_memory-*)
   6. AgentCore registry (launchpad-registry) — records must be gone first
   7. Skill Lab exec worker (launchpad_skill_lab_worker runtime + its IAM role);
      its image tags and the skill-lab/ S3 prefix live in stack-owned ECR/S3
@@ -55,6 +56,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
+from app.greenlight_steward.memory import MEMORY_NAME as GREENLIGHT_MEMORY_NAME  # noqa: E402
 from app.services import agent_iam  # noqa: E402
 from app.services import bootstrap as bs  # noqa: E402
 from app.services.agentcore import policy as policy_api  # noqa: E402
@@ -275,7 +277,8 @@ def collect_targets(region: str) -> list[tuple[str, str, str]]:
 
     memories = control.list_memories(maxResults=100).get("memories", [])
     for mem in memories:
-        if mem["id"].startswith(f"{bs.MEMORY_NAME}-"):
+        # the shared memory, and the Greenlight steward's own (short-term events only)
+        if mem["id"].startswith((f"{bs.MEMORY_NAME}-", f"{GREENLIGHT_MEMORY_NAME}-")):
             targets.append(("memory", mem["id"], mem["arn"]))
 
     registries = registry_control.list_registries(maxResults=100).get("registries", [])

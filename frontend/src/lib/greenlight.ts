@@ -3,9 +3,13 @@
  * build, the change list the cards render, and what a card may offer. Nothing here
  * renders or fetches.
  */
+import { parseTimestamp } from "./timestamps";
 import type {
   GreenlightChange,
   GreenlightChangeStatus,
+  GreenlightConversationStatus,
+  GreenlightHistoryItem,
+  GreenlightReadOnlyReason,
   GreenlightTranscriptRow,
 } from "./api/greenlight";
 
@@ -19,11 +23,14 @@ export interface GreenlightLiveRow {
   role: "user" | "assistant" | "launchpad" | "tool" | "error";
   text: string;
   streaming?: boolean;
+  /** a tool row: whether the call worked (unset while it runs); never its output */
+  ok?: boolean;
 }
 
 export type GreenlightTurnEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "tool_call"; data: { name: string } }
+  | { event: "tool_result"; data: { name: string; ok: boolean } }
   | { event: "tool"; data: { name: string } }
   | { event: "change"; data: GreenlightChange }
   | { event: "heartbeat"; data: Record<string, never> }
@@ -31,7 +38,9 @@ export type GreenlightTurnEvent =
   | { event: "done"; data: { conversation_id: string } };
 
 export function rowsFromTranscript(rows: GreenlightTranscriptRow[]): GreenlightLiveRow[] {
-  return rows.map((r) => ({ role: r.role, text: r.text }));
+  return rows.map((r) => (r.role === "tool" && typeof r.ok === "boolean"
+    ? { role: r.role, text: r.text, ok: r.ok }
+    : { role: r.role, text: r.text }));
 }
 
 /** One SSE event folded into the live rows (a new array; the input is untouched). */
@@ -45,6 +54,15 @@ export function applyTurnEvent(rows: GreenlightLiveRow[], ev: GreenlightTurnEven
       return [...rows, { role: "assistant", text: ev.data.text, streaming: true }];
     case "tool_call":
       return [...endStreaming(rows), { role: "tool", text: ev.data.name }];
+    case "tool_result": {
+      // the call that just returned is the last tool row still without an answer
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i].role === "tool" && rows[i].ok === undefined) {
+          return [...rows.slice(0, i), { ...rows[i], ok: ev.data.ok }, ...rows.slice(i + 1)];
+        }
+      }
+      return rows;
+    }
     case "error":
       return [...endStreaming(rows), { role: "error", text: ev.data.message || ev.data.code || "" }];
     case "done":
@@ -184,4 +202,51 @@ export function runNote(change: GreenlightChange): { key: string; values: Record
   }
   if (run.reason === "not_applied") return { key: "v2.greenlight.runOpenRetry", values: {} };
   return { key: "v2.greenlight.runOpenBlocked", values: { reason: run.reason ?? "unknown" } };
+}
+
+// ---------------------------------------------------------------------------
+// history
+// ---------------------------------------------------------------------------
+
+export type HistoryTone = "orange" | "blue" | "green";
+
+/** The chip a history entry wears: awaiting your confirmation, in progress, completed. */
+export function statusTone(status: GreenlightConversationStatus): HistoryTone {
+  return status === "awaiting" ? "orange" : status === "completed" ? "green" : "blue";
+}
+
+/** The i18n key of the line explaining why a conversation can only be read (none when it can be continued). */
+export function readOnlyKey(reason: GreenlightReadOnlyReason | null): string | null {
+  return reason ? `v2.greenlight.history.readOnly.${reason}` : null;
+}
+
+/** Whether a card may offer Confirm / Reject: the conversation can be continued by the caller. */
+export const canDecide = (conversation: Pick<GreenlightHistoryItem, "read_only"> | null) =>
+  !!conversation && !conversation.read_only;
+
+/** An entry's title, or the placeholder key when its conversation has none. */
+export const historyTitle = (item: Pick<GreenlightHistoryItem, "title">) => item.title.trim();
+
+/** A start time as the history shows it (the browser's locale; ledger times are UTC). */
+export function formatStarted(iso: string | null | undefined): string {
+  const date = parseTimestamp(iso);
+  return date
+    ? date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : "";
+}
+
+/** The i18n key of a history entry's status label. */
+export const statusKey = (status: GreenlightConversationStatus) => `v2.greenlight.history.status.${status}`;
+
+/**
+ * The conversation the page opens by itself when it loads: the one the server named
+ * (the caller's own unfinished chat of the last 24 hours), but only when the URL names
+ * none and the page has not decided yet; otherwise nothing (a URL always wins).
+ */
+export function reopenTarget(
+  urlConversation: string | null,
+  resume: string | null,
+  alreadyDecided: boolean,
+): string | null {
+  return alreadyDecided || urlConversation ? null : resume;
 }

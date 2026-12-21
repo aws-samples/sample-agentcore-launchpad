@@ -112,22 +112,67 @@ export interface GreenlightChange {
 }
 
 export interface GreenlightTranscriptRow {
-  role: "user" | "assistant" | "launchpad";
+  role: "user" | "assistant" | "launchpad" | "tool";
   text: string;
   at: string;
+  /** a tool row only: whether the call worked (its output is never stored) */
+  ok?: boolean;
 }
 
-export interface GreenlightConversation {
+/** Derived from the conversation's changes, never stored (there is no "abandoned"). */
+export type GreenlightConversationStatus = "awaiting" | "in_progress" | "completed";
+/** Why a conversation can only be read: the gateway started over, it completed, or it is someone else's. */
+export type GreenlightReadOnlyReason = "reset" | "completed" | "not_owner";
+
+/** One entry of the gateway's history (and the head of an opened conversation). */
+export interface GreenlightHistoryItem {
   id: string;
-  scope: { kind: "refund_lab" | "gateway"; gateway_id: string | null };
+  /** the first user question; not editable */
+  title: string;
+  /** who started it */
   owner: string;
+  /** the caller started it */
+  owned: boolean;
+  status: GreenlightConversationStatus;
+  read_only: boolean;
+  read_only_reason: GreenlightReadOnlyReason | null;
+  /** the assistant does not remember the earlier part (its session was reclaimed, no Memory events) */
+  context_lost: boolean;
+  scope: { kind: "refund_lab" | "gateway"; gateway_id: string | null };
+  created_at: string | null;
+  last_activity_at: string;
+}
+
+export interface GreenlightConversation extends GreenlightHistoryItem {
   busy: boolean;
   transcript: GreenlightTranscriptRow[];
   pending_changes: GreenlightChange[];
-  created_at: string | null;
+  /** its turns are written to the steward's dedicated Memory */
+  memory_backed: boolean;
+}
+
+/** Whether the steward can resume a conversation after its Runtime session is reclaimed. */
+export interface GreenlightMemoryState {
+  wanted: boolean;
+  configured: boolean;
+  ready: boolean;
+}
+
+export interface GreenlightHistory {
+  items: GreenlightHistoryItem[];
+  /** the caller's own unfinished conversation active in the last 24 h, the page reopens it */
+  resume: string | null;
+  memory: GreenlightMemoryState;
+}
+
+/** A change of the gateway's "all changes" list, with the conversation that produced it. */
+export interface GreenlightScopeChange extends GreenlightChange {
+  conversation: { id: string; exists: boolean; title: string; owner: string | null };
 }
 
 const base = "/api/greenlight-steward";
+const scopeQuery = (scope: GreenlightScopeRequest) =>
+  scope.kind === "gateway" ? `?kind=gateway&gateway_id=${encodeURIComponent(scope.gateway_id)}` : "?kind=refund_lab";
 const conversation = (id: string) => `${base}/conversations/${encodeURIComponent(id)}`;
 const change = (id: string) => `${base}/changes/${encodeURIComponent(id)}`;
 
@@ -135,6 +180,12 @@ export const greenlightApi = {
   status: (project: string | null) => getJson<GreenlightStatus>(base, project),
   gateway: (gatewayId: string, project: string | null) =>
     getJson<GreenlightScopeInfo>(`${base}/gateways/${encodeURIComponent(gatewayId)}`, project),
+  history: (scope: GreenlightScopeRequest, project: string | null) =>
+    getJson<GreenlightHistory>(`${base}/conversations${scopeQuery(scope)}`, project),
+  scopeChanges: (scope: GreenlightScopeRequest, project: string | null) =>
+    getJson<GreenlightScopeChange[]>(`${base}/changes${scopeQuery(scope)}`, project),
+  deleteConversation: (id: string, project: string | null) =>
+    sendJson<{ deleted: string; memory_events: number }>(conversation(id), "DELETE", undefined, project),
   createConversation: (scope: GreenlightScopeRequest, project: string | null) =>
     sendJson<GreenlightConversation>(`${base}/conversations`, "POST", { scope }, project),
   conversation: (id: string, project: string | null) =>

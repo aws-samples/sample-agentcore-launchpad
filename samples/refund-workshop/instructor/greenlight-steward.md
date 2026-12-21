@@ -31,14 +31,21 @@ and `test_greenlight_general.py`.
 
 | Part | Where | Identity |
 |---|---|---|
-| The model loop (GPT-6.1 Sol, `global.openai.gpt-6.1-sol`, Converse; `model_id` overrides it) | AgentCore Harness `greenlight-steward` | the preset's own execution role: model invoke, read of its versioned skill prefix, telemetry. No Greenlight, IAM, CloudWatch-dashboard or AgentCore-control permission. In the workshop it carries `launchpad-permissions-boundary`, which the workshop instance adds to every role the console creates |
+| The model loop (GPT-6.1 Sol, `global.openai.gpt-6.1-sol`, Converse; `model_id` overrides it) | AgentCore Harness `greenlight-steward` | the preset's own execution role: model invoke, read of its versioned skill prefix, telemetry, and the event and record actions on its own Memory (`launchpad_greenlight_memory-*`, below). No Greenlight, IAM, CloudWatch-dashboard or AgentCore-control permission. In the workshop it carries `launchpad-permissions-boundary`, which the workshop instance adds to every role the console creates |
 | Reading the plugin's `SKILL.md` and `references/*.md` | Launchpad backend (inline function `greenlight_read`) | none (local files) |
 | Every Greenlight action (`sh scripts/run …`) | Launchpad backend, as a subprocess in the plugin folder (inline function `greenlight_run`) | the console's own identity: in the workshop the instance's role (session name = instance id) — the same role the learner holds, through the profile `launchpad-greenlight` whose `credential_process` is `app.greenlight_steward.credentials` |
 | Approve, Enforce, Switch to enforce, Rollback, Remove, Accept | Launchpad backend, only after `POST /api/greenlight-steward/changes/{id}/confirm` with the change's one-time code, by the conversation's owner | the same console identity; the ledger row `greenlight_changes` records who confirmed, when, the exact command and what it returned |
 | Greenlight's simulation-result writes | Greenlight service, through FAS | the caller of `SimulatePolicies` (the console identity) |
 
-The boundary is not widened. The Harness role needs nothing from it beyond model
-invoke and telemetry; every Greenlight call is made by the console identity, whose
+The Harness role needs from the boundary model invoke, telemetry and, since the
+conversation history, its own Memory: `bedrock-agentcore:CreateEvent`, `GetEvent`,
+`ListEvents`, `DeleteEvent`, `ListSessions`, `ListActors`, `RetrieveMemoryRecords`,
+`GetMemoryRecord` and `ListMemoryRecords` on
+`arn:aws:bedrock-agentcore:<region>:<account>:memory/launchpad_greenlight_memory-*`. A
+boundary that does not allow them leaves the harness unable to load or write the
+conversation history: write the grant into `launchpad-permissions-boundary` before the
+pre-class install, and check it as the section below says. Every Greenlight call is made by
+the console identity, whose
 permissions the workshop's participant policy already scopes to the lab gateway,
 policy engine and `PolicyBuilder-<gateway id>` dashboard: the three Greenlight actions,
 that dashboard, CreatePolicy / UpdatePolicy / DeletePolicy / UpdateGateway on the lab's
@@ -54,6 +61,29 @@ line or in the stdin JSON must name the lab's own resources; and the project's s
 settings are read back and checked before every action. The operator guide's
 [Security boundary](../../../docs/greenlight.md#security-boundary-and-enabling-prerequisites)
 section has the details and what is left to do.
+
+## Conversation history and its Memory
+
+The page lists the conversations on the lab gateway for everyone in the lab project (each
+with who started it, its status and a start time), reopens a learner's own unfinished chat,
+shows every change on the gateway in a second tab, and keeps a conversation going after its
+Runtime session is reclaimed (15 minutes idle): the steward's turns go to a Memory of its own,
+`launchpad_greenlight_memory`, short-term events only, kept 90 days. The preset's install job
+creates it, so the pre-class install gets it with no extra step; **install or update the preset
+after the console is updated** (it shows as skill version 0.3.0). Check on the instance after
+the install:
+
+- `GET /api/greenlight-steward/conversations?kind=refund_lab` (with `X-Project: refund-lab`)
+  answers `memory: {"wanted": true, "configured": true, "ready": true}`;
+- a conversation reopened after more than 15 minutes still answers from its earlier turns.
+
+If the boundary or the console identity denies the Memory, nothing else breaks: the steward is
+installed with memory disabled (or its history cannot be written), conversations work, and the
+page shows "conversation memory is unavailable". A full **Remove** starts the lab gateway over:
+the plugin's project folders of every learner for that gateway move to
+`data/greenlight-steward/projects/archive/` and their earlier conversations turn read-only, so
+the next chat asks "Approve as version 1" again (`docs/greenlight.md`, "A gateway that starts
+over"). Do not delete `projects/archive/`; it is purged after 90 days.
 
 ## Results bucket
 

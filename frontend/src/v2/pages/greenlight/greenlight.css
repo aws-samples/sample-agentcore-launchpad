@@ -20,3 +20,15 @@
 .v2 .v2-greenlight-change .confirm .row .v2-input { width: 120px; text-transform: uppercase; }
 .v2 .v2-greenlight-change .confirm .hint { font-size: 12px; }
 .v2 [data-testid="greenlight-facts"] .mono { word-break: break-all; }
+
+/* history of the gateway's conversations, and the reading side of a conversation */
+.v2 .v2-greenlight-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.v2 .v2-greenlight-history li { display: flex; gap: 6px; align-items: stretch; }
+.v2 .v2-greenlight-history .entry { flex: 1; min-width: 0; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--v2-line); border-radius: 6px; background: var(--v2-card); color: inherit; cursor: pointer; font: inherit; }
+.v2 .v2-greenlight-history li.current .entry { border-color: var(--v2-primary, var(--v2-ink)); box-shadow: 0 0 0 2px var(--v2-fill); }
+.v2 .v2-greenlight-history .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.v2 .v2-greenlight-history .meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.v2 .v2-greenlight-history .delete { border: 1px solid var(--v2-line); border-radius: 6px; background: transparent; padding: 0 10px; cursor: pointer; font-size: 16px; line-height: 1; }
+.v2 .v2-greenlight-notice { margin-bottom: 12px; }
+.v2 .v2-greenlight-scoped { display: flex; flex-direction: column; gap: 6px; }
+.v2 .v2-greenlight-scoped .origin { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }

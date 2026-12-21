@@ -7221,8 +7221,16 @@ tells the coding agent the BYOC contract.
 plugin; otherwise `/api/system-agents` lists only the architect, and `is_reserved_name`
 is unchanged. It is a managed Harness on `global.openai.gpt-6.1-sol` (overridable as
 `settings.greenlight_steward.model_id`) with no tools at create (`allowedTools: []`, no
-AWS Knowledge MCP, memory disabled), so its execution role holds model invoke, its
-versioned skill prefix and telemetry only.
+AWS Knowledge MCP), so its execution role holds model invoke, its versioned skill prefix,
+telemetry and a Memory grant scoped to its own Memory (below). Unlike the architect, which
+runs with memory disabled, the steward's turns are written to a dedicated AgentCore Memory
+(`launchpad_greenlight_memory`: short-term events only, no strategy, events kept 90 days),
+created by the preset's install / repair job (`deployer.harness._stage_provision`,
+`greenlight_steward/memory.py`) and kept in the workspace resource map. A Runtime session
+is reclaimed after 15 minutes idle; the Harness then loads the stored history on the next
+invoke of the same session id, so the conversation goes on. A Memory that cannot be created
+or read never blocks the steward: it is deployed with memory disabled and the page says a
+conversation cannot resume.
 
 A conversation has one scope (`app/greenlight_steward/scopes.py`): a gateway the
 workspace manages in Launchpad (Manage tags) with a policy engine attached, opened from
@@ -7249,6 +7257,24 @@ Harness session:
 Each conversation owner has their own plugin project folder per scope. Spoke
 (cross-account) workspaces are not supported yet: the spoke role template grants no
 Greenlight actions.
+
+**History** (`greenlight_steward/history.py`). A gateway's conversations are listed to
+everyone who can use the steward there, each labelled with who started it; the title is the
+first user question. The status is derived from the conversation's changes (a live pending
+change: awaiting confirmation; the last change that ran closed the plugin's run
+(`result.run.closed`): completed; else in progress). A conversation is read-only when its
+gateway started over, when it is completed, or when somebody else started it; the page
+reopens the caller's own unfinished conversation of the last 24 hours when the URL names
+none (`GET /conversations` → `resume`). The transcript also stores one row per tool call
+(name and success only). Conversations are deleted 90 days after their last activity
+(scheduler task `greenlight.retention`), or by their owner at once, together with their
+Memory events; change cards and audit records stay (changes carry their own scope).
+
+**A gateway that starts over** (`greenlight_steward/reset.py`). The plugin decides whether
+to ask "Approve as version N?" from the version saved in its project folder. After a full
+Remove runs (exit 0, a `remove` / `reset` plan that creates or updates nothing), every
+owner's folder for that gateway moves to `projects/archive/<name>-<UTC timestamp>` (purged
+after 90 days) and every earlier conversation on the gateway becomes read-only.
 
 Results go to the artifacts bucket under `greenlight/<scope>/` unless the settings name
 another location. The preview's Regions and an optional account allowlist are checked
