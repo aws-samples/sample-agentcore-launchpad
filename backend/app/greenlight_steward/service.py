@@ -92,7 +92,8 @@ def owned_conversation(
     db: Session, workspace_id: str, conversation_id: str, principal: str
 ) -> GreenlightConversation:
     row = db.get(GreenlightConversation, conversation_id)
-    if row is None or row.workspace_id != workspace_id or row.owner_principal != principal:
+    if (row is None or row.workspace_id != workspace_id or row.owner_principal != principal
+            or row.deleting_at is not None):
         raise NotFoundError("greenlight conversation", conversation_id)
     return row
 
@@ -103,7 +104,7 @@ def visible_conversation(
     """Any conversation of this workspace the project filter lets through: whoever may use
     the steward on its gateway reads it (read-only unless it is theirs)."""
     row = db.get(GreenlightConversation, conversation_id)
-    if row is None or row.workspace_id != workspace_id:
+    if row is None or row.workspace_id != workspace_id or row.deleting_at is not None:
         raise NotFoundError("greenlight conversation", conversation_id)
     return row
 
@@ -294,6 +295,7 @@ def _claim(db: Session, conversation_id: str) -> None:
     claimed = db.execute(
         update(GreenlightConversation)
         .where(GreenlightConversation.id == conversation_id,
+               GreenlightConversation.deleting_at.is_(None),
                or_(GreenlightConversation.busy.is_(False),
                    GreenlightConversation.updated_at < _now() - STALE_CLAIM))
         .values(busy=True, updated_at=_now())

@@ -26,6 +26,7 @@ from app.evaluation.online_routers import router as online_eval_router
 from app.evaluation.pipeline_routers import router as eval_pipelines_router
 from app.evaluation.routers import router as evaluation_router
 from app.evaluation.service import resume_interrupted_runs
+from app.greenlight_steward.history import resume_deletions as resume_greenlight_deletions
 from app.greenlight_steward.routers import router as greenlight_steward_router
 from app.optimization.canary_routers import router as runtime_canaries_router
 from app.optimization.canary_service import (
@@ -320,6 +321,7 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     app.include_router(share_annotate_router)
     if resume_jobs:
         clear_stale_turn_claims()  # only a live request of THIS process can hold one
+        resume_greenlight_deletions()  # Memory events a restart left to delete
         resumed = resume_pending_jobs()
         if resumed:
             logging.getLogger("launchpad").info(

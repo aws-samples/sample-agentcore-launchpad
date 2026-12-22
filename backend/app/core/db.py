@@ -506,6 +506,8 @@ def _migrate(bind) -> None:
          "ALTER TABLE greenlight_conversations ADD COLUMN memory_id VARCHAR(128)"),
         ("greenlight_conversations", "memory_actor",
          "ALTER TABLE greenlight_conversations ADD COLUMN memory_actor VARCHAR(200)"),
+        ("greenlight_conversations", "deleting_at",
+         "ALTER TABLE greenlight_conversations ADD COLUMN deleting_at DATETIME"),
         ("greenlight_changes", "scope_kind",
          "ALTER TABLE greenlight_changes ADD COLUMN scope_kind VARCHAR(16)"),
         ("greenlight_changes", "scope_ref",

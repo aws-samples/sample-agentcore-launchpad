@@ -53,6 +53,9 @@ class GreenlightConversation(ProjectOwned, Base):
     # the gateway started over (a full Remove archived its project folders) after this
     # conversation began: it can only be read back (decision 15)
     reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # its owner (or retention) deleted it and Memory events are still being removed: it is
+    # shown to nobody, and the row stays until none is left (``history.finish_deletions``)
+    deleting_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # the dedicated Memory this conversation's turns are written to, and the actor id they
     # are written under (``greenlight_steward.memory``): where a delete removes the events
     # from. NULL = the conversation has no Memory events (before the Memory, or none).
