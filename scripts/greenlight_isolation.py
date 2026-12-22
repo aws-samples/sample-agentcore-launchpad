@@ -262,6 +262,9 @@ def check_inputs(args: argparse.Namespace) -> dict:
     if dogwood and not dogwood.is_file():
         raise SetupError(f"{dogwood} is not a file")
     projects = Path(args.projects_dir).resolve()
+    for path in (plugin, projects):
+        if any(c.isspace() or c == ":" for c in str(path)):
+            raise SetupError(f"{path} holds a space or a colon, which a unit cannot take")
     return {"plugin": plugin, "backend": backend, "uv": uv.resolve(), "dogwood": dogwood,
             "projects": projects}
 

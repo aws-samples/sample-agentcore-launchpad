@@ -488,7 +488,9 @@ def test_a_project_folder_that_is_a_symlink_is_refused(box, tmp_path):
 
 
 @pytest.mark.parametrize("change", [{"user": "root"}, {"user": "ubuntu"}, {"protocol": 1},
-                                    {"plugin_dir": "relative"}])
+                                    {"plugin_dir": "relative"},
+                                    {"projects_dir": "/srv/a b/projects"},
+                                    {"plugin_dir": "/opt/a:b"}, {"dogwood": "bin/dogwood"}])
 def test_the_launcher_refuses_a_bad_configuration(box, change):
     with pytest.raises(launcher.Refused):
         launcher.check_config({**box.config, **change})
@@ -543,6 +545,13 @@ def test_the_unit_drops_privileges_and_filters_metadata(box):
     assert "SECRET+KEY" not in text and "TOKENTOKEN" not in text
     assert command[-6:] == ["preflight", "/run/greenlight/manifest.json", "sh", "scripts/run",
                             "project.config", "show"]
+
+
+def test_the_plugins_arguments_are_not_rewritten_by_systemd(box):
+    box.request["argv"] = [*box.request["argv"], "--title", "Refunds over ${LIMIT}"]
+    command = _unit(box)
+    assert "--expand-environment=no" in command[:command.index("--")]
+    assert command[-1] == "Refunds over ${LIMIT}"
 
 
 def test_a_check_has_no_credentials_and_no_project(box):
@@ -635,12 +644,16 @@ def test_the_preflight_refuses_readable_secrets_and_other_projects(tmp_path, box
     secret.write_text("x")
     data = {"mode": "run", "hidden": [str(secret), str(tmp_path / "gone")],
             "project_dir": str(box.project), "plugin_dir": str(tmp_path / "no-plugin"),
+            "project_id": launcher.folder_identity(str(box.project)),
             "tools_dir": str(tmp_path / "no-tools")}
     (box.projects / "another").mkdir()
     problems = launcher.filesystem_problems(data)
     assert f"{secret} is readable" in problems
     assert not [p for p in problems if "gone" in p]
     assert "other project folders are visible" in problems
+    assert "the project folder is not the one that was lent" not in problems
+    swapped = launcher.filesystem_problems({**data, "project_id": [0, 0]})
+    assert "the project folder is not the one that was lent" in swapped
 
 
 def _preflight(tmp_path, monkeypatch, *, problems, mode="run"):

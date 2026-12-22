@@ -144,9 +144,14 @@ def check_config(data: object) -> dict:
     for key in ("user", "backend_user", *_CONFIG_PATHS):
         if not isinstance(data.get(key), str) or not data[key]:
             raise Refused(f"the sandbox configuration has no {key}")
-    for key in _CONFIG_PATHS:
-        if not os.path.isabs(data[key]) or os.path.normpath(data[key]) != data[key]:
-            raise Refused(f"the sandbox configuration's {key} is not a clean absolute path")
+    for key in (*_CONFIG_PATHS, "dogwood"):
+        value = data.get(key) or ""
+        if key != "dogwood" or value:
+            if not os.path.isabs(value) or os.path.normpath(value) != value:
+                raise Refused(f"the sandbox configuration's {key} is not a clean absolute path")
+            # a unit property would read them as several paths, or as source:destination
+            if any(c.isspace() or c == ":" for c in value):
+                raise Refused(f"the sandbox configuration's {key} holds a space or a colon")
     if data["user"] in ("root", data["backend_user"]):
         raise Refused("the sandbox user must be neither root nor the backend's user")
     if not isinstance(data.get("dogwood", ""), str) or not isinstance(data.get("deny", []), list):
@@ -282,6 +287,11 @@ def hand_over(path: str, uid: int, gid: int) -> None:
                     continue
                 entry = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
                 try:
+                    # what was opened, not what was listed a moment ago
+                    held = os.fstat(entry)
+                    if not stat.S_ISDIR(held.st_mode) and not (
+                            stat.S_ISREG(held.st_mode) and held.st_nlink == 1):
+                        raise Refused("the project folder changed while it was handed over")
                     os.fchown(entry, uid, gid)
                     os.fchmod(entry, 0o700 if folder else 0o600)
                 finally:
@@ -466,8 +476,9 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
         # stopping the instance that answers the request stops the sandbox with it
         *([f"BindsTo={service}", f"After={service}"] if service else []),
     ]
+    # the plugin's arguments go through as they are: no ${...} substitution by systemd
     command = ["/usr/bin/systemd-run", "--pipe", "--wait", "--collect", "--quiet",
-               f"--unit={unit}"]
+               "--expand-environment=no", f"--unit={unit}"]
     command += [f"--property={p}" for p in properties]
     command += [f"--setenv={k}={v}" for k, v in environment(config, request).items()]
     command += ["--", "/usr/bin/python3", "-I", launcher, "preflight",
@@ -475,6 +486,16 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
     if request["mode"] == "run":
         command += request["argv"]
     return command
+
+
+def folder_identity(path: str) -> list[int]:
+    """Device and inode of the folder itself (a bind mount keeps both)."""
+    fd = open_folder(path)
+    try:
+        info = os.fstat(fd)
+    finally:
+        os.close(fd)
+    return [info.st_dev, info.st_ino]
 
 
 def manifest(config: dict, request: dict, uid: int, gid: int, backend_uid: int,
@@ -486,6 +507,9 @@ def manifest(config: dict, request: dict, uid: int, gid: int, backend_uid: int,
         "protocol": PROTOCOL, "mode": request["mode"], "uid": uid, "gid": gid,
         "backend_uid": backend_uid, "hidden": sorted(set(hidden)),
         "plugin_dir": config["plugin_dir"], "project_dir": request.get("project_dir"),
+        # the backend owns the folder's parent: it must not swap in another one
+        "project_id": (folder_identity(request["project_dir"])
+                       if request.get("project_dir") else None),
         "tools_dir": config["tools_dir"], "dogwood": config.get("dogwood", ""),
         "region": request["region"],
     }
@@ -903,6 +927,9 @@ def filesystem_problems(data: dict) -> list[str]:
     problems = [f"{path} is readable" for path in data["hidden"] if _readable(path)]
     project = data.get("project_dir")
     if data["mode"] == "run":
+        info = os.stat(project)
+        if [info.st_dev, info.st_ino] != data["project_id"]:
+            problems.append("the project folder is not the one that was lent")
         if not os.access(project, os.W_OK):
             problems.append("the project folder is not writable")
         if os.listdir(os.path.dirname(project)) != [os.path.basename(project)]:
