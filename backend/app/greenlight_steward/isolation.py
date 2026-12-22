@@ -303,6 +303,12 @@ def run(steward: binding.Steward, command: commands.Command, *, timeout: float) 
     if code == host.EXIT_TOO_LARGE:
         return runner.too_large_outcome()
     if code == host.EXIT_STOPPED:
+        # the launcher may have died before it handed the folder back
+        try:
+            reclaim(cfg, steward.project_dir)
+        except Exception as exc:  # noqa: BLE001 — the next use of the folder tries again
+            logger.warning("greenlight: a project folder was not taken back (%s)",
+                           type(exc).__name__)
         return runner.interrupted_outcome(stdout)
     return runner.Outcome(code, stdout, err.decode("utf-8", "replace"))
 
