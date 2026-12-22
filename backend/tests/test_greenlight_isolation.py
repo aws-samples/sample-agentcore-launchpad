@@ -15,6 +15,7 @@ Hermetic: no sudo, no systemd, no AWS. Pinned:
 * ``admin_only`` keeps members out of every steward route.
 """
 
+import contextlib
 import dataclasses
 import importlib.util
 import json
@@ -33,10 +34,22 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from app.assistant.sessions import PrivateSessions
 from app.core.config import DATA_DIR
+from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
+from app.core.errors import AppError
+from app.core.project_scope import project_context
 from app.greenlight_steward import binding, commands, isolation, routers, runner, scopes
 from app.greenlight_steward.host import launcher
+from app.models.greenlight import GreenlightConversation
+from app.models.ledger import Agent, ApiKey
+from app.routers import observability as observability_router
+from app.services import agent_access, visibility
+from app.services import observability as observability_service
 from tests.conftest import TEST_PROJECT
+from tests.test_greenlight_general import ENGINE_ARN, FakeControl, NotFound, gateway
+from tests.test_greenlight_general import GW as GENERAL_GW
+from tests.test_greenlight_general import scope as general_scope
 from tests.test_project_gateway import _member_role
 from tests.test_route_policy import admin_session, gated_app, member_session  # noqa: F401
 
@@ -74,7 +87,7 @@ def _steward(tmp_path, monkeypatch, *, isolated=True, scope=SCOPE):
     (plugin / "scripts" / "run").write_text("#!/bin/sh\necho '{\"ran\": true}'\n")
     cfg = binding.StewardConfig(
         plugin_dir=str(plugin),
-        isolation=binding.IsolationConfig(role_arn=ROLE) if isolated else None)
+        **({"isolation": binding.IsolationConfig(role_arn=ROLE)} if isolated else {}))
     return binding.Steward(scope=scope, config=cfg, workspace_id="default", owner="user:1")
 
 
@@ -122,25 +135,52 @@ def _resources(policy):
     return out
 
 
-def test_the_session_policy_names_only_the_scope():
-    policy = json.loads(isolation.session_policy(SCOPE))
+def _actions(policy):
+    out = []
+    for statement in policy["Statement"]:
+        value = statement["Action"]
+        out += [value] if isinstance(value, str) else value
+    return out
+
+
+WRITES = ("bedrock-agentcore:CreatePolicy", "bedrock-agentcore:UpdatePolicy",
+          "bedrock-agentcore:DeletePolicy", "bedrock-agentcore:UpdateGateway",
+          "bedrock-agentcore:InvokeGateway", "bedrock-agentcore:ManageResourceScopedPolicy",
+          "cloudwatch:PutDashboard", "iam:PassRole")
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_the_session_policy_names_only_the_scope(write):
+    policy = json.loads(isolation.session_policy(SCOPE, write=write))
     named = [r for r in _resources(policy) if r != "*"]
     assert named and all(SCOPE.arn_ok(r.removesuffix("*").removesuffix("/").removesuffix(":"))
-                         or r.startswith(f"arn:aws:s3:::{BUCKET}/{SCOPE.results_prefix}")
-                         for r in named)
-    for statement in policy["Statement"]:
-        if statement["Resource"] != "*":
-            continue
-        actions = statement["Action"]
-        # only what IAM cannot limit to a resource, none of it a change
-        assert actions == ["greenlight:*", "bedrock-agentcore:ListGateways",
-                           "logs:DescribeDeliver*", "logs:GetDeliveryDestination"]
-    passrole = [s for s in policy["Statement"] if "iam:PassRole" in s["Action"]]
-    assert passrole[0]["Resource"] == SCOPE.gateway_role_arn
-    assert passrole[0]["Condition"] == {"StringEqualsIfExists": {
+                         or r.startswith(f"arn:aws:s3:::{BUCKET}") for r in named)
+    assert f"arn:aws:s3:::{BUCKET}/greenlight/{GW}/*" in named
+    [everywhere] = [s for s in policy["Statement"] if s["Resource"] == "*"]
+    # only what IAM cannot limit to a resource, none of it a change
+    assert everywhere["Action"] == ["greenlight:*", "bedrock-agentcore:ListGateways",
+                                    "logs:DescribeDeliver*", "logs:GetDeliveryDestination"]
+    [role] = [s for s in policy["Statement"] if s["Resource"] == SCOPE.gateway_role_arn]
+    assert role["Condition"] == {"StringEqualsIfExists": {
         "iam:PassedToService": "bedrock-agentcore.amazonaws.com"}}
-    results = [s for s in policy["Statement"] if s["Action"] == "s3:*Object*"]
-    assert results[0]["Resource"] == f"arn:aws:s3:::{BUCKET}/greenlight/{GW}/*"
+    actions = _actions(policy)
+    # the review's F5: only a confirmed change can write anything
+    assert [a for a in WRITES if a in actions] == (list(WRITES) if write else [])
+    assert not [a for a in actions if a in ("*", "bedrock-agentcore:*")]
+
+
+@pytest.mark.parametrize("confirmed,text,write", [
+    (False, "project.config show --project-dir <project>", False),
+    (True, "project.runs complete --project-dir <project>", False),
+    (False, "agentcore.deploy apply --project-dir <project> --deployment d1", False),
+    (True, "agentcore.deploy apply --project-dir <project> --deployment d1", True),
+    (True, "agentcore.deploy accept --project-dir <project> --answer a", True),
+    (True, "project.approval approve --project-dir <project> --answer a", False),
+])
+def test_only_a_confirmed_change_gets_write_credentials(isolated, confirmed, text, write):
+    command = _command(isolated.steward, text)
+    assert runner.run(isolated.steward, command, confirmed=confirmed).exit_code == 0
+    assert isolated.writes == [write]
 
 
 def test_the_session_policy_fits_long_names_and_refuses_what_does_not():
@@ -149,7 +189,7 @@ def test_the_session_policy_fits_long_names_and_refuses_what_does_not():
         SCOPE, key=long_gw, gateway_id=long_gw, engine_id="e" * 48 + "-0123456789",
         results_prefix=f"greenlight/{long_gw}/",
         gateway_role_arn=f"arn:aws:iam::{ACCOUNT}:role/{'r' * 64}")
-    assert len(isolation.session_policy(long)) <= isolation.MAX_SESSION_POLICY_CHARS
+    assert len(isolation.session_policy(long, write=True)) <= isolation.MAX_SESSION_POLICY_CHARS
     many = dataclasses.replace(long, extra_log_groups=tuple(
         f"/aws/vendedlogs/delivery-{n}/{'x' * 60}" for n in range(12)))
     with pytest.raises(isolation.IsolationError) as err:
@@ -253,7 +293,9 @@ def isolated(tmp_path, monkeypatch):
     answers = [(0, b'{"ok": true}', b"")]
     monkeypatch.setattr(isolation, "launcher_problem", lambda path, source=None: None)
     monkeypatch.setattr(isolation, "socket_problem", lambda path: None)
-    monkeypatch.setattr(isolation, "narrowed_credentials", lambda s, context=None: CREDS)
+    writes = []
+    monkeypatch.setattr(isolation, "narrowed_credentials",
+                        lambda s, context=None, *, write=False: writes.append(write) or CREDS)
     monkeypatch.setattr(runner, "_execute",
                         lambda *a, **k: pytest.fail("a process was started"))
 
@@ -262,7 +304,7 @@ def isolated(tmp_path, monkeypatch):
         return answers[0]
 
     monkeypatch.setattr(launcher, "call", call)
-    return SimpleNamespace(steward=steward, sent=sent, answers=answers)
+    return SimpleNamespace(steward=steward, sent=sent, answers=answers, writes=writes)
 
 
 def test_an_isolated_run_goes_only_through_the_socket(isolated, monkeypatch):
@@ -561,16 +603,55 @@ def test_a_check_has_no_credentials_and_no_project(box):
     assert command[-2:] == ["preflight", "/run/greenlight/manifest.json"]
 
 
-def test_resolvers_never_include_the_metadata_service(tmp_path):
-    path = tmp_path / "resolv.conf"
-    path.write_text("nameserver 169.254.169.253\nnameserver 169.254.169.254\n"
-                    "nameserver fd00:ec2::254\nnameserver 10.0.0.2\nnameserver nonsense\n")
-    assert launcher.resolver_addresses(str(path)) == ["169.254.169.253", "10.0.0.2"]
+def test_an_allowed_resolver_is_never_this_host(tmp_path):
+    stub = tmp_path / "stub"
+    stub.write_text("nameserver 127.0.0.53\noptions edns0 trust-ad\n")
+    upstream = tmp_path / "upstream"
+    upstream.write_text(
+        "nameserver 127.0.0.1\nnameserver 0.0.0.0\nnameserver ::1\nnameserver ::\n"
+        "nameserver ::ffff:127.0.0.53\nnameserver 10.0.0.5\nnameserver 169.254.169.254\n"
+        "nameserver fd00:ec2::254\nnameserver fe80::1%ens5\nnameserver nonsense\n"
+        "nameserver 169.254.169.253\nnameserver 10.0.0.2\n")
+    paths = (str(stub), str(upstream))
+    # the stub alone names nothing usable: the upstream file behind it is read
+    assert launcher.resolver_addresses(["10.0.0.5"], paths) == ["169.254.169.253", "10.0.0.2"]
+    assert launcher.resolver_addresses([], (str(stub),)) == []
+    assert launcher.resolver_addresses([], (str(tmp_path / "absent"),)) == []
+
+
+def test_the_preflight_is_given_every_way_to_this_hosts_services():
+    probes = launcher.probe_addresses(["127.0.0.1", "10.0.0.5", "fe80::1", "2001:db8::5"])
+    assert {"127.0.0.1", "127.0.0.53", "127.0.0.54", "0.0.0.0", "::1", "::", "10.0.0.5",
+            "2001:db8::5"} <= set(probes)
+    assert "fe80::1" not in probes
+
+
+def test_the_canary_listens_outside_and_records_what_answers():
+    with launcher.canary(launcher.host_addresses()) as probes:
+        reached = {host for host, _ in probes}
+        # a wildcard listener answers on every loopback address, resolved's stubs included
+        assert {"127.0.0.1", "127.0.0.53"} <= reached
+
+
+def test_without_a_resolver_elsewhere_the_run_is_refused(box, monkeypatch, tmp_path):
+    _accounts(monkeypatch)
+    monkeypatch.setattr(launcher, "systemd_version", lambda: 259)
+    monkeypatch.setattr(launcher, "host_addresses", lambda: ["10.0.0.5"])
+    monkeypatch.setattr(launcher, "resolver_addresses", lambda own: [])
+    request = launcher.check_request(box.config, box.request, "run")
+    with pytest.raises(launcher.Refused, match="no DNS server"):
+        launcher.execute(box.config, request, None, service="s", run_dir=str(tmp_path))
 
 
 def test_nothing_may_sit_under_the_sandboxes_private_folders():
     with pytest.raises(launcher.Refused, match="/tmp"):
         launcher.tmpfs_tops(["/tmp/projects/x"])
+
+
+def _lend(path, **over):
+    """``hand_over`` as these tests can run it: everyone is the caller."""
+    uid, gid = os.getuid(), os.getgid()
+    launcher.hand_over(str(path), uid, gid, **{"owners": {uid}, "keeper": (uid, gid), **over})
 
 
 def test_lending_the_project_folder_drops_links_and_special_files(tmp_path):
@@ -584,7 +665,7 @@ def test_lending_the_project_folder_drops_links_and_special_files(tmp_path):
     os.link(secret, project / "hard")
     os.mkfifo(project / "pipe")
     (project / ".greenlight" / "config.json").chmod(0o4777)
-    launcher.hand_over(str(project), os.getuid(), os.getgid())
+    _lend(project)
     left = sorted(str(p.relative_to(project)) for p in project.rglob("*"))
     assert left == [".greenlight", ".greenlight/config.json"]
     assert stat.S_IMODE((project / ".greenlight" / "config.json").stat().st_mode) == 0o600
@@ -595,7 +676,73 @@ def test_lending_never_follows_a_symlink_above_the_project_folder(tmp_path):
     (tmp_path / "real" / "project").mkdir(parents=True)
     (tmp_path / "swapped").symlink_to(tmp_path / "real")
     with pytest.raises(OSError):
-        launcher.hand_over(str(tmp_path / "swapped" / "project"), os.getuid(), os.getgid())
+        _lend(tmp_path / "swapped" / "project")
+
+
+def test_a_tree_nested_past_the_depth_limit_is_cut_and_the_folder_stays_usable(tmp_path):
+    """The review's F2: 1500 nested folders broke the hand-back for good."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "kept").write_text("x")
+    here = os.open(project, os.O_RDONLY)
+    for _ in range(1500):
+        os.mkdir("d", dir_fd=here)
+        deeper = os.open("d", os.O_RDONLY, dir_fd=here)
+        os.close(here)
+        here = deeper
+    os.close(os.open("deep-file", os.O_WRONLY | os.O_CREAT, dir_fd=here))
+    os.close(here)
+    _lend(project)
+    _lend(project)  # and again, as the next run would
+    depth, path = 0, project
+    while (path / "d").is_dir():
+        path, depth = path / "d", depth + 1
+    assert depth == launcher.MAX_DEPTH - 1
+    assert (project / "kept").read_text() == "x"
+    assert not [p for p in project.iterdir() if p.name.startswith(".lp-removing")]
+
+
+def test_nothing_is_handed_over_from_a_tree_holding_someone_elses_file(tmp_path, monkeypatch):
+    """The review's F6: root must not give away what neither user owns."""
+    project = tmp_path / "project"
+    (project / "moved-in").mkdir(parents=True)
+    (project / "moved-in" / "root-only").write_text("secret")
+    (project / "link").symlink_to(tmp_path)
+    (project / "moved-in" / "root-only").chmod(0o640)
+    real = launcher._require_ours
+
+    def foreign(info, owners, device, name):
+        real(info, owners if name != "root-only" else set(), device, name)
+
+    monkeypatch.setattr(launcher, "_require_ours", foreign)
+    with pytest.raises(launcher.Refused, match="root-only"):
+        _lend(project)
+    # refused before anything changed: not even the link was removed
+    assert (project / "link").is_symlink()
+    assert stat.S_IMODE((project / "moved-in" / "root-only").stat().st_mode) == 0o640
+
+
+def test_a_folder_of_someone_else_is_refused(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(launcher.Refused, match="belongs to uid"):
+        _lend(project, owners={os.getuid() + 1}, keeper=(os.getuid() + 1, 0))
+
+
+def test_the_folder_is_root_only_while_it_is_handed_over(tmp_path, monkeypatch):
+    """The review's F7: closed first, given to its new owner last."""
+    project = tmp_path / "project"
+    (project / "sub").mkdir(parents=True)
+    (project / "file").write_text("x")
+    top = project.stat().st_ino
+    keeper, owner = (0, 4321), (os.getuid(), os.getgid())
+    chowns = []
+    real = os.fstat
+    monkeypatch.setattr(launcher.os, "fchown",
+                        lambda fd, uid, gid: chowns.append((real(fd).st_ino, (uid, gid))))
+    launcher.hand_over(str(project), *owner, owners={os.getuid()}, keeper=keeper)
+    assert chowns[0] == (top, keeper) and chowns[-1] == (top, owner)
+    assert [c for c in chowns[1:-1] if c[0] == top] == []
 
 
 # ---------------------------------------------------------------------------
@@ -610,7 +757,8 @@ OWN_NAMESPACE = "         0          0          1\n       995        995        
 
 
 def _identity(**over):
-    return {"uid": os.getuid(), "gid": os.getgid(), "backend_uid": os.getuid() + 1, **over}
+    return {"uid": os.getuid(), "gid": os.getgid(), "backend_uid": os.getuid() + 1,
+            "pid_namespace": False, **over}
 
 
 def test_the_preflight_holds_the_identity(monkeypatch):
@@ -628,15 +776,38 @@ def test_the_preflight_holds_the_identity(monkeypatch):
         OWN_NAMESPACE)
     monkeypatch.setattr(os, "getgroups", lambda: [os.getgid(), 27])
     assert launcher.identity_problems(_identity(), GOOD_STATUS, OWN_NAMESPACE)
+    monkeypatch.setattr(os, "getgroups", lambda: [os.getgid()])
+    # where PrivatePIDs applies, the preflight is its namespace's first process
+    [shared] = launcher.identity_problems(_identity(pid_namespace=True), GOOD_STATUS,
+                                          OWN_NAMESPACE)
+    assert "another run could be signalled" in shared
+    monkeypatch.setattr(os, "getpid", lambda: 1)
+    assert launcher.identity_problems(_identity(pid_namespace=True), GOOD_STATUS,
+                                      OWN_NAMESPACE) == []
 
 
-@pytest.mark.parametrize("reachable", ["127.0.0.1", "169.254.169.254",
-                                       "::ffff:169.254.169.254", "fd00:ec2::254"])
+PROBES = [["127.0.0.1", 5001], ["127.0.0.53", 5001], ["10.0.0.5", 5001], ["::1", 5002]]
+
+
+@pytest.mark.parametrize("reachable", ["127.0.0.53", "127.0.0.1", "10.0.0.5", "::1",
+                                       "169.254.169.254", "::ffff:169.254.169.254",
+                                       "fd00:ec2::254"])
 def test_the_preflight_refuses_a_reachable_address(monkeypatch, reachable):
     monkeypatch.setattr(launcher, "_connects",
                         lambda family, address, timeout=0.7: address[0] == reachable)
-    [problem] = launcher.network_problems()
-    assert ("loopback" in problem) if reachable == "127.0.0.1" else (reachable in problem)
+    monkeypatch.setattr(launcher, "_binds", lambda family, address: False)
+    [problem] = launcher.network_problems(PROBES)
+    assert problem.endswith(reachable)
+
+
+def test_the_preflight_refuses_a_listening_sandbox_and_no_probes(monkeypatch):
+    monkeypatch.setattr(launcher, "_connects", lambda family, address, timeout=0.7: False)
+    monkeypatch.setattr(launcher, "_binds", lambda family, address: family == socket.AF_INET)
+    [problem] = launcher.network_problems(PROBES)
+    assert "may listen" in problem
+    monkeypatch.setattr(launcher, "_binds", lambda family, address: False)
+    assert launcher.network_problems(PROBES) == []
+    assert launcher.network_problems([]) == ["the address filter was not checked (no probe)"]
 
 
 def test_the_preflight_refuses_readable_secrets_and_other_projects(tmp_path, box):
@@ -658,25 +829,28 @@ def test_the_preflight_refuses_readable_secrets_and_other_projects(tmp_path, box
 
 def _preflight(tmp_path, monkeypatch, *, problems, mode="run"):
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"mode": mode}))
+    manifest.write_text(json.dumps({"mode": mode, "probes": [], "mark": "m1"}))
     started = []
+    written = []
     monkeypatch.setattr(launcher, "identity_problems", lambda data, text, uid_map: [])
     monkeypatch.setattr(launcher, "filesystem_problems", lambda data: [])
-    monkeypatch.setattr(launcher, "network_problems", lambda: list(problems))
-    monkeypatch.setattr(launcher, "INSIDE_ACK", str(tmp_path / "ack"))
+    monkeypatch.setattr(launcher, "network_problems", lambda probes: list(problems))
+    monkeypatch.setattr(launcher.os, "write", lambda fd, data: written.append((fd, data)))
     monkeypatch.setattr(launcher.os, "makedirs", lambda *a, **k: None)
     monkeypatch.setattr(launcher.os, "execvp", lambda *a: started.append(a))
     code = launcher.preflight([str(manifest), "sh", "scripts/run"])
-    return code, started, tmp_path / "ack"
+    return code, started, written
 
 
 def test_the_preflight_starts_the_plugin_only_when_everything_holds(tmp_path, monkeypatch,
                                                                     capsys):
-    code, started, ack = _preflight(tmp_path, monkeypatch, problems=["metadata answers"])
-    assert code == launcher.EXIT_PREFLIGHT and started == [] and not ack.exists()
+    code, started, written = _preflight(tmp_path, monkeypatch, problems=["metadata answers"])
+    assert code == launcher.EXIT_PREFLIGHT and started == [] and written == []
     assert json.loads(capsys.readouterr().err)["reason"] == "isolation_failed"
-    _, started, ack = _preflight(tmp_path, monkeypatch, problems=[])
-    assert started == [("sh", ["sh", "scripts/run"])] and ack.read_text() == "ok"
+    _, started, written = _preflight(tmp_path, monkeypatch, problems=[])
+    assert started == [("sh", ["sh", "scripts/run"])]
+    # its first bytes on stdout, before the plugin's
+    assert written == [(1, launcher.STARTED_MARK + b"m1\n")]
 
 
 def test_the_preflight_refuses_when_it_cannot_verify(tmp_path, monkeypatch, capsys):
@@ -758,6 +932,9 @@ def test_a_request_that_is_not_one_is_refused(pair, request_):
         launcher.read_request(server)
 
 
+MARK = launcher.STARTED_MARK + b"nonce\n"
+
+
 @pytest.fixture
 def relay(monkeypatch, pair):
     """The relay around an ordinary process instead of a unit: stopping the "unit" kills
@@ -772,11 +949,17 @@ def relay(monkeypatch, pair):
 
     monkeypatch.setattr(launcher, "_end_unit", end)
 
-    def run(code, *, stdin=None, timeout=10.0):
-        server.settimeout(5)
-        return launcher._relay([sys.executable, "-c", code], "unit", stdin, timeout, server)
+    started = []
 
-    return SimpleNamespace(run=run, ended=ended, client=client, server=server)
+    def run(code, *, stdin=None, timeout=10.0, marked=True):
+        server.settimeout(5)
+        if marked:  # the preflight's line, then the plugin
+            code = f"import os; os.write(1, {MARK!r}); " + code
+        return launcher._relay([sys.executable, "-c", code], "unit", stdin, timeout, server,
+                               MARK, started)
+
+    return SimpleNamespace(run=run, ended=ended, client=client, server=server,
+                           started=started)
 
 
 def test_the_relay_streams_both_outputs_and_the_exit_code(relay):
@@ -787,7 +970,15 @@ def test_the_relay_streams_both_outputs_and_the_exit_code(relay):
     frames = _frames(relay.client)
     assert b"".join(p for k, p in frames if k == launcher.STDOUT) == b"HELLO"
     assert b"".join(p for k, p in frames if k == launcher.STDERR) == b"warn"
-    assert relay.ended == []
+    assert relay.ended == [] and relay.started == [True]
+
+
+@pytest.mark.parametrize("output", ["", "x", "\\0launchpad", "no mark at all, a long line"])
+def test_without_the_preflights_mark_nothing_counts_as_started(relay, output):
+    assert relay.run(f"print('{output}', end='')", marked=False) == 0
+    launcher.send_frame(relay.server, launcher.EXIT, b"{}")
+    out = b"".join(p for k, p in _frames(relay.client) if k == launcher.STDOUT)
+    assert relay.started == [] and out == output.replace("\\0", "\0").encode()
 
 
 def test_the_relay_stops_the_unit_at_the_time_limit(relay):
@@ -806,7 +997,7 @@ def test_the_relay_stops_the_unit_when_the_caller_goes_away(relay):
     timer = threading.Timer(0.5, relay.client.close)
     timer.start()
     started = time.monotonic()
-    assert relay.run("import time; time.sleep(30)") == launcher.EXIT_REFUSED
+    assert relay.run("import time; time.sleep(30)") == launcher.EXIT_STOPPED
     assert time.monotonic() - started < 8 and relay.ended == ["unit"]
 
 
@@ -946,11 +1137,14 @@ def test_the_socket_is_the_backend_users_and_the_service_is_held(setup_script):
         assert line in unit
     service = setup_script.service_unit("/home/u/app/data/greenlight-steward/projects")
     for line in ("StandardInput=socket", "StandardOutput=journal", "StandardError=journal",
-                 "NoNewPrivileges=yes", "IPAddressDeny=any", "ProtectSystem=strict",
+                 "NoNewPrivileges=yes", "ProtectSystem=strict",
                  "ExecStart=/usr/bin/python3 -I /usr/local/libexec/launchpad-greenlight/"
                  "launcher serve %n"):
         assert line in service.splitlines()
+    # the launcher listens for the preflight's canary: an address filter would blind it
+    assert not [line for line in service.splitlines() if line.startswith("IPAddress")]
     assert setup_script.PROTOCOL == launcher.PROTOCOL
+    assert setup_script.PID_NAMESPACE_SYSTEMD == launcher.PID_NAMESPACE_SYSTEMD
     with pytest.raises(SystemExit):
         setup_script.service_unit('/srv/a"b')
 
@@ -1044,3 +1238,413 @@ def test_without_admin_only_a_member_is_in_as_before(member_session, monkeypatch
     _greenlight(monkeypatch, admin_only=False)
     r = _call(member_session, "GET", "/api/greenlight-steward/conversations")
     assert r.status_code == 200, r.text
+
+
+# ---------------------------------------------------------------------------
+# F2, F3, F7: what the launcher does around a run, without root
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def rootless(box, tmp_path, monkeypatch):
+    """``execute`` with everything that needs root replaced and recorded."""
+    _accounts(monkeypatch)
+    log = SimpleNamespace(lent=[], taken=[], frames=[], units=[], systemd=259,
+                          relay=lambda started: started.append(True) or 0, take=lambda: None,
+                          lend=lambda: None)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (tmp_path / "root").mkdir()
+    monkeypatch.setattr(launcher, "RUN_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(launcher, "systemd_version", lambda: log.systemd)
+    monkeypatch.setattr(launcher, "host_addresses", lambda: ["10.0.0.5"])
+    monkeypatch.setattr(launcher, "resolver_addresses", lambda own: ["10.0.0.2"])
+
+    @contextlib.contextmanager
+    def canary(own):
+        yield [["127.0.0.53", 1]]
+
+    monkeypatch.setattr(launcher, "canary", canary)
+    monkeypatch.setattr(launcher.os, "chown", lambda *a: None)
+    monkeypatch.setattr(launcher, "_write",
+                        lambda path, text, uid, gid, mode: Path(path).write_text(text))
+    monkeypatch.setattr(launcher, "unit_command",
+                        lambda config, request, **kw: log.units.append(kw) or ["unit"])
+    monkeypatch.setattr(launcher, "hand_over",
+                        lambda path, uid, gid, **kw: log.lend() or log.lent.append(uid))
+    monkeypatch.setattr(launcher, "take_back",
+                        lambda unit, project, sandbox, backend: log.take() or
+                        log.taken.append(project))
+    monkeypatch.setattr(launcher, "_relay", lambda command, unit, stdin, timeout, conn, mark,
+                        started: log.relay(started))
+    monkeypatch.setattr(launcher, "send_frame",
+                        lambda conn, kind, payload: log.frames.append(kind))
+
+    def execute():
+        for name in ("manifest.json", "resolv.conf", "aws-config", "aws-credentials"):
+            (run_dir / name).unlink(missing_ok=True)
+        request = launcher.check_request(box.config, box.request, "run")
+        return launcher.execute(box.config, request, None, service="s", run_dir=str(run_dir))
+
+    log.execute, log.run_dir = execute, run_dir
+    return log
+
+
+def _raise(exc):
+    def inner(*a):
+        raise exc
+
+    return inner
+
+
+def test_a_run_lends_takes_back_and_gives_the_sandbox_the_upstream_resolver(rootless, box):
+    assert rootless.execute() == 0
+    assert rootless.lent == [64999] and rootless.taken == [str(box.project)]
+    assert (rootless.run_dir / "resolv.conf").read_text() == "nameserver 10.0.0.2\n"
+    assert rootless.units[0]["nameservers"] == ["10.0.0.2"]
+    assert rootless.units[0]["pid_namespace"] is True
+    manifest = json.loads((rootless.run_dir / "manifest.json").read_text())
+    assert manifest["probes"] == [["127.0.0.53", 1]] and manifest["pid_namespace"] is True
+
+
+@pytest.mark.parametrize("fails", ["take", "relay"])
+def test_nothing_that_fails_after_the_start_reads_as_not_run(rootless, fails):
+    """The review's F2: a hand-back that failed answered "not started"."""
+    if fails == "take":
+        rootless.take = _raise(RecursionError())
+    else:
+        rootless.relay = _raise(OSError(24, "too many open files"))
+    with pytest.raises(launcher.Interrupted):
+        rootless.execute()
+
+
+def test_a_failed_lending_starts_nothing_and_still_takes_the_folder_back(rootless, box):
+    """The review's F7: lending sits inside the block that hands back."""
+    rootless.lend = _raise(launcher.Refused("not yours"))
+    with pytest.raises(launcher.Refused, match="not yours"):
+        rootless.execute()
+    assert rootless.taken == [str(box.project)] and rootless.frames == []
+
+
+def test_a_unit_that_never_started_the_plugin_is_a_refusal(rootless):
+    rootless.relay = lambda started: 1
+    assert rootless.execute() == launcher.EXIT_REFUSED
+    rootless.relay = lambda started: launcher.EXIT_PREFLIGHT
+    assert rootless.execute() == launcher.EXIT_PREFLIGHT
+
+
+def test_on_an_older_systemd_the_host_runs_one_action_at_a_time(rootless, monkeypatch):
+    """The review's F3, without PrivatePIDs=."""
+    rootless.systemd = 255
+    monkeypatch.setattr(launcher, "SERIAL_WAIT_S", 0)
+    assert rootless.execute() == 0 and rootless.units[0]["pid_namespace"] is False
+    with launcher.one_at_a_time(), pytest.raises(launcher.Refused, match="one at a time"):
+        rootless.execute()
+    rootless.systemd = 259  # each run in its own PID namespace: no waiting
+    with launcher.one_at_a_time():
+        assert rootless.execute() == 0
+
+
+@pytest.mark.parametrize("states,handed", [(["inactive"], True), (["active", "inactive"], True),
+                                           (["active", "active"], False)])
+def test_the_folder_goes_back_only_once_the_unit_is_gone(monkeypatch, states, handed):
+    calls = []
+    seen = iter(states)
+    monkeypatch.setattr(launcher.subprocess, "run", lambda argv, **kw: SimpleNamespace(
+        returncode=0, stdout=(next(seen) + "\n") if "show" in argv else ""))
+    monkeypatch.setattr(launcher, "_stop_unit", lambda unit, name: calls.append(name))
+    monkeypatch.setattr(launcher, "hand_over",
+                        lambda path, uid, gid, **kw: calls.append(("hand", uid, kw["keeper"])))
+    monkeypatch.setattr(launcher, "keep_closed",
+                        lambda path, keeper: calls.append(("closed", keeper)))
+    sandbox = SimpleNamespace(pw_uid=2, pw_gid=3)
+    backend = SimpleNamespace(pw_uid=1, pw_gid=1)
+    if handed:
+        launcher.take_back("u", "/p", sandbox, backend)
+        assert calls[-1] == ("hand", 1, (0, 3))
+    else:
+        with pytest.raises(launcher.Refused, match="did not stop"):
+            launcher.take_back("u", "/p", sandbox, backend)
+        assert calls[-1] == ("closed", (0, 3))
+
+
+def test_an_interrupted_run_is_answered_as_stopped(monkeypatch, pair, tmp_path):
+    server, client = pair
+    monkeypatch.setattr(launcher.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(launcher.os, "umask", lambda mask: 0)
+    monkeypatch.setattr(launcher.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(launcher.os, "dup", lambda fd, real=os.dup: real(server.fileno()))
+    monkeypatch.setattr(launcher, "load_config", lambda: {})
+    monkeypatch.setattr(launcher, "answer",
+                        _raise_kw(launcher.Interrupted("the folder was not taken back")))
+    monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))
+    launcher.serve("unit")
+    frames = _frames(client)
+    assert frames[-1] == (launcher.EXIT, json.dumps({"exit": launcher.EXIT_STOPPED}).encode())
+    assert b"not taken back" in frames[0][1]
+
+
+def _raise_kw(exc):
+    def inner(*a, **k):
+        raise exc
+
+    return inner
+
+
+def test_the_unit_keeps_runs_apart_and_listens_nowhere(box):
+    command = _unit(box)
+    assert "--property=PrivatePIDs=yes" in command
+    assert "--property=SocketBindDeny=any" in command
+    assert not [a for a in command if "greenlight-ack" in a]  # F8: nothing to write into
+    request = launcher.check_request(box.config, box.request, "run")
+    request["project_dir"] = PROJECT_ON_HOST
+    older = launcher.unit_command(
+        box.config, request, unit="u", run_dir="/run/x", launcher="/l", resolv="/run/x/resolv.conf",
+        addresses=[], nameservers=["10.0.0.2"], pid_namespace=False)
+    assert "--property=PrivatePIDs=yes" not in older
+    assert "--property=BindReadOnlyPaths=/run/x/resolv.conf:/etc/resolv.conf" in older
+
+
+# ---------------------------------------------------------------------------
+# F4: one engine, one gateway
+# ---------------------------------------------------------------------------
+
+
+class _Engines(FakeControl):
+    def __init__(self, others, **kw):
+        super().__init__(gateway=gateway(), **kw)
+        self.others = others
+        self.listed = 0
+
+    def list_gateways(self, maxResults=None, **kw):
+        self.listed += 1
+        return {"items": [{"gatewayId": i} for i in (GENERAL_GW, *self.others)]}
+
+    def get_gateway(self, gatewayIdentifier):
+        if gatewayIdentifier == GENERAL_GW:
+            return self.gateway
+        other = self.others[gatewayIdentifier]
+        if isinstance(other, Exception):
+            raise other
+        return {"policyEngineConfiguration": {"arn": other}} if other else {}
+
+
+def _isolated_cfg():
+    return binding.StewardConfig(plugin_dir="/p",
+                                 isolation=binding.IsolationConfig(role_arn=ROLE))
+
+
+def test_isolated_a_shared_engine_is_refused_and_named():
+    control = _Engines({"other-gw-0000000000": ENGINE_ARN, "free-gw-0000000000": "",
+                        "gone-gw-0000000000": NotFound()})
+    with pytest.raises(AppError) as err:
+        general_scope(control, cfg=_isolated_cfg())
+    assert err.value.code == "greenlight_steward.engine_shared" and err.value.status_code == 409
+    assert "other-gw-0000000000" in err.value.message
+    assert "free-gw" not in err.value.message
+    alone = _Engines({"other-gw-0000000000": ENGINE_ARN.replace("engine/", "engine/x")})
+    assert general_scope(alone, cfg=_isolated_cfg()).gateway_id == GENERAL_GW
+
+
+def test_isolated_a_gateway_that_cannot_be_read_fails_closed():
+    with pytest.raises(RuntimeError):
+        general_scope(_Engines({"x-gw-0000000000": RuntimeError("throttled")}),
+                      cfg=_isolated_cfg())
+
+
+def test_without_isolation_a_shared_engine_is_as_before():
+    control = _Engines({"other-gw-0000000000": ENGINE_ARN})
+    assert general_scope(control).gateway_id == GENERAL_GW and control.listed == 0
+
+
+# ---------------------------------------------------------------------------
+# F9, F10, F11
+# ---------------------------------------------------------------------------
+
+
+def test_the_locked_packages_are_installed_from_wheels_only(setup_script):
+    code = SETUP.read_text(encoding="utf-8")
+    assert '"--no-build"' in code
+
+
+def test_the_installer_names_what_root_trusts_that_others_can_change(setup_script, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("running as root")
+    (tmp_path / "uv").write_text("x")
+    [found] = setup_script.not_roots([tmp_path / "uv"])
+    assert str(tmp_path / "uv") in found
+    assert setup_script.not_roots([Path("/usr/bin/env")]) == []
+
+
+def test_a_failed_install_leaves_the_user_on_record(setup_script, tmp_path, monkeypatch):
+    """The review's F10: the config is written right after the user, before anything that
+    can fail, and the socket is stopped while the environment is rebuilt."""
+    steps = []
+
+    class Host:
+        def __init__(self, dry_run):
+            self.dry_run = dry_run
+
+        def __getattr__(self, name):
+            return lambda *a, **k: steps.append((name, str(a[0]) if a else ""))
+
+    monkeypatch.setattr(setup_script, "Host", Host)
+    monkeypatch.setattr(setup_script, "require_root", lambda dry: None)
+    monkeypatch.setattr(setup_script, "existing_config", lambda: {})
+    monkeypatch.setattr(setup_script, "user_exists", lambda name: False)
+    monkeypatch.setattr(setup_script, "tool", lambda name: name)
+    monkeypatch.setattr(setup_script, "not_roots", lambda paths: [])
+    monkeypatch.setattr(setup_script, "check_inputs", lambda args: {
+        "plugin": tmp_path, "backend": "ubuntu", "uv": tmp_path, "dogwood": None,
+        "projects": tmp_path / "data" / "greenlight-steward" / "projects"})
+    monkeypatch.setattr(setup_script, "build_venv", _raise_kw(OSError("PyPI is unreachable")))
+    args = SimpleNamespace(dry_run=False, user="lp-greenlight", allow_existing_user=False,
+                           deny=[])
+    with pytest.raises(OSError):
+        setup_script.install(args)
+    words = [f"{name} {arg}" for name, arg in steps]
+    useradd = next(i for i, w in enumerate(words) if w.startswith("run ['useradd'"))
+    config = next(i for i, w in enumerate(words) if w == f"write {setup_script.CONFIG}")
+    stop = next(i for i, w in enumerate(words) if "launchpad-greenlight@*.service" in w)
+    assert useradd < config < stop
+    assert not [w for w in words if "enable" in w]
+
+
+def test_uninstall_hands_back_what_the_sandbox_user_still_holds(setup_script, tmp_path,
+                                                                monkeypatch):
+    projects = tmp_path / "projects"
+    for name in ("held", "clean", "archive/old-held", "broken"):
+        (projects / name).mkdir(parents=True)
+    users = {"lp-greenlight": SimpleNamespace(pw_uid=900, pw_gid=900),
+             "ubuntu": SimpleNamespace(pw_uid=1000, pw_gid=1000)}
+    monkeypatch.setattr(setup_script, "user_exists", lambda name: name in users)
+    monkeypatch.setattr(setup_script.pwd, "getpwnam", lambda name: users[name])
+    monkeypatch.setattr(setup_script, "holds", lambda folder, uid, gid: folder.name != "clean")
+    handed = []
+
+    def hand_over(path, uid, gid, **kw):
+        if path.endswith("broken"):
+            raise launcher.Refused("someone else's file")
+        handed.append((Path(path).name, uid, kw["owners"]))
+
+    monkeypatch.setattr(setup_script, "launcher_module",
+                        lambda: SimpleNamespace(hand_over=hand_over))
+    config = {"user": "lp-greenlight", "backend_user": "ubuntu",
+              "projects_dir": str(projects)}
+    left = setup_script.hand_back(setup_script.Host(False), config)
+    assert sorted(handed) == [("held", 1000, {1000, 900}), ("old-held", 1000, {1000, 900})]
+    assert len(left) == 1 and "broken" in left[0]
+
+
+@pytest.mark.parametrize("block", [None])
+def test_an_emptied_isolation_block_turns_greenlight_off(monkeypatch, block):
+    monkeypatch.setattr(binding, "get_settings", lambda: SimpleNamespace(
+        greenlight_steward={"plugin_dir": "/opt/greenlight", "isolation": block}))
+    assert binding.config() is None and not binding.enabled()
+
+
+# ---------------------------------------------------------------------------
+# admin_only outside the steward's own routes
+# ---------------------------------------------------------------------------
+
+
+STEWARD_SESSION = "steward-session-" + "7" * 30
+
+
+@pytest.fixture
+def preset(monkeypatch):
+    """An installed steward preset and one administrator conversation with it."""
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            agent = Agent(workspace_id=DEFAULT_WORKSPACE_ID, name="greenlight-steward",
+                          method="harness", status="active", spec={"name": "greenlight-steward"},
+                          system_key="greenlight-steward",
+                          arn=f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:harness/g")
+            db.add(agent)
+            db.add(GreenlightConversation(
+                workspace_id=DEFAULT_WORKSPACE_ID, owner="admin", owner_principal="builtin",
+                harness_session_id=STEWARD_SESSION, transcript=[], scope_kind="gateway",
+                scope_ref=GW))
+            db.commit()
+            return agent.id
+    finally:
+        db.close()
+
+
+def _rows_of_the_steward(monkeypatch):
+    row = {"session_id": STEWARD_SESSION, "service": "harness_greenlight_steward.DEFAULT",
+           "agent": "greenlight-steward", "trace_id": "a" * 32, "status": "ok",
+           "project_id": TEST_PROJECT}
+    monkeypatch.setattr(observability_service, "list_sessions",
+                        lambda *a, **k: {"sessions": [row], "count": 1})
+    monkeypatch.setattr(observability_service, "list_traces",
+                        lambda *a, **k: {"traces": [row], "count": 1})
+    monkeypatch.setattr(observability_router, "_project", lambda *a: SimpleNamespace(
+        keep_rows=lambda rows: rows))
+
+
+def _listed(client):
+    agents = client.get("/api/agents", headers={"X-Project": TEST_PROJECT}).json()["agents"]
+    sessions = client.get("/api/observability/sessions",
+                          headers={"X-Project": TEST_PROJECT}).json()["sessions"]
+    traces = client.get("/api/observability/traces",
+                        headers={"X-Project": TEST_PROJECT}).json()["traces"]
+    return ([a["name"] for a in agents], [s["session_id"] for s in sessions],
+            [t["session_id"] for t in traces])
+
+
+def test_admin_only_hides_the_preset_and_its_sessions_from_members(
+        member_session, preset, monkeypatch):  # noqa: F811
+    _member_role(TEST_PROJECT)
+    _greenlight(monkeypatch, admin_only=True)
+    _rows_of_the_steward(monkeypatch)
+    assert _listed(member_session) == ([], [], [])
+    headers = {"X-Project": TEST_PROJECT}
+    for path, body in (
+        (f"/api/chat/{preset}", {"prompt": "what did the admin ask?",
+                                 "session_id": STEWARD_SESSION}),
+        (f"/api/agents/{preset}/invoke", {"prompt": "x", "session_id": STEWARD_SESSION}),
+    ):
+        r = member_session.post(path, json=body, headers=headers)
+        assert (r.status_code, r.json()["code"]) == (404, "agent.not_found"), (path, r.text)
+    r = member_session.get(f"/api/observability/sessions/{STEWARD_SESSION}", headers=headers)
+    assert r.status_code == 404, r.text
+    r = member_session.get(f"/api/observability/sessions/{STEWARD_SESSION}/transcript",
+                           headers=headers, params={"agent_id": preset})
+    assert r.status_code == 404, r.text
+
+
+def test_admin_only_hides_nothing_from_an_administrator(admin_session, preset,  # noqa: F811
+                                                        monkeypatch):  # noqa: F811
+    _greenlight(monkeypatch, admin_only=True)
+    _rows_of_the_steward(monkeypatch)
+    names, sessions, traces = _listed(admin_session)
+    assert names == ["greenlight-steward"]
+    assert sessions == traces == [STEWARD_SESSION]
+
+
+def test_without_admin_only_members_see_the_preset_as_before(member_session, preset,  # noqa: F811
+                                                             monkeypatch):  # noqa: F811
+    _member_role(TEST_PROJECT)
+    _greenlight(monkeypatch, admin_only=False)
+    _rows_of_the_steward(monkeypatch)
+    assert _listed(member_session) == (
+        ["greenlight-steward"], [STEWARD_SESSION], [STEWARD_SESSION])
+
+
+def test_admin_only_hides_the_preset_from_a_members_api_key(preset, monkeypatch):
+    _greenlight(monkeypatch, admin_only=True)
+    db = SessionLocal()
+    try:
+        key = ApiKey(workspace_id=DEFAULT_WORKSPACE_ID, project_id=None, created_by="m1")
+        viewer = visibility.scope_for_key(db, key)
+        assert viewer.withheld == {"greenlight-steward"} and viewer.restricts
+        assert agent_access.agent_in(db, DEFAULT_WORKSPACE_ID, preset, viewer=viewer) is None
+        hidden = agent_access.HiddenAgents(db, viewer, DEFAULT_WORKSPACE_ID)
+        assert hidden.hides(preset) and hidden.hides_session(STEWARD_SESSION)
+        private = PrivateSessions(db, DEFAULT_WORKSPACE_ID, "m1", admin=False)
+        assert not private.visible(STEWARD_SESSION)
+        assert PrivateSessions(db, DEFAULT_WORKSPACE_ID, "a").visible(STEWARD_SESSION)
+    finally:
+        db.close()

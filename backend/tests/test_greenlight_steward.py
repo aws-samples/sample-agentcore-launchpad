@@ -353,8 +353,9 @@ class FakeRunner:
         self.calls = []
         self.code = code
 
-    def __call__(self, steward, command):
+    def __call__(self, steward, command, *, confirmed=False):
         self.calls.append(command)
+        self.confirmed = confirmed
         return runner.Outcome(self.code, json.dumps({"ok": True}), "")
 
 
@@ -427,6 +428,7 @@ def test_confirm_runs_once_for_the_owner_with_the_code(steward, monkeypatch):
                                background=None)
         assert done.status == "executed" and done.decided_by == "learner"
         assert len(fake.calls) == 1 and fake.calls[0].argv[3] == "apply"
+        assert fake.confirmed  # what gives an isolated run its write permissions
         with pytest.raises(AppError) as again:
             changes.confirm(db, steward, row.id, "user:1", "learner", row.code, background=None)
         assert again.value.code == "greenlight_change.closed" and len(fake.calls) == 1
