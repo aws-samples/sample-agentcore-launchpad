@@ -222,6 +222,9 @@ GATED: dict[tuple[str, str], frozenset[str]] = {
     ("agentcore.deploy", "apply"): APPLY_KINDS,
     ("agentcore.deploy", "accept"): frozenset({"accept"}),
 }
+# the gated actions that change the gateway or its policies (approving a set writes only
+# the project folder). Only these, once confirmed, get write permissions when isolated
+WRITERS = frozenset({("agentcore.deploy", "apply"), ("agentcore.deploy", "accept")})
 
 _MODULE = re.compile(r"^[a-z_]+\.[a-z_]+$")
 _ACTION = re.compile(r"^[a-z][a-z-]{0,40}$")

@@ -258,6 +258,29 @@ def _target_functions(targets: list[dict[str, Any]]) -> tuple[str, ...]:
     return tuple(sorted(set(out)))
 
 
+def _other_gateways_on(control: Any, gateway_id: str, engine_arn: str) -> list[str]:
+    """The ids of the account's other gateways that use this policy engine (ListGateways
+    and a GetGateway each, every time the scope is resolved). A gateway that cannot be
+    read fails the resolution: it might be one of them."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.services.agentcore import policy as policy_api
+
+    ids = [item["gatewayId"] for item in policy_api.list_gateways(control)
+           if item["gatewayId"] != gateway_id]
+
+    def engine_of(other: str) -> str:
+        try:
+            found = policy_api.get_gateway(control, other)
+        except control.exceptions.ResourceNotFoundException:
+            return ""  # deleted since it was listed
+        return (found.get("policyEngineConfiguration") or {}).get("arn") or ""
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        engines = list(pool.map(engine_of, ids))
+    return sorted(other for other, arn in zip(ids, engines, strict=True) if arn == engine_arn)
+
+
 def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> GreenlightScope:
     """A gateway this workspace manages in Launchpad, with a policy engine attached.
 
@@ -287,6 +310,17 @@ def gateway_scope(ws: Any, gateway_id: str, cfg: Any, control: Any) -> Greenligh
     arn_parts = str(gateway["gatewayArn"]).split(":")
     if arn_parts[3:5] != [ws.region, ws.account_id]:
         raise _unavailable("gateway_unsupported", "The Gateway is not in this workspace")
+    if getattr(cfg, "isolation", None) is not None:
+        # isolated, the plugin's credentials cover the whole engine: it must be this
+        # gateway's alone, or they would reach policies that govern other gateways
+        others = _other_gateways_on(control, gateway_id, engine_arn)
+        if others:
+            raise _unavailable(
+                "engine_shared",
+                "This Gateway's policy engine is also attached to "
+                f"{', '.join(others)}. With the plugin isolated, Greenlight acts only on an "
+                "engine that one Gateway uses: attach an engine of its own to this Gateway.",
+            )
     location = results_location(cfg, ws, gateway_id)
     if location is None:
         raise _unavailable("no_results_bucket", "This workspace has no artifacts bucket; "

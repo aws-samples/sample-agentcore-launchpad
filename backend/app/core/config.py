@@ -172,7 +172,9 @@ class Settings(BaseSettings):
     # (else the preset's GPT-6.1 Sol), results_bucket / results_prefix (else the
     # artifacts bucket under greenlight/<scope>/), regions (the preview's, default
     # us-east-1), accounts (optional preview allowlist), allow_unverified_plugin (run a
-    # plugin release other than the reviewed 0.2.2). See docs/greenlight.md.
+    # plugin release other than the reviewed 0.2.2), isolation ({role_arn, launcher}: the
+    # plugin in an OS sandbox with narrowed credentials), admin_only (only administrators
+    # use the steward). See docs/greenlight.md.
     greenlight_steward: dict[str, Any] = {}
 
     # Each agent gets its own least-privilege execution role derived from its spec

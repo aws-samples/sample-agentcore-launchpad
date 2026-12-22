@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.core.config import DATA_DIR, get_settings
 from app.core.errors import AppError
@@ -42,6 +42,20 @@ PLUGIN_VERSION = "0.2.2"
 PLUGIN_SCRIPTS_SHA256 = "46e0753f0d0a2aac6b1df9f12a527c0f912fac3a17431bafd0310d9b2d707644"
 
 
+class IsolationConfig(BaseModel):
+    """Run the plugin isolated (``isolation``); its presence turns isolation on."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    # the dedicated plugin role, assumed with a per-conversation session policy
+    role_arn: str = Field(pattern=r"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$")
+    # the root-owned copy of host/launcher.py (scripts/greenlight_isolation.py install)
+    launcher: str = Field(default="/usr/local/libexec/launchpad-greenlight/launcher",
+                          min_length=1, max_length=1024)
+    # the socket its service listens on (launchpad-greenlight.socket)
+    socket: str = Field(default="/run/launchpad-greenlight/launcher.sock",
+                        min_length=1, max_length=100)
+
+
 class StewardConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     plugin_dir: str = Field(min_length=1, max_length=1024)
@@ -59,6 +73,19 @@ class StewardConfig(BaseModel):
     accounts: list[str] | None = Field(default=None, max_length=1000)
     # run a plugin release other than PLUGIN_VERSION (the page warns while it is set)
     allow_unverified_plugin: bool = False
+    # opt-in: the plugin in an OS sandbox with narrowed credentials (``isolation``).
+    # Absent: the plugin runs as the backend's user with the console's identity
+    isolation: IsolationConfig | None = None
+    # opt-in: only administrators use the steward (open, turns, history, confirm)
+    admin_only: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_isolation(cls, data: Any) -> Any:
+        # an emptied block (``isolation:`` in YAML) must not silently run unisolated
+        if isinstance(data, dict) and "isolation" in data and data["isolation"] is None:
+            raise ValueError("isolation is set but empty; give role_arn or remove the key")
+        return data
 
 
 @dataclass(frozen=True)

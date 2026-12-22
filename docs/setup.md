@@ -1154,6 +1154,17 @@ is installed. Every step is journaled as `system.update.*` in the hub's audit lo
 Also tunable: `LAUNCHPAD_UPDATE_MIN_FREE_GB` (default 3, free disk needed to
 prepare) and `LAUNCHPAD_UPDATE_STAGE_MAX_GB` (default 6, the stage size cap).
 
+### AWS Greenlight outside a workshop
+
+The Greenlight steward is off unless configured ([greenlight.md](greenlight.md)). On a
+hosted console that real members use, set it up isolated: an IAM stack
+(`infra/greenlight/plugin-role.yaml`), a host install
+(`scripts/greenlight_isolation.py install`, then `verify`; the backend's unit keeps its
+`NoNewPrivileges=yes`) and the settings
+`isolation` and `admin_only` of `LAUNCHPAD_GREENLIGHT_STEWARD`. Re-run `install` after
+every upgrade. The steps, the IAM and how to undo them are in
+[Running the plugin isolated](greenlight.md#running-the-plugin-isolated).
+
 ## Teardown / 资源清理
 
 ```bash

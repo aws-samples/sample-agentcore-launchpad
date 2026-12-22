@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AgentCore Launchpad: the narrowed role the isolated AWS Greenlight plugin signs with
+  (docs/greenlight.md, "Running the plugin isolated"). The console assumes it with a
+  session policy that narrows it further to one gateway per run. Deleting the stack
+  undoes it.
+
+Parameters:
+  ConsoleRoleArn:
+    Type: String
+    Description: The IAM role the Launchpad backend runs as (not an assumed-role session ARN).
+    AllowedPattern: '^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$'
+  ResultsBucketName:
+    Type: String
+    Description: >-
+      The bucket Greenlight writes simulation results to (greenlight_steward.results_bucket,
+      else the workspace artifacts bucket).
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  ResultsKeyPrefix:
+    Type: String
+    Description: >-
+      The fixed start of the results prefix (the default greenlight_steward.results_prefix is
+      greenlight/{scope}/).
+    Default: greenlight/
+    AllowedPattern: '^[A-Za-z0-9!_.''()/-]+/$'
+  RoleName:
+    Type: String
+    Default: launchpad-greenlight-plugin
+    AllowedPattern: '^[A-Za-z0-9+=,.@_-]{1,64}$'
+
+Resources:
+  PluginRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: AgentCore Launchpad's isolated AWS Greenlight plugin (narrowed per run)
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref ConsoleRoleArn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: greenlight-plugin
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: GatewaysAndPolicies
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetGateway
+                  - bedrock-agentcore:ListGatewayTargets
+                  - bedrock-agentcore:GetGatewayTarget
+                  - bedrock-agentcore:ListTagsForResource
+                  - bedrock-agentcore:GetPolicyEngine
+                  - bedrock-agentcore:ListPolicies
+                  - bedrock-agentcore:GetPolicy
+                  - bedrock-agentcore:CreatePolicy
+                  - bedrock-agentcore:UpdatePolicy
+                  - bedrock-agentcore:DeletePolicy
+                  - bedrock-agentcore:UpdateGateway
+                  - bedrock-agentcore:InvokeGateway
+                  - bedrock-agentcore:ManageResourceScopedPolicy
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock-agentcore:*:${AWS::AccountId}:gateway/*"
+                  - !Sub "arn:${AWS::Partition}:bedrock-agentcore:*:${AWS::AccountId}:policy-engine/*"
+              - Sid: UnscopableActions
+                Effect: Allow
+                Action:
+                  - greenlight:AnalyzePolicies
+                  - greenlight:CheckAction
+                  - greenlight:SimulatePolicies
+                  - bedrock-agentcore:ListGateways
+                  - logs:DescribeDeliveries
+                  - logs:DescribeDeliverySources
+                  - logs:GetDeliveryDestination
+                Resource: "*"
+              - Sid: GatewayLogs
+                Effect: Allow
+                Action: logs:FilterLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*"
+              - Sid: Dashboard
+                Effect: Allow
+                Action: cloudwatch:PutDashboard
+                Resource: !Sub "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/PolicyBuilder-*"
+              - Sid: Results
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ResultsBucketName}/${ResultsKeyPrefix}*"
+              - Sid: ResultsBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ResultsBucketName}"
+              - Sid: PassGatewayRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*"
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: bedrock-agentcore.amazonaws.com
+              - Sid: ReadGatewayRole
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*"
+
+Outputs:
+  RoleArn:
+    Description: Set this as greenlight_steward.isolation.role_arn
+    Value: !GetAtt PluginRole.Arn

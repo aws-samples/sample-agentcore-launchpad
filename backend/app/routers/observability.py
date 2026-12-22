@@ -47,12 +47,13 @@ SessionSearchParam = Annotated[
 def _private(request: Request, ws: WorkspaceScope, db: Session | None = None) -> PrivateSessions:
     """Assistant sessions of OTHER principals in this workspace: filtered out of
     every view below, after the per-workspace cache (see app.assistant.sessions)."""
-    principal = principal_of(require_identity(request))
+    identity = require_identity(request)
+    principal, admin = principal_of(identity), identity.is_admin
     if db is not None:
-        return PrivateSessions(db, ws.id, principal)
+        return PrivateSessions(db, ws.id, principal, admin=admin)
     own = SessionLocal()
     try:
-        return PrivateSessions(own, ws.id, principal)
+        return PrivateSessions(own, ws.id, principal, admin=admin)
     finally:
         own.close()
 
@@ -339,7 +340,7 @@ def session_evaluate(
             raise _session_not_found()
         # another project's custom evaluator is a missing one (AWS's own answer)
         _refuse_foreign_evaluators(db, ws.id, body.evaluator_ids)
-        if viewer.filters:
+        if viewer.restricts:
             # a ledger-attributed session of a hidden agent answers like a missing one
             if HiddenAgents(db, viewer, ws.id).hides_session(session_id):
                 raise _session_not_found()

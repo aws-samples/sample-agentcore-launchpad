@@ -60,15 +60,15 @@ class A2ADemoRequest(BaseModel):
 
 
 def _hidden_record_ids(ws: WorkspaceScope, viewer: Viewer) -> frozenset[str]:
-    """Registry record ids of agents hidden from ``viewer`` by workspace isolation,
-    or owned by another project's agent (an A2A record is the agent's: its deploy
+    """Registry record ids of agents hidden from ``viewer`` (workspace isolation, a
+    withheld preset), or owned by another project's agent (an A2A record is the agent's: its deploy
     ``register`` stage created it), or an Agent-skill record another project
     registered (its ownership row, ``creators.REGISTRY_SKILL``; shared ones stay
     visible). MCP records, system preset skills and skills registered before
     projects have no ownership row and stay workspace level. One ledger read with a
-    project current; none otherwise for a viewer who does not filter."""
+    project current; none otherwise for a viewer from whom nothing is hidden."""
     pid = current_project()
-    if not viewer.filters and pid is None:
+    if not viewer.restricts and pid is None:
         return frozenset()
     from app.core.db import SessionLocal
     from app.models.ledger import Agent
@@ -76,7 +76,7 @@ def _hidden_record_ids(ws: WorkspaceScope, viewer: Viewer) -> frozenset[str]:
 
     db = SessionLocal()
     try:
-        hidden = HiddenAgents(db, viewer, ws.id).record_ids if viewer.filters else frozenset()
+        hidden = HiddenAgents(db, viewer, ws.id).record_ids if viewer.restricts else frozenset()
         if pid is None:
             return hidden
         # read across projects: the project-filtered read cannot see whose a record is

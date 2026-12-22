@@ -32,7 +32,7 @@ from functools import cached_property
 from typing import Any
 
 from fastapi import Depends, Request
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -46,8 +46,19 @@ from app.services.workspace import WorkspaceContext
 
 
 def agent_clause(viewer: Viewer) -> Any:
-    """`sees` on `Agent.created_by` as a SQL predicate (`true()` when unfiltered)."""
-    return visibility.clause(viewer, Agent.created_by)
+    """`sees` on `Agent.created_by` as a SQL predicate (`true()` when unfiltered), less
+    the system presets withheld from the viewer."""
+    clause = visibility.clause(viewer, Agent.created_by)
+    if viewer.withheld:
+        clause = and_(clause, or_(Agent.system_key.is_(None),
+                                  Agent.system_key.not_in(sorted(viewer.withheld))))
+    return clause
+
+
+def _sees(viewer: Viewer, db: Session, agent: Agent) -> bool:
+    if agent.system_key and agent.system_key in viewer.withheld:
+        return False
+    return visibility.sees(viewer, db, agent.created_by)
 
 
 def agent_in(
@@ -70,7 +81,7 @@ def agent_in(
         return None
     if not include_deleted and agent.status == "deleted":
         return None
-    if not visibility.sees(viewer, db, agent.created_by):
+    if not _sees(viewer, db, agent):
         return None
     return agent
 
@@ -87,11 +98,11 @@ def require_path_ids_visible(request: Request, db: Session = Depends(get_db)) ->
     if not agent_id and not run_id:
         return
     viewer = Viewer.of_request(request)
-    if not viewer.filters:
+    if not viewer.restricts:
         return
     if agent_id:
         agent = db.get(Agent, agent_id)
-        if agent is not None and not visibility.sees(viewer, db, agent.created_by):
+        if agent is not None and not _sees(viewer, db, agent):
             raise NotFoundError("agent.not_found", "agent not found")
     if run_id:
         from app.evaluation.models import EvalRun
@@ -102,14 +113,14 @@ def require_path_ids_visible(request: Request, db: Session = Depends(get_db)) ->
 
 
 def agent_visible(db: Session, viewer: Viewer, agent: Agent | None) -> bool:
-    return agent is not None and visibility.sees(viewer, db, agent.created_by)
+    return agent is not None and _sees(viewer, db, agent)
 
 
 def require_agent_visible(db: Session, viewer: Viewer, agent: Agent | None,
                           error: AppError) -> None:
     """Raise `error` when `agent` is hidden from `viewer` (cross-module mutations:
     the run / experiment / canary row was visible, its agent must be too)."""
-    if agent is not None and not visibility.sees(viewer, db, agent.created_by):
+    if agent is not None and not _sees(viewer, db, agent):
         raise error
 
 
@@ -117,12 +128,12 @@ def hidden_agent_ids(db: Session, viewer: Viewer, workspace_id: str | None) -> s
     """Every agent id of the workspace hidden from `viewer` — deleted rows included,
     since a deleted agent's history (sessions, memory actors) is still its creator's.
     One query; empty without one when the viewer does not filter."""
-    if not viewer.filters:
+    if not viewer.restricts:
         return set()
     rows = db.execute(
         select(Agent.id).where(
             Agent.workspace_id == workspace_id,
-            Agent.created_by.is_not(None),
+            or_(Agent.created_by.is_not(None), Agent.system_key.is_not(None)),
             ~agent_clause(viewer),
         )
     )
@@ -133,13 +144,13 @@ def hidden_agent_names(db: Session, viewer: Viewer, workspace_id: str | None) ->
     """Names of the **live** agents hidden from `viewer` — for derived lists that only
     carry names (KB / memory used-by, Connections refs). Live names are unique per
     workspace, so a name identifies one agent. Empty without a query when unfiltered."""
-    if not viewer.filters:
+    if not viewer.restricts:
         return set()
     rows = db.execute(
         select(Agent.name).where(
             Agent.workspace_id == workspace_id,
             Agent.status != "deleted",
-            Agent.created_by.is_not(None),
+            or_(Agent.created_by.is_not(None), Agent.system_key.is_not(None)),
             ~agent_clause(viewer),
         )
     )
@@ -158,6 +169,7 @@ class HiddenAgents:
         self._db = db
         self.workspace_id = workspace_id
         self.ids: frozenset[str] = frozenset(hidden_agent_ids(db, viewer, workspace_id))
+        self._withheld = viewer.withheld
 
     def __bool__(self) -> bool:
         return bool(self.ids)
@@ -212,6 +224,10 @@ class HiddenAgents:
             EvalRun.workspace_id == self.workspace_id, EvalRun.agent_id.in_(self.ids)
         ):
             out.update(s for s in (sids or []) if isinstance(s, str) and s)
+        if self._withheld:  # steward conversations have no chat or eval row
+            from app.greenlight_steward.access import conversation_session_ids
+
+            out |= conversation_session_ids(self._db, self.workspace_id)
         return frozenset(out)
 
     def hides_session(self, session_id: str | None) -> bool:

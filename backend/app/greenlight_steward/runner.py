@@ -10,6 +10,10 @@ workspace (the hub's ambient credentials, or a spoke workspace's assumed role). 
 helper's settings (the ledger's URL among them) are in a private file next to it, never
 on the command line the plugin's own config readers can print.
 
+With ``greenlight_steward.isolation`` set none of the above identity applies: the
+command runs through ``isolation`` in an operating-system sandbox, signing with the
+plugin role's narrowed temporary credentials.
+
 Before every run the project's saved settings are checked against the scope
 (``state.check``). The output is bounded while it is read, credential-shaped strings
 are masked before anything reaches the model, and a run that outlives its time limit is
@@ -33,7 +37,7 @@ from typing import Any
 
 from app.core.config import REPO_ROOT
 
-from . import binding, commands, state
+from . import binding, commands, isolation, state
 
 ACTION_TIMEOUT_S = 900
 STOP_GRACE_S = 5
@@ -115,6 +119,12 @@ def _private_dir(path: Path) -> Path:
 
 
 def ensure_project_dir(steward: binding.Steward) -> Path:
+    if steward.config.isolation is not None:
+        # a run killed under the launcher may have left the folder with the sandbox user
+        try:
+            isolation.reclaim(steward.config.isolation, steward.project_dir)
+        except isolation.IsolationError as exc:
+            raise commands.CommandError("isolation_failed", f"isolation: {exc}") from exc
     for folder in (binding.STATE_ROOT, steward.project_dir.parent):
         _private_dir(folder)
     return _private_dir(steward.project_dir)
@@ -270,22 +280,42 @@ def _execute(argv: list[str], *, cwd: Path, env: dict[str, str], stdin: str | No
     out = b"".join(chunks["out"]).decode("utf-8", "replace")
     err = b"".join(chunks["err"]).decode("utf-8", "replace")
     if timed_out:
-        return Outcome(EXIT_TIMEOUT, out, json.dumps({
-            "error": f"the action ran longer than {int(timeout)} s and was stopped; what it "
-                     "changed is not known: check the gateway and its policies (read only) "
-                     "before anything else",
-            "reason": "timeout",
-        }), timed_out=True)
+        return timeout_outcome(out, timeout)
     if too_large.is_set():
-        return Outcome(EXIT_TOO_LARGE, "", json.dumps({
-            "error": f"the action printed more than {MAX_CAPTURE_BYTES} bytes and was stopped",
-            "reason": "output_too_large",
-        }), timed_out=True)
+        return too_large_outcome()
     return Outcome(proc.returncode, out, err)
 
 
+def too_large_outcome() -> Outcome:
+    return Outcome(EXIT_TOO_LARGE, "", json.dumps({
+        "error": f"the action printed more than {MAX_CAPTURE_BYTES} bytes and was stopped",
+        "reason": "output_too_large",
+    }), timed_out=True)
+
+
+def interrupted_outcome(stdout: str) -> Outcome:
+    """A run cut off from outside (the sandbox launcher stopped or lost): like a timeout,
+    what it changed is not known."""
+    return Outcome(EXIT_TIMEOUT, stdout, json.dumps({
+        "error": "the action was interrupted before it ended; what it changed is not known: "
+                 "check the gateway and its policies (read only) before anything else",
+        "reason": "interrupted",
+    }), timed_out=True)
+
+
+def timeout_outcome(stdout: str, timeout: float) -> Outcome:
+    return Outcome(EXIT_TIMEOUT, stdout, json.dumps({
+        "error": f"the action ran longer than {int(timeout)} s and was stopped; what it "
+                 "changed is not known: check the gateway and its policies (read only) "
+                 "before anything else",
+        "reason": "timeout",
+    }), timed_out=True)
+
+
 def run(steward: binding.Steward, command: commands.Command,
-        *, timeout: float = ACTION_TIMEOUT_S) -> Outcome:
+        *, timeout: float = ACTION_TIMEOUT_S, confirmed: bool = False) -> Outcome:
+    """Run one checked command. ``confirmed`` is set only by ``changes.confirm``: when
+    isolated, it is what gives a change write permissions."""
     with _lock(steward):
         try:
             # survey and choose rewrite the onboarding's pick, so a bad pick can be redone
@@ -293,6 +323,9 @@ def run(steward: binding.Steward, command: commands.Command,
             state.check(ensure_project_dir(steward), steward.scope, chosen=not redo)
         except commands.CommandError as exc:
             return Outcome(126, "", json.dumps(exc.as_result()))
+        if steward.config.isolation is not None:
+            # configured: the sandbox or nothing (isolation fails closed)
+            return isolation.run(steward, command, timeout=timeout, confirmed=confirmed)
         try:
             return _execute(list(command.argv), cwd=steward.plugin_dir,
                             env=environment(steward), stdin=command.stdin, timeout=timeout)

@@ -103,8 +103,15 @@ class Viewer:
     user_id: str | None
     filters: bool
     project_id: str | None = None
+    # system presets this caller does not see (``greenlight_steward.admin_only``)
+    withheld: frozenset[str] = frozenset()
 
     ALL: ClassVar[Viewer]
+
+    @property
+    def restricts(self) -> bool:
+        """Whether some agent may be hidden from this viewer."""
+        return self.filters or bool(self.withheld)
 
     @classmethod
     def of_request(cls, request: Request) -> Viewer:
@@ -125,6 +132,7 @@ class Viewer:
             user_id=identity.user_id,
             filters=effective == ISOLATED and not identity.is_admin,
             project_id=project.id if project is not None else None,
+            withheld=_withheld(identity.is_admin),
         )
         request.state.viewer = viewer
         return viewer
@@ -133,10 +141,18 @@ class Viewer:
         """A cache key separating viewers that may see different sets — two
         projects of one workspace never share an entry, isolated or not."""
         key = f"u:{self.user_id or ''}" if self.filters else "all"
+        if self.withheld:
+            key += ":" + ",".join(sorted(self.withheld))
         return f"p:{self.project_id}|{key}" if self.project_id else key
 
 
 Viewer.ALL = Viewer(user_id=None, filters=False)
+
+
+def _withheld(is_admin: bool) -> frozenset[str]:
+    from app.greenlight_steward.access import withheld_system_keys  # import cycle
+
+    return withheld_system_keys(is_admin)
 
 
 def require_viewer(request: Request) -> Viewer:
@@ -186,13 +202,19 @@ def scope_for_key(db: Session, key: ApiKey) -> Viewer:
     everything = Viewer.ALL if project_id is None else Viewer(
         user_id=None, filters=False, project_id=project_id,
     )
-    workspace = db.get(Workspace, key.workspace_id) if key.workspace_id else None
-    if mode(workspace) != ISOLATED or key.created_by is None:
+    if key.created_by is None:
         return everything
     user = db.get(User, key.created_by)
     if user is not None and user.role == _ROLE_ADMIN:
         return everything
-    return Viewer(user_id=key.created_by, filters=True, project_id=project_id)
+    withheld = _withheld(False)
+    workspace = db.get(Workspace, key.workspace_id) if key.workspace_id else None
+    if mode(workspace) != ISOLATED:
+        if not withheld:
+            return everything
+        return Viewer(user_id=None, filters=False, project_id=project_id, withheld=withheld)
+    return Viewer(user_id=key.created_by, filters=True, project_id=project_id,
+                  withheld=withheld)
 
 
 # the pre-projects name, kept for callers and tests that still use it

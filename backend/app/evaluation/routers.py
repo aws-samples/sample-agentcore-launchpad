@@ -1785,7 +1785,7 @@ def compare_runs(
         results = {"a": status_a, "b": status_b}
         cases = scorecard.build_cases(run_a, run_b, aligned["maps"], {"a": by_a, "b": by_b})
     config = scorecard.config_change(db, run_a, run_b, snaps.get(run_a.id), snaps.get(run_b.id))
-    if config is not None and viewer.filters and not agent_access.agent_visible(
+    if config is not None and viewer.restricts and not agent_access.agent_visible(
             db, viewer, db.get(Agent, run_a.agent_id)):
         # a visible run does not disclose its hidden agent's publish history (isolation)
         config = None
@@ -1961,7 +1961,8 @@ def _start_run(
     log_source = None
     if req.log_source:
         groups = list(dict.fromkeys(req.log_source.log_group_names))
-        _assert_log_source_in_project(db, ws, req.log_source.service_name, groups)
+        _assert_log_source_in_project(db, ws, req.log_source.service_name, groups,
+                                      viewer=viewer)
         _assert_log_groups_exist(ws, groups)
         log_source = {"service_name": req.log_source.service_name, "log_group_names": groups}
 
@@ -2083,15 +2084,20 @@ def _golden_lineage(db: Session, ws: WorkspaceScope, dataset_id: str) -> dict[st
 
 
 def _assert_log_source_in_project(
-    db: Session, ws: WorkspaceScope, service_name: str, groups: list[str]
+    db: Session, ws: WorkspaceScope, service_name: str, groups: list[str],
+    *, viewer: Viewer = Viewer.ALL,
 ) -> None:
     """An agent-less run reads account-wide telemetry: with several projects in the
     workspace, another project's agent — named by its service or its runtime log
-    group — answers like a missing one (design §5.5)."""
+    group — answers like a missing one (design §5.5). So does a preset withheld from
+    the viewer (``greenlight_steward.admin_only``), whatever the projects."""
+    from app.greenlight_steward.access import withholds_name  # import cycle
+
     fence = service.ProjectFence(db, ws.id)
-    if not fence.closed:
+    if not fence.closed and not viewer.withheld:
         return
-    foreign = [g for g in groups if fence.foreign_log_group(g)]
+    foreign = [g for g in groups
+               if fence.foreign_log_group(g) or withholds_name(viewer.withheld, g)]
     if foreign:
         raise AppError(
             "run.log_group_missing",
@@ -2099,7 +2105,7 @@ def _assert_log_source_in_project(
             {"missing": foreign},
             status_code=422,
         )
-    if fence.foreign_service(service_name):
+    if fence.foreign_service(service_name) or withholds_name(viewer.withheld, service_name):
         raise NotFoundError(
             "run.service_not_found", f"service '{service_name}' not found",
             {"service_name": service_name},
@@ -2292,7 +2298,7 @@ def get_recommendation_inputs(
     ``manual`` (nothing readable — the operator must enter them)."""
     run = _run_in(db, ws, run_id, viewer=viewer)
     # a visible run does not disclose a hidden agent's prompt / tools (isolation)
-    agent = db.get(Agent, run.agent_id) if run.agent_id and viewer.filters else None
+    agent = db.get(Agent, run.agent_id) if run.agent_id and viewer.restricts else None
     return recommendations.resolve_inputs(
         db, run, ws.context,
         agent_visible=agent is None or agent_access.agent_visible(db, viewer, agent),

@@ -55,10 +55,27 @@ export interface GreenlightPluginCheck {
   allow_unverified: boolean;
 }
 
+/** Whether the plugin runs sandboxed with narrowed credentials (opt-in), and whether the
+ *  sandbox verifies: while it is configured and not ready, nothing of the plugin runs. */
+export type GreenlightIsolation =
+  | { configured: false }
+  | {
+      configured: true;
+      ready: boolean;
+      reason: string | null;
+      /** the last attempt to assume the plugin role: `unknown`, `ok` or an error code */
+      credentials: string;
+    };
+
 export type GreenlightStatus =
-  | { enabled: false }
+  | { enabled: false; restricted?: undefined }
+  /** `admin_only` is set and the caller is not an administrator: nothing else is said */
+  | { enabled: true; restricted: true }
   | {
       enabled: true;
+      restricted?: undefined;
+      admin_only?: boolean;
+      isolation?: GreenlightIsolation;
       installed: boolean;
       plugin?: GreenlightPluginCheck | null;
       model_id: string;

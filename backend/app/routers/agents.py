@@ -1104,7 +1104,8 @@ def get_agent_runtime_logs(
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
         raise NotFoundError("agent.not_found", "agent not found")
-    private = PrivateSessions(db, ws.id, principal_of(require_identity(request)))
+    identity = require_identity(request)
+    private = PrivateSessions(db, ws.id, principal_of(identity), admin=identity.is_admin)
     if session_id:
         private.require_visible(session_id)
     return runtime_logs.agent_runtime_logs(
@@ -1771,7 +1772,7 @@ def get_job(
     if job_agent_id and not agent_access.ProjectAgents(db, ws.id).allows(job_agent_id):
         raise NotFoundError("job.not_found", "job not found")
     if (
-        job_agent_id and viewer.filters
+        job_agent_id and viewer.restricts
         and job_agent_id in agent_access.hidden_agent_ids(db, viewer, ws.id)
     ):
         raise NotFoundError("job.not_found", "job not found")

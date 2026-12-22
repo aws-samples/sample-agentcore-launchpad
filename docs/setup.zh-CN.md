@@ -852,6 +852,10 @@ systemctl status launchpad-updater.path      # 预期 active (waiting)
 
 未安装更新器时，页面仍可检查和准备，然后显示手工应用暂存目录的命令。`LAUNCHPAD_UPDATE_ENABLED=false` 关闭整个功能。默认只有安装了更新器的主机才能排期。每一步都以 `system.update.*` 记入平台审计日志。另外两个可调参数：`LAUNCHPAD_UPDATE_MIN_FREE_GB`（默认 3，准备所需的空闲磁盘）和 `LAUNCHPAD_UPDATE_STAGE_MAX_GB`（默认 6，暂存目录大小上限）。
 
+### 在工作坊之外启用 AWS Greenlight
+
+Greenlight 助手默认关闭（见 [greenlight.md](greenlight.md)）。在有真实成员使用的托管控制台上，请以隔离方式启用：部署 IAM 堆栈（`infra/greenlight/plugin-role.yaml`），在主机上执行安装脚本（`scripts/greenlight_isolation.py install`，然后 `verify`；后端服务单元可保留 `NoNewPrivileges=yes`），并在 `LAUNCHPAD_GREENLIGHT_STEWARD` 中设置 `isolation` 和 `admin_only`。每次升级后需重新执行 `install`。具体步骤、所需 IAM 权限和撤销方法见 [Running the plugin isolated](greenlight.md#running-the-plugin-isolated)。
+
 ## 资源清理
 
 ```bash
