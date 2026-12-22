@@ -449,6 +449,10 @@ where it stopped.
   failure to delete its events (throttling aside, which is waited out) keeps the conversation
   so it can be retried. One that fails after the page already dropped the conversation is
   retried by the retention task.
+- **Rolling back** to a release without the background delete ignores its mark: a
+  conversation whose delete was still pending is listed again, with what is left of its
+  history, until the console is upgraded again. Before a rollback, check that the restart
+  inventory lists no `greenlight_deletion`.
 - **Permissions.** The console identity needs `bedrock-agentcore:CreateMemory`, `GetMemory`,
   `ListMemories`, `UpdateMemory` and `TagResource` (control plane) and `ListEvents` / `DeleteEvent`
   (data plane) for the steward's Memory; the workshop participant policy and the spoke role
@@ -587,7 +591,12 @@ was made (also before `admin_only` was turned on):
   preset's online evaluation configs with their results and reports;
 - datasets holding an item taken from the preset's sessions (the whole dataset, also
   when other items were added to it; its AWS copy too), and golden sets, labelling tasks
-  and golden-set candidates made from them.
+  and golden-set candidates made from them;
+- calibration history (`/api/calibration/{criterion_key}`) recorded from such a task, with
+  the sample text of its disagreements; its `status` is then that of the newest record the
+  member may read;
+- in a saved pipeline's last run, the ids of skipped or sent sessions that are hidden from
+  the member (the counts stay as recorded).
 
 Administrators see all of it.
 
@@ -598,8 +607,9 @@ hidden from them, model invocation logs that carry no session, and records witho
 session in `aws/spans`, in a system preset's runtime group or in a group that is no
 visible agent's. For an application's own log group the format rule can name the field
 that holds the session. The preview and a pipeline run say how many records were left out
-(`withheld`); with a keyword set the number is not given, because it would tell whether a
-record the member may not read holds that keyword.
+(`withheld`); with a keyword set the number is not given (the page only says that records
+may have been left out), because it would tell whether a record the member may not read
+holds that keyword.
 
 What a member can still see:
 
@@ -607,6 +617,14 @@ What a member can still see:
 - an item this console cannot trace back: a prompt-only (`legacy`) dataset filled from
   the preset before this release, or one filled from `aws/spans` or a generated scenario
   of a conversation deleted before it;
+- a calibration record that cannot be traced to the preset: its labelling task names no
+  preset agent, run of the preset or session the console still knows (samples supplied by
+  hand, or from a steward conversation since deleted). A member reads it, sample text
+  included. A decided task itself cannot be deleted;
+- the session id of a steward conversation deleted after a saved pipeline run that names it;
+- the AWS copy of a dataset synced from the preset's sessions once its local dataset is
+  deleted: deleting it here leaves the AWS dataset, which members then see as any other
+  one made outside the console. Delete the AWS copy first;
 - whatever AWS credentials of their own can read outside the console (CloudWatch Logs,
   AgentCore Memory).
 
