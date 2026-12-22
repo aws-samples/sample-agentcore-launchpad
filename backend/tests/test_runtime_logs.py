@@ -258,7 +258,7 @@ def test_forged_next_token_is_422(client, logs):
 
 
 class _Private:
-    def __init__(self, *_a):
+    def __init__(self, *_a, **_kw):
         pass
 
     def visible(self, session_id):
