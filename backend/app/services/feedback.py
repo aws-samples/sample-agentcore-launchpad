@@ -127,8 +127,11 @@ def list_feedback(
     verdict: str | None = None,
     agent_id: str | None = None,
     limit: int = 50,
+    exclude_agents: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     base = db.query(ChatFeedback).filter(ChatFeedback.workspace_id == workspace_id)
+    if exclude_agents:  # in SQL: the counts and the down-voted sessions too
+        base = base.filter(ChatFeedback.agent_id.not_in(sorted(exclude_agents)))
     if agent_id:
         base = base.filter(ChatFeedback.agent_id == agent_id)
 

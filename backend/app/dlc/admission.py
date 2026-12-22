@@ -276,8 +276,11 @@ def candidate_out(row: AdmissionCandidate) -> dict[str, Any]:
 def queue(
     db: Session, workspace_id: str, *, agent_id: str | None = None,
     status: str | None = "new", limit: int = 100,
+    exclude_agents: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    query = select(AdmissionCandidate).where(AdmissionCandidate.workspace_id == workspace_id)
+    kept = AdmissionCandidate.agent_id.not_in(sorted(exclude_agents))
+    query = select(AdmissionCandidate).where(
+        AdmissionCandidate.workspace_id == workspace_id, kept)
     if agent_id:
         query = query.where(AdmissionCandidate.agent_id == agent_id)
     if status:
@@ -306,7 +309,7 @@ def queue(
         "counts": {
             status_name: db.query(AdmissionCandidate).filter(
                 AdmissionCandidate.workspace_id == workspace_id,
-                AdmissionCandidate.status == status_name,
+                AdmissionCandidate.status == status_name, kept,
                 *([AdmissionCandidate.agent_id == agent_id] if agent_id else []),
             ).count()
             for status_name in STATUSES

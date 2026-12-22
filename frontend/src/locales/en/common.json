@@ -7627,6 +7627,8 @@
         },
         "node1": "Read logs and convert the format",
         "lastRunStats": "Last run read {{events}} records and converted {{parsed}}.",
+        "withheld": "Records left out because your account may not read them: {{n}}.",
+        "withheldUncounted": "Records your account may not read are left out. Their number is not shown while a keyword is set.",
         "errGroups": "Add at least one log group",
         "errPath": "A field path may contain only letters, digits, _ $ - separated by dots (or @logStream)",
         "errSession": "Fill in the session field",

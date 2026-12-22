@@ -19,6 +19,8 @@ from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import agent_access
 from app.services import feedback as feedback_service
+from app.services.visibility import Viewer, require_viewer
+from app.services.withheld import Withheld
 
 router = APIRouter(
     prefix="/api",
@@ -67,7 +69,9 @@ def list_feedback(
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     return feedback_service.list_feedback(
-        db, ws.id, verdict=verdict, agent_id=agent_id, limit=limit
+        db, ws.id, verdict=verdict, agent_id=agent_id, limit=limit,
+        exclude_agents=Withheld(db, viewer, ws.id).agent_ids,
     )

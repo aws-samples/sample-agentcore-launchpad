@@ -106,3 +106,13 @@ export function logSourceProblem(src: V2PipelineSource): LogSourceProblem | null
 export function pathOptions(paths: string[], sessionKey = false): string[] {
   return sessionKey ? [STREAM_FIELD, ...paths.filter((p) => p !== STREAM_FIELD)] : paths;
 }
+
+/**
+ * What to say about the records left out because the caller may not read them.
+ * `withheld` is their number, null when the server does not say it (a keyword is set:
+ * a count would tell whether such a record holds it) — then only an empty result says so.
+ */
+export function withheldNote(events: number, withheld: number | null | undefined): { key: string; n: number } | null {
+  if (withheld === null) return events === 0 ? { key: "v2.pipelines.logs.withheldUncounted", n: 0 } : null;
+  return withheld ? { key: "v2.pipelines.logs.withheld", n: withheld } : null;
+}

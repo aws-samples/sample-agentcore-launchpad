@@ -5662,6 +5662,8 @@ export interface V2LogsPreview {
   parsed: number;
   failed: Record<string, number>;
   sessions_found: number;
+  /** records left out because the caller may not read them; null = not said (keyword set) */
+  withheld?: number | null;
   sessions: { session_id: string; stream: string; log_group: string; last: string | null; records: number; turns: { role: string; text: string }[] }[];
   samples: { stream: string; timestamp: string | null; message: string }[];
   paths: string[];
@@ -5676,7 +5678,7 @@ export interface V2PipelineRun {
   dataset_id: string | null;
   error: string | null;
   /** a logs source's parse stats */
-  log?: { events: number; parsed: number; failed: Record<string, number>; truncated: boolean };
+  log?: { events: number; parsed: number; failed: Record<string, number>; truncated: boolean; withheld?: number | null };
   /** an agentcore source's dataset generation */
   generation?: V2PipelineGeneration;
 }

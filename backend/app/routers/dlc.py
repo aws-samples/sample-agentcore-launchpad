@@ -35,6 +35,7 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import access, agent_access, visibility
 from app.services.agentcore.client import control_client
 from app.services.visibility import Viewer, require_viewer
+from app.services.withheld import Withheld
 
 router = APIRouter(
     prefix="/api",
@@ -405,13 +406,15 @@ def _golden_payload(db: Session, ws: WorkspaceScope, parent: EvalDataset) -> dic
 
 @router.get("/golden-sets")
 def list_golden_sets(
-    db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace)
+    db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     from app.core.project_scope import current_project
     from app.models.shares import KIND_EVAL_DATASET
     from app.services import resource_shares
 
-    parents = golden_svc.list_parents(db, ws.id)
+    withheld = Withheld(db, viewer, ws.id)
+    parents = [p for p in golden_svc.list_parents(db, ws.id) if not withheld.dataset(p)]
     pid = current_project()
     # "from project X (read / use)" on the golden sets another project lent (§11.2)
     lent = resource_shares.shared_from(
@@ -661,6 +664,7 @@ def list_annotation_tasks(
     status: str | None = None,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     from app.models.dlc import AnnotationTask
 
@@ -670,6 +674,8 @@ def list_annotation_tasks(
     if status:
         query = query.where(AnnotationTask.status == status)
     rows = db.scalars(query.order_by(AnnotationTask.created_at.desc()).limit(100)).all()
+    withheld = Withheld(db, viewer, ws.id)
+    rows = [t for t in rows if not withheld.task(t)]
     identity = require_identity(request)
     # the same test as the detail route: hardcoding `privileged` here handed every
     # annotator the judge's verdicts in the list, which is exactly what blind labelling
@@ -687,7 +693,11 @@ def create_annotation_task(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
+    withheld = Withheld(db, viewer, ws.id)
+    if req.run_id and withheld.run(db.get(EvalRun, req.run_id)):
+        raise NotFoundError("run.not_found", "run not found", detail={"run_id": req.run_id})
     # the task is stamped from its agent: an unchecked id would file it into another
     # project — written where its creator cannot see it
     if req.agent_id:
@@ -926,6 +936,8 @@ def calibration_candidate_runs(
         or_(EvalRun.split.is_(None), EvalRun.split != "holdout"),
         visibility.clause(viewer, EvalRun.created_by),
     )
+    if held := Withheld(db, viewer, ws.id).run_ids():
+        query = query.where(EvalRun.id.not_in(held))
     needle = (q or "").strip().lower()
     if needle:
         # people hold the run's name (the task list shows it) as often as its id
@@ -1319,12 +1331,15 @@ def admission_queue(
     refresh: bool = False,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    if refresh and agent_id and _writable(request):
+    withheld = Withheld(db, viewer, ws.id)
+    if refresh and agent_id and _writable(request) and not withheld.agent(agent_id):
         _agent(db, ws, agent_id)  # candidates are stamped from it
         admission_svc.collect(db, ws.id, agent_id=agent_id)
         db.commit()
-    return admission_svc.queue(db, ws.id, agent_id=agent_id, status=status)
+    return admission_svc.queue(db, ws.id, agent_id=agent_id, status=status,
+                               exclude_agents=withheld.agent_ids)
 
 
 @router.get("/admission/{candidate_id}")
@@ -1546,12 +1561,14 @@ def _compare_runs(
     from app.models.ledger import SpecSnapshot
 
     specs: dict[str, dict] = {}
+    withheld = Withheld(db, viewer, ws.id)
     for run_id in ids:
         run = db.get(EvalRun, run_id)
         if (
             run is None
             or run.workspace_id != ws.id
             or not visibility.sees(viewer, db, run.created_by)
+            or withheld.run(run)
         ):
             raise NotFoundError("run.not_found", f"run {run_id} not found")
         snapshot = db.scalars(
@@ -1586,9 +1603,11 @@ def fix_ladder(
     _agent(db, ws, agent_id)
     # the ladder is the viewer's view of the agent's runs: a run they may not see
     # drops out of it rather than turning the whole ladder into run.not_found
+    withheld = Withheld(db, viewer, ws.id)
     ids = [
         run_id for run_id in compare_svc.ladder(db, ws.id, agent_id)
         if visibility.sees(viewer, db, db.get(EvalRun, run_id).created_by)
+        and not withheld.run(db.get(EvalRun, run_id))
     ]
     if len(ids) < 2:
         # `runs` is the rung list everywhere else (the consoles draw it as such); a
@@ -1675,7 +1694,8 @@ def _visible_run(db: Session, ws: WorkspaceScope, viewer: Viewer, run_id: str) -
     """The run, or 404 — also another project's or a workspace-isolated one."""
     run = owned_get(db, EvalRun, run_id)
     if (run is None or run.workspace_id != ws.id
-            or not visibility.sees(viewer, db, run.created_by)):
+            or not visibility.sees(viewer, db, run.created_by)
+            or Withheld(db, viewer, ws.id).run(run)):
         raise NotFoundError("run.not_found", "run not found")
     return run
 
@@ -1692,10 +1712,11 @@ def run_costs(
     from app.evaluation import run_cost
 
     out: dict[str, Any] = {}
+    withheld = Withheld(db, viewer, ws.id)
     for run_id in [r.strip() for r in runs.split(",") if r.strip()][:200]:
         run = owned_get(db, EvalRun, run_id)
         if (run is None or run.workspace_id != ws.id
-                or not visibility.sees(viewer, db, run.created_by)):
+                or not visibility.sees(viewer, db, run.created_by) or withheld.run(run)):
             continue
         out[run_id] = run_cost.summary(run)
     return {"costs": out}

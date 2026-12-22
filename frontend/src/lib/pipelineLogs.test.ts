@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { V2PipelineSource } from "./api";
-import { cleanSource, defaultLogFormat, logSourceProblem, pathOptions, switchPreset } from "./pipelineLogs";
+import { cleanSource, defaultLogFormat, logSourceProblem, pathOptions, switchPreset, withheldNote } from "./pipelineLogs";
 
 const base: V2PipelineSource = { type: "logs", agent: null, range: "24h", status: "all", max_sessions: 20, log_groups: ["/my/app"], keyword: "  ", format: defaultLogFormat() };
 
@@ -47,4 +47,18 @@ it("clears the session field when genai is entered or left, keeps it between the
   expect(switchPreset(message, "exchange").session_field).toBe("conv");
   expect(switchPreset(message, "genai").session_field).toBe("");
   expect(switchPreset({ ...defaultLogFormat(), session_field: "x" }, "message").session_field).toBe("");
+});
+
+describe("withheldNote", () => {
+  it("says how many records were left out, and nothing when none were", () => {
+    expect(withheldNote(0, 3)).toEqual({ key: "v2.pipelines.logs.withheld", n: 3 });
+    expect(withheldNote(5, 1)).toEqual({ key: "v2.pipelines.logs.withheld", n: 1 });
+    expect(withheldNote(0, 0)).toBeNull();
+    expect(withheldNote(0, undefined)).toBeNull(); // a run from before the field
+  });
+
+  it("without a count, only explains an empty result", () => {
+    expect(withheldNote(0, null)?.key).toBe("v2.pipelines.logs.withheldUncounted");
+    expect(withheldNote(2, null)).toBeNull();
+  });
 });

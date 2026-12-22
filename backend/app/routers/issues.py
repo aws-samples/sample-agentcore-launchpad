@@ -12,10 +12,13 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.errors import NotFoundError
 from app.models.ledger import Agent
+from app.models.selfservice import Issue
 from app.routers.auth import enabled as auth_enabled
 from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import intents, issues
+from app.services.visibility import Viewer, require_viewer
+from app.services.withheld import Withheld
 
 router = APIRouter(prefix="/api", tags=["issues"])
 
@@ -47,6 +50,15 @@ def _actor(request: Request) -> str:
     return require_identity(request).username if auth_enabled() else "river"
 
 
+def _issue_in(db: Session, ws: WorkspaceScope, viewer: Viewer, issue_id: str) -> Issue:
+    """The issue, or 404 — also one about a preset withheld from the caller: its
+    question, answer and transcript are that preset's conversation."""
+    issue = issues.get_issue(db, ws.id, issue_id)
+    if Withheld(db, viewer, ws.id).agent(issue.agent_id):
+        raise NotFoundError("issue.not_found", "issue not found")
+    return issue
+
+
 @router.get("/intents")
 def intent_view(
     agent_id: str | None = Query(default=None, max_length=32),
@@ -71,23 +83,29 @@ def list_issues(
     limit: int = Query(default=100, ge=1, le=300),
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    return issues.list_issues(db, ws.id, status=status, agent_id=agent_id, limit=limit)
+    return issues.list_issues(db, ws.id, status=status, agent_id=agent_id, limit=limit,
+                              exclude_agents=Withheld(db, viewer, ws.id).agent_ids)
 
 
 @router.post("/issues/sync")
 def sync_issues(
     db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     """Open an issue for every thumbs-down that has none yet (idempotent)."""
-    return {"opened": issues.sync_feedback(db, ws.id)}
+    return {"opened": issues.sync_feedback(db, ws.id, Withheld(db, viewer, ws.id).agent_ids)}
 
 
 @router.post("/issues", status_code=201)
 def open_issue(
     req: OpenIssue, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
+    if Withheld(db, viewer, ws.id).agent(req.agent_id):
+        raise NotFoundError("agent.not_found", "agent not found")
     issue = issues.open_manual(
         db, workspace_id=ws.id, agent_id=req.agent_id, session_id=req.session_id,
         message_id=req.message_id, kind=req.kind, actor=_actor(request), note=req.note,
@@ -99,8 +117,9 @@ def open_issue(
 def get_issue(
     issue_id: str, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    issue = issues.get_issue(db, ws.id, issue_id)
+    issue = _issue_in(db, ws, viewer, issue_id)
     agent = db.get(Agent, issue.agent_id)
     return {
         **issues.issue_out(issue, {issue.agent_id: agent.name} if agent else None),
@@ -112,8 +131,9 @@ def get_issue(
 def resolve_issue(
     issue_id: str, req: ResolveIssue, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    issue = issues.get_issue(db, ws.id, issue_id)
+    issue = _issue_in(db, ws, viewer, issue_id)
     return issues.issue_out(issues.resolve(db, issue, req.status, _actor(request), req.note))
 
 
@@ -121,8 +141,9 @@ def resolve_issue(
 def reopen_issue(
     issue_id: str, req: ReopenIssue, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    issue = issues.get_issue(db, ws.id, issue_id)
+    issue = _issue_in(db, ws, viewer, issue_id)
     return issues.issue_out(issues.reopen(db, issue, _actor(request), req.note))
 
 
@@ -130,8 +151,9 @@ def reopen_issue(
 def record_fix(
     issue_id: str, req: RecordFix, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    issue = issues.get_issue(db, ws.id, issue_id)
+    issue = _issue_in(db, ws, viewer, issue_id)
     return issues.issue_out(
         issues.add_fix(db, issue, action=req.action, ref=req.ref, actor=_actor(request),
                        note=req.note)

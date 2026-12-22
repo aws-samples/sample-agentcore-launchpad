@@ -45,15 +45,18 @@ from app.evaluation.online_evaluators import (
     refuse_hidden_evaluators,
 )
 from app.evaluation.service import EVAL_SUPPORTED_METHODS, resolve_telemetry
+from app.greenlight_steward.access import withholds_name
 from app.models.ledger import Agent
 from app.optimization.models import Experiment, RuntimeCanary
 from app.optimization.service import experiment_status
 from app.routers.workspaces import WorkspaceScope
 from app.services import creators, visibility
+from app.services.agent_access import agent_clause
 from app.services.agentcore.client import control_client, data_client
 from app.services.creators import Creator
 from app.services.observability import BIN_BY_RANGE, RANGE_HOURS, run_insights_queries
 from app.services.visibility import Viewer
+from app.services.withheld import Withheld
 from app.services.workspace import WorkspaceContext
 
 # The naming rule of experiment-owned configs — the only place it is parsed here.
@@ -200,7 +203,10 @@ def config_visible(
     """Workspace isolation for one config: a ledger row → its creator; an
     experiment/canary-owned config follows its owning record (shared when that
     record is gone); an external config has no known creator → shared.
-    ``parents`` is a preloaded :func:`parent_index` (the list path)."""
+    ``parents`` is a preloaded :func:`parent_index` (the list path). A withheld
+    preset's ledger row is hidden too; :func:`_reads_withheld` covers the rest."""
+    if row is not None and Withheld(db, viewer, ws.id).agent(row.agent_id):
+        return False
     if not viewer.filters:
         return True
     if row is not None:
@@ -208,6 +214,16 @@ def config_visible(
     index = parents if parents is not None else parent_index(db, ws, [str(name or "")])
     records = _parent_records(index, str(name or ""))
     return not records or any(visibility.sees(viewer, db, r.created_by) for r in records)
+
+
+def _reads_withheld(viewer: Viewer, aws: dict[str, Any]) -> bool:
+    """Whether a config's data source is a withheld preset's telemetry — one made
+    outside the console has no ledger row to say so."""
+    if not viewer.withheld:
+        return False
+    source = ((aws.get("dataSourceConfig") or {}).get("cloudWatchLogs")) or {}
+    names = [*(source.get("logGroupNames") or []), *(source.get("serviceNames") or [])]
+    return any(withholds_name(viewer.withheld, name) for name in names)
 
 
 class _ProjectConfigs:
@@ -364,7 +380,7 @@ def _agent_log_group_matchers(
         select(Agent).where(
             Agent.workspace_id == ws.id,
             Agent.status == "active",
-            visibility.clause(viewer, Agent.created_by),
+            agent_clause(viewer),
         )
     ).all()
     out: list[tuple[Agent, str, bool]] = []
@@ -503,6 +519,8 @@ def list_configs(
                 aws, detailed = ac.get_online_eval_config(control, config_id=config_id), True
             except Exception:  # noqa: BLE001 — degrade to the summary
                 pass
+        if _reads_withheld(viewer, aws):
+            continue
         matched = None
         if owner == "external" and detailed:
             if matchers is None:
@@ -550,7 +568,7 @@ def get_config(
         raise
     name = aws.get("onlineEvaluationConfigName", "")
     verdict = fence.decide(config_id, name) if fence is not None else True
-    if verdict is False:
+    if verdict is False or _reads_withheld(viewer, aws):
         raise _not_found(config_id)
     parents = parent_index(db, ws, [name]) if row is None else {}
     if row is None and not config_visible(db, ws, viewer, name=name, row=None,
@@ -1327,7 +1345,8 @@ def _agent_ledger_rows(
             visibility.clause(viewer, OnlineEvalConfig.created_by),
         )
     ).all()
-    return {r.config_id: r for r in rows}
+    withheld = Withheld(db, viewer, workspace_id)
+    return {r.config_id: r for r in rows if not withheld.agent(r.agent_id)}
 
 
 def parse_session_scores(
