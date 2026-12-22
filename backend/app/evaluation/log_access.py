@@ -92,6 +92,7 @@ class CallerSessions(PrivateSessions):
     def __init__(self, db: Session, workspace_id: str, principal: str | None, *,
                  viewer: Viewer, admin: bool):
         super().__init__(db, workspace_id, principal, admin=admin)
+        self.admin = admin
         self.restricted = viewer.restricts
         self._withheld = viewer.withheld
         log_hidden: set[str] = set()
@@ -123,11 +124,12 @@ class CallerSessions(PrivateSessions):
         return [row for row in rows if self._readable(row, fmt)]
 
     def left_out(self, read: int, kept: int, keyword: str | None) -> int | None:
-        """How many of the ``read`` records were withheld — None when it must not be
-        said: over a keyword search, a count would tell whether a record the caller
-        may not read contains the keyword."""
+        """How many of the ``read`` records were withheld. Over a keyword search, a count
+        would tell whether a record the caller may not read contains the keyword, so
+        when something could be left out it is not said: None for a member, and 0 for
+        an administrator, who gets the ordinary result."""
         if (keyword or "").strip() and (self.log_hidden or self.restricted):
-            return None
+            return 0 if self.admin else None
         return read - kept
 
     def _readable(self, row: dict[str, str], fmt: pipeline_logs.LogFormat) -> bool:

@@ -234,3 +234,51 @@ def test_a_pipeline_run_extracts_from_the_own_runtime_log(
             assert SECRET not in str(dataset.items)
     finally:
         db.close()
+
+
+# ─── a keyword that matches nothing ──────────────────────────────────────────
+
+
+def _anothers_private_session():
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            row = AssistantConversation(workspace_id=DEFAULT_WORKSPACE_ID, owner="ada",
+                                        owner_principal="user:ada")
+            db.add(row)
+            db.flush()
+            db.add(AssistantMessage(workspace_id=DEFAULT_WORKSPACE_ID, conversation_id=row.id,
+                                    turn=1, role="assistant", text="t",
+                                    runtime_session_id=PRIVATE_SESSION))
+            db.commit()
+    finally:
+        db.close()
+
+
+def _keyword_preview(client):
+    source = {**_source([OWN_GROUP], NO_SESSION), "keyword": "zebra"}
+    body = client.post("/api/eval/pipelines/preview-logs", headers=HEADERS,
+                       json={"source": source}).json()
+    return body["events"], body["withheld"]
+
+
+@pytest.mark.parametrize("setting", [VALID, None], ids=["admin_only", "unset"])
+@pytest.mark.parametrize("matching", [[], [_turn(SECRET, conversation=PRIVATE_SESSION)]],
+                         ids=["matches nothing", "matches a private record"])
+def test_an_administrator_gets_the_ordinary_empty_result(
+        admin_session, insights, monkeypatch, setting, matching):  # noqa: F811
+    """Whether or not an unreadable record matched: the answer does not say."""
+    _setting(monkeypatch, setting)
+    _anothers_private_session()
+    insights["events"] = matching
+    assert _keyword_preview(admin_session) == (0, 0)
+
+
+@pytest.mark.parametrize("matching", [[], [_turn(SECRET, conversation=PRIVATE_SESSION)]],
+                         ids=["matches nothing", "matches a private record"])
+def test_a_member_is_told_no_number_either_way(member, insights, monkeypatch,  # noqa: F811
+                                               matching):
+    _setting(monkeypatch, None)
+    _anothers_private_session()
+    insights["events"] = matching
+    assert _keyword_preview(member) == (0, None)

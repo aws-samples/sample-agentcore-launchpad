@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import en from "../locales/en/common.json";
+import zh from "../locales/zh-CN/common.json";
+
 import type { V2PipelineSource } from "./api";
 import { cleanSource, defaultLogFormat, logSourceProblem, pathOptions, switchPreset, withheldNote } from "./pipelineLogs";
 
@@ -60,5 +63,13 @@ describe("withheldNote", () => {
   it("without a count, only explains an empty result", () => {
     expect(withheldNote(0, null)?.key).toBe("v2.pipelines.logs.withheldUncounted");
     expect(withheldNote(2, null)).toBeNull();
+  });
+});
+
+describe("the uncounted message", () => {
+  // the server gives no number whether or not anything was left out
+  it("says records may have been left out, in both languages", () => {
+    expect(en.v2.pipelines.logs.withheldUncounted).toContain("may have been left out");
+    expect(zh.v2.pipelines.logs.withheldUncounted).toContain("可能");
   });
 });
