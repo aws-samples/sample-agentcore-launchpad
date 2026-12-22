@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import grp
+import importlib.util
 import json
 import os
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,7 +60,8 @@ SOCKET = Path("/run/launchpad-greenlight/launcher.sock")
 RUN_DIRS = (Path("/run/launchpad-greenlight"), Path("/run/launchpad-greenlight-run"))
 DEFAULT_USER = "lp-greenlight"
 DEFAULT_BACKEND_UNIT = "launchpad-backend"
-PROTOCOL = 2
+PROTOCOL = 3
+PID_NAMESPACE_SYSTEMD = 257
 MIN_SYSTEMD = 255
 TOOL_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # settings of the backend's unit that change what its process can do; ``verify`` runs its
@@ -221,8 +224,9 @@ def service_unit(projects_dir: str) -> str:
         "RestrictSUIDSGID=yes\n"
         "LockPersonality=yes\n"
         "SystemCallArchitectures=native\n"
+        # it listens on this host while a sandbox checks that it cannot reach that, so
+        # it has no address filter of its own; it connects nowhere
         "RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6\n"
-        "IPAddressDeny=any\n"
     )
 
 
@@ -279,6 +283,20 @@ def readable(tree: Path) -> None:
             path.chmod((mode | 0o444 | (0o111 if executable else 0)) & ~0o022)
 
 
+def not_roots(paths: list[Path]) -> list[str]:
+    """Which of these files and folders someone other than root can change."""
+    found = []
+    for path in paths:
+        entries = [path, *path.rglob("*")] if path.is_dir() else [path]
+        for entry in [*entries, *path.parents]:
+            info = entry.lstat()
+            if info.st_uid != 0 or (not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022
+                                    and not info.st_mode & stat.S_ISVTX):
+                found.append(f"{path} (through {entry})")
+                break
+    return found
+
+
 def build_venv(host: Host, uv: Path, plugin: Path) -> None:
     """The plugin's locked packages (hashes checked by uv), outside the plugin folder."""
     host.say(f"build {VENV} from the plugin's scripts/uv.lock (downloads from PyPI)")
@@ -296,9 +314,19 @@ def build_venv(host: Host, uv: Path, plugin: Path) -> None:
         for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "UV_INDEX_URL"):
             if os.environ.get(name):
                 env[name] = os.environ[name]
-        subprocess.run([str(uv), "sync", "--frozen", "--no-install-project", "--project",
-                        str(project)], env=env, check=True, cwd=project)
+        # wheels only: nothing from the package index is built (run) as root
+        subprocess.run([str(uv), "sync", "--frozen", "--no-install-project", "--no-build",
+                        "--project", str(project)], env=env, check=True, cwd=project)
     readable(VENV)
+
+
+def stop_launcher(host: Host) -> None:
+    """Stop answering requests, and whatever is being answered."""
+    systemctl = tool("systemctl")
+    if (SYSTEMD / SOCKET_UNIT).exists():
+        host.run([systemctl, "stop", SOCKET_UNIT])
+    host.run([systemctl, "stop", "launchpad-greenlight@*.service",
+              "launchpad-greenlight-sandbox-*.service"])
 
 
 def install(args: argparse.Namespace) -> int:
@@ -307,6 +335,13 @@ def install(args: argparse.Namespace) -> int:
     found = check_inputs(args)
     previous = existing_config()
     created_user = bool(previous.get("created_user")) and previous.get("user") == args.user
+    trusted = [LAUNCHER_SOURCE, Path(__file__).resolve(), found["uv"], found["plugin"],
+               *([found["dogwood"]] if found["dogwood"] else [])]
+    open_to_others = not_roots(trusted)
+    if open_to_others:
+        print("WARNING: root is about to copy, run or build from these, which someone other "
+              "than root can change. Check them against what you reviewed first:\n  "
+              + "\n  ".join(open_to_others), flush=True)
     host.say(f"use the system user {args.user} for the plugin")
     if not user_exists(args.user):
         host.run([tool("useradd"), "--system", "--no-create-home", "--home-dir",
@@ -316,7 +351,19 @@ def install(args: argparse.Namespace) -> int:
         raise SetupError(f"the user {args.user} exists and this script did not create it; "
                          "name another with --user, or pass --allow-existing-user")
 
-    for folder in (LIBEXEC, OPT, TOOLS, STATE, SANDBOX_ROOT, CONFIG_DIR):
+    dogwood = str(TOOLS / "dogwood") if found["dogwood"] else ""
+    config = {
+        "protocol": PROTOCOL, "user": args.user, "created_user": created_user,
+        "backend_user": found["backend"], "plugin_dir": str(found["plugin"]),
+        "projects_dir": str(found["projects"]), "tools_dir": str(TOOLS), "venv": str(VENV),
+        "root_dir": str(SANDBOX_ROOT), "dogwood": dogwood, "deny": args.deny,
+    }
+    # first, so a later failure leaves a record: the next install and uninstall know the
+    # user is theirs
+    host.mkdir(CONFIG_DIR)
+    host.write(CONFIG, json.dumps(config, indent=2) + "\n", 0o644)
+    stop_launcher(host)
+    for folder in (LIBEXEC, OPT, TOOLS, STATE, SANDBOX_ROOT):
         host.mkdir(folder)
     for name in ROOT_DIRS:
         host.mkdir(SANDBOX_ROOT / name)
@@ -328,10 +375,8 @@ def install(args: argparse.Namespace) -> int:
                 link.symlink_to(f"usr/{name}")
     host.install(LAUNCHER_SOURCE, LAUNCHER, 0o755)
     host.install(found["uv"], TOOLS / "uv", 0o755)
-    dogwood = ""
     if found["dogwood"]:
         host.install(found["dogwood"], TOOLS / "dogwood", 0o755)
-        dogwood = str(TOOLS / "dogwood")
     else:
         print("note: no --dogwood: the plugin's authoring actions will not run")
     build_venv(host, found["uv"], found["plugin"])
@@ -340,13 +385,6 @@ def install(args: argparse.Namespace) -> int:
     for folder in (found["projects"].parent.parent, found["projects"].parent, found["projects"]):
         if not folder.exists():
             host.mkdir(folder, 0o700, owner=found["backend"])
-    config = {
-        "protocol": PROTOCOL, "user": args.user, "created_user": created_user,
-        "backend_user": found["backend"], "plugin_dir": str(found["plugin"]),
-        "projects_dir": str(found["projects"]), "tools_dir": str(TOOLS), "venv": str(VENV),
-        "root_dir": str(SANDBOX_ROOT), "dogwood": dogwood, "deny": args.deny,
-    }
-    host.write(CONFIG, json.dumps(config, indent=2) + "\n", 0o644)
     for path, text in units(config).items():
         host.write(path, text, 0o644)
     systemctl = tool("systemctl")
@@ -472,6 +510,9 @@ def verify(args: argparse.Namespace) -> int:
         for problem in problems:
             print(f"NOT verified: {problem}", file=sys.stderr)
         return 1
+    say("runs are kept apart by a PID namespace each"
+        if systemd_version() >= PID_NAMESPACE_SYSTEMD
+        else "this systemd has no PrivatePIDs=: the host runs one plugin action at a time")
     print("verified: the backend's user, under its unit's restrictions, reaches the launcher; "
           "the sandbox hides the backend's files, cannot reach instance metadata or loopback, "
           "holds no privilege, and uv, the plugin's packages, dogwood and the regional STS "
@@ -479,22 +520,70 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def launcher_module():
+    spec = importlib.util.spec_from_file_location("launchpad_greenlight_launcher",
+                                                  LAUNCHER_SOURCE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def holds(folder: Path, uid: int, gid: int) -> bool:
+    """Whether anything here still belongs to the sandbox's user (or is kept by root for
+    it)."""
+    for path in (folder, *folder.rglob("*")):
+        info = path.lstat()
+        if info.st_uid == uid or (info.st_uid == 0 and info.st_gid == gid):
+            return True
+    return False
+
+
+def hand_back(host: Host, config: dict) -> list[str]:
+    """Project folders a run that was killed left with the sandbox's user, back to the
+    backend's; what could not be."""
+    projects = Path(config.get("projects_dir") or "/nonexistent")
+    user, backend = config.get("user"), config.get("backend_user")
+    if not projects.is_dir() or not (user and backend and user_exists(user)
+                                     and user_exists(backend)):
+        return []
+    sandbox, owner = pwd.getpwnam(user), pwd.getpwnam(backend)
+    launcher = launcher_module()
+    left = []
+    folders = [*projects.iterdir(), *(projects / "archive").glob("*")]
+    for folder in folders:
+        if folder.name == "archive" or folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            if not holds(folder, sandbox.pw_uid, sandbox.pw_gid):
+                continue
+            host.say(f"hand {folder} back to {backend}")
+            if not host.dry_run:
+                launcher.hand_over(str(folder), owner.pw_uid, owner.pw_gid,
+                                   owners={owner.pw_uid, sandbox.pw_uid},
+                                   keeper=(0, sandbox.pw_gid))
+        except Exception as exc:  # noqa: BLE001 — reported; the user is then kept
+            left.append(f"{folder}: {exc}")
+    return left
+
+
 def uninstall(args: argparse.Namespace) -> int:
     require_root(args.dry_run)
     host = Host(args.dry_run)
     config = existing_config()
     systemctl = tool("systemctl")
+    stop_launcher(host)
     if (SYSTEMD / SOCKET_UNIT).exists():
-        host.run([systemctl, "disable", "--now", SOCKET_UNIT])
-    # requests still being answered, and any sandbox they started
-    host.run([systemctl, "stop", "launchpad-greenlight@*.service",
-              "launchpad-greenlight-sandbox-*.service"])
+        host.run([systemctl, "disable", SOCKET_UNIT])
+    left = hand_back(host, config)
     for path in (SYSTEMD / SOCKET_UNIT, SYSTEMD / SERVICE_UNIT, CONFIG_DIR, LIBEXEC, OPT,
                  STATE, *RUN_DIRS):
         host.remove(path)
     host.run([systemctl, "daemon-reload"])
     user = config.get("user")
-    if user and config.get("created_user") and user_exists(user):
+    if left:
+        print(f"\nWARNING: not handed back to the backend's user, so the user {user} is kept "
+              "(its id must not be given to another):\n  " + "\n  ".join(left))
+    elif user and config.get("created_user") and user_exists(user):
         host.run([tool("userdel"), user])
     print("\nRemoved. Also delete `greenlight_steward.isolation` from the backend's settings "
           "(while it is set, the plugin does not run).")

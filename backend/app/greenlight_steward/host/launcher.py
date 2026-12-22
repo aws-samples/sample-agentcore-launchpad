@@ -45,7 +45,10 @@ The sandbox is one transient systemd unit per run:
   the installer's uv/venv/dogwood (read-only), a private ``/tmp`` and this run's project
   folder — the backend's home, the ledger, ``helper.json`` and ``~/.aws`` do not exist;
 * ``IPAddressDeny`` for loopback, link-local (the IPv4 instance metadata address among
-  them), the IPv6 metadata range and the host's own addresses.
+  them), the IPv6 metadata range and the host's own addresses; the only exceptions are
+  DNS servers elsewhere, never this host; ``SocketBindDeny`` (it cannot listen);
+* its own PID namespace (systemd 257 or newer), so a run cannot signal another; on an
+  older systemd the host runs one action at a time.
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import pwd
@@ -71,12 +75,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-PROTOCOL = 2
+PROTOCOL = 3
 CONFIG_PATH = "/etc/launchpad-greenlight/sandbox.json"
 RUN_ROOT = "/run/launchpad-greenlight"  # the socket and the project locks
 SOCKET_PATH = f"{RUN_ROOT}/launcher.sock"
 INSIDE_RUN = "/run/greenlight"
-INSIDE_ACK = "/run/greenlight-ack"
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024  # of each stream
 MAX_TIMEOUT_S = 900
@@ -94,7 +97,17 @@ EXIT_TIMEOUT = 124
 EXIT_TOO_LARGE = 125
 EXIT_STOPPED = 114  # stopped, or lost, after the sandbox was started
 
+# the preflight's first bytes on stdout, once everything holds: the plugin starts next
+STARTED_MARK = b"\0launchpad-greenlight-started:"
+PID_NAMESPACE_SYSTEMD = 257  # PrivatePIDs=
+SERIAL_WAIT_S = 60  # without it, how long a run waits for the one before
+MAX_DEPTH = 64  # of the project folder; what a plugin nests deeper is removed
+
 METADATA_ADDRESSES = ("169.254.169.254", "fd00:ec2::254")
+# the upstream servers behind systemd-resolved's stub at 127.0.0.53
+RESOLV_FILES = ("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
+# loopback addresses the preflight tries besides the host's own (.53/.54: resolved)
+LOOPBACK_PROBES = ("127.0.0.1", "127.0.0.53", "127.0.0.54", "0.0.0.0")
 # loopback, "this network", link-local (IPv4 metadata) and the IPv6 metadata range
 DENIED_NETWORKS = (
     "127.0.0.0/8", "::1/128", "0.0.0.0/8", "169.254.0.0/16", "fe80::/10", "fd00:ec2::/32",
@@ -270,33 +283,116 @@ def open_folder(path: str) -> int:
     return fd
 
 
-def hand_over(path: str, uid: int, gid: int) -> None:
-    """Give the folder's tree to ``uid``: owner-only modes, and nothing but directories
-    and plain single-linked files (a symlink, FIFO, socket, device or hard link is
-    removed, so nobody who reads the folder later follows one somewhere else)."""
+def _require_ours(info: os.stat_result, owners: set[int], device: int, name: str) -> None:
+    """Root changes or removes only what the backend's or the sandbox's user owns: a
+    folder moved into the projects folder must not give away what is in it."""
+    if info.st_uid not in owners:
+        raise Refused(f"the project folder holds {name!r}, which belongs to uid "
+                      f"{info.st_uid}: nothing was handed over")
+    if info.st_dev != device:
+        raise Refused(f"the project folder holds {name!r} on another filesystem")
+
+
+def _plain(info: os.stat_result) -> bool:
+    return stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+
+
+def _open_entry(name: str, dir_fd: int) -> int:
+    return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+
+
+def _check_tree(dir_fd: int, owners: set[int], device: int, depth: int) -> None:
+    """Refuse a foreign entry before anything is changed."""
+    for name in os.listdir(dir_fd):
+        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        _require_ours(info, owners, device, name)
+        if stat.S_ISDIR(info.st_mode) and depth < MAX_DEPTH:
+            entry = _open_entry(name, dir_fd)
+            try:
+                _check_tree(entry, owners, device, depth + 1)
+            finally:
+                os.close(entry)
+
+
+def _remove_tree(dir_fd: int, name: str, top: int, owners: set[int], device: int) -> None:
+    """Remove a folder of any depth with two descriptors: each folder found is moved up
+    to the top folder and emptied from there."""
+    queue = [f".lp-removing-{secrets.token_hex(8)}"]
+    os.rename(name, queue[0], src_dir_fd=dir_fd, dst_dir_fd=top)
+    while queue:
+        current = queue.pop()
+        fd = _open_entry(current, top)
+        try:
+            for child in os.listdir(fd):
+                info = os.stat(child, dir_fd=fd, follow_symlinks=False)
+                _require_ours(info, owners, device, child)
+                if stat.S_ISDIR(info.st_mode):
+                    queue.append(f".lp-removing-{secrets.token_hex(8)}")
+                    os.rename(child, queue[-1], src_dir_fd=fd, dst_dir_fd=top)
+                else:
+                    os.unlink(child, dir_fd=fd)
+        finally:
+            os.close(fd)
+        os.rmdir(current, dir_fd=top)
+
+
+def _give_tree(dir_fd: int, uid: int, gid: int, top: int, owners: set[int], device: int,
+               depth: int) -> None:
+    for name in os.listdir(dir_fd):
+        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        _require_ours(info, owners, device, name)
+        folder = stat.S_ISDIR(info.st_mode)
+        if not _plain(info):
+            os.unlink(name, dir_fd=dir_fd)
+            continue
+        if folder and depth >= MAX_DEPTH:
+            _remove_tree(dir_fd, name, top, owners, device)
+            continue
+        entry = _open_entry(name, dir_fd)
+        try:
+            # what was opened, not what was listed a moment ago
+            held = os.fstat(entry)
+            _require_ours(held, owners, device, name)
+            if not _plain(held):
+                raise Refused("the project folder changed while it was handed over")
+            if folder:
+                _give_tree(entry, uid, gid, top, owners, device, depth + 1)
+            os.fchown(entry, uid, gid)
+            os.fchmod(entry, 0o700 if folder else 0o600)
+        finally:
+            os.close(entry)
+
+
+def hand_over(path: str, uid: int, gid: int, *, owners: set[int],
+              keeper: tuple[int, int]) -> None:
+    """Give the folder's tree to ``uid``: owner-only modes, at most ``MAX_DEPTH`` deep, and
+    nothing but directories and plain single-linked files (a symlink, FIFO, socket, device
+    or hard link is removed, so nobody who reads the folder later follows one elsewhere).
+
+    Only what ``owners`` own is touched. The folder itself belongs to ``keeper`` (root, and
+    the sandbox's group) while this runs, so neither user can change it meanwhile; a folder
+    left that way by a run that was killed here is taken up again."""
     top = open_folder(path)
     try:
-        for _root, dirs, files, dir_fd in os.fwalk(".", dir_fd=top, follow_symlinks=False):
-            for name in [*dirs, *files]:
-                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                folder = stat.S_ISDIR(info.st_mode)
-                if not folder and not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
-                    os.unlink(name, dir_fd=dir_fd)
-                    if name in dirs:
-                        dirs.remove(name)
-                    continue
-                entry = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-                try:
-                    # what was opened, not what was listed a moment ago
-                    held = os.fstat(entry)
-                    if not stat.S_ISDIR(held.st_mode) and not (
-                            stat.S_ISREG(held.st_mode) and held.st_nlink == 1):
-                        raise Refused("the project folder changed while it was handed over")
-                    os.fchown(entry, uid, gid)
-                    os.fchmod(entry, 0o700 if folder else 0o600)
-                finally:
-                    os.close(entry)
+        info = os.fstat(top)
+        if info.st_uid not in owners and (info.st_uid, info.st_gid) != keeper:
+            raise Refused(f"the project folder belongs to uid {info.st_uid}, not to the "
+                          "backend's or the sandbox's user")
+        _check_tree(top, owners, info.st_dev, 1)
+        os.fchown(top, *keeper)
+        os.fchmod(top, 0o700)
+        _give_tree(top, uid, gid, top, owners, info.st_dev, 1)
         os.fchown(top, uid, gid)
+        os.fchmod(top, 0o700)
+    finally:
+        os.close(top)
+
+
+def keep_closed(path: str, keeper: tuple[int, int]) -> None:
+    """Close the folder to both users (a sandbox that did not stop)."""
+    top = open_folder(path)
+    try:
+        os.fchown(top, *keeper)
         os.fchmod(top, 0o700)
     finally:
         os.close(top)
@@ -306,17 +402,45 @@ def hand_over(path: str, uid: int, gid: int) -> None:
 def project_lock(project: str):
     """One sandbox per project folder, across backend processes."""
     name = hashlib.sha256(project.encode()).hexdigest()[:32]
-    fd = os.open(os.path.join(RUN_ROOT, f"lock-{name}"), os.O_WRONLY | os.O_CREAT, 0o600)
+    with _lock_file(f"lock-{name}", 0,
+                    "an earlier action is still running in this project folder"):
+        yield
+
+
+@contextlib.contextmanager
+def one_at_a_time():
+    """On a systemd without ``PrivatePIDs=``, runs share the sandbox user and could signal
+    each other: the host runs one at a time."""
+    with _lock_file("lock-host", SERIAL_WAIT_S,
+                    "another Greenlight action is running on this host (this systemd cannot "
+                    "keep two runs apart, so they run one at a time); try again"):
+        yield
+
+
+@contextlib.contextmanager
+def _lock_file(name: str, wait_s: float, busy: str):
+    fd = os.open(os.path.join(RUN_ROOT, name), os.O_WRONLY | os.O_CREAT, 0o600)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno not in (errno.EAGAIN, errno.EACCES):
-                raise
-            raise Refused("an earlier action is still running in this project folder") from exc
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise Refused(busy) from exc
+                time.sleep(0.2)
         yield
     finally:
         os.close(fd)
+
+
+def systemd_version() -> int:
+    out = subprocess.run(["/usr/bin/systemctl", "--version"], capture_output=True, text=True,
+                         check=True, timeout=10).stdout
+    return int(out.split()[1].split(".")[0].split("~")[0])
 
 
 # ---------------------------------------------------------------------------
@@ -324,26 +448,42 @@ def project_lock(project: str):
 # ---------------------------------------------------------------------------
 
 
-def resolver_addresses(path: str = "/etc/resolv.conf") -> list[str]:
-    """The DNS servers the sandbox must still reach (never a metadata address)."""
-    found = []
-    try:
-        with open(path, encoding="utf-8") as handle:
-            for line in handle:
-                words = line.split()
-                if len(words) >= 2 and words[0] == "nameserver":
-                    address = words[1].split("%")[0]
-                    family = socket.AF_INET6 if ":" in address else socket.AF_INET
-                    try:
-                        packed = socket.inet_pton(family, address)
-                    except OSError:
-                        continue
-                    if packed not in {socket.inet_pton(socket.AF_INET6 if ":" in m else
-                                      socket.AF_INET, m) for m in METADATA_ADDRESSES}:
-                        found.append(address)
-    except OSError:
-        return []
-    return found
+def _address(text: str):
+    """An address as the kernel filters it (an IPv4-mapped one is its IPv4 form)."""
+    address = ipaddress.ip_address(text)
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def resolver_addresses(own: list[str], paths: tuple[str, ...] = RESOLV_FILES) -> list[str]:
+    """The DNS servers the sandbox may reach: the first file that names any that is not
+    this host. An allowed address is allowed on every port, so never a loopback or
+    unspecified address, one of the host's own, or the metadata service."""
+    refused = set()
+    for text in (*own, *METADATA_ADDRESSES):
+        with contextlib.suppress(ValueError):
+            refused.add(_address(text.split("%")[0]))
+    for path in paths:
+        found: list[str] = []
+        try:
+            with open(path, encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            words = line.split()
+            if len(words) < 2 or words[0] != "nameserver" or "%" in words[1]:
+                continue
+            try:
+                address = _address(words[1])
+            except ValueError:
+                continue
+            if (address.is_loopback or address.is_unspecified or address.is_multicast
+                    or address in refused or (address.version == 6 and address.is_link_local)):
+                continue
+            found.append(str(address))
+        if found:
+            return found
+    return []
 
 
 def host_addresses() -> list[str]:
@@ -420,12 +560,12 @@ def environment(config: dict, request: dict) -> dict[str, str]:
 
 def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launcher: str,
                  resolv: str, addresses: list[str], nameservers: list[str],
-                 service: str = "") -> list[str]:
+                 service: str = "", pid_namespace: bool = True) -> list[str]:
     """The ``systemd-run`` vector of one sandboxed run. No secret is on it."""
     read_only = binds(config, resolv)
     writable = [request["project_dir"]] if request["mode"] == "run" else []
     inside = [(run_dir, INSIDE_RUN)]
-    tops = tmpfs_tops([d for _, d in [*read_only, *inside]] + writable + [INSIDE_ACK, "/etc/x"])
+    tops = tmpfs_tops([d for _, d in [*read_only, *inside]] + writable + ["/etc/x"])
     deny = [*DENIED_NETWORKS, *addresses, *[str(n) for n in config.get("deny", [])]]
     timeout = request.get("timeout", CHECK_TIMEOUT_S)
     properties = [
@@ -436,7 +576,6 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
         "TemporaryFileSystem=/dev/shm",
         *[f"BindReadOnlyPaths={s}:{d}" for s, d in [*read_only, *inside]],
         *[f"BindPaths={p}" for p in writable],
-        f"BindPaths={run_dir}/ack:{INSIDE_ACK}",
         f"WorkingDirectory={config['plugin_dir']}",
         "PrivateTmp=yes",
         "PrivateDevices=yes",
@@ -446,6 +585,8 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
         # runs share the sandbox user: each in its own user namespace, so one run cannot
         # reach another's processes, files or credentials through /proc
         "PrivateUsers=yes",
+        # nor signal it
+        *(["PrivatePIDs=yes"] if pid_namespace else []),
         "ProcSubset=pid",
         "ProtectKernelTunables=yes",
         "ProtectKernelModules=yes",
@@ -465,6 +606,8 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
         "SystemCallFilter=@system-service",
         # no AF_UNIX: no host socket, abstract ones included
         "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK",
+        # no listening socket: nothing on the host or beyond connects to the plugin
+        "SocketBindDeny=any",
         "IPAddressDeny=" + " ".join(deny),
         *(["IPAddressAllow=" + " ".join(nameservers)] if nameservers else []),
         "UMask=0077",
@@ -499,7 +642,8 @@ def folder_identity(path: str) -> list[int]:
 
 
 def manifest(config: dict, request: dict, uid: int, gid: int, backend_uid: int,
-             backend_home: str) -> dict:
+             backend_home: str, *, mark: str, pid_namespace: bool,
+             probes: list[list]) -> dict:
     """What the preflight holds the sandbox to (no secret)."""
     hidden = [*request["hidden"], os.path.join(backend_home, ".aws"),
               os.path.join(backend_home, ".ssh"), CONFIG_PATH, "/root/.aws", "/etc/shadow"]
@@ -511,7 +655,9 @@ def manifest(config: dict, request: dict, uid: int, gid: int, backend_uid: int,
         "project_id": (folder_identity(request["project_dir"])
                        if request.get("project_dir") else None),
         "tools_dir": config["tools_dir"], "dogwood": config.get("dogwood", ""),
-        "region": request["region"],
+        "region": request["region"], "mark": mark, "pid_namespace": pid_namespace,
+        # this host's services as the launcher reached them: the plugin must not
+        "probes": probes,
     }
 
 
@@ -527,6 +673,52 @@ def aws_files(request: dict) -> dict[str, str]:
             f"aws_session_token = {creds['session_token']}\n"
         ),
     }
+
+
+def probe_addresses(own: list[str]) -> list[str]:
+    """Where this host's services can be reached: loopback in its forms, resolved's stubs
+    and every address of the host (IPv6 link-local ones need a zone and are filtered)."""
+    out = [*LOOPBACK_PROBES, "::1", "::"]
+    for text in own:
+        with contextlib.suppress(ValueError):
+            address = ipaddress.ip_address(text.split("%")[0])
+            if not (address.version == 6 and address.is_link_local):
+                out.append(str(address))
+    return sorted(set(out))
+
+
+@contextlib.contextmanager
+def canary(own: list[str]):
+    """Listeners on every address of the host, outside the sandbox (no address filter
+    applies to them), and the addresses this process reaches them at. The preflight must
+    reach none of them: a listener inside the sandbox could not tell, because its own
+    filter drops what arrives from loopback."""
+    listeners, probes = [], []
+    try:
+        for family, wildcard in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+            try:
+                listener = socket.socket(family, socket.SOCK_STREAM)
+                listeners.append(listener)
+                if family == socket.AF_INET6:
+                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                listener.bind((wildcard, 0))
+                listener.listen(64)
+            except OSError:
+                if family == socket.AF_INET:
+                    raise
+                continue  # no IPv6 on this host
+            port = listener.getsockname()[1]
+            for host in probe_addresses(own):
+                if (":" in host) == (family == socket.AF_INET6) and _connects(family,
+                                                                              (host, port)):
+                    probes.append([host, port])
+        if "127.0.0.1" not in {host for host, _ in probes}:
+            raise Refused("the check of the address filter cannot run: this host does not "
+                          "answer on 127.0.0.1")
+        yield probes
+    finally:
+        for listener in listeners:
+            listener.close()
 
 
 def _write(path: str, text: str, uid: int, gid: int, mode: int) -> None:
@@ -580,10 +772,12 @@ def _stopped(_signum, _frame) -> None:
 
 
 def _relay(command: list[str], unit: str, stdin: str | None, timeout: float,
-           conn: socket.socket) -> int:
+           conn: socket.socket, mark: bytes, started: list) -> int:
     """Run the unit and stream its output to the caller. It is stopped, with everything
     in it, at the time limit, past the output limit and when the caller goes away (it
-    sends nothing after its request, so anything readable on the connection is that)."""
+    sends nothing after its request, so anything readable on the connection is that).
+    ``mark`` is the preflight's line before it starts the plugin: it is taken off the
+    output and recorded in ``started``."""
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
 
@@ -599,6 +793,7 @@ def _relay(command: list[str], unit: str, stdin: str | None, timeout: float,
     sent = {STDOUT: 0, STDERR: 0}
     deadline = time.monotonic() + timeout
     drained_by = None
+    head: bytearray | None = bytearray()  # stdout until the mark is there, or is not
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
@@ -615,11 +810,22 @@ def _relay(command: list[str], unit: str, stdin: str | None, timeout: float,
                         break
                 for key, _ in selector.select(timeout=min(0.2, deadline - now)):
                     if key.data is None:
-                        return EXIT_REFUSED  # the caller is gone
+                        return EXIT_STOPPED  # the caller is gone
                     block = os.read(key.fileobj.fileno(), 65536)
-                    if not block:
+                    ended_stream = not block
+                    if key.data == STDOUT and head is not None:
+                        head += block
+                        if head.startswith(mark):
+                            started.append(True)
+                            block, head = bytes(head[len(mark):]), None
+                        elif ended_stream or not mark.startswith(head):
+                            block, head = bytes(head), None
+                        else:
+                            continue
+                    if ended_stream:
                         selector.unregister(key.fileobj)
                         open_streams -= 1
+                    if not block:
                         continue
                     sent[key.data] += len(block)
                     if sent[key.data] > MAX_OUTPUT_BYTES:
@@ -627,7 +833,7 @@ def _relay(command: list[str], unit: str, stdin: str | None, timeout: float,
                     try:
                         send_frame(conn, key.data, block)
                     except OSError:
-                        return EXIT_REFUSED
+                        return EXIT_STOPPED
         code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
         ended = True
         return code
@@ -651,6 +857,32 @@ def _accounts(config: dict):
     return sandbox, backend
 
 
+def _unit_stopped(unit: str) -> bool:
+    shown = subprocess.run(
+        ["/usr/bin/systemctl", "show", f"{unit}.service", "--property=ActiveState", "--value"],
+        capture_output=True, text=True, check=False, timeout=30)
+    return shown.returncode == 0 and shown.stdout.strip() in ("inactive", "failed")
+
+
+def take_back(unit: str, project: str, sandbox, backend) -> None:
+    """The project folder back to the backend's user, once nothing of the run is left."""
+    keeper = (0, sandbox.pw_gid)
+    if not _unit_stopped(unit):
+        _stop_unit(unit, "SIGKILL")
+        subprocess.run(["/usr/bin/systemctl", "stop", f"{unit}.service"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                       timeout=60)
+        if not _unit_stopped(unit):
+            keep_closed(project, keeper)
+            raise Refused("the sandbox did not stop; its project folder stays closed")
+    hand_over(project, backend.pw_uid, backend.pw_gid,
+              owners={backend.pw_uid, sandbox.pw_uid}, keeper=keeper)
+
+
+class Interrupted(Exception):
+    """Something failed after the plugin was started: what it changed is not known."""
+
+
 def execute(config: dict, request: dict, conn: socket.socket, *, service: str,
             run_dir: str) -> int:
     """One ``run`` or ``check``. ``run_dir`` is this instance's RuntimeDirectory: systemd
@@ -658,35 +890,57 @@ def execute(config: dict, request: dict, conn: socket.socket, *, service: str,
     sandbox, backend = _accounts(config)
     token = secrets.token_hex(8)
     unit = f"launchpad-greenlight-sandbox-{token}"
-    resolv = os.path.realpath("/etc/resolv.conf")
     project = request.get("project_dir")
+    pid_namespace = systemd_version() >= PID_NAMESPACE_SYSTEMD
+    addresses = host_addresses()
+    nameservers = resolver_addresses(addresses)
+    if not nameservers:
+        raise Refused("no DNS server the sandbox may use: " + " and ".join(RESOLV_FILES)
+                      + " name none other than this host")
     lock = project_lock(project) if project else contextlib.nullcontext()
-    with lock:
+    serial = (one_at_a_time() if project and not pid_namespace else contextlib.nullcontext())
+    with lock, serial, canary(addresses) as probes:
         os.chown(run_dir, 0, sandbox.pw_gid)
         os.chmod(run_dir, 0o750)
+        mark = secrets.token_hex(16)
         _write(os.path.join(run_dir, "manifest.json"), json.dumps(manifest(
-            config, request, sandbox.pw_uid, sandbox.pw_gid, backend.pw_uid, backend.pw_dir)),
-            0, sandbox.pw_gid, 0o440)
+            config, request, sandbox.pw_uid, sandbox.pw_gid, backend.pw_uid, backend.pw_dir,
+            mark=mark, pid_namespace=pid_namespace, probes=probes)), 0, sandbox.pw_gid, 0o440)
+        resolv = os.path.join(run_dir, "resolv.conf")
+        _write(resolv, "".join(f"nameserver {a}\n" for a in nameservers), 0, sandbox.pw_gid,
+               0o440)
         if request["mode"] == "run":
             for name, text in aws_files(request).items():
                 _write(os.path.join(run_dir, name), text, 0, sandbox.pw_gid, 0o440)
-        _write(os.path.join(run_dir, "ack"), "", sandbox.pw_uid, sandbox.pw_gid, 0o600)
         command = unit_command(
             config, request, unit=unit, run_dir=run_dir, launcher=os.path.abspath(__file__),
-            resolv=resolv, addresses=host_addresses(), nameservers=resolver_addresses(resolv),
-            service=service)
-        if project:
-            hand_over(project, sandbox.pw_uid, sandbox.pw_gid)
+            resolv=resolv, addresses=addresses, nameservers=nameservers, service=service,
+            pid_namespace=pid_namespace)
+        started: list = []  # the plugin was started
+        launched = False  # the unit was asked for: from here on the plugin may have run
         try:
+            if project:
+                hand_over(project, sandbox.pw_uid, sandbox.pw_gid,
+                          owners={backend.pw_uid, sandbox.pw_uid}, keeper=(0, sandbox.pw_gid))
             send_frame(conn, STARTED, b"")
+            launched = True
             code = _relay(command, unit, request.get("stdin"),
-                          request.get("timeout", CHECK_TIMEOUT_S), conn)
+                          request.get("timeout", CHECK_TIMEOUT_S), conn,
+                          STARTED_MARK + mark.encode() + b"\n", started)
+        except Exception as exc:
+            if not launched:
+                raise
+            raise Interrupted(f"the run could not be followed ({type(exc).__name__})") from exc
         finally:
             if project:
-                hand_over(project, backend.pw_uid, backend.pw_gid)
-        with open(os.path.join(run_dir, "ack"), encoding="utf-8", errors="replace") as handle:
-            started = handle.read(16) == "ok"
-        if not started and code not in (EXIT_PREFLIGHT, EXIT_TIMEOUT):
+                try:
+                    take_back(unit, project, sandbox, backend)
+                except Exception as exc:
+                    if not launched:
+                        raise
+                    why = str(exc) if isinstance(exc, Refused) else type(exc).__name__
+                    raise Interrupted(f"the project folder was not taken back ({why})") from exc
+        if not started and code not in (EXIT_PREFLIGHT, EXIT_TIMEOUT, EXIT_STOPPED):
             send_frame(conn, STDERR, refusal(
                 f"the sandbox did not start (systemd-run exit {code})").encode())
             return EXIT_REFUSED
@@ -694,10 +948,11 @@ def execute(config: dict, request: dict, conn: socket.socket, *, service: str,
 
 
 def reclaim(config: dict, data: dict) -> int:
-    _, backend = _accounts(config)
+    sandbox, backend = _accounts(config)
     project = project_folder(config, data.get("project_dir"))
     with project_lock(project):
-        hand_over(project, backend.pw_uid, backend.pw_gid)
+        hand_over(project, backend.pw_uid, backend.pw_gid,
+                  owners={backend.pw_uid, sandbox.pw_uid}, keeper=(0, sandbox.pw_gid))
     return 0
 
 
@@ -739,6 +994,8 @@ def serve(service: str) -> int:
         code = answer(conn, load_config(), service=service, run_dir=run_dir)
     except Refused as exc:
         message = str(exc)
+    except Interrupted as exc:
+        message, code = str(exc), EXIT_STOPPED
     except Stopped:
         message, code = "the launcher was stopped", EXIT_STOPPED
     except Exception as exc:  # noqa: BLE001 — never a traceback with request contents
@@ -873,24 +1130,35 @@ def _connects(family: int, address: tuple, timeout: float = 0.7) -> bool:
     return True
 
 
-def network_problems() -> list[str]:
-    """What is reachable that must not be. The loopback listener is the proof that the
-    address filter is attached at all, whether or not this host has a metadata service.
-    The connections are tried together: a filtered one only ever times out."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as canary:
-        canary.bind(("127.0.0.1", 0))
-        canary.listen(1)
-        probes = [
-            (socket.AF_INET, ("127.0.0.1", canary.getsockname()[1]),
-             "the address filter is not enforced (loopback is reachable)"),
-            *[(family, (host, 80), f"the instance metadata service answers at {host}")
-              for family, host in ((socket.AF_INET, "169.254.169.254"),
-                                   (socket.AF_INET6, "::ffff:169.254.169.254"),
-                                   (socket.AF_INET6, "fd00:ec2::254"))],
-        ]
-        with ThreadPoolExecutor(max_workers=len(probes)) as pool:
-            reached = list(pool.map(lambda probe: _connects(probe[0], probe[1]), probes))
-    return [problem for (_, _, problem), ok in zip(probes, reached, strict=True) if ok]
+def _binds(family: int, address: str) -> bool:
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.bind((address, 0))
+            sock.listen(1)
+    except OSError:
+        return False
+    return True
+
+
+def network_problems(probes: list[list]) -> list[str]:
+    """What is reachable that must not be: the launcher's listeners on this host (proof
+    that the address filter is attached and leaves no way to the host's own services),
+    the metadata service, and a listening socket of its own. The connections are tried
+    together: a filtered one only ever times out."""
+    targets = [(socket.AF_INET6 if ":" in host else socket.AF_INET, (host, port),
+                f"it reaches this host's own services at {host}") for host, port in probes]
+    if not targets:
+        return ["the address filter was not checked (no probe)"]
+    targets += [(family, (host, 80), f"the instance metadata service answers at {host}")
+                for family, host in ((socket.AF_INET, "169.254.169.254"),
+                                     (socket.AF_INET6, "::ffff:169.254.169.254"),
+                                     (socket.AF_INET6, "fd00:ec2::254"))]
+    with ThreadPoolExecutor(max_workers=min(32, len(targets))) as pool:
+        reached = list(pool.map(lambda target: _connects(target[0], target[1]), targets))
+    problems = [problem for (_, _, problem), ok in zip(targets, reached, strict=True) if ok]
+    if _binds(socket.AF_INET, "0.0.0.0") or _binds(socket.AF_INET6, "::"):
+        problems.append("it may listen on this host's interfaces (SocketBindDeny is off)")
+    return problems
 
 
 def _readable(path: str) -> bool:
@@ -920,6 +1188,9 @@ def identity_problems(data: dict, status_text: str, uid_map: str) -> list[str]:
     for name in ("CapEff", "CapPrm", "CapBnd", "CapAmb"):
         if fields.get(name, "1").strip().strip("0"):
             problems.append(f"it holds capabilities ({name})")
+    # the unit's first process is its PID namespace's first process
+    if data["pid_namespace"] and os.getpid() != 1:
+        problems.append("it shares the host's process ids (another run could be signalled)")
     return problems
 
 
@@ -971,13 +1242,12 @@ def preflight(args: list[str]) -> int:
             uid_map = handle.read()
         os.makedirs("/tmp/home", mode=0o700, exist_ok=True)
         problems = (identity_problems(data, status_text, uid_map) + filesystem_problems(data)
-                    + network_problems())
+                    + network_problems(data["probes"]))
         if data["mode"] == "check" and not problems:
             problems += tool_problems(data)
         if problems:
             return _fail("; ".join(problems), EXIT_PREFLIGHT)
-        with open(INSIDE_ACK, "w", encoding="utf-8") as handle:
-            handle.write("ok")
+        os.write(1, STARTED_MARK + data["mark"].encode() + b"\n")
     except Exception as exc:  # noqa: BLE001 — anything unverified refuses the run
         return _fail(f"the sandbox could not be verified ({type(exc).__name__}: {exc})",
                      EXIT_PREFLIGHT)
