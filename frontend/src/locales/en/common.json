@@ -2422,6 +2422,7 @@
     "greenlight_steward.read_only_not_owner": "This conversation was started by someone else, so you can only read it.",
     "greenlight_steward.admin_only": "Only administrators may use Greenlight on this console.",
     "greenlight_steward.isolation_unavailable": "The Greenlight plugin is set to run isolated, and the isolation cannot be verified, so nothing ran. An operator can check it with scripts/greenlight_isolation.py verify.",
+    "greenlight_steward.engine_shared": "With the Greenlight plugin isolated, it acts only on a policy engine that one gateway uses, and this gateway's engine is attached to others too. Attach an engine of its own to this gateway.",
     "greenlight_steward.memory_delete_failed": "The conversation's memory could not be deleted just now, so the conversation was kept. Try again in a moment.",
     "greenlight_change.closed": "This change was already decided, or it expired. Ask the steward to propose it again.",
     "greenlight_change.bad_code": "The confirmation code does not match. Type the code shown on the change.",
