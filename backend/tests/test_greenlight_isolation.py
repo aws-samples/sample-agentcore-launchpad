@@ -478,6 +478,8 @@ def test_the_unit_drops_privileges_and_filters_metadata(box):
     # of the backend's home, only this conversation's project folder
     assert [p for p in bound if "/home/ubuntu" in p] == [f"BindPaths={PROJECT_ON_HOST}"]
     assert not [p for p in bound if ".aws" in p]
+    # certificates, never the host's TLS keys
+    assert not [p for p in bound if p.endswith("=/etc/ssl:/etc/ssl") or "/etc/ssl/private" in p]
     # secrets travel in root-written files, never on a command line or in the unit
     text = " ".join(command)
     assert "SECRET+KEY" not in text and "TOKENTOKEN" not in text

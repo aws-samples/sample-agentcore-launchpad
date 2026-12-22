@@ -302,8 +302,10 @@ def host_addresses() -> list[str]:
 def binds(config: dict, resolv: str) -> list[tuple[str, str]]:
     """(source, destination) of every read-only path of the sandbox."""
     out = [("/usr", "/usr")]
-    for path in ("/etc/ssl", "/etc/ca-certificates", "/etc/ld.so.cache", "/etc/nsswitch.conf",
-                 "/etc/hosts", "/etc/localtime", "/etc/alternatives"):
+    # public certificates only: never /etc/ssl/private (this host's TLS keys)
+    for path in ("/etc/ssl/certs", "/etc/ssl/openssl.cnf", "/etc/ca-certificates",
+                 "/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/hosts", "/etc/localtime",
+                 "/etc/alternatives"):
         if os.path.exists(path):
             out.append((path, path))
     out.append((resolv, "/etc/resolv.conf"))
