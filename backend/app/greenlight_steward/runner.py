@@ -313,7 +313,9 @@ def timeout_outcome(stdout: str, timeout: float) -> Outcome:
 
 
 def run(steward: binding.Steward, command: commands.Command,
-        *, timeout: float = ACTION_TIMEOUT_S) -> Outcome:
+        *, timeout: float = ACTION_TIMEOUT_S, confirmed: bool = False) -> Outcome:
+    """Run one checked command. ``confirmed`` is set only by ``changes.confirm``: when
+    isolated, it is what gives a change write permissions."""
     with _lock(steward):
         try:
             # survey and choose rewrite the onboarding's pick, so a bad pick can be redone
@@ -323,7 +325,7 @@ def run(steward: binding.Steward, command: commands.Command,
             return Outcome(126, "", json.dumps(exc.as_result()))
         if steward.config.isolation is not None:
             # configured: the sandbox or nothing (isolation fails closed)
-            return isolation.run(steward, command, timeout=timeout)
+            return isolation.run(steward, command, timeout=timeout, confirmed=confirmed)
         try:
             return _execute(list(command.argv), cwd=steward.plugin_dir,
                             env=environment(steward), stdin=command.stdin, timeout=timeout)

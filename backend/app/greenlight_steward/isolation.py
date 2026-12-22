@@ -72,33 +72,43 @@ def _allow(action: str | list[str], resource: str | list[str]) -> dict[str, Any]
     return {"Effect": "Allow", "Action": action, "Resource": resource}
 
 
-def session_policy(scope: GreenlightScope) -> str:
-    """The session policy of one scope, as compact JSON. STS grants the intersection of
+def session_policy(scope: GreenlightScope, *, write: bool = False) -> str:
+    """The session policy of one run, as compact JSON. STS grants the intersection of
     this and the plugin role's own policy, so nothing outside these resources is
-    reachable whatever the command gate lets through."""
-    gateway = [scope.gateway_arn, f"{scope.gateway_arn}/*"]
-    engine = [scope.engine_arn, f"{scope.engine_arn}/*"]
+    reachable whatever the command gate lets through. Without ``write`` (every action but
+    a confirmed change) nothing of the gateway or its policies can be changed."""
     bucket = f"arn:aws:s3:::{scope.results_bucket}"
     logs = f"arn:aws:logs:{scope.region}:{scope.account}:log-group:"
-    # The plugin role's own policy (infra/greenlight/plugin-role.yaml) is the list of
-    # actions; this pins the resources. Kept short: STS takes 2048 characters.
-    statements: list[dict[str, Any]] = [
-        _allow("bedrock-agentcore:*", [*gateway, *engine]),
+    # One statement for the scope's resources: an action has no effect on a resource of
+    # another service. Kept short: STS takes 2048 characters.
+    actions = [
+        "bedrock-agentcore:Get*", "bedrock-agentcore:List*", "logs:FilterLogEvents",
+        "s3:ListBucket",
         # the results SimulatePolicies writes are written as the caller (FAS)
-        _allow("s3:*Object*", f"{bucket}/{scope.results_prefix}*"),
-        _allow("s3:ListBucket", bucket),
-        _allow(["cloudwatch:PutDashboard", "logs:FilterLogEvents"], [
-            f"arn:aws:cloudwatch::{scope.account}:dashboard/{scope.dashboard}",
-            *[f"{logs}{name}:*" for name in scope.log_groups],
-        ]),
-        # actions IAM cannot limit to a resource
+        "s3:*Object*",
+    ]
+    resources = [
+        scope.gateway_arn, scope.engine_arn, f"{scope.engine_arn}/*", bucket,
+        f"{bucket}/{scope.results_prefix}*",
+        *[f"{logs}{name}:*" for name in scope.log_groups],
+    ]
+    role = ["iam:Get*", "iam:List*"]
+    if write:
+        actions += [f"bedrock-agentcore:{name}" for name in (
+            "CreatePolicy", "UpdatePolicy", "DeletePolicy", "UpdateGateway", "InvokeGateway",
+            "ManageResourceScopedPolicy")] + ["cloudwatch:PutDashboard"]
+        resources.append(f"arn:aws:cloudwatch::{scope.account}:dashboard/{scope.dashboard}")
+        role.append("iam:PassRole")
+    statements: list[dict[str, Any]] = [
+        _allow(actions, resources),
+        # actions IAM cannot limit to a resource, none of them a change
         _allow(["greenlight:*", "bedrock-agentcore:ListGateways", "logs:DescribeDeliver*",
                 "logs:GetDeliveryDestination"], "*"),
     ]
     if scope.gateway_role_arn:
         # PassRole always carries iam:PassedToService; the reads never do
         statements.append({
-            **_allow(["iam:PassRole", "iam:Get*", "iam:List*"], scope.gateway_role_arn),
+            **_allow(role, scope.gateway_role_arn),
             "Condition": {"StringEqualsIfExists": {
                 "iam:PassedToService": "bedrock-agentcore.amazonaws.com"}},
         })
@@ -119,8 +129,10 @@ def session_policy(scope: GreenlightScope) -> str:
 _CREDENTIALS: dict[str, Any] = {"state": "unknown"}
 
 
-def narrowed_credentials(steward: binding.Steward, context: Any = None) -> dict[str, Any]:
-    """Temporary credentials of the plugin role for this conversation's scope."""
+def narrowed_credentials(steward: binding.Steward, context: Any = None, *,
+                         write: bool = False) -> dict[str, Any]:
+    """Temporary credentials of the plugin role for this conversation's scope; ``write``
+    only for a confirmed change."""
     from app.services import aws_clients
 
     cfg = steward.config.isolation
@@ -134,7 +146,7 @@ def narrowed_credentials(steward: binding.Steward, context: Any = None) -> dict[
     if cfg.role_arn.split(":")[4] != steward.account:
         raise IsolationError("wrong_account",
                              "the plugin role is not in the workspace's account")
-    policy = session_policy(steward.scope)
+    policy = session_policy(steward.scope, write=write)
     owner = hashlib.sha256(steward.owner.encode()).hexdigest()[:12]
     try:
         creds = aws_clients.scoped_role_credentials(
@@ -264,14 +276,17 @@ def reclaim(cfg: binding.IsolationConfig, project: Path) -> None:
         raise IsolationError("reclaim_failed", _message(err.decode("utf-8", "replace")))
 
 
-def run(steward: binding.Steward, command: commands.Command, *, timeout: float) -> Any:
-    """One checked plugin action in the sandbox, as a ``runner.Outcome``."""
+def run(steward: binding.Steward, command: commands.Command, *, timeout: float,
+        confirmed: bool = False) -> Any:
+    """One checked plugin action in the sandbox, as a ``runner.Outcome``. ``confirmed``:
+    the user confirmed it with its one-time code (``changes.confirm``)."""
     from . import runner
 
     cfg = steward.config.isolation
     try:
         endpoint = _endpoint(cfg)
-        creds = narrowed_credentials(steward)
+        creds = narrowed_credentials(
+            steward, write=confirmed and (command.module, command.action) in commands.WRITERS)
         # left over from an unisolated run: the sandbox has no use for it
         shutil.rmtree(steward.private_dir, ignore_errors=True)
         # the launcher binds one real folder: name it the same way on the command line

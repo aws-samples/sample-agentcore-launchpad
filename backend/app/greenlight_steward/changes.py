@@ -451,7 +451,7 @@ def _finisher(
 
     def finish() -> None:
         try:
-            outcome = runner.run(steward, checked)
+            outcome = runner.run(steward, checked, confirmed=True)
             status = ("unknown" if outcome.timed_out
                       else "executed" if outcome.exit_code == 0 else "failed")
             result = outcome.as_result()
