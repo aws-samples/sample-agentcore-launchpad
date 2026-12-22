@@ -621,17 +621,21 @@ def test_an_allowed_resolver_is_never_this_host(tmp_path):
 
 
 def test_the_preflight_is_given_every_way_to_this_hosts_services():
-    probes = launcher.probe_addresses(["127.0.0.1", "10.0.0.5", "fe80::1", "2001:db8::5"])
+    probes = dict(launcher.probe_addresses(["127.0.0.1", "10.0.0.5", "fe80::1",
+                                            "2001:db8::5"]))
     assert {"127.0.0.1", "127.0.0.53", "127.0.0.54", "0.0.0.0", "::1", "::", "10.0.0.5",
             "2001:db8::5"} <= set(probes)
     assert "fe80::1" not in probes
+    assert not {"0.0.0.0", "::"} & set(probes.values())  # nothing listens on a wildcard
+    assert probes["0.0.0.0"] == "127.0.0.1" and probes["::"] == "::1"
+    assert probes["10.0.0.5"] == "10.0.0.5"
 
 
 def test_the_canary_listens_outside_and_records_what_answers():
     with launcher.canary(launcher.host_addresses()) as probes:
         reached = {host for host, _ in probes}
-        # a wildcard listener answers on every loopback address, resolved's stubs included
-        assert {"127.0.0.1", "127.0.0.53"} <= reached
+        # resolved's stubs have their own listener; 0.0.0.0 arrives at loopback's
+        assert {"127.0.0.1", "127.0.0.53", "0.0.0.0"} <= reached
 
 
 def test_without_a_resolver_elsewhere_the_run_is_refused(box, monkeypatch, tmp_path):
@@ -796,19 +800,37 @@ PROBES = [["127.0.0.1", 5001], ["127.0.0.53", 5001], ["10.0.0.5", 5001], ["::1",
 def test_the_preflight_refuses_a_reachable_address(monkeypatch, reachable):
     monkeypatch.setattr(launcher, "_connects",
                         lambda family, address, timeout=0.7: address[0] == reachable)
-    monkeypatch.setattr(launcher, "_binds", lambda family, address: False)
-    [problem] = launcher.network_problems(PROBES)
+    monkeypatch.setattr(launcher, "_takes", lambda family, address, *, listen: False)
+    [problem] = launcher.network_problems(PROBES, bind_filtered=True)
     assert problem.endswith(reachable)
 
 
 def test_the_preflight_refuses_a_listening_sandbox_and_no_probes(monkeypatch):
     monkeypatch.setattr(launcher, "_connects", lambda family, address, timeout=0.7: False)
-    monkeypatch.setattr(launcher, "_binds", lambda family, address: family == socket.AF_INET)
-    [problem] = launcher.network_problems(PROBES)
-    assert "may listen" in problem
-    monkeypatch.setattr(launcher, "_binds", lambda family, address: False)
-    assert launcher.network_problems(PROBES) == []
-    assert launcher.network_problems([]) == ["the address filter was not checked (no probe)"]
+    allowed = {"listen": True, "bind": True}
+    monkeypatch.setattr(launcher, "_takes", lambda family, address, *, listen:
+                        family == socket.AF_INET and allowed["listen" if listen else "bind"])
+    listens, holds = launcher.network_problems(PROBES, bind_filtered=True)
+    assert "may listen" in listens and "may hold a port" in holds
+    # a systemd without BPF cannot refuse a bind (Ubuntu 24.04's): listening still is
+    allowed["listen"] = False
+    assert launcher.network_problems(PROBES, bind_filtered=False) == []
+    [problem] = launcher.network_problems(PROBES, bind_filtered=True)
+    assert "may hold a port" in problem
+    allowed["bind"] = False
+    assert launcher.network_problems(PROBES, bind_filtered=True) == []
+    assert launcher.network_problems([], bind_filtered=True) == [
+        "the address filter was not checked (no probe)"]
+
+
+@pytest.mark.parametrize(("flags", "filtered"), [("+SECCOMP +BPF_FRAMEWORK", True),
+                                                 ("+SECCOMP -BPF_FRAMEWORK", False)])
+def test_whether_systemd_can_refuse_a_bind(monkeypatch, flags, filtered):
+    out = f"systemd 255 (255.4-1ubuntu8)\n+PAM {flags} default-hierarchy=unified\n"
+    monkeypatch.setattr(launcher.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(stdout=out))
+    assert launcher.binds_are_filtered() is filtered
+    assert launcher.systemd_version() == 255
 
 
 def test_the_preflight_refuses_readable_secrets_and_other_projects(tmp_path, box):
@@ -830,12 +852,14 @@ def test_the_preflight_refuses_readable_secrets_and_other_projects(tmp_path, box
 
 def _preflight(tmp_path, monkeypatch, *, problems, mode="run"):
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"mode": mode, "probes": [], "mark": "m1"}))
+    manifest.write_text(json.dumps({"mode": mode, "probes": [], "mark": "m1",
+                                    "bind_filtered": True}))
     started = []
     written = []
     monkeypatch.setattr(launcher, "identity_problems", lambda data, text, uid_map: [])
     monkeypatch.setattr(launcher, "filesystem_problems", lambda data: [])
-    monkeypatch.setattr(launcher, "network_problems", lambda probes: list(problems))
+    monkeypatch.setattr(launcher, "network_problems",
+                        lambda probes, *, bind_filtered: list(problems))
     monkeypatch.setattr(launcher.os, "write", lambda fd, data: written.append((fd, data)))
     monkeypatch.setattr(launcher.os, "makedirs", lambda *a, **k: None)
     monkeypatch.setattr(launcher.os, "execvp", lambda *a: started.append(a))
@@ -1258,6 +1282,7 @@ def rootless(box, tmp_path, monkeypatch):
     (tmp_path / "root").mkdir()
     monkeypatch.setattr(launcher, "RUN_ROOT", str(tmp_path / "root"))
     monkeypatch.setattr(launcher, "systemd_version", lambda: log.systemd)
+    monkeypatch.setattr(launcher, "binds_are_filtered", lambda: True)
     monkeypatch.setattr(launcher, "host_addresses", lambda: ["10.0.0.5"])
     monkeypatch.setattr(launcher, "resolver_addresses", lambda own: ["10.0.0.2"])
 
@@ -1396,6 +1421,9 @@ def test_the_unit_keeps_runs_apart_and_listens_nowhere(box):
     command = _unit(box)
     assert "--property=PrivatePIDs=yes" in command
     assert "--property=SocketBindDeny=any" in command
+    # after the allow list, so it takes listen() out of it: works without systemd's BPF
+    assert (command.index("--property=SystemCallFilter=~listen:EPERM")
+            > command.index("--property=SystemCallFilter=@system-service"))
     assert not [a for a in command if "greenlight-ack" in a]  # F8: nothing to write into
     request = launcher.check_request(box.config, box.request, "run")
     request["project_dir"] = PROJECT_ON_HOST

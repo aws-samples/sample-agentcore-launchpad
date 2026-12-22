@@ -200,10 +200,10 @@ workshop](#before-you-enable-it-outside-a-workshop), and condition 4 for the plu
 3. inside that unit, before the plugin starts, a preflight checks that it runs as the
    sandbox user without privileges, that the ledger, `~/.aws`, the settings file and the
    private folder cannot be read, that no other project folder is visible, that it cannot
-   listen, that both metadata addresses cannot be reached, and that it cannot reach
-   listeners the launcher opens on every address of the host (tried through `127.0.0.1`,
-   `127.0.0.53`, `127.0.0.54`, `::1` and each host address). Then it `exec`s the plugin
-   command, with only the temporary credentials.
+   listen, that both metadata addresses cannot be reached, and that it cannot reach the
+   listeners the launcher opens outside it on `127.0.0.1`, `127.0.0.53`, `127.0.0.54`,
+   `::1` and each address of the host (`0.0.0.0` and `::` are tried too). Then it `exec`s
+   the plugin command, with only the temporary credentials.
 
 On a systemd older than 257 there is no `PrivatePIDs=`: the host then runs one plugin
 action at a time (a second one waits up to a minute, then is refused), so that no run has
@@ -361,6 +361,10 @@ a folder could not be handed back).
   gateway it could change the authorizer or add interceptors. No `aws:SourceIp` /
   `aws:SourceVpc` condition is set on the role: SimulatePolicies writes its results with a
   forwarded request from the service (FAS), which such a condition would refuse.
+- On a systemd built without BPF support (Ubuntu 24.04's is) `SocketBindDeny=` has no
+  effect: the plugin still cannot listen, but it can bind a free port above 1023 for as
+  long as it runs, which could keep a service from starting on it. Ubuntu 26.04's systemd
+  refuses the bind too.
 - The plugin sees the host's TCP connection table (`/proc/self/net/tcp`): addresses and
   ports of the host's connections, not their content.
 - A gateway with very long names and many custom log deliveries can exceed the 2048

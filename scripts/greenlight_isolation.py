@@ -335,9 +335,9 @@ def install(args: argparse.Namespace) -> int:
     found = check_inputs(args)
     previous = existing_config()
     created_user = bool(previous.get("created_user")) and previous.get("user") == args.user
-    trusted = [LAUNCHER_SOURCE, Path(__file__).resolve(), found["uv"], found["plugin"],
+    inputs = [LAUNCHER_SOURCE, Path(__file__).resolve(), found["uv"], found["plugin"],
                *([found["dogwood"]] if found["dogwood"] else [])]
-    open_to_others = not_roots(trusted)
+    open_to_others = not_roots(inputs)
     if open_to_others:
         print("WARNING: root is about to copy, run or build from these, which someone other "
               "than root can change. Check them against what you reviewed first:\n  "

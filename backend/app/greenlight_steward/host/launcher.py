@@ -46,7 +46,8 @@ The sandbox is one transient systemd unit per run:
   folder — the backend's home, the ledger, ``helper.json`` and ``~/.aws`` do not exist;
 * ``IPAddressDeny`` for loopback, link-local (the IPv4 instance metadata address among
   them), the IPv6 metadata range and the host's own addresses; the only exceptions are
-  DNS servers elsewhere, never this host; ``SocketBindDeny`` (it cannot listen);
+  DNS servers elsewhere, never this host; it cannot listen (and, where systemd can
+  enforce ``SocketBindDeny``, cannot bind a port either);
 * its own PID namespace (systemd 257 or newer), so a run cannot signal another; on an
   older systemd the host runs one action at a time.
 """
@@ -106,8 +107,11 @@ MAX_DEPTH = 64  # of the project folder; what a plugin nests deeper is removed
 METADATA_ADDRESSES = ("169.254.169.254", "fd00:ec2::254")
 # the upstream servers behind systemd-resolved's stub at 127.0.0.53
 RESOLV_FILES = ("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
-# loopback addresses the preflight tries besides the host's own (.53/.54: resolved)
-LOOPBACK_PROBES = ("127.0.0.1", "127.0.0.53", "127.0.0.54", "0.0.0.0")
+# the loopback addresses the preflight tries besides the host's own, each with where the
+# launcher listens for it (.53/.54: resolved; dialling 0.0.0.0 or :: reaches loopback)
+LOOPBACK_PROBES = (("127.0.0.1", "127.0.0.1"), ("127.0.0.53", "127.0.0.53"),
+                   ("127.0.0.54", "127.0.0.54"), ("0.0.0.0", "127.0.0.1"),
+                   ("::1", "::1"), ("::", "::1"))
 # loopback, "this network", link-local (IPv4 metadata) and the IPv6 metadata range
 DENIED_NETWORKS = (
     "127.0.0.0/8", "::1/128", "0.0.0.0/8", "169.254.0.0/16", "fe80::/10", "fd00:ec2::/32",
@@ -437,10 +441,19 @@ def _lock_file(name: str, wait_s: float, busy: str):
         os.close(fd)
 
 
+def _systemctl_version() -> str:
+    return subprocess.run(["/usr/bin/systemctl", "--version"], capture_output=True, text=True,
+                          check=True, timeout=10).stdout
+
+
 def systemd_version() -> int:
-    out = subprocess.run(["/usr/bin/systemctl", "--version"], capture_output=True, text=True,
-                         check=True, timeout=10).stdout
-    return int(out.split()[1].split(".")[0].split("~")[0])
+    return int(_systemctl_version().split()[1].split(".")[0].split("~")[0])
+
+
+def binds_are_filtered() -> bool:
+    """Whether this systemd enforces ``SocketBindDeny=``: it needs its BPF support, which
+    Ubuntu 24.04's is built without (the setting is then silently without effect)."""
+    return "+BPF_FRAMEWORK" in _systemctl_version()
 
 
 # ---------------------------------------------------------------------------
@@ -606,7 +619,9 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
         "SystemCallFilter=@system-service",
         # no AF_UNIX: no host socket, abstract ones included
         "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK",
-        # no listening socket: nothing on the host or beyond connects to the plugin
+        # no listening socket: nothing on the host or beyond connects to the plugin. The
+        # second also keeps it from holding a port, where this systemd can enforce it
+        "SystemCallFilter=~listen:EPERM",
         "SocketBindDeny=any",
         "IPAddressDeny=" + " ".join(deny),
         *(["IPAddressAllow=" + " ".join(nameservers)] if nameservers else []),
@@ -642,7 +657,7 @@ def folder_identity(path: str) -> list[int]:
 
 
 def manifest(config: dict, request: dict, uid: int, gid: int, backend_uid: int,
-             backend_home: str, *, mark: str, pid_namespace: bool,
+             backend_home: str, *, mark: str, pid_namespace: bool, bind_filtered: bool,
              probes: list[list]) -> dict:
     """What the preflight holds the sandbox to (no secret)."""
     hidden = [*request["hidden"], os.path.join(backend_home, ".aws"),
@@ -656,6 +671,7 @@ def manifest(config: dict, request: dict, uid: int, gid: int, backend_uid: int,
                        if request.get("project_dir") else None),
         "tools_dir": config["tools_dir"], "dogwood": config.get("dogwood", ""),
         "region": request["region"], "mark": mark, "pid_namespace": pid_namespace,
+        "bind_filtered": bind_filtered,
         # this host's services as the launcher reached them: the plugin must not
         "probes": probes,
     }
@@ -675,43 +691,42 @@ def aws_files(request: dict) -> dict[str, str]:
     }
 
 
-def probe_addresses(own: list[str]) -> list[str]:
-    """Where this host's services can be reached: loopback in its forms, resolved's stubs
-    and every address of the host (IPv6 link-local ones need a zone and are filtered)."""
-    out = [*LOOPBACK_PROBES, "::1", "::"]
+def probe_addresses(own: list[str]) -> list[tuple[str, str]]:
+    """``(dial, listen on)`` for every way to this host's services: loopback in its forms,
+    resolved's stubs and each address of the host (IPv6 link-local ones need a zone and are
+    filtered)."""
+    out = dict(LOOPBACK_PROBES)
     for text in own:
         with contextlib.suppress(ValueError):
             address = ipaddress.ip_address(text.split("%")[0])
             if not (address.version == 6 and address.is_link_local):
-                out.append(str(address))
-    return sorted(set(out))
+                out.setdefault(str(address), str(address))
+    return sorted(out.items())
 
 
 @contextlib.contextmanager
 def canary(own: list[str]):
-    """Listeners on every address of the host, outside the sandbox (no address filter
-    applies to them), and the addresses this process reaches them at. The preflight must
-    reach none of them: a listener inside the sandbox could not tell, because its own
-    filter drops what arrives from loopback."""
+    """Listeners on the host's addresses, outside the sandbox (no address filter applies
+    to them), and the addresses this process reaches them at. The preflight must reach
+    none of them: a listener inside the sandbox could not tell, because its own filter
+    drops what arrives from loopback. One listener per address, never a wildcard one: to
+    the filter a connection to an address is the same either way."""
+    ports: dict[str, int] = {}  # listening address -> port
     listeners, probes = [], []
     try:
-        for family, wildcard in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            try:
-                listener = socket.socket(family, socket.SOCK_STREAM)
-                listeners.append(listener)
-                if family == socket.AF_INET6:
-                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                listener.bind((wildcard, 0))
-                listener.listen(64)
-            except OSError:
-                if family == socket.AF_INET:
-                    raise
-                continue  # no IPv6 on this host
-            port = listener.getsockname()[1]
-            for host in probe_addresses(own):
-                if (":" in host) == (family == socket.AF_INET6) and _connects(family,
-                                                                              (host, port)):
-                    probes.append([host, port])
+        for host, listen_on in probe_addresses(own):
+            family = socket.AF_INET6 if ":" in host else socket.AF_INET
+            if listen_on not in ports:
+                try:
+                    listener = socket.socket(family, socket.SOCK_STREAM)
+                    listeners.append(listener)
+                    listener.bind((listen_on, 0))
+                    listener.listen(64)
+                except OSError:
+                    continue  # not an address of this host (no IPv6, say)
+                ports[listen_on] = listener.getsockname()[1]
+            if _connects(family, (host, ports[listen_on])):
+                probes.append([host, ports[listen_on]])
         if "127.0.0.1" not in {host for host, _ in probes}:
             raise Refused("the check of the address filter cannot run: this host does not "
                           "answer on 127.0.0.1")
@@ -905,7 +920,8 @@ def execute(config: dict, request: dict, conn: socket.socket, *, service: str,
         mark = secrets.token_hex(16)
         _write(os.path.join(run_dir, "manifest.json"), json.dumps(manifest(
             config, request, sandbox.pw_uid, sandbox.pw_gid, backend.pw_uid, backend.pw_dir,
-            mark=mark, pid_namespace=pid_namespace, probes=probes)), 0, sandbox.pw_gid, 0o440)
+            mark=mark, pid_namespace=pid_namespace, bind_filtered=binds_are_filtered(),
+            probes=probes)), 0, sandbox.pw_gid, 0o440)
         resolv = os.path.join(run_dir, "resolv.conf")
         _write(resolv, "".join(f"nameserver {a}\n" for a in nameservers), 0, sandbox.pw_gid,
                0o440)
@@ -1130,20 +1146,23 @@ def _connects(family: int, address: tuple, timeout: float = 0.7) -> bool:
     return True
 
 
-def _binds(family: int, address: str) -> bool:
+def _takes(family: int, address: str, *, listen: bool) -> bool:
+    """Whether a socket can be bound here, and with ``listen`` also listen."""
     try:
         with socket.socket(family, socket.SOCK_STREAM) as sock:
             sock.bind((address, 0))
-            sock.listen(1)
+            if listen:
+                sock.listen(1)
     except OSError:
         return False
     return True
 
 
-def network_problems(probes: list[list]) -> list[str]:
+def network_problems(probes: list[list], *, bind_filtered: bool) -> list[str]:
     """What is reachable that must not be: the launcher's listeners on this host (proof
     that the address filter is attached and leaves no way to the host's own services),
-    the metadata service, and a listening socket of its own. The connections are tried
+    the metadata service, and a listening socket or (where systemd can prevent it) a bound
+    port of its own. The connections are tried
     together: a filtered one only ever times out."""
     targets = [(socket.AF_INET6 if ":" in host else socket.AF_INET, (host, port),
                 f"it reaches this host's own services at {host}") for host, port in probes]
@@ -1156,8 +1175,12 @@ def network_problems(probes: list[list]) -> list[str]:
     with ThreadPoolExecutor(max_workers=min(32, len(targets))) as pool:
         reached = list(pool.map(lambda target: _connects(target[0], target[1]), targets))
     problems = [problem for (_, _, problem), ok in zip(targets, reached, strict=True) if ok]
-    if _binds(socket.AF_INET, "0.0.0.0") or _binds(socket.AF_INET6, "::"):
-        problems.append("it may listen on this host's interfaces (SocketBindDeny is off)")
+    # both settings refuse every address alike, so loopback is enough to tell
+    loopback = ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1"))
+    if any(_takes(family, host, listen=True) for family, host in loopback):
+        problems.append("it may listen on a socket (the listen filter is off)")
+    if bind_filtered and any(_takes(family, host, listen=False) for family, host in loopback):
+        problems.append("it may hold a port of this host (SocketBindDeny is off)")
     return problems
 
 
@@ -1242,7 +1265,7 @@ def preflight(args: list[str]) -> int:
             uid_map = handle.read()
         os.makedirs("/tmp/home", mode=0o700, exist_ok=True)
         problems = (identity_problems(data, status_text, uid_map) + filesystem_problems(data)
-                    + network_problems(data["probes"]))
+                    + network_problems(data["probes"], bind_filtered=data["bind_filtered"]))
         if data["mode"] == "check" and not problems:
             problems += tool_problems(data)
         if problems:
