@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.core.config import DATA_DIR, get_settings
 from app.core.errors import AppError
@@ -78,6 +78,14 @@ class StewardConfig(BaseModel):
     isolation: IsolationConfig | None = None
     # opt-in: only administrators use the steward (open, turns, history, confirm)
     admin_only: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_isolation(cls, data: Any) -> Any:
+        # an emptied block (``isolation:`` in YAML) must not silently run unisolated
+        if isinstance(data, dict) and "isolation" in data and data["isolation"] is None:
+            raise ValueError("isolation is set but empty; give role_arn or remove the key")
+        return data
 
 
 @dataclass(frozen=True)
