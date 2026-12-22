@@ -583,8 +583,9 @@ def uninstall(args: argparse.Namespace) -> int:
               "(its id must not be given to another):\n  " + "\n  ".join(left))
     elif user and config.get("created_user") and user_exists(user):
         host.run([tool("userdel"), user])
-    print("\nRemoved. Also delete `greenlight_steward.isolation` from the backend's settings "
-          "(while it is set, the plugin does not run).")
+    print(f"\n{'Nothing was changed.' if args.dry_run else 'Removed.'} Also delete "
+          "`greenlight_steward.isolation` from the backend's settings (while it is set, the "
+          "plugin does not run).")
     return 0
 
 
