@@ -24,6 +24,7 @@ import pwd
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -1534,6 +1535,23 @@ def test_uninstall_hands_back_what_the_sandbox_user_still_holds(setup_script, tm
     left = setup_script.hand_back(setup_script.Host(False), config)
     assert sorted(handed) == [("held", 1000, {1000, 900}), ("old-held", 1000, {1000, 900})]
     assert len(left) == 1 and "broken" in left[0]
+
+
+def test_a_folder_the_sandbox_left_very_deep_is_still_seen_as_held(setup_script, tmp_path):
+    folder = tmp_path / "deep"
+    folder.mkdir()
+    fd = os.open(folder, os.O_RDONLY)
+    for _ in range(3000):  # past both PATH_MAX and Python's recursion limit
+        os.mkdir("d", dir_fd=fd)
+        below = os.open("d", os.O_RDONLY, dir_fd=fd)
+        os.close(fd)
+        fd = below
+    os.close(fd)
+    try:
+        assert setup_script.holds(folder, os.getuid(), os.getgid())
+        assert not setup_script.holds(folder, os.getuid() + 1, os.getgid() + 1)
+    finally:
+        subprocess.run(["rm", "-rf", str(folder)], check=True)
 
 
 @pytest.mark.parametrize("block", [None])

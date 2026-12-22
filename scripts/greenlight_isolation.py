@@ -529,13 +529,11 @@ def launcher_module():
 
 
 def holds(folder: Path, uid: int, gid: int) -> bool:
-    """Whether anything here still belongs to the sandbox's user (or is kept by root for
-    it)."""
-    for path in (folder, *folder.rglob("*")):
-        info = path.lstat()
-        if info.st_uid == uid or (info.st_uid == 0 and info.st_gid == gid):
-            return True
-    return False
+    """Whether a run that was killed left this folder with the sandbox's user (or kept by
+    root for it). The folder itself says so: a hand-over takes it first and gives it away
+    last. Nothing below is walked — the sandbox may have left a tree too deep for that."""
+    info = folder.lstat()
+    return info.st_uid == uid or (info.st_uid == 0 and info.st_gid == gid)
 
 
 def hand_back(host: Host, config: dict) -> list[str]:
