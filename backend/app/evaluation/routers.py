@@ -1785,7 +1785,7 @@ def compare_runs(
         results = {"a": status_a, "b": status_b}
         cases = scorecard.build_cases(run_a, run_b, aligned["maps"], {"a": by_a, "b": by_b})
     config = scorecard.config_change(db, run_a, run_b, snaps.get(run_a.id), snaps.get(run_b.id))
-    if config is not None and viewer.filters and not agent_access.agent_visible(
+    if config is not None and viewer.restricts and not agent_access.agent_visible(
             db, viewer, db.get(Agent, run_a.agent_id)):
         # a visible run does not disclose its hidden agent's publish history (isolation)
         config = None
@@ -2292,7 +2292,7 @@ def get_recommendation_inputs(
     ``manual`` (nothing readable — the operator must enter them)."""
     run = _run_in(db, ws, run_id, viewer=viewer)
     # a visible run does not disclose a hidden agent's prompt / tools (isolation)
-    agent = db.get(Agent, run.agent_id) if run.agent_id and viewer.filters else None
+    agent = db.get(Agent, run.agent_id) if run.agent_id and viewer.restricts else None
     return recommendations.resolve_inputs(
         db, run, ws.context,
         agent_visible=agent is None or agent_access.agent_visible(db, viewer, agent),

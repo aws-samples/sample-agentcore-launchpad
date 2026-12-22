@@ -62,7 +62,10 @@ class PrivateSessions:
     caller's (a NULL principal is visible to nobody), or whose conversation belongs
     to another project than the current one."""
 
-    def __init__(self, db: Session, workspace_id: str, principal: str | None):
+    def __init__(self, db: Session, workspace_id: str, principal: str | None,
+                 *, admin: bool = True):
+        from app.greenlight_steward import access as steward_access  # import cycle
+
         project = current_project()
         with project_context(None):
             rows = (
@@ -84,6 +87,9 @@ class PrivateSessions:
                 or (project is not None and pid != project)
             )
         }
+        # ``greenlight_steward.admin_only``: the steward's conversations too
+        if steward_access.withheld_system_keys(admin):
+            self.hidden |= steward_access.conversation_session_ids(db, workspace_id)
 
     def visible(self, session_id: str | None) -> bool:
         return not session_id or session_id not in self.hidden

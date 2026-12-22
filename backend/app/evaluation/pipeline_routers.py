@@ -186,7 +186,8 @@ def _write(
 
 
 def _private(request: Request, ws: WorkspaceScope, db: Session) -> PrivateSessions:
-    return PrivateSessions(db, ws.id, principal_of(require_identity(request)))
+    identity = require_identity(request)
+    return PrivateSessions(db, ws.id, principal_of(identity), admin=identity.is_admin)
 
 
 # ─── trajectories → dataset ─────────────────────────────────────────────────
