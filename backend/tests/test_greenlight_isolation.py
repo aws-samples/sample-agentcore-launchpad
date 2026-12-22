@@ -5,19 +5,27 @@ Hermetic: no sudo, no systemd, no AWS. Pinned:
 * without the new settings the plugin runs as before;
 * the session policy names only the conversation's scope, fits STS, and every action
   it needs is granted by the plugin role's template;
-* the backend only ever starts the root-owned launcher, hands it narrowed temporary
-  credentials, and refuses — never falling back — when anything is missing;
-* the launcher accepts only a project folder under the projects folder and
-  ``sh scripts/run``; its unit drops privileges and filters the metadata addresses; the
-  preflight starts nothing unless the boundaries hold;
+* the backend gains no privilege: it asks the root-owned launcher over a Unix socket,
+  hands it narrowed temporary credentials, and refuses — never falling back — when
+  anything is missing;
+* the launcher answers only the backend's user, accepts only a project folder under the
+  projects folder and ``sh scripts/run``, and stops the sandbox at the time and output
+  limits and when the caller goes away; its unit drops privileges and filters the
+  metadata addresses; the preflight starts nothing unless the boundaries hold;
 * ``admin_only`` keeps members out of every steward route.
 """
 
 import dataclasses
-import io
+import importlib.util
 import json
 import os
+import pwd
+import socket
 import stat
+import struct
+import sys
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,7 +51,9 @@ SCOPE = scopes.GreenlightScope(
     results_bucket=BUCKET, results_prefix=f"greenlight/{GW}/",
     gateway_role_arn=f"arn:aws:iam::{ACCOUNT}:role/launchpad-gateway-role",
 )
-TEMPLATE = Path(__file__).resolve().parents[2] / "infra" / "greenlight" / "plugin-role.yaml"
+REPO = Path(__file__).resolve().parents[2]
+TEMPLATE = REPO / "infra" / "greenlight" / "plugin-role.yaml"
+SETUP = REPO / "scripts" / "greenlight_isolation.py"
 CREDS = {"access_key_id": "ASIAEXAMPLEEXAMPLE12", "secret_access_key": "s" * 40,
          "session_token": "t" * 200, "expiration": datetime.now(UTC),
          "packed_policy_percent": 30}
@@ -82,7 +92,7 @@ def test_without_the_new_settings_nothing_changes(tmp_path, monkeypatch):
     cfg = binding.StewardConfig(plugin_dir="/opt/greenlight")
     assert cfg.isolation is None and cfg.admin_only is False
     steward = _steward(tmp_path, monkeypatch, isolated=False)
-    for name in ("launcher_problem", "narrowed_credentials", "run", "reclaim"):
+    for name in ("launcher_problem", "narrowed_credentials", "run", "reclaim", "socket_problem"):
         monkeypatch.setattr(isolation, name,
                             lambda *a, **k: pytest.fail("isolation ran while off"))
     outcome = runner.run(steward, _command(steward))
@@ -230,77 +240,91 @@ def test_the_role_is_assumed_with_the_scopes_policy_within_the_chaining_limit(
 
 
 # ---------------------------------------------------------------------------
-# the backend's side: the launcher or nothing
+# the backend's side: the launcher's socket or nothing
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
 def isolated(tmp_path, monkeypatch):
-    """A steward with isolation on, an installed launcher and credentials to hand out;
-    every process the runner would start is recorded instead."""
+    """A steward with isolation on, a launcher to talk to and credentials to hand out;
+    every request is recorded and no process may start."""
     steward = _steward(tmp_path, monkeypatch)
-    started = []
+    sent = []
+    answers = [(0, b'{"ok": true}', b"")]
     monkeypatch.setattr(isolation, "launcher_problem", lambda path, source=None: None)
+    monkeypatch.setattr(isolation, "socket_problem", lambda path: None)
     monkeypatch.setattr(isolation, "narrowed_credentials", lambda s, context=None: CREDS)
+    monkeypatch.setattr(runner, "_execute",
+                        lambda *a, **k: pytest.fail("a process was started"))
 
-    def execute(argv, *, cwd, env, stdin, timeout):
-        started.append(SimpleNamespace(argv=argv, env=env, stdin=stdin, timeout=timeout))
-        return runner.Outcome(0, '{"ok": true}', "")
+    def call(path, request, *, deadline_s):
+        sent.append(SimpleNamespace(path=path, request=request, deadline_s=deadline_s))
+        return answers[0]
 
-    monkeypatch.setattr(runner, "_execute", execute)
-    return SimpleNamespace(steward=steward, started=started)
+    monkeypatch.setattr(launcher, "call", call)
+    return SimpleNamespace(steward=steward, sent=sent, answers=answers)
 
 
-def test_an_isolated_run_goes_only_through_the_launcher(isolated, monkeypatch):
+def test_an_isolated_run_goes_only_through_the_socket(isolated, monkeypatch):
     monkeypatch.setenv("LAUNCHPAD_DATABASE_URL", "sqlite:////secret/db")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "console-secret")
     steward = isolated.steward
     steward.private_dir.mkdir(parents=True)
     (steward.private_dir / "helper.json").write_text("{}")  # from an unisolated run
     command = _command(steward)
-    assert runner.run(steward, command).exit_code == 0
-    [call] = isolated.started
-    assert call.argv == ["/usr/bin/sudo", "-n", "--", steward.config.isolation.launcher, "run"]
-    assert set(call.env) == {"PATH", "LANG"}
-    request = json.loads(call.stdin)
+    outcome = runner.run(steward, command)
+    assert outcome.exit_code == 0 and outcome.as_result()["result"] == {"ok": True}
+    [sent] = isolated.sent
+    assert sent.path == steward.config.isolation.socket
+    assert sent.deadline_s == runner.ACTION_TIMEOUT_S + isolation.LAUNCHER_MARGIN_S
+    request = sent.request
+    assert request["mode"] == "run" and request["protocol"] == launcher.PROTOCOL
     assert request["argv"] == list(command.argv)
     assert request["project_dir"] == str(steward.project_dir)
     assert request["credentials"] == {k: CREDS[k] for k in
                                       ("access_key_id", "secret_access_key", "session_token")}
     assert str(DATA_DIR / "launchpad.db") in request["hidden"]
-    assert "secret/db" not in json.dumps({k: v for k, v in request.items() if k != "hidden"})
-    assert "console-secret" not in call.stdin
-    assert call.timeout == runner.ACTION_TIMEOUT_S + isolation.LAUNCHER_MARGIN_S
+    text = json.dumps({k: v for k, v in request.items() if k != "hidden"})
+    assert "secret/db" not in text and "console-secret" not in text
     # no private config, credential_process or helper settings exist in this mode
     assert not steward.private_dir.exists()
 
 
-@pytest.mark.parametrize("what", ["launcher", "credentials", "unexpected"])
+def test_the_launchers_limits_read_as_the_backends_own(isolated):
+    command = _command(isolated.steward)
+    isolated.answers[0] = (launcher.EXIT_TIMEOUT, b"", b"")
+    outcome = runner.run(isolated.steward, command)
+    assert outcome.timed_out and outcome.as_result()["result"]["reason"] == "timeout"
+    isolated.answers[0] = (launcher.EXIT_TOO_LARGE, b"partial", b"")
+    outcome = runner.run(isolated.steward, command)
+    assert outcome.timed_out and outcome.as_result()["result"]["reason"] == "output_too_large"
+
+
+@pytest.mark.parametrize("what", ["launcher", "socket", "credentials", "unreachable",
+                                  "unexpected"])
 def test_an_isolated_run_fails_closed(isolated, monkeypatch, what):
+    failure = {
+        "credentials": isolation.IsolationError("assume_role_failed", "no role"),
+        "unreachable": launcher.Unreachable("nothing listens"),
+        "unexpected": RuntimeError("boom"),
+    }.get(what)
+
     def boom(*a, **k):
-        raise (isolation.IsolationError("assume_role_failed", "no role")
-               if what == "credentials" else RuntimeError("boom"))
+        raise failure
 
     if what == "launcher":
         monkeypatch.setattr(isolation, "launcher_problem", lambda path, source=None: "missing")
-    else:
+    elif what == "socket":
+        monkeypatch.setattr(isolation, "socket_problem", lambda path: "no socket")
+    elif what == "credentials":
         monkeypatch.setattr(isolation, "narrowed_credentials", boom)
+    else:
+        monkeypatch.setattr(launcher, "call", boom)
     outcome = runner.run(isolated.steward, _command(isolated.steward))
     assert outcome.exit_code == isolation.EXIT_REFUSED
     assert outcome.as_result()["result"]["reason"] == "isolation_failed"
-    assert isolated.started == []  # neither the launcher nor the unisolated plugin
+    assert isolated.sent == []  # nothing was sent, and the unisolated plugin never ran
     assert not isolated.steward.private_dir.exists()
-
-
-def test_sudo_refusing_and_a_launcher_timeout_are_reported(isolated, monkeypatch):
-    monkeypatch.setattr(runner, "_execute", lambda *a, **k: runner.Outcome(
-        1, "", "sudo: a password is required\n"))
-    outcome = runner.run(isolated.steward, _command(isolated.steward))
-    assert outcome.as_result()["result"]["reason"] == "isolation_failed"
-    monkeypatch.setattr(runner, "_execute", lambda *a, **k: runner.Outcome(
-        runner.EXIT_TIMEOUT, "", '{"error": "isolation: the run was stopped"}'))
-    outcome = runner.run(isolated.steward, _command(isolated.steward))
-    assert outcome.timed_out and outcome.as_result()["result"]["reason"] == "timeout"
 
 
 def test_the_project_paths_are_named_as_the_folder_the_launcher_binds(isolated, tmp_path,
@@ -311,7 +335,7 @@ def test_the_project_paths_are_named_as_the_folder_the_launcher_binds(isolated, 
     monkeypatch.setattr(binding, "STATE_ROOT", tmp_path / "link")
     steward = isolated.steward
     assert runner.run(steward, _command(steward)).exit_code == 0
-    request = json.loads(isolated.started[0].stdin)
+    request = isolated.sent[0].request
     assert request["project_dir"].startswith(str(real))
     assert request["project_dir"] in request["argv"]
 
@@ -354,16 +378,45 @@ def test_the_state_reports_the_self_check_and_caches_it(tmp_path, monkeypatch):
     assert err.value.status_code == 409
 
 
-@pytest.mark.parametrize("returncode,stdout,ready", [
-    (0, '{"ok": true}', True), (0, "", False), (113, "", False), (112, "", False),
+@pytest.mark.parametrize("answer,ready", [
+    ((0, b'{"ok": true}', b""), True), ((0, b"", b""), False),
+    ((113, b"", b'{"error": "isolation: nope"}'), False), ((112, b"", b""), False),
 ])
 def test_the_self_check_is_ready_only_when_the_sandbox_says_so(
-        tmp_path, monkeypatch, returncode, stdout, ready):
+        tmp_path, monkeypatch, answer, ready):
     steward = _steward(tmp_path, monkeypatch)
     monkeypatch.setattr(isolation, "launcher_problem", lambda path, source=None: None)
-    monkeypatch.setattr(isolation.subprocess, "run", lambda *a, **k: SimpleNamespace(
-        returncode=returncode, stdout=stdout, stderr='{"error": "isolation: nope"}'))
+    monkeypatch.setattr(isolation, "socket_problem", lambda path: None)
+    sent = []
+    monkeypatch.setattr(launcher, "call",
+                        lambda path, request, *, deadline_s: sent.append(request) or answer)
     assert isolation.self_check(steward.config, REGION)["ready"] is ready
+    assert sent[0]["mode"] == "check" and "credentials" not in sent[0]
+
+
+def test_the_self_check_says_why_the_launcher_cannot_be_reached(tmp_path, monkeypatch):
+    steward = _steward(tmp_path, monkeypatch)
+    monkeypatch.setattr(isolation, "launcher_problem", lambda path, source=None: None)
+    monkeypatch.setattr(isolation, "socket_problem", lambda path: None)
+
+    def unreachable(*a, **k):
+        raise launcher.Unreachable("uid 1000 may not open the socket")
+
+    monkeypatch.setattr(launcher, "call", unreachable)
+    assert isolation.self_check(steward.config, REGION) == {
+        "ready": False, "reason": "uid 1000 may not open the socket"}
+
+
+def test_the_socket_must_sit_in_folders_only_root_writes(tmp_path):
+    assert "root only" in isolation.socket_problem(str(tmp_path / "launcher.sock"))
+    assert "does not exist" in isolation.socket_problem("/run/no-such-folder/launcher.sock")
+    assert "not absolute" in isolation.socket_problem("launcher.sock")
+
+
+def test_no_sudo_is_left():
+    for path in (isolation.LAUNCHER_SOURCE, Path(isolation.__file__), SETUP):
+        code = path.read_text(encoding="utf-8")
+        assert "/usr/bin/sudo" not in code and "NOPASSWD" not in code, path
 
 
 # ---------------------------------------------------------------------------
@@ -376,13 +429,14 @@ def box(tmp_path):
     projects = tmp_path / "projects"
     project = projects / "123-us-east-1-gw-abc"
     project.mkdir(parents=True)
-    config = {"protocol": 1, "user": "lp-greenlight", "backend_user": "ubuntu",
+    config = {"protocol": launcher.PROTOCOL, "user": "lp-greenlight", "backend_user": "ubuntu",
               "plugin_dir": "/opt/greenlight/agent-policies", "projects_dir": str(projects),
               "tools_dir": "/opt/launchpad-greenlight/bin",
               "venv": "/opt/launchpad-greenlight/venv",
               "root_dir": "/var/lib/launchpad-greenlight/root",
               "dogwood": "/opt/launchpad-greenlight/bin/dogwood"}
-    request = {"protocol": 1, "plugin_dir": config["plugin_dir"], "region": REGION,
+    request = {"protocol": launcher.PROTOCOL, "mode": "run", "plugin_dir": config["plugin_dir"],
+               "region": REGION,
                "hidden": ["/home/ubuntu/app/data/launchpad.db"], "project_dir": str(project),
                "argv": ["sh", "scripts/run", "project.config", "show"], "stdin": None,
                "timeout": 900, "profile": binding.PROFILE,
@@ -429,7 +483,7 @@ def test_a_project_folder_that_is_a_symlink_is_refused(box, tmp_path):
         launcher.project_folder(box.config, str(link))
 
 
-@pytest.mark.parametrize("change", [{"user": "root"}, {"user": "ubuntu"}, {"protocol": 2},
+@pytest.mark.parametrize("change", [{"user": "root"}, {"user": "ubuntu"}, {"protocol": 1},
                                     {"plugin_dir": "relative"}])
 def test_the_launcher_refuses_a_bad_configuration(box, change):
     with pytest.raises(launcher.Refused):
@@ -615,18 +669,280 @@ def test_the_preflight_refuses_when_it_cannot_verify(tmp_path, monkeypatch, caps
     assert started == [] and "could not be verified" in capsys.readouterr().err
 
 
-def test_the_launcher_needs_root(capsys):
+def test_the_command_line_takes_no_request(capsys):
+    for argv in ([], ["run"], ["check"], ["reclaim"], ["shell"]):
+        assert launcher.main(argv) == launcher.EXIT_REFUSED
+
+
+# ---------------------------------------------------------------------------
+# the socket: one request per connection
+# ---------------------------------------------------------------------------
+
+
+def _frames(conn):
+    """Every frame of an answer until the exit frame."""
+    conn.settimeout(10)
+    out = []
+    while True:
+        kind, size = struct.unpack(">cI", launcher.receive(conn, 5))
+        out.append((kind, launcher.receive(conn, size)))
+        if kind == launcher.EXIT:
+            return out
+
+
+def _send(conn, request):
+    payload = json.dumps(request).encode()
+    conn.sendall(struct.pack(">I", len(payload)) + payload)
+
+
+@pytest.fixture
+def pair():
+    server, client = socket.socketpair()
+    yield server, client
+    server.close()
+    client.close()
+
+
+def _me():
+    return pwd.getpwuid(os.getuid())
+
+
+def _accounts(monkeypatch, backend_uid=None):
+    backend = SimpleNamespace(pw_uid=os.getuid() if backend_uid is None else backend_uid,
+                              pw_gid=os.getgid(), pw_dir=_me().pw_dir)
+    sandbox = SimpleNamespace(pw_uid=64999, pw_gid=64999)
+    monkeypatch.setattr(launcher, "_accounts", lambda config: (sandbox, backend))
+
+
+def test_only_the_backends_user_is_answered(pair, box, monkeypatch):
+    server, client = pair
+    _accounts(monkeypatch, backend_uid=os.getuid() + 1)
+    monkeypatch.setattr(launcher, "read_request",
+                        lambda conn: pytest.fail("read a stranger's request"))
+    assert launcher.peer_uid(server) == os.getuid()
+    with pytest.raises(launcher.Refused, match="is not the user"):
+        launcher.answer(server, box.config, service="s", run_dir="/nowhere")
+
+
+@pytest.mark.parametrize("request_", [
+    b"x" * 3, {"protocol": 99, "mode": "run"}, {"protocol": launcher.PROTOCOL, "mode": "sh"},
+    [1], None,
+])
+def test_a_request_that_is_not_one_is_refused(pair, request_):
+    server, client = pair
+    if isinstance(request_, bytes):
+        client.sendall(struct.pack(">I", 100) + request_)
+        client.shutdown(socket.SHUT_WR)
+    elif request_ is None:
+        client.sendall(struct.pack(">I", launcher.MAX_REQUEST_BYTES + 1))
+    else:
+        _send(client, request_)
+    with pytest.raises((launcher.Refused, ConnectionError)):
+        launcher.read_request(server)
+
+
+@pytest.fixture
+def relay(monkeypatch, pair):
+    """The relay around an ordinary process instead of a unit: stopping the "unit" kills
+    it, and records that it did."""
+    server, client = pair
+    ended = []
+
+    def end(proc, unit):
+        ended.append(unit)
+        proc.kill()
+        proc.wait(timeout=5)
+
+    monkeypatch.setattr(launcher, "_end_unit", end)
+
+    def run(code, *, stdin=None, timeout=10.0):
+        server.settimeout(5)
+        return launcher._relay([sys.executable, "-c", code], "unit", stdin, timeout, server)
+
+    return SimpleNamespace(run=run, ended=ended, client=client, server=server)
+
+
+def test_the_relay_streams_both_outputs_and_the_exit_code(relay):
+    code = ("import sys; print(sys.stdin.read().upper(), end=''); "
+            "print('warn', file=sys.stderr, end=''); sys.exit(3)")
+    assert relay.run(code, stdin="hello") == 3
+    launcher.send_frame(relay.server, launcher.EXIT, b"{}")
+    frames = _frames(relay.client)
+    assert b"".join(p for k, p in frames if k == launcher.STDOUT) == b"HELLO"
+    assert b"".join(p for k, p in frames if k == launcher.STDERR) == b"warn"
+    assert relay.ended == []
+
+
+def test_the_relay_stops_the_unit_at_the_time_limit(relay):
+    assert relay.run("import time; time.sleep(30)", timeout=0.5) == launcher.EXIT_TIMEOUT
+    assert relay.ended == ["unit"]
+
+
+def test_the_relay_stops_the_unit_past_the_output_limit(relay, monkeypatch):
+    monkeypatch.setattr(launcher, "MAX_OUTPUT_BYTES", 1000)
+    code = "import sys, time; sys.stdout.write('x' * 100000); sys.stdout.flush(); time.sleep(30)"
+    assert relay.run(code) == launcher.EXIT_TOO_LARGE
+    assert relay.ended == ["unit"]
+
+
+def test_the_relay_stops_the_unit_when_the_caller_goes_away(relay):
+    timer = threading.Timer(0.5, relay.client.close)
+    timer.start()
+    started = time.monotonic()
+    assert relay.run("import time; time.sleep(30)") == launcher.EXIT_REFUSED
+    assert time.monotonic() - started < 8 and relay.ended == ["unit"]
+
+
+def test_a_stopped_service_instance_stops_its_unit(relay, monkeypatch):
+    class Selector:
+        def __enter__(self):
+            raise launcher.Stopped
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(launcher.selectors, "DefaultSelector", Selector)
+    with pytest.raises(launcher.Stopped):
+        relay.run("import time; time.sleep(30)")
+    assert relay.ended == ["unit"]
+
+
+def _listener(tmp_path, monkeypatch, handle):
+    """A socket answered by ``handle(conn, request)``; the caller takes it for root's."""
+    path = str(tmp_path / "l.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    server.listen(1)
+    monkeypatch.setattr(launcher, "peer_uid", lambda conn: 0)
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            handle(conn, launcher.read_request(conn))
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return path, thread, server
+
+
+def test_a_call_collects_the_answer(tmp_path, monkeypatch):
+    def handle(conn, request):
+        launcher.send_frame(conn, launcher.STDOUT, b"out")
+        launcher.send_frame(conn, launcher.STDERR, b"err")
+        launcher.send_frame(conn, launcher.EXIT, b'{"exit": 7}')
+
+    path, _, server = _listener(tmp_path, monkeypatch, handle)
+    request = {"protocol": launcher.PROTOCOL, "mode": "check"}
+    assert launcher.call(path, request, deadline_s=5) == (7, b"out", b"err")
+    server.close()
+
+
+def test_a_call_gives_up_at_its_deadline_and_closes_the_connection(tmp_path, monkeypatch):
+    seen = []
+
+    def handle(conn, request):
+        conn.settimeout(5)
+        seen.append(conn.recv(1))  # the caller closing is all that ever arrives
+
+    path, thread, server = _listener(tmp_path, monkeypatch, handle)
+    request = {"protocol": launcher.PROTOCOL, "mode": "check"}
+    assert launcher.call(path, request, deadline_s=0.3)[0] == launcher.EXIT_TIMEOUT
+    thread.join(timeout=5)
+    assert seen == [b""]
+    server.close()
+
+
+def test_a_dropped_connection_is_not_an_answer(tmp_path, monkeypatch):
+    path, _, server = _listener(tmp_path, monkeypatch, lambda conn, request: None)
+    with pytest.raises(launcher.Unreachable, match="without an answer"):
+        launcher.call(path, {"protocol": launcher.PROTOCOL, "mode": "check"}, deadline_s=5)
+    server.close()
+
+
+def test_credentials_are_sent_only_to_roots_socket(tmp_path):
     if os.getuid() == 0:
         pytest.skip("running as root")
-    assert launcher.main(["run"]) == launcher.EXIT_REFUSED
-    assert launcher.main(["shell"]) == launcher.EXIT_REFUSED
+    path = str(tmp_path / "l.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(path)
+        server.listen(1)
+        with pytest.raises(launcher.Unreachable, match="not served by root"):
+            launcher.connect(path)
 
 
-def test_an_oversized_or_foreign_request_is_refused():
-    with pytest.raises(launcher.Refused):
-        launcher.read_request(io.BytesIO(b"x" * (launcher.MAX_REQUEST_BYTES + 1)))
-    with pytest.raises(launcher.Refused):
-        launcher.read_request(io.BytesIO(b'{"protocol": 99}'))
+@pytest.mark.skipif(os.getuid() == 0, reason="root may open anything")
+def test_each_way_of_not_reaching_the_launcher_is_named(tmp_path):
+    with pytest.raises(launcher.Unreachable, match="socket unit|not active"):
+        launcher.connect(str(tmp_path / "absent.sock"))
+    path = str(tmp_path / "l.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(path)
+        with pytest.raises(launcher.Unreachable, match="nothing listens"):
+            launcher.connect(path)
+        server.listen(1)
+        os.chmod(path, 0)
+        with pytest.raises(launcher.Unreachable, match="may not open"):
+            launcher.connect(path)
+
+
+# ---------------------------------------------------------------------------
+# the installer: the units it writes and what it says about the backend's unit
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def setup_script():
+    spec = importlib.util.spec_from_file_location("greenlight_isolation_setup", SETUP)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_socket_is_the_backend_users_and_the_service_is_held(setup_script):
+    unit = setup_script.socket_unit("ubuntu", "ubuntu").splitlines()
+    for line in ("SocketUser=ubuntu", "SocketMode=0600", "Accept=yes",
+                 f"ListenStream={launcher.SOCKET_PATH}"):
+        assert line in unit
+    service = setup_script.service_unit("/home/u/app/data/greenlight-steward/projects")
+    for line in ("StandardInput=socket", "StandardOutput=journal", "StandardError=journal",
+                 "NoNewPrivileges=yes", "IPAddressDeny=any", "ProtectSystem=strict",
+                 "ExecStart=/usr/bin/python3 -I /usr/local/libexec/launchpad-greenlight/"
+                 "launcher serve %n"):
+        assert line in service.splitlines()
+    assert setup_script.PROTOCOL == launcher.PROTOCOL
+    with pytest.raises(SystemExit):
+        setup_script.service_unit('/srv/a"b')
+
+
+def test_a_hardened_backend_unit_is_fine(setup_script):
+    hardened = {"LoadState": "loaded", "User": "ubuntu", "NoNewPrivileges": "yes",
+                "ProtectSystem": "full", "PrivateTmp": "yes"}
+    assert setup_script.backend_problems(hardened, "ubuntu") == []
+    command = setup_script.probe_command(hardened, "ubuntu")
+    for wanted in ("--property=User=ubuntu", "--property=NoNewPrivileges=yes",
+                   "--property=ProtectSystem=full", "--property=PrivateTmp=yes"):
+        assert wanted in command
+    assert command[-2:] == ["probe", launcher.SOCKET_PATH]
+
+
+@pytest.mark.parametrize("values,words", [
+    ({"User": "other"}, "--backend-user other"),
+    ({"User": ""}, "runs as root"),
+    ({"User": "ubuntu", "DynamicUser": "yes"}, "--backend-user"),
+    ({"User": "ubuntu", "RestrictAddressFamilies": "AF_INET AF_INET6"}, "AF_UNIX"),
+    ({"User": "ubuntu", "RestrictAddressFamilies": "~AF_UNIX AF_PACKET"}, "AF_UNIX"),
+    ({"User": "ubuntu", "InaccessiblePaths": "-/run"}, "hides"),
+    ({"User": "ubuntu", "TemporaryFileSystem": "/run/launchpad-greenlight:ro"}, "hides"),
+])
+def test_verify_names_what_in_the_backend_unit_stops_it(setup_script, values, words):
+    [problem] = setup_script.backend_problems(values, "ubuntu")
+    assert words in problem
+
+
+@pytest.mark.parametrize("families", ["", "AF_UNIX AF_INET", "~AF_PACKET AF_NETLINK"])
+def test_a_family_list_that_allows_unix_sockets_is_fine(setup_script, families):
+    values = {"User": "ubuntu", "RestrictAddressFamilies": families}
+    assert setup_script.backend_problems(values, "ubuntu") == []
 
 
 # ---------------------------------------------------------------------------

@@ -1,12 +1,16 @@
 """Running the plugin isolated: narrowed credentials inside an OS sandbox.
 
 Opt-in (``greenlight_steward.isolation``). When it is set, every plugin action runs
-through the root-owned launcher (``host/launcher.py``, installed by
+in a sandbox started by the root-owned launcher (``host/launcher.py``, installed by
 ``scripts/greenlight_isolation.py``) and signs only with temporary credentials of the
 dedicated plugin role, narrowed by a session policy to the conversation's scope. There
 is no private AWS config, no ``credential_process`` and no ``helper.json``.
 
-It fails closed: a launcher that is missing, changed or not root-owned, a sandbox whose
+The backend gains no privilege: it asks over a Unix socket only its user may open, so it
+may run with ``NoNewPrivileges=yes``. There is no ``sudo``.
+
+It fails closed: a launcher that is missing, changed, not root-owned or not reachable, a
+sandbox whose
 boundaries do not check out from inside, a role that cannot be assumed or a session
 policy that does not fit all refuse the action with ``reason: isolation_failed``.
 Nothing here ever falls back to the unisolated runner.
@@ -20,7 +24,6 @@ import logging
 import os
 import shutil
 import stat
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -32,13 +35,13 @@ from app.core.config import DATA_DIR, REPO_ROOT, get_settings
 from app.core.errors import AppError
 
 from . import binding, commands
+from .host import launcher as host
 from .scopes import GreenlightScope
 
 logger = logging.getLogger("launchpad.greenlight")
 
-PROTOCOL = 1
+PROTOCOL = host.PROTOCOL
 LAUNCHER_SOURCE = Path(__file__).resolve().parent / "host" / "launcher.py"
-SUDO = "/usr/bin/sudo"
 # STS refuses a longer inline session policy
 MAX_SESSION_POLICY_CHARS = 2048
 # the run limit (15 minutes) and room for Greenlight's result writes after it; role
@@ -46,11 +49,10 @@ MAX_SESSION_POLICY_CHARS = 2048
 CREDENTIALS_S = 1500
 # the launcher stops a run at its own limit; the backend waits this much longer for it
 LAUNCHER_MARGIN_S = 30
-EXIT_REFUSED = 112
-EXIT_PREFLIGHT = 113
+EXIT_REFUSED = host.EXIT_REFUSED
 CHECK_TTL_S = 300.0
 CHECK_RETRY_S = 30.0
-CHECK_TIMEOUT_S = 120
+CHECK_TIMEOUT_S = host.CHECK_TIMEOUT_S + LAUNCHER_MARGIN_S
 
 
 class IsolationError(RuntimeError):
@@ -158,7 +160,7 @@ def narrowed_credentials(steward: binding.Steward, context: Any = None) -> dict[
 
 
 def launcher_problem(path: str, source: Path | None = None) -> str | None:
-    """Why the installed launcher may not be run with ``sudo`` (``None``: it may)."""
+    """Why the installed launcher may not be trusted with credentials (``None``: it may)."""
     source = source or LAUNCHER_SOURCE
     target = Path(path)
     if not target.is_absolute():
@@ -176,6 +178,35 @@ def launcher_problem(path: str, source: Path | None = None) -> str | None:
     except OSError as exc:
         return f"the launcher cannot be checked ({type(exc).__name__})"
     return None
+
+
+def socket_problem(path: str) -> str | None:
+    """Why the launcher's socket path may not be used (``None``: connect and see). Its
+    folders must be root's, so nobody else can put a socket there; ``host.connect`` then
+    requires the listener to be root and names what else is wrong."""
+    target = Path(path)
+    if not target.is_absolute():
+        return "the socket path is not absolute"
+    try:
+        for entry in target.parents:
+            info = entry.lstat()
+            if stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                return f"{entry} must be a folder owned and writable by root only"
+    except FileNotFoundError:
+        return (f"{path} does not exist: launchpad-greenlight.socket is not active "
+                "(scripts/greenlight_isolation.py install), or the backend's service unit "
+                "hides /run")
+    except OSError as exc:
+        return f"the socket's folder cannot be checked ({type(exc).__name__})"
+    return None
+
+
+def _endpoint(cfg: binding.IsolationConfig) -> str:
+    """The socket to use, once the installed launcher and the path check out."""
+    problem = launcher_problem(cfg.launcher) or socket_problem(cfg.socket)
+    if problem:
+        raise IsolationError("launcher", problem)
+    return cfg.socket
 
 
 def hidden_paths() -> list[str]:
@@ -202,21 +233,13 @@ def hidden_paths() -> list[str]:
     return sorted({os.path.abspath(p) for p in paths})
 
 
-def _sudo_env() -> dict[str, str]:
-    return {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
-
-
-def _launcher_argv(cfg: binding.IsolationConfig, mode: str) -> list[str]:
-    return [SUDO, "-n", "--", cfg.launcher, mode]
-
-
-def _request(steward_config: binding.StewardConfig, region: str) -> dict[str, Any]:
-    return {"protocol": PROTOCOL, "plugin_dir": steward_config.plugin_dir, "region": region,
-            "hidden": hidden_paths()}
+def _request(mode: str, steward_config: binding.StewardConfig, region: str) -> dict[str, Any]:
+    return {"protocol": PROTOCOL, "mode": mode, "plugin_dir": steward_config.plugin_dir,
+            "region": region, "hidden": hidden_paths()}
 
 
 def _refusal(message: str) -> str:
-    return json.dumps({"error": f"isolation: {message}", "reason": "isolation_failed"})
+    return host.refusal(message)
 
 
 def _message(stderr: str) -> str:
@@ -230,27 +253,24 @@ def reclaim(cfg: binding.IsolationConfig, project: Path) -> None:
     """Take back a project folder a killed run left owned by the sandbox user."""
     if not project.exists() or project.stat().st_uid == os.getuid():
         return
-    problem = launcher_problem(cfg.launcher)
-    if problem:
-        raise IsolationError("launcher", problem)
-    done = subprocess.run(  # noqa: S603 — a fixed vector, the path goes on stdin
-        _launcher_argv(cfg, "reclaim"),
-        input=json.dumps({"protocol": PROTOCOL, "project_dir": os.path.realpath(project)}),
-        capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, env=_sudo_env(), check=False)
-    if done.returncode != 0:
-        raise IsolationError("reclaim_failed", _message(done.stderr))
+    try:
+        code, _, err = host.call(
+            _endpoint(cfg),
+            {"protocol": PROTOCOL, "mode": "reclaim", "project_dir": os.path.realpath(project)},
+            deadline_s=CHECK_TIMEOUT_S)
+    except host.Unreachable as exc:
+        raise IsolationError("launcher", str(exc)) from exc
+    if code != 0:
+        raise IsolationError("reclaim_failed", _message(err.decode("utf-8", "replace")))
 
 
-def run(steward: binding.Steward, command: commands.Command, *, timeout: float,
-        execute: Any) -> Any:
-    """One checked plugin action in the sandbox; ``execute`` is ``runner._execute``."""
+def run(steward: binding.Steward, command: commands.Command, *, timeout: float) -> Any:
+    """One checked plugin action in the sandbox, as a ``runner.Outcome``."""
     from . import runner
 
     cfg = steward.config.isolation
     try:
-        problem = launcher_problem(cfg.launcher)
-        if problem:
-            raise IsolationError("launcher", problem)
+        endpoint = _endpoint(cfg)
         creds = narrowed_credentials(steward)
         # left over from an unisolated run: the sandbox has no use for it
         shutil.rmtree(steward.private_dir, ignore_errors=True)
@@ -260,7 +280,7 @@ def run(steward: binding.Steward, command: commands.Command, *, timeout: float,
         argv = [real + a[len(project):] if a == project or a.startswith(project + "/") else a
                 for a in command.argv]
         request = {
-            **_request(steward.config, steward.region),
+            **_request("run", steward.config, steward.region),
             "project_dir": real,
             "argv": argv,
             "stdin": command.stdin,
@@ -269,20 +289,20 @@ def run(steward: binding.Steward, command: commands.Command, *, timeout: float,
             "credentials": {k: creds[k] for k in
                             ("access_key_id", "secret_access_key", "session_token")},
         }
-        outcome = execute(
-            _launcher_argv(cfg, "run"), cwd=Path("/"), env=_sudo_env(),
-            stdin=json.dumps(request), timeout=timeout + LAUNCHER_MARGIN_S)
-    except IsolationError as exc:
+        # closing the connection stops the sandbox: at our deadline, or when this
+        # process ends
+        code, out, err = host.call(endpoint, request, deadline_s=timeout + LAUNCHER_MARGIN_S)
+    except (IsolationError, host.Unreachable) as exc:
         return runner.Outcome(EXIT_REFUSED, "", _refusal(str(exc)))
     except Exception as exc:  # noqa: BLE001 — fail closed, never the unisolated path
         logger.exception("greenlight: the isolated run could not start")
         return runner.Outcome(EXIT_REFUSED, "", _refusal(type(exc).__name__))
-    if outcome.exit_code == runner.EXIT_TIMEOUT and not outcome.timed_out:
-        return runner._timeout_outcome(outcome.stdout, timeout)
-    if outcome.exit_code == 1 and outcome.stderr.lstrip().startswith("sudo:"):
-        return runner.Outcome(EXIT_REFUSED, "", _refusal(
-            "sudo refused the launcher (the backend's user needs the installer's sudoers rule)"))
-    return outcome
+    stdout = out.decode("utf-8", "replace")
+    if code == host.EXIT_TIMEOUT:
+        return runner.timeout_outcome(stdout, timeout)
+    if code == host.EXIT_TOO_LARGE:
+        return runner.too_large_outcome()
+    return runner.Outcome(code, stdout, err.decode("utf-8", "replace"))
 
 
 # ---------------------------------------------------------------------------
@@ -299,22 +319,19 @@ def reset_for_tests() -> None:
 
 
 def self_check(cfg: binding.StewardConfig, region: str) -> dict[str, Any]:
-    """Run the sandbox with no credentials and report what it verified from inside."""
-    isolation = cfg.isolation
-    problem = launcher_problem(isolation.launcher)
-    if problem:
-        return {"ready": False, "reason": problem}
+    """Run the sandbox with no credentials and report what it verified from inside. This
+    goes the way every action goes, from this process, under its service's restrictions."""
     try:
-        done = subprocess.run(  # noqa: S603 — a fixed vector, the request goes on stdin
-            _launcher_argv(isolation, "check"), input=json.dumps(_request(cfg, region)),
-            capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, env=_sudo_env(),
-            cwd="/", check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        code, out, err = host.call(_endpoint(cfg.isolation), _request("check", cfg, region),
+                                   deadline_s=CHECK_TIMEOUT_S)
+    except (IsolationError, host.Unreachable) as exc:
+        return {"ready": False, "reason": str(exc)}
+    except Exception as exc:  # noqa: BLE001 — anything unverified is not ready
         return {"ready": False, "reason": f"the self-check did not run ({type(exc).__name__})"}
-    if done.returncode != 0:
-        return {"ready": False, "reason": _message(done.stderr)}
+    if code != 0:
+        return {"ready": False, "reason": _message(err.decode("utf-8", "replace"))}
     try:
-        verified = json.loads(done.stdout)["ok"] is True
+        verified = json.loads(out)["ok"] is True
     except (ValueError, KeyError, TypeError):
         verified = False
     return {"ready": verified, "reason": None if verified else "the self-check did not answer"}
@@ -325,7 +342,7 @@ def state(cfg: binding.StewardConfig | None, region: str) -> dict[str, Any]:
     30 s after a failure). No AWS API call."""
     if cfg is None or cfg.isolation is None:
         return {"configured": False}
-    key = (cfg.isolation.launcher, cfg.plugin_dir, region)
+    key = (cfg.isolation.socket, cfg.plugin_dir, region)
     with _CHECK_LOCK:
         now = time.monotonic()
         cached = _CHECKS.get(key)

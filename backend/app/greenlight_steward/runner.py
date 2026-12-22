@@ -280,16 +280,20 @@ def _execute(argv: list[str], *, cwd: Path, env: dict[str, str], stdin: str | No
     out = b"".join(chunks["out"]).decode("utf-8", "replace")
     err = b"".join(chunks["err"]).decode("utf-8", "replace")
     if timed_out:
-        return _timeout_outcome(out, timeout)
+        return timeout_outcome(out, timeout)
     if too_large.is_set():
-        return Outcome(EXIT_TOO_LARGE, "", json.dumps({
-            "error": f"the action printed more than {MAX_CAPTURE_BYTES} bytes and was stopped",
-            "reason": "output_too_large",
-        }), timed_out=True)
+        return too_large_outcome()
     return Outcome(proc.returncode, out, err)
 
 
-def _timeout_outcome(stdout: str, timeout: float) -> Outcome:
+def too_large_outcome() -> Outcome:
+    return Outcome(EXIT_TOO_LARGE, "", json.dumps({
+        "error": f"the action printed more than {MAX_CAPTURE_BYTES} bytes and was stopped",
+        "reason": "output_too_large",
+    }), timed_out=True)
+
+
+def timeout_outcome(stdout: str, timeout: float) -> Outcome:
     return Outcome(EXIT_TIMEOUT, stdout, json.dumps({
         "error": f"the action ran longer than {int(timeout)} s and was stopped; what it "
                  "changed is not known: check the gateway and its policies (read only) "
@@ -309,7 +313,7 @@ def run(steward: binding.Steward, command: commands.Command,
             return Outcome(126, "", json.dumps(exc.as_result()))
         if steward.config.isolation is not None:
             # configured: the sandbox or nothing (isolation fails closed)
-            return isolation.run(steward, command, timeout=timeout, execute=_execute)
+            return isolation.run(steward, command, timeout=timeout)
         try:
             return _execute(list(command.argv), cwd=steward.plugin_dir,
                             env=environment(steward), stdin=command.stdin, timeout=timeout)

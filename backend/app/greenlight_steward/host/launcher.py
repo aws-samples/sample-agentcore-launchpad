@@ -2,28 +2,45 @@
 """Runs one Greenlight plugin action inside an operating-system sandbox.
 
 ``scripts/greenlight_isolation.py install`` copies this file, unchanged, to a root-owned
-path; the backend calls it with ``sudo -n`` and refuses to use a copy that differs from
-this source. Standard library only: it runs with the system Python (``-I``).
+path. Standard library only: it runs with the system Python (``-I``). The backend
+imports the same file for the protocol and refuses to talk to a copy that differs.
 
-Modes (all but ``preflight`` run as root and read one JSON request on stdin):
+The backend never gains privileges. It connects to a Unix socket that only its user may
+open (``launchpad-greenlight.socket``); systemd starts one root instance of this file
+per connection (``launchpad-greenlight@.service``, ``serve``), which checks the peer's
+user id, reads one request, streams the plugin's output back and ends. So the backend
+may run with ``NoNewPrivileges=yes``: there is no ``sudo``.
+
+Modes of the command line:
+
+* ``serve <unit>`` — the per-connection service; the connection is standard input.
+* ``preflight``    — runs *inside* the sandbox, as the sandbox user: verifies the
+  boundaries from where the plugin will stand, then ``exec``s the plugin command. If
+  any of them does not hold, the plugin is not started.
+* ``probe <socket>`` — a client for the installer's ``verify``: sends the request on
+  standard input and prints the answer.
+
+Modes of a request (one per connection):
 
 * ``run``     — one plugin action for one conversation's project folder.
 * ``check``   — the same sandbox with no credentials and no project: proves the
   boundaries and that uv, the plugin's locked packages and dogwood run inside it.
-* ``reclaim`` — give a project folder back to the backend's user (after a run that was
-  killed before it could).
-* ``preflight`` — runs *inside* the sandbox, as the sandbox user: verifies the
-  boundaries from where the plugin will stand, then ``exec``s the plugin command. If
-  any of them does not hold, the plugin is not started.
+* ``reclaim`` — give a project folder back to the backend's user (after a run whose
+  launcher was killed before it could).
 
 What a run may reach is fixed by ``/etc/launchpad-greenlight/sandbox.json`` (root-owned,
 written by the installer), not by the request: the request only names a project folder
 directly under the configured projects folder, the plugin command (``sh scripts/run …``),
-and the narrowed, short-lived AWS credentials the backend obtained for it.
+and the narrowed, short-lived AWS credentials the backend obtained for it. They travel
+over the socket and root-written files, never a command line, environment or journal.
+
+A request ends the sandbox when it ends: at its time limit, past its output limit, when
+the caller closes the connection (a backend that gave up, stopped or restarted) and when
+the service instance itself is stopped.
 
 The sandbox is one transient systemd unit per run:
 
-* its own system user, ``NoNewPrivileges`` and no capabilities (no sudo, no setuid);
+* its own system user and user namespace, ``NoNewPrivileges`` and no capabilities;
 * a filesystem that holds only ``/usr``, a few files of ``/etc``, the plugin (read-only),
   the installer's uv/venv/dogwood (read-only), a private ``/tmp`` and this run's project
   folder — the backend's home, the ledger, ``helper.json`` and ``~/.aws`` do not exist;
@@ -42,27 +59,37 @@ import os
 import pwd
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
-PROTOCOL = 1
+PROTOCOL = 2
 CONFIG_PATH = "/etc/launchpad-greenlight/sandbox.json"
-RUN_ROOT = "/run/launchpad-greenlight"
+RUN_ROOT = "/run/launchpad-greenlight"  # the socket and the project locks
+SOCKET_PATH = f"{RUN_ROOT}/launcher.sock"
 INSIDE_RUN = "/run/greenlight"
 INSIDE_ACK = "/run/greenlight-ack"
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_OUTPUT_BYTES = 4 * 1024 * 1024  # of each stream
 MAX_TIMEOUT_S = 900
+CHECK_TIMEOUT_S = 120
 STOP_GRACE_S = 5
+SOCKET_TIMEOUT_S = 30  # to receive the request, or for a caller that stops reading
+# frames of an answer: one type byte, four bytes of length, the payload
+STDOUT, STDERR, EXIT = b"o", b"e", b"x"
 
 EXIT_REFUSED = 112  # the launcher did not start the plugin
 EXIT_PREFLIGHT = 113  # the check inside the sandbox did not start the plugin
 EXIT_TIMEOUT = 124
+EXIT_TOO_LARGE = 125
 
 METADATA_ADDRESSES = ("169.254.169.254", "fd00:ec2::254")
 # loopback, "this network", link-local (IPv4 metadata) and the IPv6 metadata range
@@ -82,8 +109,7 @@ class Refused(Exception):
 
 
 def _fail(message: str, code: int) -> int:
-    sys.stderr.write(json.dumps({"error": f"isolation: {message}",
-                                 "reason": "isolation_failed"}))
+    sys.stderr.write(refusal(message))
     sys.stderr.flush()
     return code
 
@@ -125,16 +151,36 @@ def check_config(data: object) -> dict:
     return data
 
 
-def read_request(stream) -> dict:
-    raw = stream.read(MAX_REQUEST_BYTES + 1)
-    if len(raw) > MAX_REQUEST_BYTES:
+def refusal(message: str) -> str:
+    return json.dumps({"error": f"isolation: {message}", "reason": "isolation_failed"})
+
+
+def receive(conn: socket.socket, size: int) -> bytes:
+    data = bytearray()
+    while len(data) < size:
+        block = conn.recv(min(65536, size - len(data)))
+        if not block:
+            raise ConnectionError("the connection closed")
+        data += block
+    return bytes(data)
+
+
+def send_frame(conn: socket.socket, kind: bytes, payload: bytes) -> None:
+    conn.sendall(kind + struct.pack(">I", len(payload)) + payload)
+
+
+def read_request(conn: socket.socket) -> dict:
+    size = struct.unpack(">I", receive(conn, 4))[0]
+    if size > MAX_REQUEST_BYTES:
         raise Refused("the request is too large")
     try:
-        data = json.loads(raw)
+        data = json.loads(receive(conn, size))
     except ValueError as exc:
         raise Refused("the request is not JSON") from exc
     if not isinstance(data, dict) or data.get("protocol") != PROTOCOL:
         raise Refused("the request is from another version of Launchpad; reinstall the sandbox")
+    if data.get("mode") not in ("run", "check", "reclaim"):
+        raise Refused("the request has no known mode")
     return data
 
 
@@ -289,7 +335,10 @@ def resolver_addresses(path: str = "/etc/resolv.conf") -> list[str]:
 
 def host_addresses() -> list[str]:
     """This host's own addresses: its services (the console among them) listen there."""
-    listed = subprocess.run(["/usr/sbin/ip", "-j", "addr", "show"], capture_output=True,
+    ip = shutil.which("ip", path="/usr/sbin:/usr/bin:/sbin:/bin")
+    if not ip:
+        raise Refused("ip (the iproute2 package) is missing")
+    listed = subprocess.run([ip, "-j", "addr", "show"], capture_output=True,
                             text=True, check=True, timeout=10)
     out = []
     for link in json.loads(listed.stdout):
@@ -357,14 +406,15 @@ def environment(config: dict, request: dict) -> dict[str, str]:
 
 
 def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launcher: str,
-                 resolv: str, addresses: list[str], nameservers: list[str]) -> list[str]:
+                 resolv: str, addresses: list[str], nameservers: list[str],
+                 service: str = "") -> list[str]:
     """The ``systemd-run`` vector of one sandboxed run. No secret is on it."""
     read_only = binds(config, resolv)
     writable = [request["project_dir"]] if request["mode"] == "run" else []
     inside = [(run_dir, INSIDE_RUN)]
     tops = tmpfs_tops([d for _, d in [*read_only, *inside]] + writable + [INSIDE_ACK, "/etc/x"])
     deny = [*DENIED_NETWORKS, *addresses, *[str(n) for n in config.get("deny", [])]]
-    timeout = request.get("timeout", 60)
+    timeout = request.get("timeout", CHECK_TIMEOUT_S)
     properties = [
         f"User={config['user']}",
         f"RootDirectory={config['root_dir']}",
@@ -410,6 +460,8 @@ def unit_command(config: dict, request: dict, *, unit: str, run_dir: str, launch
         "LimitFSIZE=268435456",
         f"RuntimeMaxSec={int(timeout) + 30}",
         "KillMode=control-group",
+        # stopping the instance that answers the request stops the sandbox with it
+        *([f"BindsTo={service}", f"After={service}"] if service else []),
     ]
     command = ["/usr/bin/systemd-run", "--pipe", "--wait", "--collect", "--quiet",
                f"--unit={unit}"]
@@ -470,8 +522,24 @@ def _stop_unit(unit: str, signal_name: str) -> None:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
+def _end_unit(proc: subprocess.Popen, unit: str) -> None:
+    """Stop the sandbox's whole control group, however far it got."""
+    for name in ("SIGTERM", "SIGKILL"):
+        _stop_unit(unit, name)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=STOP_GRACE_S)
+            break
+    _stop_unit(unit, "SIGKILL")
+    subprocess.run(["/usr/bin/systemctl", "stop", f"{unit}.service"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=STOP_GRACE_S)
+    if proc.poll() is None:
+        proc.kill()
+
+
 class Stopped(BaseException):
-    """The launcher was asked to stop (the backend gave up on the run)."""
+    """The service instance was asked to stop."""
 
 
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -484,8 +552,13 @@ def _stopped(_signum, _frame) -> None:
     raise Stopped
 
 
-def _run_unit(command: list[str], unit: str, stdin: str | None, timeout: float) -> int:
-    proc = subprocess.Popen(command, stdin=subprocess.PIPE)
+def _relay(command: list[str], unit: str, stdin: str | None, timeout: float,
+           conn: socket.socket) -> int:
+    """Run the unit and stream its output to the caller. It is stopped, with everything
+    in it, at the time limit, past the output limit and when the caller goes away (it
+    sends nothing after its request, so anything readable on the connection is that)."""
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
 
     def feed() -> None:
         with contextlib.suppress(OSError):
@@ -496,22 +569,48 @@ def _run_unit(command: list[str], unit: str, stdin: str | None, timeout: float) 
 
     threading.Thread(target=feed, daemon=True).start()
     ended = False
+    sent = {STDOUT: 0, STDERR: 0}
+    deadline = time.monotonic() + timeout
+    drained_by = None
     try:
-        code = proc.wait(timeout=timeout)
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
+            selector.register(proc.stderr, selectors.EVENT_READ, STDERR)
+            selector.register(conn, selectors.EVENT_READ, None)
+            open_streams = 2
+            while open_streams or proc.poll() is None:
+                now = time.monotonic()
+                if now >= deadline:
+                    return EXIT_TIMEOUT
+                if proc.poll() is not None:
+                    drained_by = drained_by or now + STOP_GRACE_S
+                    if now >= drained_by:
+                        break
+                for key, _ in selector.select(timeout=min(0.2, deadline - now)):
+                    if key.data is None:
+                        return EXIT_REFUSED  # the caller is gone
+                    block = os.read(key.fileobj.fileno(), 65536)
+                    if not block:
+                        selector.unregister(key.fileobj)
+                        open_streams -= 1
+                        continue
+                    sent[key.data] += len(block)
+                    if sent[key.data] > MAX_OUTPUT_BYTES:
+                        return EXIT_TOO_LARGE
+                    try:
+                        send_frame(conn, key.data, block)
+                    except OSError:
+                        return EXIT_REFUSED
+        code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
         ended = True
         return code
     except subprocess.TimeoutExpired:
         return EXIT_TIMEOUT
     finally:
         if not ended:
-            for name in ("SIGTERM", "SIGKILL"):
-                _stop_unit(unit, name)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=STOP_GRACE_S)
-                    break
-            _stop_unit(unit, "SIGKILL")
-            subprocess.run(["/usr/bin/systemctl", "stop", f"{unit}.service"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            _end_unit(proc, unit)
+        proc.stdout.close()
+        proc.stderr.close()
 
 
 def _accounts(config: dict):
@@ -525,53 +624,202 @@ def _accounts(config: dict):
     return sandbox, backend
 
 
-def execute(config: dict, request: dict) -> int:
+def execute(config: dict, request: dict, conn: socket.socket, *, service: str,
+            run_dir: str) -> int:
+    """One ``run`` or ``check``. ``run_dir`` is this instance's RuntimeDirectory: systemd
+    removes it, and the credentials in it, when the instance stops however it stops."""
     sandbox, backend = _accounts(config)
-    _private_root()
     token = secrets.token_hex(8)
-    unit = f"launchpad-greenlight-{token}"
-    run_dir = os.path.join(RUN_ROOT, token)
+    unit = f"launchpad-greenlight-sandbox-{token}"
     resolv = os.path.realpath("/etc/resolv.conf")
     project = request.get("project_dir")
     lock = project_lock(project) if project else contextlib.nullcontext()
     with lock:
+        os.chown(run_dir, 0, sandbox.pw_gid)
+        os.chmod(run_dir, 0o750)
+        _write(os.path.join(run_dir, "manifest.json"), json.dumps(manifest(
+            config, request, sandbox.pw_uid, sandbox.pw_gid, backend.pw_uid, backend.pw_dir)),
+            0, sandbox.pw_gid, 0o440)
+        if request["mode"] == "run":
+            for name, text in aws_files(request).items():
+                _write(os.path.join(run_dir, name), text, 0, sandbox.pw_gid, 0o440)
+        _write(os.path.join(run_dir, "ack"), "", sandbox.pw_uid, sandbox.pw_gid, 0o600)
+        command = unit_command(
+            config, request, unit=unit, run_dir=run_dir, launcher=os.path.abspath(__file__),
+            resolv=resolv, addresses=host_addresses(), nameservers=resolver_addresses(resolv),
+            service=service)
+        if project:
+            hand_over(project, sandbox.pw_uid, sandbox.pw_gid)
         try:
-            os.mkdir(run_dir, 0o700)
-            os.chown(run_dir, 0, sandbox.pw_gid)
-            os.chmod(run_dir, 0o750)
-            _write(os.path.join(run_dir, "manifest.json"), json.dumps(manifest(
-                config, request, sandbox.pw_uid, sandbox.pw_gid, backend.pw_uid, backend.pw_dir)),
-                0, sandbox.pw_gid, 0o440)
-            if request["mode"] == "run":
-                for name, text in aws_files(request).items():
-                    _write(os.path.join(run_dir, name), text, 0, sandbox.pw_gid, 0o440)
-            _write(os.path.join(run_dir, "ack"), "", sandbox.pw_uid, sandbox.pw_gid, 0o600)
-            command = unit_command(
-                config, request, unit=unit, run_dir=run_dir, launcher=os.path.abspath(__file__),
-                resolv=resolv, addresses=host_addresses(), nameservers=resolver_addresses(resolv))
-            if project:
-                hand_over(project, sandbox.pw_uid, sandbox.pw_gid)
-            try:
-                code = _run_unit(command, unit, request.get("stdin"), request.get("timeout", 60))
-            finally:
-                if project:
-                    hand_over(project, backend.pw_uid, backend.pw_gid)
-            with open(os.path.join(run_dir, "ack"), encoding="utf-8", errors="replace") as handle:
-                started = handle.read(16) == "ok"
-            if not started and code != EXIT_PREFLIGHT:
-                return _fail(f"the sandbox did not start (systemd-run exit {code})", EXIT_REFUSED)
-            return code
+            code = _relay(command, unit, request.get("stdin"),
+                          request.get("timeout", CHECK_TIMEOUT_S), conn)
         finally:
-            shutil.rmtree(run_dir, ignore_errors=True)
+            if project:
+                hand_over(project, backend.pw_uid, backend.pw_gid)
+        with open(os.path.join(run_dir, "ack"), encoding="utf-8", errors="replace") as handle:
+            started = handle.read(16) == "ok"
+        if not started and code not in (EXIT_PREFLIGHT, EXIT_TIMEOUT):
+            send_frame(conn, STDERR, refusal(
+                f"the sandbox did not start (systemd-run exit {code})").encode())
+            return EXIT_REFUSED
+        return code
 
 
 def reclaim(config: dict, data: dict) -> int:
     _, backend = _accounts(config)
-    _private_root()
     project = project_folder(config, data.get("project_dir"))
     with project_lock(project):
         hand_over(project, backend.pw_uid, backend.pw_gid)
     return 0
+
+
+def peer_uid(conn: socket.socket) -> int:
+    """The user id of the process at the other end, as the kernel recorded it."""
+    raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", raw)[1]
+
+
+def answer(conn: socket.socket, config: dict, *, service: str, run_dir: str) -> int:
+    """One request from one connection."""
+    _, backend = _accounts(config)
+    caller = peer_uid(conn)
+    if caller != backend.pw_uid:
+        raise Refused(f"the caller (uid {caller}) is not the user the sandbox was installed "
+                      f"for ({config['backend_user']}); reinstall it with --backend-user")
+    conn.settimeout(SOCKET_TIMEOUT_S)
+    data = read_request(conn)
+    if data["mode"] == "reclaim":
+        _private_root()
+        return reclaim(config, data)
+    checked = check_request(config, data, data["mode"])
+    _private_root()
+    return execute(config, checked, conn, service=service, run_dir=run_dir)
+
+
+def serve(service: str) -> int:
+    """The per-connection service instance. Nothing of a request is ever logged."""
+    for signum in _STOP_SIGNALS:
+        signal.signal(signum, _stopped)
+    os.umask(0o022)
+    conn = socket.socket(fileno=os.dup(0))
+    run_dir = os.environ.get("RUNTIME_DIRECTORY", "")
+    message = None
+    code = EXIT_REFUSED
+    try:
+        if conn.family != socket.AF_UNIX or os.geteuid() != 0 or not os.path.isabs(run_dir):
+            raise Refused("the launcher runs as the socket-activated service")
+        code = answer(conn, load_config(), service=service, run_dir=run_dir)
+    except Refused as exc:
+        message = str(exc)
+    except Stopped:
+        message, code = "the launcher was stopped", EXIT_TIMEOUT
+    except Exception as exc:  # noqa: BLE001 — never a traceback with request contents
+        message = f"{type(exc).__name__}: {getattr(exc, 'strerror', '') or ''}".strip(": ")
+    if message:
+        sys.stderr.write(f"refused: {message}\n")
+    with contextlib.suppress(OSError):
+        if message:
+            send_frame(conn, STDERR, refusal(message).encode())
+        send_frame(conn, EXIT, json.dumps({"exit": code}).encode())
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# the caller's side (the backend, and the installer's ``probe``)
+# ---------------------------------------------------------------------------
+
+
+class Unreachable(Exception):
+    """The launcher cannot be reached or did not answer; the message says why."""
+
+
+def _describe(path: str) -> str:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return "cannot be inspected"
+    try:
+        owner = pwd.getpwuid(info.st_uid).pw_name
+    except KeyError:
+        owner = str(info.st_uid)
+    return f"belongs to {owner}, mode {stat.S_IMODE(info.st_mode):04o}"
+
+
+def connect(path: str) -> socket.socket:
+    """A connection to the launcher's socket, or ``Unreachable`` naming what is wrong."""
+    try:
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    except OSError as exc:
+        raise Unreachable("this process may not use Unix sockets: the backend's service unit "
+                          "must allow AF_UNIX in RestrictAddressFamilies") from exc
+    conn.settimeout(SOCKET_TIMEOUT_S)
+    try:
+        conn.connect(path)
+    except OSError as exc:
+        conn.close()
+        if isinstance(exc, FileNotFoundError):
+            why = (f"the launcher socket {path} does not exist: launchpad-greenlight.socket is "
+                   "not active (scripts/greenlight_isolation.py install), or the backend's "
+                   "service unit hides /run")
+        elif isinstance(exc, PermissionError):
+            why = (f"uid {os.getuid()} may not open {path}, which {_describe(path)}: reinstall "
+                   "with --backend-user naming the user the backend runs as")
+        elif isinstance(exc, ConnectionRefusedError):
+            why = (f"nothing listens on {path}: start launchpad-greenlight.socket "
+                   "(systemctl status launchpad-greenlight.socket)")
+        else:
+            why = f"the launcher socket {path} cannot be opened ({exc.strerror})"
+        raise Unreachable(why) from exc
+    # systemd (root) created the listening socket: anything else must not get credentials
+    if peer_uid(conn) != 0:
+        conn.close()
+        raise Unreachable(f"{path} is not served by root; not sending anything to it")
+    return conn
+
+
+def call(path: str, request: dict, *, deadline_s: float) -> tuple[int, bytes, bytes]:
+    """Send one request and collect ``(exit code, stdout, stderr)``. Closing the
+    connection (on return, an exception or the deadline) ends the sandbox."""
+    payload = json.dumps(request).encode("utf-8")
+    deadline = time.monotonic() + deadline_s
+    out = {STDOUT: bytearray(), STDERR: bytearray()}
+    with connect(path) as conn:
+        try:
+            conn.sendall(struct.pack(">I", len(payload)) + payload)
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return EXIT_TIMEOUT, bytes(out[STDOUT]), bytes(out[STDERR])
+                conn.settimeout(left)
+                kind, size = struct.unpack(">cI", receive(conn, 5))
+                if size > MAX_REQUEST_BYTES:
+                    raise Unreachable("the launcher's answer does not parse")
+                body = receive(conn, size)
+                if kind == EXIT:
+                    return (int(json.loads(body)["exit"]), bytes(out[STDOUT]),
+                            bytes(out[STDERR]))
+                if kind not in out:
+                    raise Unreachable("the launcher's answer does not parse")
+                out[kind] += body
+                if len(out[kind]) > MAX_OUTPUT_BYTES + MAX_REQUEST_BYTES:
+                    return EXIT_TOO_LARGE, b"", bytes(out[STDERR])
+        except TimeoutError:
+            return EXIT_TIMEOUT, bytes(out[STDOUT]), bytes(out[STDERR])
+        except (OSError, ValueError, KeyError, struct.error) as exc:
+            raise Unreachable(
+                "the launcher closed the connection without an answer (too many at once, or "
+                "it failed: journalctl -u 'launchpad-greenlight@*')") from exc
+
+
+def probe(path: str) -> int:
+    """For ``verify``: the request is standard input, the answer is printed."""
+    try:
+        code, out, err = call(path, json.load(sys.stdin), deadline_s=CHECK_TIMEOUT_S + 30)
+    except Unreachable as exc:
+        return _fail(str(exc), EXIT_REFUSED)
+    sys.stdout.write(out.decode("utf-8", "replace"))
+    sys.stderr.write(err.decode("utf-8", "replace"))
+    return code
 
 
 # ---------------------------------------------------------------------------
@@ -705,26 +953,11 @@ def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
     if mode == "preflight" and len(argv) >= 2:
         return preflight(argv[1:])
-    if mode not in ("run", "check", "reclaim") or len(argv) != 1:
-        return _fail("usage: launcher run|check|reclaim", EXIT_REFUSED)
-    if os.geteuid() != 0:
-        return _fail("the launcher runs as root (sudo)", EXIT_REFUSED)
-    for signum in _STOP_SIGNALS:
-        signal.signal(signum, _stopped)
-    os.umask(0o022)
-    try:
-        config = load_config()
-        data = read_request(sys.stdin.buffer)
-        if mode == "reclaim":
-            return reclaim(config, data)
-        return execute(config, check_request(config, data, mode))
-    except Refused as exc:
-        return _fail(str(exc), EXIT_REFUSED)
-    except Stopped:
-        return _fail("the run was stopped", EXIT_TIMEOUT)
-    except Exception as exc:  # noqa: BLE001 — never a traceback with request contents
-        return _fail(f"{type(exc).__name__}: {getattr(exc, 'strerror', '') or ''}".strip(": "),
-                     EXIT_REFUSED)
+    if mode == "serve" and len(argv) == 2:
+        return serve(argv[1])
+    if mode == "probe" and len(argv) == 2:
+        return probe(argv[1])
+    return _fail("usage: launcher serve <unit> | probe <socket>", EXIT_REFUSED)
 
 
 if __name__ == "__main__":

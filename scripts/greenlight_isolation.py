@@ -4,7 +4,7 @@
     sudo /usr/bin/python3 -I scripts/greenlight_isolation.py install \\
         --plugin-dir /opt/greenlight/.../skills/agent-policies \\
         --dogwood /opt/policy-builder-deps/bin/dogwood [--uv PATH] [--dry-run]
-    python3 scripts/greenlight_isolation.py verify [--region us-east-1]
+    sudo /usr/bin/python3 -I scripts/greenlight_isolation.py verify [--region us-east-1]
     sudo /usr/bin/python3 -I scripts/greenlight_isolation.py uninstall [--dry-run]
 
 ``install`` is idempotent; run it again after a Launchpad or plugin upgrade. It changes
@@ -13,11 +13,13 @@ only the paths it lists (``--dry-run`` prints them):
 * a system user for the plugin, with no home, shell or sudo;
 * ``/usr/local/libexec/launchpad-greenlight/launcher`` — a copy of
   ``backend/app/greenlight_steward/host/launcher.py``;
+* ``launchpad-greenlight.socket`` and ``launchpad-greenlight@.service`` in
+  ``/etc/systemd/system``: the socket (mode 0600, the backend's user) through which the
+  backend asks for a sandbox. The backend gains no privilege and no sudo rule is added;
 * ``/opt/launchpad-greenlight`` — uv, dogwood and the environment of the plugin's locked
   packages, all root-owned and read-only to the plugin;
 * ``/var/lib/launchpad-greenlight/root`` — the empty root of the sandbox;
-* ``/etc/launchpad-greenlight/sandbox.json`` and ``/etc/sudoers.d/launchpad-greenlight``
-  (the backend's user may run the launcher, nothing else is granted).
+* ``/etc/launchpad-greenlight/sandbox.json``.
 
 No firewall rule is added: each run gets its own address filter from systemd. The IAM
 side (the narrowed plugin role) is ``infra/greenlight/plugin-role.yaml``.
@@ -27,6 +29,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 import pwd
@@ -48,8 +51,23 @@ STATE = Path("/var/lib/launchpad-greenlight")
 SANDBOX_ROOT = STATE / "root"
 CONFIG_DIR = Path("/etc/launchpad-greenlight")
 CONFIG = CONFIG_DIR / "sandbox.json"
-SUDOERS = Path("/etc/sudoers.d/launchpad-greenlight")
+SYSTEMD = Path("/etc/systemd/system")
+SOCKET_UNIT = "launchpad-greenlight.socket"
+SERVICE_UNIT = "launchpad-greenlight@.service"
+SOCKET = Path("/run/launchpad-greenlight/launcher.sock")
+RUN_DIRS = (Path("/run/launchpad-greenlight"), Path("/run/launchpad-greenlight-run"))
 DEFAULT_USER = "lp-greenlight"
+DEFAULT_BACKEND_UNIT = "launchpad-backend"
+PROTOCOL = 2
+MIN_SYSTEMD = 255
+TOOL_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+# settings of the backend's unit that change what its process can do; ``verify`` runs its
+# probe under the same ones
+BACKEND_SETTINGS = (
+    "NoNewPrivileges", "ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices",
+    "PrivateNetwork", "PrivateUsers", "RestrictAddressFamilies", "InaccessiblePaths",
+    "TemporaryFileSystem", "ReadOnlyPaths", "CapabilityBoundingSet",
+)
 # the folders of the empty root: mount points, and the usr-merge links
 ROOT_DIRS = ("usr", "etc", "proc", "sys", "dev", "run", "tmp", "var/tmp", "home", "opt", "srv",
              "mnt", "data", "root")
@@ -111,6 +129,19 @@ class Host:
                 path.unlink()
 
 
+def tool(name: str) -> str:
+    found = shutil.which(name, path=TOOL_PATH)
+    if not found:
+        raise SetupError(f"{name} is missing on this host")
+    return found
+
+
+def systemd_version() -> int:
+    out = subprocess.run([tool("systemctl"), "--version"], capture_output=True, text=True,
+                         check=True).stdout
+    return int(out.split()[1].split(".")[0])
+
+
 def require_root(dry_run: bool) -> None:
     if os.geteuid() != 0 and not dry_run:
         raise SetupError("run this step with sudo")
@@ -131,20 +162,84 @@ def user_exists(name: str) -> bool:
     return True
 
 
-def sudoers_text(backend_user: str) -> str:
-    commands = ", ".join(f"{LAUNCHER} {mode}" for mode in ("run", "check", "reclaim"))
+def socket_unit(backend_user: str, backend_group: str) -> str:
     return (
-        "# written by scripts/greenlight_isolation.py: the console runs the Greenlight\n"
-        "# plugin's sandbox launcher as root, and nothing else is granted by this file\n"
-        f"{backend_user} ALL=(root) NOPASSWD: {commands}\n"
+        "# written by scripts/greenlight_isolation.py\n"
+        "[Unit]\n"
+        "Description=AgentCore Launchpad: the Greenlight plugin launcher (backend user only)\n"
+        "\n"
+        "[Socket]\n"
+        f"ListenStream={SOCKET}\n"
+        f"SocketUser={backend_user}\n"
+        f"SocketGroup={backend_group}\n"
+        "SocketMode=0600\n"
+        "DirectoryMode=0755\n"
+        "Accept=yes\n"
+        "MaxConnections=32\n"
+        "RemoveOnStop=yes\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=sockets.target\n"
     )
+
+
+def service_unit(projects_dir: str) -> str:
+    """One instance per connection: root, but held to what lending a project folder and
+    starting a transient unit need."""
+    if any(c in projects_dir for c in '"%\\\n'):
+        raise SetupError(f"the projects folder {projects_dir!r} has a character systemd "
+                         "cannot take in a unit file")
+    return (
+        "# written by scripts/greenlight_isolation.py\n"
+        "[Unit]\n"
+        "Description=AgentCore Launchpad: one isolated Greenlight plugin request\n"
+        "CollectMode=inactive-or-failed\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"ExecStart=/usr/bin/python3 -I {LAUNCHER} serve %n\n"
+        "StandardInput=socket\n"
+        "StandardOutput=journal\n"
+        "StandardError=journal\n"
+        "RuntimeDirectory=launchpad-greenlight-run/%i\n"
+        "RuntimeDirectoryMode=0750\n"
+        "RuntimeMaxSec=1000\n"
+        "TimeoutStopSec=30\n"
+        "KillMode=mixed\n"
+        "UMask=0022\n"
+        "NoNewPrivileges=yes\n"
+        "CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH\n"
+        "ProtectSystem=strict\n"
+        f'ReadWritePaths=/run/launchpad-greenlight "{projects_dir}"\n'
+        "PrivateTmp=yes\n"
+        "PrivateDevices=yes\n"
+        "ProtectKernelTunables=yes\n"
+        "ProtectKernelModules=yes\n"
+        "ProtectKernelLogs=yes\n"
+        "ProtectControlGroups=yes\n"
+        "RestrictNamespaces=yes\n"
+        "RestrictSUIDSGID=yes\n"
+        "LockPersonality=yes\n"
+        "SystemCallArchitectures=native\n"
+        "RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6\n"
+        "IPAddressDeny=any\n"
+    )
+
+
+def units(config: dict) -> dict[Path, str]:
+    group = grp.getgrgid(pwd.getpwnam(config["backend_user"]).pw_gid).gr_name
+    return {SYSTEMD / SOCKET_UNIT: socket_unit(config["backend_user"], group),
+            SYSTEMD / SERVICE_UNIT: service_unit(config["projects_dir"])}
 
 
 def check_inputs(args: argparse.Namespace) -> dict:
     if not Path("/run/systemd/system").is_dir():
         raise SetupError("this host does not run systemd")
-    if not Path("/usr/sbin/ip").exists():
-        raise SetupError("/usr/sbin/ip is missing (the iproute2 package)")
+    if systemd_version() < MIN_SYSTEMD:
+        raise SetupError(f"systemd {MIN_SYSTEMD} or newer is needed, this is {systemd_version()}")
+    if not Path("/sys/fs/cgroup/cgroup.controllers").exists():
+        raise SetupError("cgroup v2 is needed (the address filter is a cgroup filter)")
+    tool("ip")
     plugin = Path(args.plugin_dir).resolve()
     for needed in ("SKILL.md", "VERSION", "scripts/run", "scripts/uv.lock",
                    "scripts/pyproject.toml"):
@@ -171,6 +266,16 @@ def check_inputs(args: argparse.Namespace) -> dict:
             "projects": projects}
 
 
+def readable(tree: Path) -> None:
+    """Everyone may read and traverse it, only root may write it (whatever this host's
+    ``chmod`` is)."""
+    for path in (tree, *tree.rglob("*")):
+        if not path.is_symlink():
+            mode = path.stat().st_mode
+            executable = path.is_dir() or mode & 0o111
+            path.chmod((mode | 0o444 | (0o111 if executable else 0)) & ~0o022)
+
+
 def build_venv(host: Host, uv: Path, plugin: Path) -> None:
     """The plugin's locked packages (hashes checked by uv), outside the plugin folder."""
     host.say(f"build {VENV} from the plugin's scripts/uv.lock (downloads from PyPI)")
@@ -190,7 +295,7 @@ def build_venv(host: Host, uv: Path, plugin: Path) -> None:
                 env[name] = os.environ[name]
         subprocess.run([str(uv), "sync", "--frozen", "--no-install-project", "--project",
                         str(project)], env=env, check=True, cwd=project)
-    subprocess.run(["chmod", "-R", "a+rX,go-w", str(VENV)], check=True)
+    readable(VENV)
 
 
 def install(args: argparse.Namespace) -> int:
@@ -201,7 +306,7 @@ def install(args: argparse.Namespace) -> int:
     created_user = bool(previous.get("created_user")) and previous.get("user") == args.user
     host.say(f"use the system user {args.user} for the plugin")
     if not user_exists(args.user):
-        host.run(["/usr/sbin/useradd", "--system", "--no-create-home", "--home-dir",
+        host.run([tool("useradd"), "--system", "--no-create-home", "--home-dir",
                   "/nonexistent", "--shell", "/usr/sbin/nologin", args.user])
         created_user = True
     elif not created_user and not args.allow_existing_user:
@@ -233,65 +338,156 @@ def install(args: argparse.Namespace) -> int:
         if not folder.exists():
             host.mkdir(folder, 0o700, owner=found["backend"])
     config = {
-        "protocol": 1, "user": args.user, "created_user": created_user,
+        "protocol": PROTOCOL, "user": args.user, "created_user": created_user,
         "backend_user": found["backend"], "plugin_dir": str(found["plugin"]),
         "projects_dir": str(found["projects"]), "tools_dir": str(TOOLS), "venv": str(VENV),
         "root_dir": str(SANDBOX_ROOT), "dogwood": dogwood, "deny": args.deny,
     }
     host.write(CONFIG, json.dumps(config, indent=2) + "\n", 0o644)
-
-    text = sudoers_text(found["backend"])
-    host.say(f"check the sudoers rule with visudo, then write {SUDOERS}")
-    if not host.dry_run:
-        staged = STATE / "sudoers.new"
-        staged.write_text(text, encoding="utf-8")
-        staged.chmod(0o440)
-        subprocess.run(["/usr/sbin/visudo", "-cf", str(staged)], check=True)
-        os.replace(staged, SUDOERS)
-    print("\nInstalled. Now verify as the backend's user:\n"
-          "  python3 scripts/greenlight_isolation.py verify")
+    for path, text in units(config).items():
+        host.write(path, text, 0o644)
+    systemctl = tool("systemctl")
+    host.run([systemctl, "daemon-reload"])
+    host.run([systemctl, "enable", SOCKET_UNIT])
+    host.run([systemctl, "restart", SOCKET_UNIT])
+    print("\nInstalled. Now verify:\n"
+          "  sudo /usr/bin/python3 -I scripts/greenlight_isolation.py verify")
     return 0
 
 
+def backend_settings(unit: str) -> dict[str, str] | None:
+    """The backend unit's settings that shape its process (``None``: no such unit)."""
+    shown = subprocess.run(
+        [tool("systemctl"), "show", unit, "--property=LoadState,User,DynamicUser,"
+         + ",".join(BACKEND_SETTINGS)], capture_output=True, text=True, check=True).stdout
+    values = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+    return values if values.get("LoadState") == "loaded" else None
+
+
+def backend_problems(values: dict[str, str], backend_user: str) -> list[str]:
+    """What in the backend unit keeps its process from using the launcher. Privilege
+    hardening (``NoNewPrivileges``, ``ProtectSystem``) does not: the socket needs none."""
+    problems = []
+    user = values.get("User") or "root"
+    if values.get("DynamicUser") == "yes" or user != backend_user:
+        problems.append(f"the backend unit runs as {user}, the socket is for {backend_user}: "
+                        f"install again with --backend-user {user}")
+    families = values.get("RestrictAddressFamilies", "").split()
+    if families:
+        denies = families[0].startswith("~")
+        listed = "AF_UNIX" in [f.lstrip("~") for f in families]
+        if listed == denies:
+            problems.append("the backend unit's RestrictAddressFamilies does not allow "
+                            "AF_UNIX, so it cannot open the launcher's socket")
+    for key in ("InaccessiblePaths", "TemporaryFileSystem"):
+        for path in values.get(key, "").split():
+            path = path.lstrip("-+").split(":")[0]
+            if path in ("/", "/run") or str(SOCKET).startswith(path.rstrip("/") + "/"):
+                problems.append(f"the backend unit's {key}={path} hides the launcher's socket")
+    return problems
+
+
+def probe_command(values: dict[str, str] | None, backend_user: str) -> list[str]:
+    """The check, run as the backend's user under the restrictions its unit sets."""
+    command = [tool("systemd-run"), "--pipe", "--wait", "--collect", "--quiet",
+               f"--property=User={backend_user}"]
+    for key in BACKEND_SETTINGS:
+        value = (values or {}).get(key, "")
+        # a default or unset value restricts nothing; the full bounding set is one
+        if value and value != "no" and key != "CapabilityBoundingSet":
+            command.append(f"--property={key}={value}")
+    return [*command, "/usr/bin/python3", "-I", str(LAUNCHER), "probe", str(SOCKET)]
+
+
+def installed_problems(config: dict) -> list[str]:
+    problems = []
+    if config.get("protocol") != PROTOCOL:
+        problems.append("the sandbox configuration is from another release: run install again")
+    if not LAUNCHER.is_file() or LAUNCHER.read_bytes() != LAUNCHER_SOURCE.read_bytes():
+        problems.append("the installed launcher differs from this checkout: run install again")
+    for path, text in units(config).items():
+        if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            problems.append(f"{path} differs from this checkout: run install again")
+    systemctl = tool("systemctl")
+    if subprocess.run([systemctl, "is-active", "--quiet", SOCKET_UNIT], check=False).returncode:
+        problems.append(f"{SOCKET_UNIT} is not active: systemctl status {SOCKET_UNIT}")
+    elif not SOCKET.exists():
+        problems.append(f"{SOCKET} does not exist")
+    else:
+        info = SOCKET.stat()
+        owner = pwd.getpwnam(config["backend_user"]).pw_uid
+        if info.st_uid != owner or info.st_mode & 0o777 != 0o600:
+            problems.append(f"{SOCKET} must belong to {config['backend_user']} with mode 0600")
+    return problems
+
+
 def verify(args: argparse.Namespace) -> int:
-    """The launcher's self-check: the sandbox with no credentials, checked from inside."""
+    """The installed pieces, the backend unit's restrictions, and the sandbox's self-check
+    asked for as the backend would: its user, under those restrictions, over the socket."""
+    require_root(False)
     config = existing_config()
     if not config:
         raise SetupError(f"{CONFIG} is missing: run install first")
-    if LAUNCHER.read_bytes() != LAUNCHER_SOURCE.read_bytes():
-        raise SetupError("the installed launcher differs from this checkout: run install again")
-    home = Path(pwd.getpwnam(config["backend_user"]).pw_dir)
-    request = {
-        "protocol": 1, "plugin_dir": config["plugin_dir"], "region": args.region,
-        "hidden": [str(REPO_ROOT / "data" / "launchpad.db"),
-                   str(REPO_ROOT / "config" / "launchpad.yaml"),
-                   str(REPO_ROOT / "data" / "greenlight-steward" / "private"),
-                   str(home / ".aws")],
-    }
-    argv = [str(LAUNCHER), "check"]
-    if os.geteuid() != 0:
-        argv = ["/usr/bin/sudo", "-n", "--", *argv]
-    done = subprocess.run(argv, input=json.dumps(request), text=True, capture_output=True,
-                          timeout=180, cwd="/", check=False)
-    if done.returncode == 0:
-        print("verified: the sandbox hides the backend's files, cannot reach instance "
-              "metadata or loopback, holds no privilege, and uv, the plugin's packages, "
-              "dogwood and the regional STS endpoint work inside it")
-        return 0
-    print(f"NOT verified (exit {done.returncode}): {done.stderr.strip() or done.stdout.strip()}",
-          file=sys.stderr)
-    return 1
+    print(f"host: systemd {systemd_version()}, kernel {os.uname().release}, "
+          f"Python {sys.version.split()[0]}")
+    problems = installed_problems(config)
+    unit = args.backend_unit
+    values = backend_settings(unit) if unit else None
+    if values is None and unit and unit != DEFAULT_BACKEND_UNIT:
+        problems.append(f"there is no loaded unit {unit}")
+    elif values is not None:
+        shown = [f"{k}={values[k]}" for k in ("User", "NoNewPrivileges", "ProtectSystem",
+                                              "ProtectHome", "RestrictAddressFamilies")
+                 if values.get(k)]
+        print(f"backend unit {unit}: {', '.join(shown)}")
+        problems += backend_problems(values, config["backend_user"])
+    else:
+        print("no backend unit: checking as the backend's user without service restrictions "
+              "(name yours with --backend-unit)")
+    if not problems:
+        home = Path(pwd.getpwnam(config["backend_user"]).pw_dir)
+        request = {
+            "protocol": PROTOCOL, "mode": "check", "plugin_dir": config["plugin_dir"],
+            "region": args.region,
+            "hidden": [str(REPO_ROOT / "data" / "launchpad.db"),
+                       str(REPO_ROOT / "config" / "launchpad.yaml"),
+                       str(REPO_ROOT / "data" / "greenlight-steward" / "private"),
+                       str(home / ".aws")],
+        }
+        done = subprocess.run(probe_command(values, config["backend_user"]),
+                              input=json.dumps(request), text=True, capture_output=True,
+                              timeout=240, cwd="/", check=False)
+        if done.returncode != 0:
+            problems.append(done.stderr.strip() or done.stdout.strip() or
+                            f"the probe ended with status {done.returncode}")
+    if problems:
+        for problem in problems:
+            print(f"NOT verified: {problem}", file=sys.stderr)
+        return 1
+    print("verified: the backend's user, under its unit's restrictions, reaches the launcher; "
+          "the sandbox hides the backend's files, cannot reach instance metadata or loopback, "
+          "holds no privilege, and uv, the plugin's packages, dogwood and the regional STS "
+          "endpoint work inside it")
+    return 0
 
 
 def uninstall(args: argparse.Namespace) -> int:
     require_root(args.dry_run)
     host = Host(args.dry_run)
     config = existing_config()
-    for path in (SUDOERS, CONFIG_DIR, LIBEXEC, OPT, STATE, Path("/run/launchpad-greenlight")):
+    systemctl = tool("systemctl")
+    if (SYSTEMD / SOCKET_UNIT).exists():
+        host.run([systemctl, "disable", "--now", SOCKET_UNIT])
+    # requests still being answered, and any sandbox they started
+    host.run([systemctl, "stop", "launchpad-greenlight@*.service",
+              "launchpad-greenlight-sandbox-*.service"])
+    for path in (SYSTEMD / SOCKET_UNIT, SYSTEMD / SERVICE_UNIT, CONFIG_DIR, LIBEXEC, OPT,
+                 STATE, *RUN_DIRS):
         host.remove(path)
+    host.run([systemctl, "daemon-reload"])
     user = config.get("user")
     if user and config.get("created_user") and user_exists(user):
-        host.run(["/usr/sbin/userdel", user])
+        host.run([tool("userdel"), user])
     print("\nRemoved. Also delete `greenlight_steward.isolation` from the backend's settings "
           "(while it is set, the plugin does not run).")
     return 0
@@ -314,6 +510,9 @@ def main(argv: list[str]) -> int:
     step.add_argument("--dry-run", action="store_true")
     step = sub.add_parser("verify")
     step.add_argument("--region", default="us-east-1")
+    step.add_argument("--backend-unit", default=DEFAULT_BACKEND_UNIT,
+                      help="the backend's systemd unit, whose restrictions the check "
+                           "reproduces (\"\" for none)")
     step = sub.add_parser("uninstall")
     step.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)

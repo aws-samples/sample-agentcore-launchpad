@@ -51,6 +51,9 @@ class IsolationConfig(BaseModel):
     # the root-owned copy of host/launcher.py (scripts/greenlight_isolation.py install)
     launcher: str = Field(default="/usr/local/libexec/launchpad-greenlight/launcher",
                           min_length=1, max_length=1024)
+    # the socket its service listens on (launchpad-greenlight.socket)
+    socket: str = Field(default="/run/launchpad-greenlight/launcher.sock",
+                        min_length=1, max_length=100)
 
 
 class StewardConfig(BaseModel):
