@@ -249,8 +249,9 @@ a conversation, turns and confirmations answer 409
 
 ### Requirements
 
-- Linux with systemd 255 or newer, cgroup v2 and `ip`. Tested on aarch64 with systemd 255
-  (Ubuntu 24.04, Python 3.12) and systemd 259 (Ubuntu 26.04, Python 3.14).
+- Linux with systemd 255 or newer, cgroup v2 and `ip`. Tested end to end on aarch64 with
+  systemd 259 (Ubuntu 26.04, Python 3.14); the one-at-a-time path for an older systemd is
+  covered by unit tests only.
 - A same-account workspace and a managed gateway. The role template does not cover the
   refund lab's extra reads; leave `isolation` unset in a workshop.
 - A DNS server that is not on this host. On Ubuntu the sandbox uses the servers behind
@@ -605,6 +606,9 @@ Not yet checked:
 - The reason code a preview refusal carries (Launchpad treats `access_denied` from a
   Greenlight-calling module as "not allowlisted"); the account used was allowlisted.
 - A gateway role or results bucket outside `launchpad-*`.
+- With `isolation`: a systemd older than 259 (255 and 256 run one action at a time),
+  x86_64, and a host with IPv6 routes (the IPv6 metadata address is filtered by the same
+  rule, checked by unit test).
 - Spoke workspaces end to end (the credential helper's assumed-role session); they are
   not supported in this release.
 - Regions other than us-east-1, and credentials expiring during a long `apply`.
