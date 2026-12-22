@@ -283,6 +283,9 @@ aws cloudformation delete-stack --region <region> --stack-name launchpad-greenli
   install for internal services the plugin must not reach.
 - Within its scope the plugin still holds real permissions for up to 25 minutes,
   `InvokeGateway` on the conversation's gateway among them.
+- The plugin may list object names (not read them) in the whole results bucket, which by
+  default is the workspace's artifacts bucket. Set `results_bucket` to a bucket of its own
+  (and pass it as `ResultsBucketName`) if those names matter.
 - `ListGateways` and the log delivery reads cannot be limited to a resource, so the
   plugin sees other gateways' names and ids (not their details), and the onboarding's
   survey of other gateways that share tools reports access denied.
