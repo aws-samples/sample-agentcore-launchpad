@@ -513,9 +513,10 @@ def verify(args: argparse.Namespace) -> int:
     say("runs are kept apart by a PID namespace each"
         if systemd_version() >= PID_NAMESPACE_SYSTEMD
         else "this systemd has no PrivatePIDs=: the host runs one plugin action at a time")
+    dogwood = ", dogwood" if config.get("dogwood") else ""
     print("verified: the backend's user, under its unit's restrictions, reaches the launcher; "
           "the sandbox hides the backend's files, cannot reach instance metadata or loopback, "
-          "holds no privilege, and uv, the plugin's packages, dogwood and the regional STS "
+          f"holds no privilege, and uv, the plugin's packages{dogwood} and the regional STS "
           "endpoint work inside it")
     return 0
 
