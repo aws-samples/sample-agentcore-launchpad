@@ -330,7 +330,8 @@ a conversation, turns and confirmations answer 409
    plugin action, `isolation.credentials` is `ok`.
 
 **After an upgrade** of Launchpad or of the plugin, or after moving the checkout, run
-`install` again: the backend refuses a launcher that differs from its own.
+`install` again: the backend refuses a launcher that differs from its own. Running
+`install` again interrupts an action in progress, whose change then reads as unknown.
 
 **When something is wrong**, the reason is in `isolation.reason` and in `verify`'s output;
 the launcher's own messages are in `journalctl -u 'launchpad-greenlight@*'`.
@@ -562,10 +563,31 @@ restricted}`, the page says it is for administrators, and Gateway governance off
 Greenlight button. The menu entry stays. The rest of the console treats the steward preset
 the same way: to a member (and to a member's `/v1` API key) the preset agent and every
 session of a steward conversation read as missing, so it cannot be run or continued from
-Chat or the API, and its traces and transcripts do not appear in Observability. It does
-not reach outside the console: someone who reads CloudWatch Logs or AgentCore Memory with
-AWS credentials, or runs an evaluation over a raw log group they name, sees what AWS
-holds.
+Chat or the API, its traces and transcripts do not appear in Observability, and its
+registry record is not listed.
+
+The evaluation routes that take a log group or a service name (the runtime-log data
+source and its preview, log sessions, and evaluation runs over a log source) answer a
+member who names the preset's as if it did not exist, and the pickers do not offer it.
+From any other log group a member gets only records that carry a session they may see:
+a record that names no session is left out. For an application's own log group that means
+a preview is empty until the format rule names the field that holds its session, and an
+input/output rule needs that field too. Traces sent to a dataset skip the preset's
+sessions.
+
+What a member can still see:
+
+- the result of an evaluation (a run or a continuous one) that an administrator makes
+  over the preset, or a dataset an administrator fills from its sessions, as for any
+  other agent: the judges' explanations may quote the conversation;
+- whatever AWS credentials of their own can read outside the console (CloudWatch Logs,
+  AgentCore Memory).
+
+**`admin_only` fails closed.** If the Greenlight setting does not validate (a typo, an
+unknown key, an empty `isolation`, an `admin_only` that is not `true` or `false`), the
+plugin is off, and the preset and its sessions stay hidden from members unless the setting
+says `admin_only: false`. Removing the whole setting ends the hiding, so uninstall the
+preset first.
 
 A conversation is **continued** and its changes are **confirmed** only by the member who
 started it; anyone who can use the steward on that gateway can read it (see

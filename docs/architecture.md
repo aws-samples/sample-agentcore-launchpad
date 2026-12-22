@@ -7262,7 +7262,9 @@ Harness session:
 
 `admin_only` keeps every steward route but the status to administrators, and hides the
 preset agent and its conversations' sessions from members everywhere agent visibility
-applies (`greenlight_steward/access.py`).
+applies (`greenlight_steward/access.py`). It fails closed on a setting that does not
+validate. The evaluation routes that read a log group or service the caller names apply
+the same view to raw records (`evaluation/log_access.py`).
 
 Each conversation owner has their own plugin project folder per scope. Spoke
 (cross-account) workspaces are not supported yet: the spoke role template grants no
