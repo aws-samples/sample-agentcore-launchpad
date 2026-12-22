@@ -317,6 +317,38 @@ def credential_process_output(ctx: "WorkspaceContext") -> dict[str, Any]:
     return out
 
 
+def scoped_role_credentials(
+    ctx: "WorkspaceContext",
+    *,
+    role_arn: str,
+    session_policy: str,
+    session_name: str,
+    duration_s: int,
+) -> dict[str, Any]:
+    """Short-lived credentials of ``role_arn`` narrowed by ``session_policy``, assumed
+    with this workspace's session. For a subprocess that may hold less than the console
+    does (the isolated Greenlight plugin, ``greenlight_steward.isolation``).
+
+    The console's own credentials are themselves a role session, so this is role
+    chaining: STS caps ``duration_s`` at one hour. A ``ClientError`` (a role that does
+    not trust the console, a policy too large) is raised verbatim.
+    """
+    response = client("sts", ctx).assume_role(
+        RoleArn=role_arn,
+        RoleSessionName=session_name,
+        Policy=session_policy,
+        DurationSeconds=duration_s,
+    )
+    creds = response["Credentials"]
+    return {
+        "access_key_id": creds["AccessKeyId"],
+        "secret_access_key": creds["SecretAccessKey"],
+        "session_token": creds["SessionToken"],
+        "expiration": creds["Expiration"],
+        "packed_policy_percent": response.get("PackedPolicySize"),
+    }
+
+
 def reset_cache() -> None:
     """Drop cached sessions/clients (config reload, tests).
 

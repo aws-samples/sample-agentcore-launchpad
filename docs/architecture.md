@@ -7246,13 +7246,20 @@ Harness session:
   private profile whose `credential_process` is the client funnel,
   `aws_clients.credential_process_output`). The project's saved settings
   (`.greenlight/config.json`) are read back and checked against the scope before every
-  action (`state.check`);
+  action (`state.check`). With `settings.greenlight_steward.isolation` (opt-in, fail
+  closed) the same vector instead runs through `greenlight_steward/isolation.py`: a
+  root-owned launcher (`host/launcher.py`) starts one systemd unit per action under its
+  own user, with an allowlist filesystem, no privileges and an address filter for the
+  metadata service, checks those from inside, and hands the plugin only temporary
+  credentials of a dedicated role narrowed to the scope by a session policy;
 - for `project.approval approve` and `agentcore.deploy apply|accept`, a pending
   `greenlight_changes` row whose kind is read from the plugin's plan and which records
   a digest of the project's plans and policy sets. It runs only when its owner confirms
   it with a one-time code the model never sees, while that digest still matches. The
   route is `perm:project.use`; the handler then requires `infra` for a managed gateway
   or the lab project's `project.write` for the refund lab.
+
+`admin_only` keeps every steward route but the status to administrators.
 
 Each conversation owner has their own plugin project folder per scope. Spoke
 (cross-account) workspaces are not supported yet: the spoke role template grants no

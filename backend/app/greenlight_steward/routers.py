@@ -25,7 +25,7 @@ from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services.chat import sse_encode
 
-from . import binding, changes, history, service
+from . import binding, changes, history, isolation, service
 
 router = APIRouter(prefix="/api/greenlight-steward", tags=["greenlight-steward"])
 
@@ -53,6 +53,26 @@ class ConfirmIn(BaseModel):
     code: str = Field(min_length=4, max_length=16, pattern=r"^\s*[A-Za-z0-9]{4,16}\s*$")
 
 
+def _restricted(request: Request, cfg: binding.StewardConfig | None) -> bool:
+    """Whether ``admin_only`` keeps this caller out of the steward."""
+    return bool(cfg and cfg.admin_only and not require_identity(request).is_admin)
+
+
+def require_access(request: Request) -> None:
+    """``greenlight_steward.admin_only``: every steward route but the status is for
+    administrators (on top of the route's ``perm:project.use``). Off by default."""
+    if _restricted(request, binding.config()):
+        raise AppError(
+            "greenlight_steward.admin_only",
+            "Only administrators may use Greenlight on this console.",
+            status_code=403,
+        )
+
+
+# every route that opens, reads, continues or confirms; the status says so instead
+ACCESS = [Depends(require_access)]
+
+
 def _scope_out(steward: binding.Steward) -> dict[str, Any]:
     return {
         "model_id": steward.model_id,
@@ -72,12 +92,14 @@ def status(
     require_identity(request)
     if not binding.enabled():
         return {"enabled": False}
+    cfg = binding.config()
+    if _restricted(request, cfg):
+        return {"enabled": True, "restricted": True}
     from app.system_agents.presets import GREENLIGHT_STEWARD
     from app.system_agents.service import find_installed
 
     agent = find_installed(db, ws.id, GREENLIGHT_STEWARD)
     lab = binding.resolve(ws.context, current_project())
-    cfg = binding.config()
     return {
         "enabled": True,
         "installed": bool(agent and agent.status == "active" and agent.arn),
@@ -86,11 +108,14 @@ def status(
                    "allow_unverified": cfg.allow_unverified_plugin} if cfg else None,
         "model_id": binding.model_id(cfg),
         "preview": binding.availability(ws.context.account_id, ws.context.region, cfg),
+        # whether the plugin runs sandboxed with narrowed credentials, and verifies
+        "isolation": isolation.state(cfg, ws.context.region),
+        "admin_only": bool(cfg and cfg.admin_only),
         "refund_lab": _scope_out(lab) if lab else None,
     }
 
 
-@router.get("/gateways/{gateway_id}")
+@router.get("/gateways/{gateway_id}", dependencies=ACCESS)
 def gateway_scope(
     gateway_id: str, request: Request, ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
@@ -123,7 +148,7 @@ def _scope_key(kind: str, gateway_id: str | None) -> tuple[str, str]:
     return "refund_lab", ""
 
 
-@router.get("/conversations")
+@router.get("/conversations", dependencies=ACCESS)
 def list_conversations(
     request: Request, kind: Literal["refund_lab", "gateway"] = "refund_lab",
     gateway_id: str | None = Query(default=None, pattern=GATEWAY_ID),
@@ -141,7 +166,7 @@ def list_conversations(
     return out
 
 
-@router.get("/changes")
+@router.get("/changes", dependencies=ACCESS)
 def list_changes(
     request: Request, kind: Literal["refund_lab", "gateway"] = "refund_lab",
     gateway_id: str | None = Query(default=None, pattern=GATEWAY_ID),
@@ -155,7 +180,7 @@ def list_changes(
     return history.scope_changes(db, ws.id, scope_kind, scope_ref, principal_of(identity))
 
 
-@router.post("/conversations")
+@router.post("/conversations", dependencies=ACCESS)
 def create_conversation(
     request: Request, body: ConversationIn | None = None, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
@@ -163,6 +188,7 @@ def create_conversation(
     identity = require_identity(request)
     steward = _steward_for(ws, (body or ConversationIn()).scope)
     binding.require_usable(steward.account, steward.region, steward.config)
+    isolation.require_ready(steward.config, steward.region)
     service.installed_agent(db, ws.id)
     principal = principal_of(identity)
     row = service.open_conversation(db, ws.id, steward, identity.username, principal)
@@ -173,7 +199,7 @@ def _owned(db: Session, ws: WorkspaceScope, conversation_id: str, principal: str
     return service.owned_conversation(db, ws.id, conversation_id, principal)
 
 
-@router.get("/conversations/{conversation_id}")
+@router.get("/conversations/{conversation_id}", dependencies=ACCESS)
 def get_conversation(
     conversation_id: str, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
@@ -187,7 +213,7 @@ def get_conversation(
     return service.projection(db, row, principal)
 
 
-@router.delete("/conversations/{conversation_id}")
+@router.delete("/conversations/{conversation_id}", dependencies=ACCESS)
 def delete_conversation(
     conversation_id: str, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
@@ -200,7 +226,7 @@ def delete_conversation(
     return history.delete_conversation(db, row, ws.context)
 
 
-@router.post("/conversations/{conversation_id}/turns")
+@router.post("/conversations/{conversation_id}/turns", dependencies=ACCESS)
 def post_turn(
     conversation_id: str, body: TurnIn, request: Request,
     ws: WorkspaceScope = Depends(require_workspace),
@@ -215,6 +241,7 @@ def post_turn(
         # before any stream opens
         history.require_writable(row, principal)
         steward = service.conversation_steward(ws.context, current_project(), row)
+        isolation.require_ready(steward.config, steward.region)
         service.installed_agent(session, ws.id)
     except Exception:
         session.close()
@@ -269,7 +296,7 @@ def authorize_confirm(request: Request, conversation: GreenlightConversation) ->
         require_infra(request, INFRA)
 
 
-@router.get("/changes/{change_id}")
+@router.get("/changes/{change_id}", dependencies=ACCESS)
 def get_change(
     change_id: str, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
@@ -286,7 +313,7 @@ def get_change(
     return changes.projection(row, with_code=row.owner_principal == principal)
 
 
-@router.post("/changes/{change_id}/confirm")
+@router.post("/changes/{change_id}/confirm", dependencies=ACCESS)
 def confirm_change(
     change_id: str, body: ConfirmIn, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
@@ -301,13 +328,15 @@ def confirm_change(
     if conversation.reset_at is not None:  # the gateway started over: nothing runs from here
         history.require_writable(conversation, principal)
     _, _, steward = _change_and_steward(db, ws, change_id, principal)
+    # before the change leaves `pending`: a sandbox that does not verify runs nothing
+    isolation.require_ready(steward.config, steward.region)
     row = changes.confirm(db, steward, change_id, principal, identity.username, body.code)
     history.touch(conversation)
     db.commit()
     return changes.projection(row, with_code=False)
 
 
-@router.post("/changes/{change_id}/reject")
+@router.post("/changes/{change_id}/reject", dependencies=ACCESS)
 def reject_change(
     change_id: str, request: Request, db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),

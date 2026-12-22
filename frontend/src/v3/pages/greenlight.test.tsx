@@ -133,6 +133,10 @@ describe("V3 Greenlight page", () => {
     const base = { enabled: true as const, model_id: "m", preview: PREVIEW, refund_lab: null };
     expect(router(<V3GreenlightGate status={{ ...base, installed: false }} project="p" />)).toContain('href="/agents/new"');
     const pick = router(<V3GreenlightGate status={{ ...base, installed: true }} project="p" />);
+    expect(router(<V3GreenlightGate status={{ enabled: true, restricted: true }} project="p" />)).toContain("v3-greenlight-admin-only");
+    const unready = { configured: true as const, ready: false, reason: "launcher missing", credentials: "unknown" };
+    expect(router(<V3GreenlightGate status={{ ...base, installed: true, isolation: unready }} project="p" />))
+      .toContain("v3-greenlight-isolation-unavailable");
     expect(pick).toContain("v3-greenlight-pick-gateway");
     expect(pick).toContain('href="/v3/governance"');
   });

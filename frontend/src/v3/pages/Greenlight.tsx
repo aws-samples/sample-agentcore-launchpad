@@ -74,6 +74,23 @@ export function V3GreenlightGate({
   if (!status.enabled) {
     return <Notice><span data-testid="v3-greenlight-disabled">{t("v2.greenlight.disabled")}</span></Notice>;
   }
+  if (status.restricted) {
+    return <Notice><span data-testid="v3-greenlight-admin-only">{t("v2.greenlight.adminOnly")}</span></Notice>;
+  }
+  const isolation = status.isolation;
+  if (isolation?.configured && !isolation.ready) {
+    // the history still reads; the backend refuses every turn and confirmation
+    return (
+      <>
+        <Notice s="act">
+          <span data-testid="v3-greenlight-isolation-unavailable">
+            {t("v2.greenlight.isolationUnavailable", { reason: isolation.reason ?? "?" })}
+          </span>
+        </Notice>
+        <V3GreenlightGate status={{ ...status, isolation: undefined }} project={project} gatewayId={gatewayId} />
+      </>
+    );
+  }
   const plugin = status.plugin;
   if (plugin && !plugin.usable) {
     return (

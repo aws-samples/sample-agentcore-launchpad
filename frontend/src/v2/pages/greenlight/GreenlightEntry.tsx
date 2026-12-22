@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
-import { greenlightApi } from "../../../lib/api/greenlight";
+import { greenlightApi, type GreenlightStatus } from "../../../lib/api/greenlight";
 import { greenlightPath } from "../../../lib/greenlight";
 import { useProject } from "../../../workspace/project-context";
 import { Button } from "../../ui";
@@ -33,6 +33,11 @@ export function GreenlightEntryButton({
   );
 }
 
+/** Greenlight is on here and this caller may use it (`admin_only`). */
+export function offered(status: GreenlightStatus): boolean {
+  return status.enabled && !status.restricted;
+}
+
 export function GreenlightEntry({ gatewayId, ready }: { gatewayId: string; ready: boolean }) {
   const navigate = useNavigate();
   const { current } = useProject();
@@ -42,7 +47,7 @@ export function GreenlightEntry({ gatewayId, ready }: { gatewayId: string; ready
     let live = true;
     // no AWS call: the status says whether the operator turned Greenlight on
     greenlightApi.status(project)
-      .then((s) => { if (live) setEnabled(s.enabled); })
+      .then((s) => { if (live) setEnabled(offered(s)); })
       .catch(() => { if (live) setEnabled(false); });
     return () => { live = false; };
   }, [project]);

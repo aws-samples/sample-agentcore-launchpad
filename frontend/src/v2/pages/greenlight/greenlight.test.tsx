@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
@@ -13,6 +14,7 @@ import type {
 import { sortChanges } from "../../../lib/greenlight";
 import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
+import { offered } from "./GreenlightEntry";
 import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./History";
 import { GreenlightThread } from "./Thread";
 
@@ -389,5 +391,31 @@ describe("V2 Greenlight history", () => {
     expect(html).not.toContain("greenlight-view-x2");
     expect(html).toContain("The conversation was deleted");
     expect(html).not.toContain("greenlight-confirm");
+  });
+});
+
+describe("V2 Greenlight: admin_only and isolation", () => {
+  beforeAll(async () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    await i18n.changeLanguage("en");
+  });
+  const gate = (status: Parameters<typeof GreenlightGate>[0]["status"]) =>
+    renderToStaticMarkup(<MemoryRouter><GreenlightGate status={status} project="p" /></MemoryRouter>);
+  const on = { enabled: true as const, installed: true, model_id: "m", preview: PREVIEW, refund_lab: null };
+
+  it("says it is for administrators, and offers no way in from governance", () => {
+    expect(gate({ enabled: true, restricted: true })).toContain("greenlight-admin-only");
+    expect(offered({ enabled: true, restricted: true })).toBe(false);
+    expect(offered({ enabled: false })).toBe(false);
+    expect(offered(on)).toBe(true);
+  });
+
+  it("says why nothing runs when the isolation does not verify, and nothing when it does", () => {
+    const bad = gate({ ...on, isolation: { configured: true, ready: false, reason: "launcher missing", credentials: "unknown" } });
+    expect(bad).toContain("greenlight-isolation-unavailable");
+    expect(bad).toContain("launcher missing");
+    const good = gate({ ...on, isolation: { configured: true, ready: true, reason: null, credentials: "ok" } });
+    expect(good).not.toContain("greenlight-isolation-unavailable");
+    expect(gate({ ...on, isolation: { configured: false } })).toContain("greenlight-pick-gateway");
   });
 });

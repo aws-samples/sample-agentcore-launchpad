@@ -8,7 +8,9 @@ Approve, Enforce, Switch to enforce, Rollback, Remove and Accept runs only when 
 confirms it in the console with a one-time code that the model never sees.
 
 It is **off by default** and stays off until an operator installs the plugin and names
-it in the settings. Nothing in this repository contains the plugin or the dogwood CLI.
+it in the settings. Outside a workshop account, also turn on [the isolation](#running-the-plugin-isolated)
+and, unless every member who holds `project.use` may change gateway policies,
+`admin_only`. Nothing in this repository contains the plugin or the dogwood CLI.
 AWS Greenlight for Agents is a **preview** service: its plugin, its commands and the way
 it is distributed can change, and this guide follows plugin release **0.2.2**, the one
 Launchpad's checks were written and reviewed for. Read [Security boundary and enabling
@@ -32,6 +34,12 @@ is the plugin on the learner's own computer.
 
 CloudTrail shows the console identity. Who confirmed each change is in the Launchpad
 ledger.
+
+That is the default (and the workshop's) setup. With
+[`isolation`](#running-the-plugin-isolated) set, the plugin instead runs in an
+operating-system sandbox and signs as the dedicated plugin role, narrowed to the
+conversation's scope: CloudTrail then shows that role, with a session name that starts
+`greenlight-`, and there is no `credential_process`.
 
 ### Scope
 
@@ -94,6 +102,8 @@ boundary](#security-boundary-and-enabling-prerequisites).
    | `regions` | the Regions the preview may be used in (default `["us-east-1"]`) |
    | `accounts` | optional: the accounts known to be on the preview allowlist |
    | `allow_unverified_plugin` | `true` runs a plugin release other than 0.2.2 (default `false`). The page shows a warning while it is set; the command checks were not written for that release |
+   | `isolation` | `{"role_arn": "...", "launcher": "..."}`: run the plugin in an OS sandbox with narrowed credentials ([below](#running-the-plugin-isolated)). `launcher` defaults to `/usr/local/libexec/launchpad-greenlight/launcher`. Absent (the default): off |
+   | `admin_only` | `true` lets only administrators use the steward: opening, turns, history, changes and confirmations (default `false`) |
 
    Example:
 
@@ -157,6 +167,126 @@ If you skipped step 1, the old project's policies stay on the gateway after the
 folders are gone. Remove them on the governance page (they are named with the old
 project's `pb_<id>_` prefix), or, before deleting the folders, run the old build again
 and Remove from there. On a host that never ran the old build there is nothing to do.
+
+## Running the plugin isolated
+
+`isolation` is off unless you set it, and a workshop needs none of this. It meets
+conditions 1-3 of [Before you enable it outside a
+workshop](#before-you-enable-it-outside-a-workshop), and condition 4 for the plugin.
+
+**What a run looks like.** For every plugin action the backend:
+
+1. assumes the plugin role (`sts:AssumeRole`, 25 minutes; the run limit is 15, and role
+   chaining allows an hour at most) with a session policy limited to the conversation's
+   gateway and targets, policy engine and policies, `PolicyBuilder-<gateway id>`
+   dashboard, results prefix, the gateway's log groups, `PassRole` on the gateway role,
+   the Greenlight actions, `ListGateways` and the log delivery reads;
+2. starts a root-owned launcher with `sudo -n`, which starts one transient systemd unit:
+   its own system user, no capabilities, `NoNewPrivileges`, its own user namespace (so
+   two runs cannot reach each other), a filesystem that holds only `/usr`, a few files of
+   `/etc`, the plugin and the tools (read-only), a private `/tmp` and this
+   conversation's project folder (the only writable path that persists); no `AF_UNIX`
+   sockets; and `IPAddressDeny` for loopback, link-local (`169.254.169.254` among them),
+   `fd00:ec2::/32` and the host's own addresses;
+3. inside that unit, before the plugin starts, a preflight checks that it runs as the
+   sandbox user without privileges, that the ledger, `~/.aws`, the settings file and the
+   private folder cannot be read, that no other project folder is visible, that a
+   loopback listener and both metadata addresses cannot be reached. Then it `exec`s the
+   plugin command, with only the narrowed temporary credentials.
+
+The project folder is lent to the sandbox user for the run and handed back after it;
+symlinks, hard links, FIFOs and other special files a run leaves behind are removed, so
+the backend never follows one. The command allowlist, one-time codes, plugin pinning and
+output masking are the same as without isolation.
+
+**It fails closed.** A launcher that is missing, not root-owned or not this release's, a
+plugin folder or projects folder other than the installed one, a preflight check that
+fails, a role that cannot be assumed or a session policy over 2048 characters refuses
+the action (`reason: isolation_failed`). The unisolated path is never used while
+`isolation` is set. `GET /api/greenlight-steward` reports
+`isolation: {configured, ready, reason, credentials}`; while `ready` is false, opening
+a conversation, turns and confirmations answer 409
+`greenlight_steward.isolation_unavailable` and both consoles say why. An invalid
+`isolation` value turns Greenlight off.
+
+### Requirements
+
+- Linux with systemd (tested with systemd 255 on Ubuntu 24.04, aarch64) and `/usr/sbin/ip`.
+- A same-account workspace and a managed gateway. The role template does not cover the
+  refund lab's extra reads; leave `isolation` unset in a workshop.
+- The backend's user may run the launcher with `sudo` (the installer writes a sudoers
+  rule for exactly `launcher run|check|reclaim`), and the backend's service unit must not
+  set `NoNewPrivileges=yes`, which stops `sudo`.
+- The plugin folder is world-readable (`chmod a+rX`) and not under `/tmp`.
+- uv, dogwood and Python 3.11+ at `/usr/bin/python3`. The installer downloads the
+  plugin's locked packages from PyPI once, as root, verified by their hashes.
+- The results bucket uses SSE-S3 (a KMS-encrypted bucket is not covered by the role).
+
+### Set up
+
+1. **IAM.** Create the plugin role from
+   [`infra/greenlight/plugin-role.yaml`](../infra/greenlight/plugin-role.yaml). It trusts
+   only the console's role; no existing role changes.
+
+   ```
+   aws cloudformation deploy --region <region> --stack-name launchpad-greenlight-plugin \
+     --template-file infra/greenlight/plugin-role.yaml --capabilities CAPABILITY_NAMED_IAM \
+     --parameter-overrides ConsoleRoleArn=<the backend's role ARN> \
+       ResultsBucketName=<artifacts bucket, or results_bucket>
+   ```
+
+   The console's role needs `sts:AssumeRole` on it (an administrator role already has
+   it; otherwise add it for that one ARN).
+2. **Host.** Review what it will do, then do it (from the repository root):
+
+   ```
+   sudo /usr/bin/python3 -I scripts/greenlight_isolation.py install --dry-run \
+     --plugin-dir <plugin>/skills/agent-policies --dogwood <dogwood> --uv <uv>
+   sudo /usr/bin/python3 -I scripts/greenlight_isolation.py install \
+     --plugin-dir <plugin>/skills/agent-policies --dogwood <dogwood> --uv <uv>
+   python3 scripts/greenlight_isolation.py verify --region <region>
+   ```
+
+   `install` creates the system user `lp-greenlight`,
+   `/usr/local/libexec/launchpad-greenlight`, `/opt/launchpad-greenlight`,
+   `/var/lib/launchpad-greenlight`, `/etc/launchpad-greenlight` and
+   `/etc/sudoers.d/launchpad-greenlight`. It is safe to run again. It changes no
+   firewall, service or existing file.
+3. **Settings**, then restart the backend:
+
+   ```
+   LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"<plugin>/skills/agent-policies","admin_only":true,
+     "isolation":{"role_arn":"arn:aws:iam::<account>:role/launchpad-greenlight-plugin"}}'
+   ```
+
+4. **Verify.** `verify` runs the sandbox with no credentials and checks it from inside.
+   `GET /api/greenlight-steward` must report `isolation.ready: true`; after the first
+   plugin action, `isolation.credentials` is `ok`.
+
+**After an upgrade** of Launchpad or of the plugin, or after moving the checkout, run
+`install` again: the backend refuses a launcher that differs from its own.
+
+### Undo
+
+Remove `isolation` from the settings and restart (the plugin then runs unisolated, so
+remove `plugin_dir` as well outside a workshop), then:
+
+```
+sudo /usr/bin/python3 -I scripts/greenlight_isolation.py uninstall
+aws cloudformation delete-stack --region <region> --stack-name launchpad-greenlight-plugin
+```
+
+### What the isolation does not do
+
+- The sandbox reaches the rest of the network (AWS endpoints, and anything else the host
+  can reach except the denied ranges). Add `--deny <address or CIDR>` (repeatable) at
+  install for internal services the plugin must not reach.
+- Within its scope the plugin still holds real permissions for up to 25 minutes,
+  `InvokeGateway` on the conversation's gateway among them.
+- `ListGateways` and the log delivery reads cannot be limited to a resource, so the
+  plugin sees other gateways' names and ids (not their details), and the onboarding's
+  survey of other gateways that share tools reports access denied.
+- The backend itself still reads the project folder and the plugin's instruction files.
 
 ## Conversation history
 
@@ -283,7 +413,10 @@ for allowlisted accounts. Launchpad says so **before** a call fails:
 ## IAM
 
 The console identity (not the agent's role) makes every Greenlight-related call. It
-needs, for the chosen scope:
+needs, for the chosen scope (with [isolation](#running-the-plugin-isolated) the plugin's
+calls are made by the plugin role instead, and the console identity needs
+`sts:AssumeRole` on it besides the scope reads, the dashboard delete and the Memory
+rows):
 
 | Purpose | Actions | Resource |
 |---|---|---|
@@ -333,6 +466,11 @@ source IPs or VPC endpoints refuses the FAS write.
 | confirm a change on a **managed gateway** | `perm:project.use` for the route, then `infra` in the handler, like Gateway governance's own policy writes: `project.write` while the workspace holds one project, an administrator once it holds several (one project's writer never changes the gateway another project runs on) |
 | confirm a change in the **refund lab** | `perm:project.use` for the route, then the lab project's `project.write` (the lab's gateway is bound to that project only) |
 
+With `admin_only: true` every route above except the status needs an administrator
+(403 `greenlight_steward.admin_only`); the status answers a member only `{enabled,
+restricted}`, the page says it is for administrators, and Gateway governance offers no
+Greenlight button. The menu entry stays.
+
 A conversation is **continued** and its changes are **confirmed** only by the member who
 started it; anyone who can use the steward on that gateway can read it (see
 [Conversation history](#conversation-history)). A change runs once, within 30 minutes, for
@@ -350,6 +488,18 @@ In one account, in us-east-1, with a same-account workspace:
 - `UpdateGateway` passes the gateway role (`iam:PassRole`).
 - Analyze and Simulate on a shared managed gateway leave its policies and engine mode
   untouched.
+
+With [isolation](#running-the-plugin-isolated) on, in one same-account workspace in
+us-east-1 on Ubuntu 24.04 (aarch64), with a throwaway gateway and policy engine:
+
+- A conversation from onboarding through Analyze, Simulate, Approve, Enforce, Switch to
+  enforce (refunds over the limit denied at the gateway) and Remove, every plugin action
+  in the sandbox with the plugin role. `UpdateGateway` needed no `CreateGateway`, and
+  SimulatePolicies wrote its results through FAS under the session policy.
+- From inside the sandbox: the ledger, `helper.json`, `~/.aws` and the settings file do
+  not exist, `sudo` fails, both metadata addresses, loopback and the host's address
+  cannot be reached, and calls on another gateway, bucket, log group or dashboard,
+  `CreateGateway`, `iam:ListRoles` and `sts:AssumeRole` are refused.
 
 Not yet checked:
 
@@ -484,6 +634,8 @@ does not do yet.
 
 ### The plugin process
 
+Without [isolation](#running-the-plugin-isolated) (with it, see that section):
+
 - Its environment is built from nothing: no AWS credential variables, no `LAUNCHPAD_*`
   settings, and `AWS_PROFILE` set to the private profile. It also sets
   `AWS_EC2_METADATA_DISABLED=true`, which only stops the AWS SDKs from asking the
@@ -505,24 +657,27 @@ does not do yet.
 
 ### Left for later (and what each needs)
 
-These were found in review. The checks above reduce each of them; none is closed.
+These were found in review. The checks above reduce each of them. The first four are
+closed for an installation with [isolation](#running-the-plugin-isolated) on; "Today"
+describes one without it.
 
 | Item | Today | Risk | What to do |
 |---|---|---|---|
-| Operating-system isolation of the plugin | The plugin runs as the backend's own system user, with that user's home | A plugin action that reads a file by a path the checks do not know (a new release, or an option the allowlist missed) can read anything that user can read: the ledger, `helper.json` (with the database URL), and, by running the private `credential_process` itself, the console's credentials in clear text | Run the plugin as its own system user (or in a sandbox such as bubblewrap or `systemd-run`) that can read only the plugin folder and write only the conversation's project folder, with `HOME` set to that folder |
-| Network access to instance metadata | `AWS_EC2_METADATA_DISABLED=true` only stops the SDKs from asking | A plugin process connects to `169.254.169.254` and takes the instance role's credentials | A per-user `iptables` owner rule for the plugin's own user, or a sandbox with no route to it (condition 3 below) |
-| Long-term keys | On an IAM user's access keys the helper's output has no `Expiration` | The plugin holds keys that never expire | Refuse to enable, or exchange them for STS temporary credentials first (condition 4 below) |
-| Session policy on the plugin's credentials | The helper returns the console's own credentials | A check the gate misses reaches everything the console identity can reach | Have the helper return credentials from `AssumeRole` with a session policy limited to the scope's gateway, engine, `PolicyBuilder-<id>` dashboard, results prefix and gateway-role `PassRole`. Once botocore can take a narrowed Greenlight role directly (a profile with `role_arn` and `credential_source`), the credential helper and its CodeQL `py/clear-text-logging-sensitive-data` dismissal can be removed |
+| Operating-system isolation of the plugin (**closed by `isolation`**) | The plugin runs as the backend's own system user, with that user's home | A plugin action that reads a file by a path the checks do not know (a new release, or an option the allowlist missed) can read anything that user can read: the ledger, `helper.json` (with the database URL), and, by running the private `credential_process` itself, the console's credentials in clear text | Run the plugin as its own system user (or in a sandbox such as bubblewrap or `systemd-run`) that can read only the plugin folder and write only the conversation's project folder, with `HOME` set to that folder |
+| Network access to instance metadata (**closed by `isolation`**) | `AWS_EC2_METADATA_DISABLED=true` only stops the SDKs from asking | A plugin process connects to `169.254.169.254` and takes the instance role's credentials | A per-user `iptables` owner rule for the plugin's own user, or a sandbox with no route to it (condition 3 below) |
+| Long-term keys (**closed by `isolation`**) | On an IAM user's access keys the helper's output has no `Expiration` | The plugin holds keys that never expire | Refuse to enable, or exchange them for STS temporary credentials first (condition 4 below) |
+| Session policy on the plugin's credentials (**closed by `isolation`**) | The helper returns the console's own credentials | A check the gate misses reaches everything the console identity can reach | Have the helper return credentials from `AssumeRole` with a session policy limited to the scope's gateway, engine, `PolicyBuilder-<id>` dashboard, results prefix and gateway-role `PassRole`. Once botocore can take a narrowed Greenlight role directly (a profile with `role_arn` and `credential_source`), the credential helper and its CodeQL `py/clear-text-logging-sensitive-data` dismissal can be removed |
 | The Cedar text on the card | The card shows the plan's operations and names, and the model is told to show the Cedar text before Approve | The user approves what the model showed, which may differ from what the plugin saved | Render the policy text from the plugin's saved policy set on the card, in the backend |
 | Cancelling an abandoned turn | A turn keeps running after its browser disconnects | A second turn on the same session can run alongside it | Give the turn a cancel flag checked between hand-offs, and refresh its claim while it runs |
-| The credential helper's settings | The helper reads `config/launchpad.yaml` and the variables Launchpad passes it | A console configured only through other `LAUNCHPAD_*` variables can resolve another workspace and refuse to sign (fail-closed, hard to diagnose) | Pass the helper the resolved workspace context instead of letting it rebuild one |
+| The credential helper's settings (not used with `isolation`) | The helper reads `config/launchpad.yaml` and the variables Launchpad passes it | A console configured only through other `LAUNCHPAD_*` variables can resolve another workspace and refuse to sign (fail-closed, hard to diagnose) | Pass the helper the resolved workspace context instead of letting it rebuild one |
 | `alignment.digest sizes --read` | The gate takes one value per `--read` (the plugin's option takes several in one) | Repeating `--read` keeps only the last one, so one source is sized at a time | Allow several values after one `--read` |
 | The menu entry and the reserved name | The menu entry shows while Greenlight is off; `greenlight-steward` is reserved only while it is on | An agent created with that name blocks a later install | Show the entry by `status.enabled`; reserve the name always |
 
 ### Before you enable it outside a workshop
 
 Turn Greenlight on in an account other than a workshop's single-purpose account only
-when all of these hold:
+when all of these hold. [`isolation`](#running-the-plugin-isolated) meets 1-3, and 4 for
+the plugin (it only ever receives temporary role credentials); 5-7 are yours to check.
 
 1. **The plugin runs as its own system user (or in a sandbox) that cannot read
    `helper.json` or the database.** Today the plugin and the backend are one user, so
@@ -552,14 +707,15 @@ when all of these hold:
 5. The workspace is a same-account workspace (spoke workspaces are not supported).
 6. The installed plugin is release 0.2.2 (`plugin.verified` true) and
    `allow_unverified_plugin` is off.
-7. Only members you would let change the gateway's policies hold `perm:project.use` in
-   the projects that can open the gateway (they can run every non-confirmed action).
+7. Only members you would let change the gateway's policies can use the steward: either
+   `admin_only` is on, or only they hold `perm:project.use` in the projects that can open
+   the gateway (they can run every non-confirmed action).
 
 **The workshop does not wait for conditions 1-4.** Each learner works in a temporary
 account that is reclaimed when the event ends, and the identity is that account's
 instance role; the command gate, the pinned plugin release and the masking of
 credentials in the plugin's output are in place. Conditions 1-4 are for any other
-account.
+account. A workshop sets neither `isolation` nor `admin_only`.
 
 ## When Greenlight is GA
 
