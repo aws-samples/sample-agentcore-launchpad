@@ -178,23 +178,36 @@ workshop](#before-you-enable-it-outside-a-workshop), and condition 4 for the plu
 
 1. assumes the plugin role (`sts:AssumeRole`, 25 minutes; the run limit is 15, and role
    chaining allows an hour at most) with a session policy limited to the conversation's
-   gateway and targets, policy engine and policies, `PolicyBuilder-<gateway id>`
-   dashboard, results prefix, the gateway's log groups, `PassRole` on the gateway role,
-   the Greenlight actions, `ListGateways` and the log delivery reads;
+   gateway, policy engine and policies, results prefix, the gateway's log groups, the
+   gateway role (read), the Greenlight actions, `ListGateways` and the log delivery reads.
+   **Only a change you confirmed** (an apply or accept run by its card) also gets the
+   write permissions: creating, updating and deleting policies, `UpdateGateway`,
+   `InvokeGateway`, `PassRole` on the gateway role and the `PolicyBuilder-<gateway id>`
+   dashboard. Every other action, Analyze and Simulate included, cannot change the gateway
+   or its policies, whatever it does;
 2. asks the root-owned launcher over a Unix socket that only the backend's user may open.
    systemd starts one root instance of it per connection, which checks the caller's user
    id, takes one request and starts one transient unit for the plugin: its own system
-   user, no capabilities, `NoNewPrivileges`, its own user namespace (so two runs cannot
-   reach each other), a filesystem that holds only `/usr`, a few files of `/etc`, the
-   plugin and the tools (read-only), a private `/tmp` and this conversation's project
-   folder (the only writable path that persists); no `AF_UNIX` sockets; and
-   `IPAddressDeny` for loopback, link-local (`169.254.169.254` among them),
-   `fd00:ec2::/32` and the host's own addresses;
+   user, no capabilities, `NoNewPrivileges`, its own user namespace and PID namespace (so
+   one run can neither read nor signal another), a filesystem that holds only `/usr`, a
+   few files of `/etc`, the plugin and the tools (read-only), a private `/tmp` and this
+   conversation's project folder (the only writable path that persists); no `AF_UNIX`
+   sockets, no listening socket; and `IPAddressDeny` for loopback, link-local
+   (`169.254.169.254` among them), `fd00:ec2::/32` and the host's own addresses. The one
+   exception to the filter is DNS: the upstream servers `systemd-resolved` itself uses
+   (never `127.0.0.53`, any loopback or an address of this host, since an allowed address
+   is allowed on every port). With no such server the run is refused;
 3. inside that unit, before the plugin starts, a preflight checks that it runs as the
    sandbox user without privileges, that the ledger, `~/.aws`, the settings file and the
-   private folder cannot be read, that no other project folder is visible, that a
-   loopback listener and both metadata addresses cannot be reached. Then it `exec`s the
-   plugin command, with only the narrowed temporary credentials.
+   private folder cannot be read, that no other project folder is visible, that it cannot
+   listen, that both metadata addresses cannot be reached, and that it cannot reach
+   listeners the launcher opens on every address of the host (tried through `127.0.0.1`,
+   `127.0.0.53`, `127.0.0.54`, `::1` and each host address). Then it `exec`s the plugin
+   command, with only the temporary credentials.
+
+On a systemd older than 257 there is no `PrivatePIDs=`: the host then runs one plugin
+action at a time (a second one waits up to a minute, then is refused), so that no run has
+another to signal.
 
 **The backend gains no privilege.** There is no `sudo` and no setuid program: the backend
 may run with `NoNewPrivileges=yes` and `ProtectSystem=full`. What reaches root is one
@@ -211,14 +224,21 @@ timeout: what it changed is not known, and the change card says so. A backend th
 while a turn is still streaming first waits for the request, up to systemd's stop timeout
 (90 seconds by default), and the plugin keeps running until the backend process ends.
 
-The project folder is lent to the sandbox user for the run and handed back after it;
-symlinks, hard links, FIFOs and other special files a run leaves behind are removed, so
-the backend never follows one. The command allowlist, one-time codes, plugin pinning and
+The project folder is lent to the sandbox user for the run and handed back after it, once
+the unit is gone; symlinks, hard links, FIFOs and other special files a run leaves behind,
+and anything nested deeper than 64 folders, are removed, so the backend never follows one.
+Root changes only what the backend's or the sandbox's user owns: a folder holding anyone
+else's file is refused as it is. The command allowlist, one-time codes, plugin pinning and
 output masking are the same as without isolation.
+
+**One engine, one gateway.** The credentials cover the whole policy engine, so with
+`isolation` on, a gateway whose engine is also attached to another gateway is refused
+(409 `greenlight_steward.engine_shared`, naming the others). Attach an engine of its own
+to it. Without `isolation` this is as before.
 
 **It fails closed.** A launcher that is missing, not root-owned, not this release's or
 not reachable, a caller that is not the installed backend user, a plugin folder or
-projects folder other than the installed one, a preflight check that
+projects folder other than the installed one, no usable DNS server, a preflight check that
 fails, a role that cannot be assumed or a session policy over 2048 characters refuses
 the action (`reason: isolation_failed`). The unisolated path is never used while
 `isolation` is set. `GET /api/greenlight-steward` reports
@@ -233,12 +253,16 @@ a conversation, turns and confirmations answer 409
   (Ubuntu 24.04, Python 3.12) and systemd 259 (Ubuntu 26.04, Python 3.14).
 - A same-account workspace and a managed gateway. The role template does not cover the
   refund lab's extra reads; leave `isolation` unset in a workshop.
+- A DNS server that is not on this host. On Ubuntu the sandbox uses the servers behind
+  the `systemd-resolved` stub (`/run/systemd/resolve/resolv.conf`); a host whose only
+  resolver is local (dnsmasq, unbound) is refused.
 - The backend runs as one fixed user (not `root`, not `DynamicUser`), and its service unit
   must allow `AF_UNIX` and not hide `/run`. `NoNewPrivileges=yes` and `ProtectSystem=full`
   are fine. `verify` checks these.
 - The plugin folder is world-readable (`chmod a+rX`) and not under `/tmp`.
 - uv, dogwood and Python 3.11+ at `/usr/bin/python3`. The installer downloads the
-  plugin's locked packages from PyPI once, as root, verified by their hashes.
+  plugin's locked packages from PyPI once, as root, verified by their hashes and as wheels
+  only (`--no-build`: nothing from the index is built or run as root).
 - The results bucket uses SSE-S3 (a KMS-encrypted bucket is not covered by the role).
 
 ### Set up
@@ -256,7 +280,22 @@ a conversation, turns and confirmations answer 409
 
    The console's role needs `sts:AssumeRole` on it (an administrator role already has
    it; otherwise add it for that one ARN).
-2. **Host.** Review what it will do, then do it (from the repository root):
+2. **Check what root is about to trust.** `install` copies the launcher and this script's
+   unit text from the checkout, and copies or runs `uv`, dogwood and the plugin's lock
+   file, all as root. Anyone who can change one of them before you run it gets root, and
+   the backend's user can usually change the checkout and its own `~/.local/bin/uv`.
+   Keep the plugin, `uv` and dogwood in root-owned folders, and before every `install`
+   (the first and each upgrade) check the checkout is the reviewed commit and clean:
+
+   ```
+   git -c safe.directory="$PWD" status --porcelain      # must print nothing
+   git -c safe.directory="$PWD" rev-parse HEAD          # must be the release you reviewed
+   ```
+
+   `install` warns about each of these that someone other than root can change. A
+   "differs, run install again" message is not by itself a reason to run it: check why it
+   differs first.
+3. **Host.** Review what it will do, then do it (from the repository root):
 
    ```
    sudo /usr/bin/python3 -I scripts/greenlight_isolation.py install --dry-run \
@@ -273,17 +312,18 @@ a conversation, turns and confirmations answer 409
    `/usr/local/libexec/launchpad-greenlight`, `/opt/launchpad-greenlight`,
    `/var/lib/launchpad-greenlight`, `/etc/launchpad-greenlight`, the units
    `launchpad-greenlight.socket` and `launchpad-greenlight@.service`, and starts the
-   socket. It is safe to run again. It changes no firewall, sudo rule, existing service or
-   existing file, and the backend's unit needs no change. `--projects-dir` names the
+   socket. It can be run again (an upgrade): it stops the socket while it rebuilds, and a
+   run that fails can simply be repeated once its cause is fixed. It changes no firewall,
+   sudo rule, existing service or existing file, and the backend's unit needs no change. `--projects-dir` names the
    projects folder when the backend's data is not under this checkout.
-3. **Settings**, then restart the backend:
+4. **Settings**, then restart the backend:
 
    ```
    LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"<plugin>/skills/agent-policies","admin_only":true,
      "isolation":{"role_arn":"arn:aws:iam::<account>:role/launchpad-greenlight-plugin"}}'
    ```
 
-4. **Verify.** `verify` compares the installed files with the checkout, reads the backend
+5. **Verify.** `verify` compares the installed files with the checkout, reads the backend
    unit's restrictions, and then runs the sandbox's self-check as the backend's user under
    those restrictions, over the socket. It names what is wrong. The running backend checks
    the same way: `GET /api/greenlight-steward` must report `isolation.ready: true`; after the first
@@ -305,13 +345,27 @@ sudo /usr/bin/python3 -I scripts/greenlight_isolation.py uninstall
 aws cloudformation delete-stack --region <region> --stack-name launchpad-greenlight-plugin
 ```
 
+`uninstall` stops the socket, gives project folders a killed run left with the sandbox
+user back to the backend's user, then removes the user (it keeps the user, and says so, if
+a folder could not be handed back).
+
 ### What the isolation does not do
 
 - The sandbox reaches the rest of the network (AWS endpoints, and anything else the host
   can reach except the denied ranges). Add `--deny <address or CIDR>` (repeatable) at
   install for internal services the plugin must not reach.
-- Within its scope the plugin still holds real permissions for up to 25 minutes,
-  `InvokeGateway` on the conversation's gateway among them.
+- While a confirmed change runs, the plugin holds that gateway's write permissions for up
+  to 25 minutes, and the network outside the denied ranges is open, so a malicious plugin
+  could use them from elsewhere. IAM cannot limit `UpdateGateway` by field: within that one
+  gateway it could change the authorizer or add interceptors. No `aws:SourceIp` /
+  `aws:SourceVpc` condition is set on the role: SimulatePolicies writes its results with a
+  forwarded request from the service (FAS), which such a condition would refuse.
+- The plugin sees the host's TCP connection table (`/proc/self/net/tcp`): addresses and
+  ports of the host's connections, not their content.
+- A gateway with very long names and many custom log deliveries can exceed the 2048
+  characters of a session policy and then never runs isolated: with 48-character gateway
+  and engine names and a 64-character role name, three custom log groups still fit, four
+  may not.
 - The plugin may list object names (not read them) in the whole results bucket, which by
   default is the workspace's artifacts bucket. Set `results_bucket` to a bucket of its own
   (and pass it as `ResultsBucketName`) if those names matter.
@@ -501,7 +555,13 @@ source IPs or VPC endpoints refuses the FAS write.
 With `admin_only: true` every route above except the status needs an administrator
 (403 `greenlight_steward.admin_only`); the status answers a member only `{enabled,
 restricted}`, the page says it is for administrators, and Gateway governance offers no
-Greenlight button. The menu entry stays.
+Greenlight button. The menu entry stays. The rest of the console treats the steward preset
+the same way: to a member (and to a member's `/v1` API key) the preset agent and every
+session of a steward conversation read as missing, so it cannot be run or continued from
+Chat or the API, and its traces and transcripts do not appear in Observability. It does
+not reach outside the console: someone who reads CloudWatch Logs or AgentCore Memory with
+AWS credentials, or runs an evaluation over a raw log group they name, sees what AWS
+holds.
 
 A conversation is **continued** and its changes are **confirmed** only by the member who
 started it; anyone who can use the steward on that gateway can read it (see
@@ -530,12 +590,15 @@ us-east-1 on Ubuntu 26.04 (aarch64, systemd 259), with the backend under
   in the sandbox with the plugin role. `UpdateGateway` needed no `CreateGateway`, and
   SimulatePolicies wrote its results through FAS under the session policy.
 - From inside the sandbox: the ledger, `helper.json`, `~/.aws` and the settings file do
-  not exist, `sudo` fails, both metadata addresses, loopback and the host's address
-  cannot be reached, and calls on another gateway, bucket, log group or dashboard,
-  `CreateGateway`, `iam:ListRoles` and `sts:AssumeRole` are refused.
+  not exist, `sudo` fails, listening fails, both metadata addresses and every host
+  listener (through loopback, `127.0.0.53` included, and the host's addresses) cannot be
+  reached, another run cannot be signalled, and calls on another gateway, bucket, log group
+  or dashboard, `CreateGateway`, `iam:ListRoles` and `sts:AssumeRole` are refused; without
+  a confirmation, so are the writes on the conversation's own gateway.
 - Stopping the backend's service, killing the caller, stopping or killing the launcher's
   instance, the time limit and the output limit each leave no sandbox process; only after
   the launcher is killed does the project folder wait for the next run to take it back.
+- A host reboot, a failed install followed by a good one, and uninstall.
 
 Not yet checked:
 
