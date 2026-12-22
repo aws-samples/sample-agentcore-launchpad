@@ -19,6 +19,7 @@ from functools import lru_cache
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.project_scope import project_context
 from app.models.greenlight import GreenlightConversation
 
@@ -26,8 +27,16 @@ from . import binding
 
 
 def admin_only() -> bool:
+    """Whether members are kept from the steward. It fails closed: a setting that does
+    not validate (a typo, an unknown or misspelt key, an emptied ``isolation``, an
+    ``admin_only`` that is not a boolean) turns the plugin off but leaves the installed
+    preset and its sessions, so it hides them unless it plainly says ``admin_only:
+    false``. No setting at all hides nothing."""
     cfg = binding.config()
-    return bool(cfg and cfg.admin_only)
+    if cfg is not None:
+        return cfg.admin_only
+    raw = get_settings().greenlight_steward
+    return bool(raw) and raw.get("admin_only") is not False
 
 
 def withheld_system_keys(is_admin: bool) -> frozenset[str]:
