@@ -7247,9 +7247,9 @@ Harness session:
   `aws_clients.credential_process_output`). The project's saved settings
   (`.greenlight/config.json`) are read back and checked against the scope before every
   action (`state.check`). With `settings.greenlight_steward.isolation` (opt-in, fail
-  closed) the same vector instead runs through `greenlight_steward/isolation.py`: a
-  root-owned launcher (`host/launcher.py`) starts one systemd unit per action under its
-  own user, with an allowlist filesystem, no privileges and an address filter for the
+  closed) the same vector instead runs through `greenlight_steward/isolation.py`: the
+  backend asks over a Unix socket, so it needs no privilege, and a socket-activated root
+  instance of `host/launcher.py` starts one systemd unit per action under its own user, with an allowlist filesystem, no privileges and an address filter for the
   metadata service, checks those from inside, and hands the plugin only temporary
   credentials of a dedicated role narrowed to the scope by a session policy;
 - for `project.approval approve` and `agentcore.deploy apply|accept`, a pending

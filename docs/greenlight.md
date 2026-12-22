@@ -102,7 +102,7 @@ boundary](#security-boundary-and-enabling-prerequisites).
    | `regions` | the Regions the preview may be used in (default `["us-east-1"]`) |
    | `accounts` | optional: the accounts known to be on the preview allowlist |
    | `allow_unverified_plugin` | `true` runs a plugin release other than 0.2.2 (default `false`). The page shows a warning while it is set; the command checks were not written for that release |
-   | `isolation` | `{"role_arn": "...", "launcher": "..."}`: run the plugin in an OS sandbox with narrowed credentials ([below](#running-the-plugin-isolated)). `launcher` defaults to `/usr/local/libexec/launchpad-greenlight/launcher`. Absent (the default): off |
+   | `isolation` | `{"role_arn": "..."}`: run the plugin in an OS sandbox with narrowed credentials ([below](#running-the-plugin-isolated)). Optional `launcher` and `socket` (defaults `/usr/local/libexec/launchpad-greenlight/launcher` and `/run/launchpad-greenlight/launcher.sock`, where the installer puts them). Absent (the default): off |
    | `admin_only` | `true` lets only administrators use the steward: opening, turns, history, changes and confirmations (default `false`) |
 
    Example:
@@ -181,12 +181,14 @@ workshop](#before-you-enable-it-outside-a-workshop), and condition 4 for the plu
    gateway and targets, policy engine and policies, `PolicyBuilder-<gateway id>`
    dashboard, results prefix, the gateway's log groups, `PassRole` on the gateway role,
    the Greenlight actions, `ListGateways` and the log delivery reads;
-2. starts a root-owned launcher with `sudo -n`, which starts one transient systemd unit:
-   its own system user, no capabilities, `NoNewPrivileges`, its own user namespace (so
-   two runs cannot reach each other), a filesystem that holds only `/usr`, a few files of
-   `/etc`, the plugin and the tools (read-only), a private `/tmp` and this
-   conversation's project folder (the only writable path that persists); no `AF_UNIX`
-   sockets; and `IPAddressDeny` for loopback, link-local (`169.254.169.254` among them),
+2. asks the root-owned launcher over a Unix socket that only the backend's user may open.
+   systemd starts one root instance of it per connection, which checks the caller's user
+   id, takes one request and starts one transient unit for the plugin: its own system
+   user, no capabilities, `NoNewPrivileges`, its own user namespace (so two runs cannot
+   reach each other), a filesystem that holds only `/usr`, a few files of `/etc`, the
+   plugin and the tools (read-only), a private `/tmp` and this conversation's project
+   folder (the only writable path that persists); no `AF_UNIX` sockets; and
+   `IPAddressDeny` for loopback, link-local (`169.254.169.254` among them),
    `fd00:ec2::/32` and the host's own addresses;
 3. inside that unit, before the plugin starts, a preflight checks that it runs as the
    sandbox user without privileges, that the ledger, `~/.aws`, the settings file and the
@@ -194,13 +196,29 @@ workshop](#before-you-enable-it-outside-a-workshop), and condition 4 for the plu
    loopback listener and both metadata addresses cannot be reached. Then it `exec`s the
    plugin command, with only the narrowed temporary credentials.
 
+**The backend gains no privilege.** There is no `sudo` and no setuid program: the backend
+may run with `NoNewPrivileges=yes` and `ProtectSystem=full`. What reaches root is one
+request on the socket, and the launcher takes from it only a project folder directly under
+the installed projects folder, a `sh scripts/run …` command, the Region, the time limit and
+the temporary credentials. The user, the paths, the unit's settings and the plugin folder
+come from root's own configuration. Credentials travel on the socket and in root-written
+files under `/run`, never on a command line, in an environment or in the journal.
+
+**When a run ends.** The whole unit is stopped at the 15-minute limit, past 4 MiB of
+output, when the backend closes the connection (it gave up, stopped or restarted) and when
+the launcher's own instance is stopped. A run cut off after it started reads like a
+timeout: what it changed is not known, and the change card says so. A backend that stops
+while a turn is still streaming first waits for the request, up to systemd's stop timeout
+(90 seconds by default), and the plugin keeps running until the backend process ends.
+
 The project folder is lent to the sandbox user for the run and handed back after it;
 symlinks, hard links, FIFOs and other special files a run leaves behind are removed, so
 the backend never follows one. The command allowlist, one-time codes, plugin pinning and
 output masking are the same as without isolation.
 
-**It fails closed.** A launcher that is missing, not root-owned or not this release's, a
-plugin folder or projects folder other than the installed one, a preflight check that
+**It fails closed.** A launcher that is missing, not root-owned, not this release's or
+not reachable, a caller that is not the installed backend user, a plugin folder or
+projects folder other than the installed one, a preflight check that
 fails, a role that cannot be assumed or a session policy over 2048 characters refuses
 the action (`reason: isolation_failed`). The unisolated path is never used while
 `isolation` is set. `GET /api/greenlight-steward` reports
@@ -211,12 +229,13 @@ a conversation, turns and confirmations answer 409
 
 ### Requirements
 
-- Linux with systemd (tested with systemd 255 on Ubuntu 24.04, aarch64) and `/usr/sbin/ip`.
+- Linux with systemd 255 or newer, cgroup v2 and `ip`. Tested on aarch64 with systemd 255
+  (Ubuntu 24.04, Python 3.12) and systemd 259 (Ubuntu 26.04, Python 3.14).
 - A same-account workspace and a managed gateway. The role template does not cover the
   refund lab's extra reads; leave `isolation` unset in a workshop.
-- The backend's user may run the launcher with `sudo` (the installer writes a sudoers
-  rule for exactly `launcher run|check|reclaim`), and the backend's service unit must not
-  set `NoNewPrivileges=yes`, which stops `sudo`.
+- The backend runs as one fixed user (not `root`, not `DynamicUser`), and its service unit
+  must allow `AF_UNIX` and not hide `/run`. `NoNewPrivileges=yes` and `ProtectSystem=full`
+  are fine. `verify` checks these.
 - The plugin folder is world-readable (`chmod a+rX`) and not under `/tmp`.
 - uv, dogwood and Python 3.11+ at `/usr/bin/python3`. The installer downloads the
   plugin's locked packages from PyPI once, as root, verified by their hashes.
@@ -241,17 +260,22 @@ a conversation, turns and confirmations answer 409
 
    ```
    sudo /usr/bin/python3 -I scripts/greenlight_isolation.py install --dry-run \
-     --plugin-dir <plugin>/skills/agent-policies --dogwood <dogwood> --uv <uv>
+     --plugin-dir <plugin>/skills/agent-policies --dogwood <dogwood> --uv <uv> \
+     --backend-user <the backend's user>
    sudo /usr/bin/python3 -I scripts/greenlight_isolation.py install \
-     --plugin-dir <plugin>/skills/agent-policies --dogwood <dogwood> --uv <uv>
-   python3 scripts/greenlight_isolation.py verify --region <region>
+     --plugin-dir <plugin>/skills/agent-policies --dogwood <dogwood> --uv <uv> \
+     --backend-user <the backend's user>
+   sudo /usr/bin/python3 -I scripts/greenlight_isolation.py verify --region <region> \
+     --backend-unit launchpad-backend
    ```
 
    `install` creates the system user `lp-greenlight`,
    `/usr/local/libexec/launchpad-greenlight`, `/opt/launchpad-greenlight`,
-   `/var/lib/launchpad-greenlight`, `/etc/launchpad-greenlight` and
-   `/etc/sudoers.d/launchpad-greenlight`. It is safe to run again. It changes no
-   firewall, service or existing file.
+   `/var/lib/launchpad-greenlight`, `/etc/launchpad-greenlight`, the units
+   `launchpad-greenlight.socket` and `launchpad-greenlight@.service`, and starts the
+   socket. It is safe to run again. It changes no firewall, sudo rule, existing service or
+   existing file, and the backend's unit needs no change. `--projects-dir` names the
+   projects folder when the backend's data is not under this checkout.
 3. **Settings**, then restart the backend:
 
    ```
@@ -259,12 +283,17 @@ a conversation, turns and confirmations answer 409
      "isolation":{"role_arn":"arn:aws:iam::<account>:role/launchpad-greenlight-plugin"}}'
    ```
 
-4. **Verify.** `verify` runs the sandbox with no credentials and checks it from inside.
-   `GET /api/greenlight-steward` must report `isolation.ready: true`; after the first
+4. **Verify.** `verify` compares the installed files with the checkout, reads the backend
+   unit's restrictions, and then runs the sandbox's self-check as the backend's user under
+   those restrictions, over the socket. It names what is wrong. The running backend checks
+   the same way: `GET /api/greenlight-steward` must report `isolation.ready: true`; after the first
    plugin action, `isolation.credentials` is `ok`.
 
 **After an upgrade** of Launchpad or of the plugin, or after moving the checkout, run
 `install` again: the backend refuses a launcher that differs from its own.
+
+**When something is wrong**, the reason is in `isolation.reason` and in `verify`'s output;
+the launcher's own messages are in `journalctl -u 'launchpad-greenlight@*'`.
 
 ### Undo
 
@@ -493,7 +522,8 @@ In one account, in us-east-1, with a same-account workspace:
   untouched.
 
 With [isolation](#running-the-plugin-isolated) on, in one same-account workspace in
-us-east-1 on Ubuntu 24.04 (aarch64), with a throwaway gateway and policy engine:
+us-east-1 on Ubuntu 26.04 (aarch64, systemd 259), with the backend under
+`NoNewPrivileges=yes` and `ProtectSystem=full` and a throwaway gateway and policy engine:
 
 - A conversation from onboarding through Analyze, Simulate, Approve, Enforce, Switch to
   enforce (refunds over the limit denied at the gateway) and Remove, every plugin action
@@ -503,6 +533,9 @@ us-east-1 on Ubuntu 24.04 (aarch64), with a throwaway gateway and policy engine:
   not exist, `sudo` fails, both metadata addresses, loopback and the host's address
   cannot be reached, and calls on another gateway, bucket, log group or dashboard,
   `CreateGateway`, `iam:ListRoles` and `sts:AssumeRole` are refused.
+- Stopping the backend's service, killing the caller, stopping or killing the launcher's
+  instance, the time limit and the output limit each leave no sandbox process; only after
+  the launcher is killed does the project folder wait for the next run to take it back.
 
 Not yet checked:
 
