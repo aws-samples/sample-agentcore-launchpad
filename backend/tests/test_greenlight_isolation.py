@@ -298,6 +298,10 @@ def test_the_launchers_limits_read_as_the_backends_own(isolated):
     isolated.answers[0] = (launcher.EXIT_TOO_LARGE, b"partial", b"")
     outcome = runner.run(isolated.steward, command)
     assert outcome.timed_out and outcome.as_result()["result"]["reason"] == "output_too_large"
+    # stopped or lost mid-run: not a clean failure, what it changed is not known
+    isolated.answers[0] = (launcher.EXIT_STOPPED, b"", b"")
+    outcome = runner.run(isolated.steward, command)
+    assert outcome.timed_out and outcome.as_result()["result"]["reason"] == "interrupted"
 
 
 @pytest.mark.parametrize("what", ["launcher", "socket", "credentials", "unreachable",
@@ -857,6 +861,30 @@ def test_a_dropped_connection_is_not_an_answer(tmp_path, monkeypatch):
     with pytest.raises(launcher.Unreachable, match="without an answer"):
         launcher.call(path, {"protocol": launcher.PROTOCOL, "mode": "check"}, deadline_s=5)
     server.close()
+
+
+def test_an_answer_lost_after_the_sandbox_started_is_not_a_clean_failure(tmp_path,
+                                                                         monkeypatch):
+    def handle(conn, request):
+        launcher.send_frame(conn, launcher.STARTED, b"")
+        launcher.send_frame(conn, launcher.STDOUT, b"half")
+
+    path, _, server = _listener(tmp_path, monkeypatch, handle)
+    request = {"protocol": launcher.PROTOCOL, "mode": "check"}
+    assert launcher.call(path, request, deadline_s=5) == (launcher.EXIT_STOPPED, b"half", b"")
+    server.close()
+
+
+def test_the_self_checks_are_kept_per_launcher_and_socket(tmp_path, monkeypatch):
+    steward = _steward(tmp_path, monkeypatch)
+    other = binding.StewardConfig(plugin_dir=steward.config.plugin_dir,
+                                  isolation=binding.IsolationConfig(role_arn=ROLE,
+                                                                    launcher="/opt/other"))
+    monkeypatch.setattr(isolation, "self_check",
+                        lambda cfg, region: {"ready": False,
+                                             "reason": cfg.isolation.launcher})
+    assert isolation.state(steward.config, REGION)["reason"] != "/opt/other"
+    assert isolation.state(other, REGION)["reason"] == "/opt/other"
 
 
 def test_credentials_are_sent_only_to_roots_socket(tmp_path):

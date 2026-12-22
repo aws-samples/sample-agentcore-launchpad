@@ -84,12 +84,15 @@ CHECK_TIMEOUT_S = 120
 STOP_GRACE_S = 5
 SOCKET_TIMEOUT_S = 30  # to receive the request, or for a caller that stops reading
 # frames of an answer: one type byte, four bytes of length, the payload
-STDOUT, STDERR, EXIT = b"o", b"e", b"x"
+# (``STARTED`` once, before the sandbox is started: an answer cut short after it means
+# the plugin may have acted)
+STARTED, STDOUT, STDERR, EXIT = b"s", b"o", b"e", b"x"
 
 EXIT_REFUSED = 112  # the launcher did not start the plugin
 EXIT_PREFLIGHT = 113  # the check inside the sandbox did not start the plugin
 EXIT_TIMEOUT = 124
 EXIT_TOO_LARGE = 125
+EXIT_STOPPED = 114  # stopped, or lost, after the sandbox was started
 
 METADATA_ADDRESSES = ("169.254.169.254", "fd00:ec2::254")
 # loopback, "this network", link-local (IPv4 metadata) and the IPv6 metadata range
@@ -651,6 +654,7 @@ def execute(config: dict, request: dict, conn: socket.socket, *, service: str,
         if project:
             hand_over(project, sandbox.pw_uid, sandbox.pw_gid)
         try:
+            send_frame(conn, STARTED, b"")
             code = _relay(command, unit, request.get("stdin"),
                           request.get("timeout", CHECK_TIMEOUT_S), conn)
         finally:
@@ -712,7 +716,7 @@ def serve(service: str) -> int:
     except Refused as exc:
         message = str(exc)
     except Stopped:
-        message, code = "the launcher was stopped", EXIT_TIMEOUT
+        message, code = "the launcher was stopped", EXIT_STOPPED
     except Exception as exc:  # noqa: BLE001 — never a traceback with request contents
         message = f"{type(exc).__name__}: {getattr(exc, 'strerror', '') or ''}".strip(": ")
     if message:
@@ -779,10 +783,13 @@ def connect(path: str) -> socket.socket:
 
 def call(path: str, request: dict, *, deadline_s: float) -> tuple[int, bytes, bytes]:
     """Send one request and collect ``(exit code, stdout, stderr)``. Closing the
-    connection (on return, an exception or the deadline) ends the sandbox."""
+    connection (on return, an exception or the deadline) ends the sandbox.
+    ``Unreachable`` means nothing was started; an answer lost after the sandbox was
+    started is ``EXIT_STOPPED``."""
     payload = json.dumps(request).encode("utf-8")
     deadline = time.monotonic() + deadline_s
     out = {STDOUT: bytearray(), STDERR: bytearray()}
+    started = False
     with connect(path) as conn:
         try:
             conn.sendall(struct.pack(">I", len(payload)) + payload)
@@ -798,6 +805,9 @@ def call(path: str, request: dict, *, deadline_s: float) -> tuple[int, bytes, by
                 if kind == EXIT:
                     return (int(json.loads(body)["exit"]), bytes(out[STDOUT]),
                             bytes(out[STDERR]))
+                if kind == STARTED:
+                    started = True
+                    continue
                 if kind not in out:
                     raise Unreachable("the launcher's answer does not parse")
                 out[kind] += body
@@ -806,6 +816,8 @@ def call(path: str, request: dict, *, deadline_s: float) -> tuple[int, bytes, by
         except TimeoutError:
             return EXIT_TIMEOUT, bytes(out[STDOUT]), bytes(out[STDERR])
         except (OSError, ValueError, KeyError, struct.error) as exc:
+            if started:
+                return EXIT_STOPPED, bytes(out[STDOUT]), bytes(out[STDERR])
             raise Unreachable(
                 "the launcher closed the connection without an answer (too many at once, or "
                 "it failed: journalctl -u 'launchpad-greenlight@*')") from exc

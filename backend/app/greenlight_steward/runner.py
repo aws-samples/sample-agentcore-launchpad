@@ -293,6 +293,16 @@ def too_large_outcome() -> Outcome:
     }), timed_out=True)
 
 
+def interrupted_outcome(stdout: str) -> Outcome:
+    """A run cut off from outside (the sandbox launcher stopped or lost): like a timeout,
+    what it changed is not known."""
+    return Outcome(EXIT_TIMEOUT, stdout, json.dumps({
+        "error": "the action was interrupted before it ended; what it changed is not known: "
+                 "check the gateway and its policies (read only) before anything else",
+        "reason": "interrupted",
+    }), timed_out=True)
+
+
 def timeout_outcome(stdout: str, timeout: float) -> Outcome:
     return Outcome(EXIT_TIMEOUT, stdout, json.dumps({
         "error": f"the action ran longer than {int(timeout)} s and was stopped; what it "

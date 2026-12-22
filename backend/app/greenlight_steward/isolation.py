@@ -302,6 +302,8 @@ def run(steward: binding.Steward, command: commands.Command, *, timeout: float) 
         return runner.timeout_outcome(stdout, timeout)
     if code == host.EXIT_TOO_LARGE:
         return runner.too_large_outcome()
+    if code == host.EXIT_STOPPED:
+        return runner.interrupted_outcome(stdout)
     return runner.Outcome(code, stdout, err.decode("utf-8", "replace"))
 
 
@@ -309,7 +311,7 @@ def run(steward: binding.Steward, command: commands.Command, *, timeout: float) 
 # state (GET /api/greenlight-steward, and before a turn or a confirmation)
 # ---------------------------------------------------------------------------
 
-_CHECKS: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_CHECKS: dict[tuple[str, ...], tuple[float, dict[str, Any]]] = {}
 _CHECK_LOCK = threading.Lock()
 
 
@@ -342,7 +344,7 @@ def state(cfg: binding.StewardConfig | None, region: str) -> dict[str, Any]:
     30 s after a failure). No AWS API call."""
     if cfg is None or cfg.isolation is None:
         return {"configured": False}
-    key = (cfg.isolation.socket, cfg.plugin_dir, region)
+    key = (cfg.isolation.launcher, cfg.isolation.socket, cfg.plugin_dir, region)
     with _CHECK_LOCK:
         now = time.monotonic()
         cached = _CHECKS.get(key)
