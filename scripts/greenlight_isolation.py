@@ -66,7 +66,7 @@ TOOL_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 BACKEND_SETTINGS = (
     "NoNewPrivileges", "ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices",
     "PrivateNetwork", "PrivateUsers", "RestrictAddressFamilies", "InaccessiblePaths",
-    "TemporaryFileSystem", "ReadOnlyPaths", "CapabilityBoundingSet",
+    "TemporaryFileSystem", "ReadOnlyPaths",
 )
 # the folders of the empty root: mount points, and the usr-merge links
 ROOT_DIRS = ("usr", "etc", "proc", "sys", "dev", "run", "tmp", "var/tmp", "home", "opt", "srv",
@@ -355,6 +355,11 @@ def install(args: argparse.Namespace) -> int:
     return 0
 
 
+def say(line: str) -> None:
+    # in step with the problems on stderr
+    print(line, flush=True)
+
+
 def backend_settings(unit: str) -> dict[str, str] | None:
     """The backend unit's settings that shape its process (``None``: no such unit)."""
     shown = subprocess.run(
@@ -393,8 +398,8 @@ def probe_command(values: dict[str, str] | None, backend_user: str) -> list[str]
                f"--property=User={backend_user}"]
     for key in BACKEND_SETTINGS:
         value = (values or {}).get(key, "")
-        # a default or unset value restricts nothing; the full bounding set is one
-        if value and value != "no" and key != "CapabilityBoundingSet":
+        # a default or unset value restricts nothing ("~": an empty deny list)
+        if value not in ("", "no", "~"):
             command.append(f"--property={key}={value}")
     return [*command, "/usr/bin/python3", "-I", str(LAUNCHER), "probe", str(SOCKET)]
 
@@ -428,8 +433,8 @@ def verify(args: argparse.Namespace) -> int:
     config = existing_config()
     if not config:
         raise SetupError(f"{CONFIG} is missing: run install first")
-    print(f"host: systemd {systemd_version()}, kernel {os.uname().release}, "
-          f"Python {sys.version.split()[0]}")
+    say(f"host: systemd {systemd_version()}, kernel {os.uname().release}, "
+        f"Python {sys.version.split()[0]}")
     problems = installed_problems(config)
     unit = args.backend_unit
     values = backend_settings(unit) if unit else None
@@ -438,12 +443,12 @@ def verify(args: argparse.Namespace) -> int:
     elif values is not None:
         shown = [f"{k}={values[k]}" for k in ("User", "NoNewPrivileges", "ProtectSystem",
                                               "ProtectHome", "RestrictAddressFamilies")
-                 if values.get(k)]
-        print(f"backend unit {unit}: {', '.join(shown)}")
+                 if values.get(k) not in (None, "", "~")]  # "~": nothing denied
+        say(f"backend unit {unit}: {', '.join(shown)}")
         problems += backend_problems(values, config["backend_user"])
     else:
-        print("no backend unit: checking as the backend's user without service restrictions "
-              "(name yours with --backend-unit)")
+        say("no backend unit: checking as the backend's user without service restrictions "
+            "(name yours with --backend-unit)")
     if not problems:
         home = Path(pwd.getpwnam(config["backend_user"]).pw_dir)
         request = {
