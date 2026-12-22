@@ -353,14 +353,31 @@ class PipelineBody(BaseModel):
     output: PipelineOutput
 
 
-def _pipeline_out(row: EvalPipeline) -> dict[str, Any]:
+def _without_sessions(value: Any, hidden: set[str]) -> Any:
+    """``value`` (a `last_run`) without the hidden session ids: a list entry that is one,
+    or that is about one (``session_id``), is left out. Counts stay as recorded."""
+    if isinstance(value, dict):
+        return {k: _without_sessions(v, hidden) for k, v in value.items()}
+    if not isinstance(value, list):
+        return value
+    return [
+        _without_sessions(v, hidden) for v in value
+        if not (v in hidden if isinstance(v, str)
+                else isinstance(v, dict) and v.get("session_id") in hidden)
+    ]
+
+
+def _pipeline_out(row: EvalPipeline, private: CallerSessions) -> dict[str, Any]:
+    """The row as this caller reads it: the run was made under its starter's view, so
+    what it names is narrowed to the reader's (`log_access`)."""
     return {
         "id": row.id,
         "name": row.name,
         "description": row.description or "",
         "config": row.config,
         "status": row.status,
-        "last_run": row.last_run,
+        "last_run": _without_sessions(row.last_run, private.log_hidden)
+        if private.log_hidden else row.last_run,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         **creators.fields(row),
@@ -451,6 +468,7 @@ def _agentcore_agent(
 
 @router.get("/pipelines")
 def list_pipelines(
+    request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
@@ -463,7 +481,8 @@ def list_pipelines(
     ).all()
     for row in rows:
         _reap(db, row, ws)
-    return {"pipelines": [_pipeline_out(r) for r in rows]}
+    private = _private(request, ws, db)
+    return {"pipelines": [_pipeline_out(r, private) for r in rows]}
 
 
 @router.post("/pipelines", status_code=201)
@@ -475,7 +494,8 @@ def create_pipeline(
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     _check_output(db, ws, body.output, viewer=viewer, source=body.source)
-    _refuse_foreign_groups(db, ws, body.source, _private(request, ws, db))
+    private = _private(request, ws, db)
+    _refuse_foreign_groups(db, ws, body.source, private)
     row = EvalPipeline(
         workspace_id=ws.id,
         name=body.name,
@@ -485,19 +505,20 @@ def create_pipeline(
     creators.stamp(row, Creator.of_request(request))
     db.add(row)
     db.commit()
-    return _pipeline_out(row)
+    return _pipeline_out(row, private)
 
 
 @router.get("/pipelines/{pipeline_id}")
 def get_pipeline(
     pipeline_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     row = _pipeline_in(db, ws, pipeline_id, viewer=viewer)
     _reap(db, row, ws)
-    return _pipeline_out(row)
+    return _pipeline_out(row, _private(request, ws, db))
 
 
 @router.put("/pipelines/{pipeline_id}")
@@ -514,12 +535,13 @@ def update_pipeline(
     if row.status == "running":
         raise AppError("pipeline.running", "the pipeline is running", status_code=409)
     _check_output(db, ws, body.output, viewer=viewer, source=body.source)
-    _refuse_foreign_groups(db, ws, body.source, _private(request, ws, db))
+    private = _private(request, ws, db)
+    _refuse_foreign_groups(db, ws, body.source, private)
     row.name = body.name
     row.description = body.description
     row.config = body.model_dump(include={"source", "processing", "output"})
     db.commit()
-    return _pipeline_out(row)
+    return _pipeline_out(row, private)
 
 
 @router.delete("/pipelines/{pipeline_id}")
@@ -592,7 +614,7 @@ def run_pipeline(
         raise AppError("pipeline.running", "the pipeline is already running", status_code=409)
     db.refresh(row)
     _spawn(lambda: _run_in_project(pid, rid, config, ws, private, creator=creator))
-    return _pipeline_out(row)
+    return _pipeline_out(row, private)
 
 
 def _run_in_project(project_id: str | None, *args: Any, **kwargs: Any) -> None:
