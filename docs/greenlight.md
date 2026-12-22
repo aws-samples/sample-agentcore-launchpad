@@ -411,7 +411,12 @@ never its output. A reopened conversation looks like the live thread; a conversa
 before this feature shows text only.
 
 **Delete and retention.** The member who started a conversation can delete it; that also
-deletes its Memory events. Every conversation, including the ones from before this feature, is
+deletes its Memory events. AgentCore takes 5 `DeleteEvent` calls a second per actor and
+session, and a few turns already write a few hundred events, so deletes are paced and a
+throttled one is retried. A delete request works for about 10 seconds; what is left then
+goes on in the background while the conversation is already gone from the page (the answer
+says `pending: true`). Its ledger row stays until no event is left, so a restart, or the
+hourly retention task after a failure, goes on where it stopped. Every conversation, including the ones from before this feature, is
 deleted **90 days after its last activity** (an hourly scheduler task, `greenlight.retention`).
 Change cards and the audit records stay.
 
@@ -441,7 +446,9 @@ where it stopped.
   permissions boundary denies it, it was deleted) the steward still works: the harness is deployed
   with memory disabled, conversations just cannot resume after a reclaim, and the page shows a
   non-blocking notice. Deleting a conversation whose Memory is gone still succeeds; any other
-  failure to delete its events keeps the conversation so it can be retried.
+  failure to delete its events (throttling aside, which is waited out) keeps the conversation
+  so it can be retried. One that fails after the page already dropped the conversation is
+  retried by the retention task.
 - **Permissions.** The console identity needs `bedrock-agentcore:CreateMemory`, `GetMemory`,
   `ListMemories`, `UpdateMemory` and `TagResource` (control plane) and `ListEvents` / `DeleteEvent`
   (data plane) for the steward's Memory; the workshop participant policy and the spoke role
@@ -569,17 +576,37 @@ registry record is not listed.
 The evaluation routes that take a log group or a service name (the runtime-log data
 source and its preview, log sessions, and evaluation runs over a log source) answer a
 member who names the preset's as if it did not exist, and the pickers do not offer it.
-From any other log group a member gets only records that carry a session they may see:
-a record that names no session is left out. For an application's own log group that means
-a preview is empty until the format rule names the field that holds its session, and an
-input/output rule needs that field too. Traces sent to a dataset skip the preset's
-sessions.
+
+What else quotes the preset's conversations reads as missing to a member too, whenever it
+was made (also before `admin_only` was turned on):
+
+- thumbs feedback on the preset's answers and the issues about them (`/api/issues/sync`
+  run by a member opens none);
+- evaluation runs of the preset or over its telemetry, with their results, findings,
+  criteria and recommendations; runs that replay one of the datasets below; and the
+  preset's online evaluation configs with their results and reports;
+- datasets holding an item taken from the preset's sessions (the whole dataset, also
+  when other items were added to it; its AWS copy too), and golden sets, labelling tasks
+  and golden-set candidates made from them.
+
+Administrators see all of it.
+
+**Log previews.** From any other log group, a member under `admin_only`, like a member of
+an isolated workspace, gets the records of the runtime log group of an agent they can see,
+and from elsewhere only records that carry a session they may see. Left out: sessions
+hidden from them, model invocation logs that carry no session, and records without a
+session in `aws/spans`, in a system preset's runtime group or in a group that is no
+visible agent's. For an application's own log group the format rule can name the field
+that holds the session. The preview and a pipeline run say how many records were left out
+(`withheld`); with a keyword set the number is not given, because it would tell whether a
+record the member may not read holds that keyword.
 
 What a member can still see:
 
-- the result of an evaluation (a run or a continuous one) that an administrator makes
-  over the preset, or a dataset an administrator fills from its sessions, as for any
-  other agent: the judges' explanations may quote the conversation;
+- what an administrator copied by hand (a dataset item typed or pasted from the preset);
+- an item this console cannot trace back: a prompt-only (`legacy`) dataset filled from
+  the preset before this release, or one filled from `aws/spans` or a generated scenario
+  of a conversation deleted before it;
 - whatever AWS credentials of their own can read outside the console (CloudWatch Logs,
   AgentCore Memory).
 
