@@ -16,6 +16,7 @@
 Sessions are read through the observability service with the same visibility
 rule as `/api/observability/sessions`: another principal's private assistant
 session is never read, and a session that is not visible is skipped, not leaked.
+Raw log records and the names a caller gives follow `log_access`.
 """
 
 from __future__ import annotations
@@ -33,13 +34,13 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.assistant.principal import principal_of
-from app.assistant.sessions import PrivateSessions
 from app.core.db import SessionLocal, get_db
 from app.core.errors import AppError, NotFoundError, aws_error_code
 from app.core.project_scope import project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import generation, log_streams, pipeline_logs, pipelines, service
 from app.evaluation import routers as eval_routers
+from app.evaluation.log_access import CallerSessions
 from app.evaluation.models import EvalDataset, EvalPipeline
 from app.evaluation.online_routers import _agent_in
 from app.evaluation.routers import (
@@ -73,7 +74,7 @@ def _now() -> datetime:
 def _read_items(
     db: Session,
     ws: WorkspaceScope,
-    private: PrivateSessions,
+    private: CallerSessions,
     session_ids: list[str],
     range_key: str,
     *,
@@ -95,7 +96,9 @@ def _read_items(
         except NotFoundError:
             skipped.append({"session_id": session_id, "reason": "not_found"})
             continue
-        if private.mentions_hidden(detail) or not _in_project(fence, detail.get("traces")):
+        traces = detail.get("traces")
+        if (private.mentions_hidden(detail) or not _in_project(fence, traces)
+                or any(private.withholds(t.get("service")) for t in traces or [])):
             skipped.append({"session_id": session_id, "reason": "not_found"})
             continue
         transcript = detail.get("transcript") or {}
@@ -185,9 +188,10 @@ def _write(
     return dataset, added
 
 
-def _private(request: Request, ws: WorkspaceScope, db: Session) -> PrivateSessions:
+def _private(request: Request, ws: WorkspaceScope, db: Session) -> CallerSessions:
     identity = require_identity(request)
-    return PrivateSessions(db, ws.id, principal_of(identity), admin=identity.is_admin)
+    return CallerSessions(db, ws.id, principal_of(identity), admin=identity.is_admin,
+                          viewer=Viewer.of_request(request))
 
 
 # ─── trajectories → dataset ─────────────────────────────────────────────────
@@ -457,7 +461,7 @@ def create_pipeline(
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     _check_output(db, ws, body.output, viewer=viewer, source=body.source)
-    _refuse_foreign_groups(db, ws, body.source)
+    _refuse_foreign_groups(db, ws, body.source, _private(request, ws, db))
     row = EvalPipeline(
         workspace_id=ws.id,
         name=body.name,
@@ -486,6 +490,7 @@ def get_pipeline(
 def update_pipeline(
     pipeline_id: str,
     body: PipelineBody,
+    request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
@@ -495,7 +500,7 @@ def update_pipeline(
     if row.status == "running":
         raise AppError("pipeline.running", "the pipeline is running", status_code=409)
     _check_output(db, ws, body.output, viewer=viewer, source=body.source)
-    _refuse_foreign_groups(db, ws, body.source)
+    _refuse_foreign_groups(db, ws, body.source, _private(request, ws, db))
     row.name = body.name
     row.description = body.description
     row.config = body.model_dump(include={"source", "processing", "output"})
@@ -636,7 +641,7 @@ def _run_pipeline(
     pipeline_id: str,
     config: PipelineBody,
     ws: WorkspaceScope,
-    private: PrivateSessions | None,
+    private: CallerSessions | None,
     *,
     creator: Creator | None = None,
     resume: dict[str, Any] | None = None,
@@ -665,7 +670,7 @@ def _run_pipeline(
                 _require_receivable(target)
                 kind = target.kind
             if src.type == "logs":
-                _refuse_foreign_groups(db, ws, src)
+                _refuse_foreign_groups(db, ws, src, private)
                 items, skipped, log_stats = _read_log_items(ws, private, src, proc, kind=kind)
                 outcome["scanned"] = log_stats.pop("sessions_found")
                 outcome["matched"] = log_stats.pop("sessions_taken")
@@ -675,6 +680,7 @@ def _run_pipeline(
                 fence = ProjectFence(db, ws.id)
                 rows = [r for r in listing.get("sessions", [])
                         if private.visible(r.get("session_id"))
+                        and not private.withholds(r.get("service"))
                         and (not fence.closed or fence.allows_service(r.get("service")))]
                 outcome["scanned"] = len(rows)
                 picked = pipelines.select_sessions(
@@ -799,7 +805,7 @@ def _run_agentcore(
     pipeline_id: str,
     config: PipelineBody,
     ws: WorkspaceScope,
-    private: PrivateSessions | None,
+    private: CallerSessions | None,
     *,
     creator: Creator | None = None,
     resume: dict[str, Any] | None = None,
@@ -854,7 +860,7 @@ def _prepare_generation(
     pipeline_id: str,
     config: PipelineBody,
     ws: WorkspaceScope,
-    private: PrivateSessions,
+    private: CallerSessions,
     outcome: dict[str, Any],
     *,
     creator: Creator | None,
@@ -952,7 +958,7 @@ def _prepare_generation(
 
 
 def _select_from_run(
-    ws: WorkspaceScope, run: Any, src: PipelineSource, private: PrivateSessions,
+    ws: WorkspaceScope, run: Any, src: PipelineSource, private: CallerSessions,
     *, present: set[str], limit: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], int, str]:
     """The run's sessions to send (its bad cases below `max_score`, or all scored
@@ -1128,7 +1134,7 @@ def _finish_generation(
 
 # ─── log sources (数据处理 · 运行日志) ─────────────────────────────────────────
 def _convert_logs(
-    ws: WorkspaceScope, private: PrivateSessions, src: PipelineSource
+    ws: WorkspaceScope, private: CallerSessions, src: PipelineSource
 ) -> tuple[list[dict[str, str]], bool, dict[str, Any]]:
     """(raw rows, truncated, converted sessions) for a logs source."""
     assert src.format is not None  # the model fills the default preset
@@ -1136,6 +1142,8 @@ def _convert_logs(
         ws.context.client("logs"), list(dict.fromkeys(src.log_groups)),
         observability.RANGE_HOURS[src.range], src.keyword, src.format.preset,
     )
+    # before anything is built from them: the samples, field paths and counts too
+    rows = private.readable_rows(rows, src.format)
     converted = pipeline_logs.convert(
         rows, src.format, max_sessions=src.max_sessions, visible=private.visible
     )
@@ -1146,10 +1154,14 @@ def _convert_logs(
     return rows, truncated, converted
 
 
-def _refuse_foreign_groups(db: Session, ws: WorkspaceScope, src: PipelineSource) -> None:
-    """Another project's agent runtime log group answers like a missing one."""
+def _refuse_foreign_groups(
+    db: Session, ws: WorkspaceScope, src: PipelineSource, private: CallerSessions
+) -> None:
+    """Another project's agent runtime log group, or a withheld preset's, answers like
+    a missing one."""
     fence = ProjectFence(db, ws.id)
-    foreign = [g for g in src.log_groups if fence.foreign_log_group(g)]
+    foreign = [g for g in src.log_groups
+               if fence.foreign_log_group(g) or private.withholds(g)]
     if foreign:
         raise NotFoundError("pipeline.log_group_not_found",
                             f"log group(s) not found: {', '.join(foreign)}",
@@ -1158,7 +1170,7 @@ def _refuse_foreign_groups(db: Session, ws: WorkspaceScope, src: PipelineSource)
 
 def _read_log_items(
     ws: WorkspaceScope,
-    private: PrivateSessions,
+    private: CallerSessions,
     src: PipelineSource,
     proc: PipelineProcessing,
     *,
@@ -1204,13 +1216,15 @@ def preview_logs(
 ) -> dict[str, Any]:
     """What a logs source reads and extracts right now — the raw newest records
     beside the sessions the format rule turns them into (the converter a run
-    uses), with per-reason parse failures and the field paths seen in records."""
+    uses), with per-reason parse failures and the field paths seen in records.
+    All of it only from records the caller may read (`log_access`)."""
     src = body.source
     if src.type != "logs":
         raise AppError("pipeline.not_logs", "only a logs source can be previewed",
                        status_code=422)
-    _refuse_foreign_groups(db, ws, src)
-    rows, truncated, converted = _convert_logs(ws, _private(request, ws, db), src)
+    private = _private(request, ws, db)
+    _refuse_foreign_groups(db, ws, src, private)
+    rows, truncated, converted = _convert_logs(ws, private, src)
     sessions = [
         {**s, "turns": [{**t, "text": str(t.get("text") or "")[:PREVIEW_TURN_CHARS]}
                         for t in s["turns"]]}
@@ -1257,6 +1271,7 @@ def log_sessions(
     q: str | None = Query(None, max_length=128),
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     """Sessions of `service_name` in the input `log_group`s — the 日志 source of
     a task with no platform agent, in the stream-row shape of
@@ -1268,36 +1283,39 @@ def log_sessions(
     if needle:
         queries["hits"] = log_streams.keyword_query(needle)
     groups = list(dict.fromkeys(log_group))
-    _assert_log_source_in_project(db, ws, service_name, groups)
+    _assert_log_source_in_project(db, ws, service_name, groups, viewer=viewer)
     results = observability.run_insights_queries(
         queries, hours, logs=ws.context.client("logs"), log_groups=groups,
     )
     out = log_streams.sessions_from_rows(
         results["sessions"], results.get("hits"), keyword=needle or None,
-        visible=_private(request, ws, db).visible,
+        visible=_private(request, ws, db).log_session_visible,
     )
     return {**out, "log_group": ", ".join(groups), "hours": hours, "q": needle or None}
 
 
 @router.get("/log-groups")
 def log_groups(
+    request: Request,
     q: str | None = Query(None, max_length=128, pattern=r"^[.\-_/#A-Za-z0-9]*$"),
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     """Log groups whose name contains `q` (case-insensitive), to pick a task's
-    input log groups — never another project's agent runtime group."""
+    input log groups — never another project's agent runtime group, nor a withheld
+    preset's."""
     out = log_streams.list_log_groups(ws.context.client("logs"), q or None)
-    fence = ProjectFence(db, ws.id)
-    if fence.closed:
-        out["log_groups"] = [
-            g for g in out["log_groups"] if not fence.foreign_log_group(g["name"])
-        ]
+    fence, private = ProjectFence(db, ws.id), _private(request, ws, db)
+    out["log_groups"] = [
+        g for g in out["log_groups"]
+        if not fence.foreign_log_group(g["name"]) and not private.withholds(g["name"])
+    ]
     return out
 
 
 @router.get("/log-services")
 def log_services(
+    request: Request,
     hours: int = Query(168, ge=1, le=336),
     q: str | None = Query(None, max_length=128),
     log_group: Annotated[list[LogGroupName] | None, Query(max_length=10)] = None,
@@ -1323,6 +1341,8 @@ def log_services(
     fence = ProjectFence(db, ws.id)
     if fence.closed:  # another project's agent is not an unowned service here
         services = [row for row in services if not fence.foreign_service(row["service_name"])]
+    private = _private(request, ws, db)
+    services = [row for row in services if not private.withholds(row["service_name"])]
     needle = (q or "").strip().lower()
     if needle:
         services = [row for row in services if needle in row["service_name"].lower()]
