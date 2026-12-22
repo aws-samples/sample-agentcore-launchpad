@@ -1032,8 +1032,12 @@ def calibration_history(
     agent_id: str | None = Query(default=None, max_length=32),
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    rows = cal_svc.history(db, ws.id, agent_id, criterion_key)
+    withheld = Withheld(db, viewer, ws.id)
+    # before the status: it is the newest record the caller may read
+    rows = [r for r in cal_svc.history(db, ws.id, agent_id, criterion_key)
+            if not withheld.calibration(r)]
     policy = cal_svc.policy_of(ws.row.release_policy)
     return {
         "criterion_key": criterion_key,

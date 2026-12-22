@@ -7,6 +7,7 @@ administrator, while the same kinds of record about another agent stay.
 Hermetic: every AWS read is replaced.
 """
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -15,8 +16,8 @@ from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.project_scope import project_context
 from app.evaluation import online, pipeline_routers, recommendations, service
 from app.evaluation import routers as eval_routers
-from app.evaluation.models import EvalDataset, EvalRun, OnlineEvalConfig
-from app.models.dlc import AdmissionCandidate, AnnotationTask
+from app.evaluation.models import EvalDataset, EvalPipeline, EvalRun, OnlineEvalConfig
+from app.models.dlc import AdmissionCandidate, AnnotationTask, CalibrationRecord
 from app.models.ledger import Agent, ChatFeedback, ChatMessage, ChatSession
 from app.models.selfservice import Issue
 from app.services import aws_clients
@@ -347,3 +348,125 @@ def test_an_administrators_extraction_from_the_preset_stays_withheld(
     assert _get(member, "/api/eval/datasets")["datasets"] == []
     # nor is the member's own run of the pipeline let into the withheld dataset
     assert _status(member, "POST", f"{url}/run") == 404
+
+
+# ─── calibration history: it quotes a labelling task's samples ───────────────
+UNSET = None
+ADMIN_ONLY_OFF = {"plugin_dir": "/opt/greenlight"}
+
+
+@pytest.fixture
+def calibrations(records):
+    """A verdict over the preset's samples (its own task, and one of a log-source run
+    over it, which has no agent) and one over the member's own agent, newest first."""
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            db.add(AnnotationTask(
+                id="task-logs", workspace_id=DEFAULT_WORKSPACE_ID, agent_id=None,
+                run_id="r-logs", status="closed",
+                items=[{"ref": "1", "session_id": GONE, "input": SECRET}]))
+            for n, (task_id, agent_id, said) in enumerate((
+                    ("task-iss-preset", records.preset, SECRET),
+                    ("task-logs", None, SECRET),
+                    ("task-iss-own", records.own, "leave days?"))):
+                db.add(CalibrationRecord(
+                    id=f"cal-{task_id}", workspace_id=DEFAULT_WORKSPACE_ID,
+                    agent_id=agent_id, task_id=task_id, criterion_key="k1", n=20,
+                    verdict="not_aligned" if said == SECRET else "aligned",
+                    disagreements=[{"ref": "1", "input": said, "answer": said,
+                                    "judge_explanation": said}],
+                    decided_at=datetime(2026, 12, 20 - n, tzinfo=UTC)))
+            db.commit()
+    finally:
+        db.close()
+    return records
+
+
+ALL_CALIBRATIONS = ["cal-task-iss-preset", "cal-task-logs", "cal-task-iss-own"]
+
+
+def test_a_member_reads_no_calibration_over_the_preset(member, calibrations,  # noqa: F811
+                                                       monkeypatch):
+    _setting(monkeypatch, VALID)
+    r = member.get("/api/calibration/k1", headers=HEADERS)
+    assert r.status_code == 200 and SECRET not in r.text, r.text
+    body = r.json()
+    assert [x["id"] for x in body["records"]] == ["cal-task-iss-own"]
+    assert body["status"]["record_id"] == "cal-task-iss-own"  # not a withheld verdict's
+    of_preset = member.get("/api/calibration/k1", headers=HEADERS,
+                           params={"agent_id": calibrations.preset}).json()
+    assert of_preset["records"] == []
+    assert of_preset["status"] == {"calibrated": False, "reason": "never_calibrated"}
+
+
+@pytest.mark.parametrize("who, setting", [
+    ("admin_session", VALID), ("admin_session", UNSET),
+    ("member", UNSET), ("member", ADMIN_ONLY_OFF),
+])
+def test_calibration_history_is_whole_for_everyone_else(request, calibrations, monkeypatch,
+                                                        who, setting):
+    _setting(monkeypatch, setting)
+    body = _get(request.getfixturevalue(who), "/api/calibration/k1")
+    assert [x["id"] for x in body["records"]] == ALL_CALIBRATIONS
+
+
+# ─── a saved pipeline's last run names the sessions it skipped ───────────────
+
+
+@pytest.fixture
+def pipeline(records):
+    """An administrator's pipeline whose last run skipped one session of each kind."""
+    skipped = [{"session_id": s, "reason": "no_exchange"}
+               for s in (STEWARD_SESSION, CHAT, OWN_SESSION)]
+    ids = [STEWARD_SESSION, CHAT, OWN_SESSION]
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            db.add(EvalPipeline(
+                id="pipe-admin", workspace_id=DEFAULT_WORKSPACE_ID, name="p",
+                status="succeeded",
+                config={"source": {"type": "traces"}, "processing": {},
+                        "output": {"dataset_name": "d"}},
+                last_run={
+                    "at": "2026-12-22T00:00:00+00:00", "scanned": 3, "matched": 3,
+                    "added": 0, "skipped": [*skipped, {"session_id": "", "reason": "duplicate"}],
+                    "dataset_id": None, "error": None,
+                    # an AgentCore generation records the ids it sent as well
+                    "generation": {
+                        "session_ids": ids,
+                        "request": {"source": {"selection": {"identifiers": {
+                            "sessionIds": ids}}}},
+                        "error_details": [{"code": "X", "session_ids": ids}]},
+                }))
+            db.commit()
+    finally:
+        db.close()
+
+
+def _last_runs(client):
+    listed = _get(client, "/api/eval/pipelines")["pipelines"]
+    return [listed[0]["last_run"], _get(client, "/api/eval/pipelines/pipe-admin")["last_run"]]
+
+
+def test_a_member_is_shown_no_hidden_session_of_a_pipeline_run(
+        member, pipeline, monkeypatch):  # noqa: F811
+    _setting(monkeypatch, VALID)
+    for last in _last_runs(member):
+        assert [s["session_id"] for s in last["skipped"]] == [OWN_SESSION, ""]
+        assert STEWARD_SESSION not in str(last) and CHAT not in str(last)
+        assert last["generation"]["session_ids"] == [OWN_SESSION]
+        assert (last["scanned"], last["matched"]) == (3, 3)  # counts as recorded
+
+
+@pytest.mark.parametrize("who, setting", [
+    ("admin_session", VALID), ("admin_session", UNSET),
+    ("member", UNSET), ("member", ADMIN_ONLY_OFF),
+])
+def test_everyone_else_is_shown_the_run_as_recorded(request, pipeline, monkeypatch, who,
+                                                    setting):
+    _setting(monkeypatch, setting)
+    for last in _last_runs(request.getfixturevalue(who)):
+        assert [s["session_id"] for s in last["skipped"]] == [
+            STEWARD_SESSION, CHAT, OWN_SESSION, ""]
+        assert last["generation"]["session_ids"] == [STEWARD_SESSION, CHAT, OWN_SESSION]

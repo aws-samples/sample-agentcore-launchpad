@@ -18,7 +18,7 @@ from app.core.project_scope import project_context
 from app.evaluation.models import EvalDataset, EvalRun
 from app.evaluation.pipelines import scenario_id_for
 from app.greenlight_steward.access import conversation_session_ids, withholds_name
-from app.models.dlc import AdmissionCandidate, AnnotationTask
+from app.models.dlc import AdmissionCandidate, AnnotationTask, CalibrationRecord
 from app.models.ledger import Agent
 from app.services.agent_access import HiddenAgents
 from app.services.visibility import Viewer
@@ -169,6 +169,17 @@ class Withheld:
             return True
         return any(isinstance(i, dict) and i.get("session_id") in self.session_ids
                    for i in task.items or [])
+
+    def calibration(self, record: CalibrationRecord) -> bool:
+        """A calibration verdict that quotes the preset's samples: judged by its agent
+        and by its labelling task (a task of a log-source run has no agent)."""
+        if not self._keys:
+            return False
+        if self.agent(record.agent_id):
+            return True
+        with project_context(None):
+            return bool(record.task_id) and self.task(
+                self._db.get(AnnotationTask, record.task_id))
 
     def candidate(self, candidate: AdmissionCandidate | None) -> bool:
         """A golden-set candidate taken from the preset's feedback or issues."""
