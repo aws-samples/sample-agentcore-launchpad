@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
-import { greenlightApi, type GreenlightStatus } from "../../../lib/api/greenlight";
-import { greenlightPath } from "../../../lib/greenlight";
+import { greenlightApi } from "../../../lib/api/greenlight";
+import { greenlightPath, offered } from "../../../lib/greenlight";
 import { useProject } from "../../../workspace/project-context";
 import { Button } from "../../ui";
 
@@ -41,11 +41,6 @@ export function GreenlightEntryButton({
       {t("v2.governance.greenlight")}
     </Button>
   );
-}
-
-/** Greenlight is on here and this caller may use or view it (`admin_only`, `members_read`). */
-export function offered(status: GreenlightStatus): boolean {
-  return status.enabled && !status.restricted;
 }
 
 export function GreenlightEntry({ gatewayId, ready }: { gatewayId: string; ready: boolean }) {

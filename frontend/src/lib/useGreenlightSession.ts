@@ -50,6 +50,8 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // the last delete that was refused, also in `error`; until a conversation is read again
+  const [removeError, setRemoveError] = useState<string | null>(null);
   // the conversation the URL names that does not exist or is not readable here
   const [missingId, setMissingId] = useState<string | null>(null);
   const [acting, setActing] = useState<GreenlightAction | null>(null);
@@ -61,6 +63,7 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   const scopeKey = request.kind === "gateway" ? `gateway:${request.gateway_id}` : "refund_lab";
 
   const load = useCallback(async (id: string) => {
+    setRemoveError(null);
     try {
       const conv = await greenlightApi.conversation(id, project);
       setConversation(conv);
@@ -194,6 +197,7 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
 
   /** Delete one of the caller's own conversations (and its Memory events). */
   const remove = async (id: string) => {
+    setRemoveError(null);
     try {
       await greenlightApi.deleteConversation(id, project);
       if (id === conversationId) {
@@ -207,6 +211,7 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
       if (allChanges !== null) void loadAllChanges();
     } catch (err) {
       setError(errorMessage(err));
+      setRemoveError(errorMessage(err));
     }
   };
 
@@ -258,7 +263,7 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   };
 
   return {
-    conversationId, conversation, rows, changes, input, setInput, busy, error, missingId, acting, cardError,
+    conversationId, conversation, rows, changes, input, setInput, busy, error, removeError, missingId, acting, cardError,
     start, send, decide,
     history, allChanges, loadAllChanges, select, remove,
   };

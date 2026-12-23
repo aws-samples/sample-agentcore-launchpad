@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 
 import {
   greenlightApi,
+  readGreenlightGateway,
   type GreenlightChange,
   type GreenlightPreview,
   type GreenlightScopeChange,
@@ -18,7 +19,8 @@ import { useLoad } from "../hooks";
 import { Alert, Button, Card, Descriptions, PageHeader, Spin, SubTabs } from "../ui";
 import { ChangeCard } from "./greenlight/ChangeCard";
 import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./greenlight/History";
-import { GreenlightReader } from "./greenlight/Reader";
+import { GreenlightProjectList } from "./greenlight/ProjectList";
+import { GreenlightReader, GreenlightReadWorkspace } from "./greenlight/Reader";
 import { GreenlightThread } from "./greenlight/Thread";
 import "./assistant/assistant.css";
 import "./greenlight/greenlight.css";
@@ -27,9 +29,9 @@ import "./greenlight/greenlight.css";
  * Greenlight — AWS Greenlight for Agents for one gateway (`/v2/greenlight`).
  * `?gateway=<id>` opens it for a gateway the workspace manages with a policy engine
  * attached (the governance page links here); without it, the refund lab's scope in its
- * lab project. Every change the steward proposes shows here with its exact command,
- * the model's explanation and a one-time code, and runs only when the user confirms
- * it. `?conversation=<id>` reopens a conversation. A member under `members_read` gets
+ * lab project, and in any other the project's conversations on all gateways. Every
+ * change the steward proposes shows here with its exact command, the model's
+ * explanation and a one-time code, and runs only when the user confirms it. `?conversation=<id>` reopens a conversation. A member under `members_read` gets
  * the read-only page instead (`GreenlightReader`).
  */
 export function V2Greenlight() {
@@ -124,34 +126,67 @@ export function GreenlightGate({
       <Alert tone="info"><span data-testid="greenlight-members-read">{t("v2.greenlight.membersRead")}</span></Alert>
     </div>
   ) : null;
-  if (gatewayId) return <>{note}<GatewayScope gatewayId={gatewayId} project={project} /></>;
+  if (gatewayId) return <>{note}<GatewayScope key={gatewayId} gatewayId={gatewayId} project={project} /></>;
   if (status.refund_lab) {
     return <>{note}<GreenlightScoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} /></>;
   }
   return (
-    <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>
-      <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.pickGateway")}</span>
-    </Alert>
+    <>
+      {note}
+      <div className="v2-greenlight-notice">
+        <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>
+          <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.projectList.start")}</span>
+        </Alert>
+      </div>
+      <GreenlightProjectList project={project} />
+    </>
   );
 }
 
+/** The gateway as it is now. When Greenlight cannot act on it any more, a conversation the
+ *  URL names is still read from the ledger, read-only; a failed read is offered again. */
 function GatewayScope({ gatewayId, project }: { gatewayId: string; project: string | null }) {
   const { t } = useTranslation();
-  const scope = useLoad(() => greenlightApi.gateway(gatewayId, project), `greenlight-gw:${project}:${gatewayId}`);
-  if (scope.loading && !scope.data) return <Spin />;
-  if (scope.error || !scope.data) {
+  const [params] = useSearchParams();
+  const gateway = useLoad(() => readGreenlightGateway(gatewayId, project), `greenlight-gw:${project}:${gatewayId}`);
+  const governance = (
+    <a className="v2-link" href={`/v2/governance?view=gateway&gateway=${encodeURIComponent(gatewayId)}`}>
+      {t("v2.greenlight.openGovernance")}
+    </a>
+  );
+  if (gateway.loading && !gateway.data) return <Spin />;
+  if (gateway.error || !gateway.data) {
     return (
       <Alert
         tone="warn"
-        action={<a className="v2-link" href={`/v2/governance?view=gateway&gateway=${encodeURIComponent(gatewayId)}`}>
-          {t("v2.greenlight.openGovernance")}
-        </a>}
+        action={<>
+          <Button size="sm" onClick={gateway.reload} testId="greenlight-scope-retry">{t("v2.common.retry")}</Button>{" "}
+          {governance}
+        </>}
       >
-        <span data-testid="greenlight-scope-error">{scope.error}</span>
+        <span data-testid="greenlight-scope-error">{gateway.error}</span>
       </Alert>
     );
   }
-  return <GreenlightScoped scope={scope.data} request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />;
+  const request = { kind: "gateway" as const, gateway_id: gatewayId };
+  if (gateway.data.scope) return <GreenlightScoped scope={gateway.data.scope} request={request} project={project} />;
+  if (!params.get("conversation")) {
+    return (
+      <Alert tone="warn" action={governance}>
+        <span data-testid="greenlight-scope-error">{gateway.data.gone}</span>
+      </Alert>
+    );
+  }
+  return (
+    <>
+      <div className="v2-greenlight-notice">
+        <Alert tone="warn" action={governance}>
+          <span data-testid="greenlight-gateway-gone">{t("v2.greenlight.gatewayGone")} {gateway.data.gone}</span>
+        </Alert>
+      </div>
+      <GreenlightReadWorkspace request={request} project={project} gatewayGone />
+    </>
+  );
 }
 
 /** Why the preview cannot be used here — said before any call fails. */

@@ -10,6 +10,7 @@ import type {
   GreenlightConversationStatus,
   GreenlightHistoryItem,
   GreenlightReadOnlyReason,
+  GreenlightStatus,
   GreenlightTranscriptRow,
 } from "./api/greenlight";
 
@@ -18,6 +19,17 @@ export const GREENLIGHT_CHANGE_POLL_MS = 3000;
 /** The Greenlight page for one managed gateway (the governance page links here). */
 export const greenlightPath = (gatewayId: string) =>
   `/v2/greenlight?gateway=${encodeURIComponent(gatewayId)}`;
+
+/** Greenlight is on here and this caller may use or view it (`admin_only`, `members_read`). */
+export function offered(status: GreenlightStatus): boolean {
+  return status.enabled && !status.restricted;
+}
+
+/** One conversation on its gateway's page, in either console (`page` is its Greenlight path). */
+export const conversationPath = (
+  page: "/v2/greenlight" | "/v3/greenlight",
+  item: Pick<GreenlightHistoryItem, "id" | "scope">,
+) => `${page}?${new URLSearchParams({ gateway: item.scope.gateway_id ?? "", conversation: item.id })}`;
 
 export interface GreenlightLiveRow {
   role: "user" | "assistant" | "launchpad" | "tool" | "error";

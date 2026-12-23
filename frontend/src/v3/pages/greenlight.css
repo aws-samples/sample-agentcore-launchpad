@@ -29,6 +29,12 @@
 /* history of the gateway's conversations, and the reading side of a conversation */
 .v3 .v3-greenlight-main { display: grid; gap: 18px; min-width: 0; }
 .v3 .v3-greenlight-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
+/* the page without a gateway: the project's conversations on all of them */
+.v3 .v3-greenlight-whole { display: grid; gap: 14px; }
+.v3 .v3-alert + .v3-greenlight-whole { margin-top: 14px; }
+.v3 .v3-greenlight-listed { display: grid; gap: 10px; }
+.v3 .v3-greenlight-history.whole { max-height: none; }
+.v3 .v3-greenlight-history a.entry { text-decoration: none; }
 .v3 .v3-greenlight-history li { display: flex; gap: 6px; align-items: stretch; }
 .v3 .v3-greenlight-history .entry { flex: 1; min-width: 0; text-align: left; display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--v3-line); border-radius: 8px; background: var(--v3-ink-1); color: inherit; cursor: pointer; font: inherit; }
 .v3 .v3-greenlight-history li[data-current="true"] .entry { border-color: var(--v3-text-3); box-shadow: 0 0 0 2px var(--v3-line-2); }

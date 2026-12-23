@@ -11,10 +11,10 @@ import type {
   GreenlightPreview,
   GreenlightScopeChange,
 } from "../../../lib/api/greenlight";
-import { sortChanges } from "../../../lib/greenlight";
+import { offered, sortChanges } from "../../../lib/greenlight";
 import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
-import { GreenlightEntryButton, offered } from "./GreenlightEntry";
+import { GreenlightEntryButton } from "./GreenlightEntry";
 import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./History";
 import { GreenlightReadThread } from "./Reader";
 import { GreenlightThread } from "./Thread";

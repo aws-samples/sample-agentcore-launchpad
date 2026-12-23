@@ -399,8 +399,34 @@ closes the plugin's run only changes its status, and the lab does Approve, a pol
 Enforce and Switch to enforce in one chat. The page still reopens by itself only an awaiting or
 in-progress conversation of yours (below), never a completed one.
 
-**Opening the page.** A `?conversation=` in the URL wins. Otherwise the page reopens your own
-most recent conversation on this gateway that is awaiting confirmation or in progress and had
+**Without a gateway.** Opened from the menu, the page lists the current project's
+conversations on **every** gateway, most recently active first: title, gateway ID, who started
+it, when, its status, and whether its gateway started over. An entry opens its gateway's page
+at that conversation. A new conversation still starts from a gateway in Gateway governance,
+which the page links to. The list is the console's own records, so it makes no AWS call:
+
+- it shows the gateway's ID, not its name, and keeps the conversations of a gateway that
+  Greenlight can no longer act on (next paragraph);
+- it shows at most the 100 most recently active conversations, and says so when there are more;
+- a conversation that is being deleted is not in it, and neither is a deleted conversation's
+  change card (**All changes on this gateway** still has it);
+- refund lab conversations are not in it: they are on no managed gateway. In the lab's own
+  project the page opens the lab, as before.
+
+**A gateway that is not available any more.** Its conversations stay readable. That is a
+gateway that was deleted, is no longer managed, is not an MCP gateway of this workspace, has no
+policy engine attached, or (with [`isolation`](#running-the-plugin-isolated)) shares its
+engine with another gateway. When the URL names a conversation, whoever operates Greenlight
+then reads the history, the conversation and its changes from the console's own records, and
+the page says that the gateway is not available here and why. Nothing can be started, continued,
+confirmed or rejected; the person who started a conversation can still delete it. Without a
+conversation in the URL the page only says what is wrong with the gateway. When AWS refuses,
+throttles or does not answer, the page says that instead, with **Retry**: it says nothing
+about the gateway. A member who may only read is not affected, because their page never asks
+for the gateway.
+
+**Opening a gateway's page.** A `?conversation=` in the URL wins. Otherwise the page reopens
+your own most recent conversation on this gateway that is awaiting confirmation or in progress and had
 activity in the last 24 hours; otherwise it starts fresh. **New chat** is always there.
 
 **Changes.** The right panel shows the current conversation's changes, plus **All changes on
@@ -569,15 +595,15 @@ source IPs or VPC endpoints refuses the FAS write.
 | confirm a change on a **managed gateway** | `perm:project.use` for the route, then `infra` in the handler, like Gateway governance's own policy writes: `project.write` while the workspace holds one project, an administrator once it holds several (one project's writer never changes the gateway another project runs on) |
 | confirm a change in the **refund lab** | `perm:project.use` for the route, then the lab project's `project.write` (the lab's gateway is bound to that project only) |
 
-With `admin_only: true` every route above except the status needs an administrator
-(403 `greenlight_steward.admin_only`); the status answers a member only `{enabled,
-restricted}`, the page says it is for administrators, and Gateway governance offers no
-Greenlight button. The menu entry stays. (`members_read` changes only this: see
-[Members read only](#members-read-only).) The rest of the console treats the steward preset
-the same way: to a member (and to a member's `/v1` API key) the preset agent and every
-session of a steward conversation read as missing, so it cannot be run or continued from
-Chat or the API, its traces and transcripts do not appear in Observability, and its
-registry record is not listed.
+With `admin_only: true` every route above except the status needs an administrator (403
+`greenlight_steward.admin_only`); the status answers a member only `{enabled,
+restricted}`, the page says it is for administrators, Gateway governance offers no
+Greenlight button, and the menus and ⌘K do not list Greenlight for that member.
+(`members_read` changes only this: see [Members read only](#members-read-only).) The
+rest of the console treats the steward preset the same way: to a member (and to a
+member's `/v1` API key) the preset agent and every session of a steward conversation
+read as missing, so it cannot be run or continued from Chat or the API, its traces and
+transcripts do not appear in Observability, and its registry record is not listed.
 
 The evaluation routes that take a log group or a service name (the runtime-log data
 source and its preview, log sessions, and evaluation runs over a log source) answer a
@@ -653,20 +679,22 @@ turn it on, add the key and restart the backend:
 LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"<plugin>/skills/agent-policies","admin_only":true,"members_read":true}'
 ```
 
-**What a member sees.** Every conversation of the project on that gateway, the existing
-ones too: the history list, the whole transcript, each change with its command, input,
-plan, summary, status and result, and **All changes on this gateway**. That includes
-whatever is written there: the AWS account ID, gateway, policy engine and results bucket
-names, IAM role names in commands and results, the usernames of the people who started or
-decided something, and everything an administrator typed. Error text is shown as it was
-recorded, in results and in the row a failed turn leaves: it can name roles, other server
-paths or why the isolation refused a run. The result of a full Remove lists the names of the
-archived project folders (account, Region, gateway and a hash of the owner). A project
-folder's path on the server is not shown: a member reads `<project>` in its place, an
-administrator the real path. **Read through the existing
-conversations before you turn it on**, and delete the ones members should not read (only
-the person who started a conversation can delete it; its change cards stay and are readable
-under All changes). Administrators see a note on the page that members can read it.
+**What a member sees.** Every conversation of the project, on every gateway, the
+existing ones too: the list of them all, each gateway's history list, the whole
+transcript, each change with its command, input, plan, summary, status and result, and
+**All changes on this gateway**. That includes whatever is written there: the AWS
+account ID, gateway, policy engine and results bucket names, IAM role names in commands
+and results, the usernames of the people who started or decided something, and
+everything an administrator typed. Error text is shown as it was recorded, in results
+and in the row a failed turn leaves: it can name roles, other server paths or why the
+isolation refused a run. The result of a full Remove lists the names of the archived
+project folders (account, Region, gateway and a hash of the owner). A project folder's
+path on the server is not shown: a member reads `<project>` in its place, an
+administrator the real path. **Read through the existing conversations before you turn
+it on**, and delete the ones members should not read (only the person who started a
+conversation can delete it, also when its gateway is not available any more: open it
+from the project's list; its change cards stay and are readable under All changes).
+Administrators see a note on the page that members can read it.
 
 **What a member never gets.** A change's one-time code as such: the field that carries it
 is not sent to them. A code that somebody typed into the chat is ordinary text there, and
@@ -684,9 +712,20 @@ continue it or confirm its changes either: only the person who started a convers
 A waiting change reads "Not confirmed yet". A link to a conversation that was deleted or
 belongs to another project says that it does not exist or cannot be viewed.
 
-**Where they get in.** The Greenlight menu entry (in the sidebar's full module list; a
-member's sidebar shows the everyday modules first) and Gateway governance, where the button
-says **View Greenlight**. The page is marked read-only.
+**Where they get in.** The Greenlight menu entry, which is in the everyday modules a
+member's sidebar starts with and opens the list of the project's conversations on every
+gateway ([above](#conversation-history)), and Gateway governance, where the button says **View
+Greenlight**. The page is marked read-only.
+
+**Who sees the menu entry.** An administrator always does, also while Greenlight is off.
+Anyone else sees it (in the sidebar of either console, simplified or full, and in ⌘K) only
+where they can open the page to use or read it: not while Greenlight is off or its setting
+is invalid, not under `admin_only` without `members_read`, not in a project where they lack
+`project.use` (the project role `viewer`), and not until the status has answered. It is
+asked again when the page loads and when the workspace or project changes, so a member's
+open console follows a changed setting after a reload. Menu settings can hide the entry
+from everyone. This only filters the menu: the page still opens by its URL and says why it
+has nothing to show, and the routes above check every request.
 
 **It works while Greenlight does not.** What a member reads comes from the console's own
 database. The page needs no AWS call and stays readable when the plugin is missing or
@@ -910,7 +949,7 @@ describes one without it.
 | Cancelling an abandoned turn | A turn keeps running after its browser disconnects | A second turn on the same session can run alongside it | Give the turn a cancel flag checked between hand-offs, and refresh its claim while it runs |
 | The credential helper's settings (not used with `isolation`) | The helper reads `config/launchpad.yaml` and the variables Launchpad passes it | A console configured only through other `LAUNCHPAD_*` variables can resolve another workspace and refuse to sign (fail-closed, hard to diagnose) | Pass the helper the resolved workspace context instead of letting it rebuild one |
 | `alignment.digest sizes --read` | The gate takes one value per `--read` (the plugin's option takes several in one) | Repeating `--read` keeps only the last one, so one source is sized at a time | Allow several values after one `--read` |
-| The menu entry and the reserved name | The menu entry shows while Greenlight is off; `greenlight-steward` is reserved only while it is on | An agent created with that name blocks a later install | Show the entry by `status.enabled`; reserve the name always |
+| The reserved name | `greenlight-steward` is reserved only while Greenlight is on | An agent created with that name blocks a later install | Reserve the name always |
 
 ### Before you enable it outside a workshop
 

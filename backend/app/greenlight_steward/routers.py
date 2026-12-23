@@ -190,7 +190,8 @@ def _scope_key(kind: str, gateway_id: str | None) -> tuple[str, str]:
 
 @router.get("/conversations")
 def list_conversations(
-    request: Request, viewer: ViewOnly, kind: Literal["refund_lab", "gateway"] = "refund_lab",
+    request: Request, viewer: ViewOnly,
+    kind: Literal["refund_lab", "gateway", "project"] = "refund_lab",
     gateway_id: str | None = Query(default=None, pattern=GATEWAY_ID),
     db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
@@ -198,10 +199,21 @@ def list_conversations(
     project's), newest activity first, each with who started it, its derived status and
     whether the caller may continue it; ``resume`` names the one the page reopens when
     the URL names none. No AWS call beyond the cached Memory check (``memory``), which a
-    member who may only view is not sent."""
+    member who may only view is not sent.
+
+    ``kind=project`` is every gateway's instead (``gateway_id`` is not used): the ledger
+    only, no AWS call for anyone, so without ``memory``."""
     identity = require_identity(request)
     if not viewer:
         binding.require_enabled()
+    if kind == "project":
+        project = current_project()  # resolved from the caller's membership, never from kind
+        if project is None:
+            raise AppError("greenlight_steward.bad_scope", "a project is required",
+                           status_code=422)
+        listed = history.list_project_conversations(
+            db, ws.id, project, principal_of(identity), view_only=viewer)
+        return history.for_viewer(db, ws.id, listed) if viewer else listed
     scope_kind, scope_ref = _scope_key(kind, gateway_id)
     out = history.list_conversations(db, ws.id, scope_kind, scope_ref, principal_of(identity),
                                      view_only=viewer)

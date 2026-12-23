@@ -10,6 +10,9 @@ be edited. The status is derived from the conversation's changes, never stored:
   ``completed``;
 * else ``in_progress``. There is no "abandoned" state.
 
+Without a gateway the page lists the current project's conversations on all of them
+(``list_project_conversations``).
+
 Read-only (``read_only_reason``): the gateway started over since the conversation began
 (``reset``: a full Remove archived the plugin's project folders), or somebody else started
 it (``not_owner``). The reasons are checked in that order; whichever applies, no turn runs
@@ -30,7 +33,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
@@ -223,6 +226,43 @@ def list_conversations(
     items = [summary(r, grouped.get(r.id, []), principal, moment, view_only=view_only)
              for r in rows]
     return {"items": items, "resume": resumable(items, moment)}
+
+
+def list_project_conversations(
+    db: Session, workspace_id: str, project_id: str, principal: str,
+    *, limit: int = LIST_LIMIT, moment: datetime | None = None, view_only: bool = False,
+) -> dict[str, Any]:
+    """The project's conversations on every gateway of the workspace, newest activity
+    first: what the page shows before a gateway is named. ``capped`` says that older ones
+    were left out; nothing is reopened from here (``resume`` is always null).
+
+    The project is named, not left to the session's project filter alone: without a current
+    project that filter lets the whole workspace through. A gateway that is gone keeps its
+    conversations here, because the ledger does not know and its history still reads. The
+    refund lab's are not on a gateway and are left out (the lab project's page opens them)."""
+    moment = moment or now()
+    limit = max(1, min(limit, LIST_LIMIT))
+    last_seen = func.coalesce(  # ``activity``, in the database
+        GreenlightConversation.last_activity_at, GreenlightConversation.updated_at,
+        GreenlightConversation.created_at)
+    rows = (
+        db.query(GreenlightConversation)
+        .filter(GreenlightConversation.workspace_id == workspace_id,
+                GreenlightConversation.project_id == project_id,
+                GreenlightConversation.scope_kind == "gateway",
+                GreenlightConversation.deleting_at.is_(None))
+        .order_by(last_seen.desc(), GreenlightConversation.id.desc())
+        .limit(limit + 1)
+        .all()
+    )
+    capped, rows = len(rows) > limit, rows[:limit]
+    grouped = changes_by_conversation(db, workspace_id, [r.id for r in rows])
+    return {
+        "items": [summary(r, grouped.get(r.id, []), principal, moment, view_only=view_only)
+                  for r in rows],
+        "resume": None,
+        "capped": capped,
+    }
 
 
 def scope_changes(

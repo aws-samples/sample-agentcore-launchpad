@@ -1436,6 +1436,12 @@ Workspace、网络与存储目录——从不接触数据。路由表归为结�
 | `GET` | `/api/settings/agent-projects` | 管理员（数据：组织管理员不行） | 智能体项目开关：`{allow_default_project, source: console\|env\|config\|default, console_value, env, env_value, default, updated_by, updated_at}`。`allow_default_project` 是生效值（控制台 > 环境变量 `LAUNCHPAD_AGENT_ALLOW_DEFAULT_PROJECT` > `launchpad.yaml` > `false`） |
 | `PUT` | `/api/settings/agent-projects` | 管理员（数据：组织管理员不行） | 请求体 `{allow_default_project: true\|false\|null}`（`null` 清除控制台覆盖值）→ 同 GET 形状；立即生效，记为 `platform.agent_default_project`。打开后，新智能体也可以建在工作空间的 `default` 项目里（不属于任何部门） |
 
+**Greenlight 对话列表**（`greenlight_steward/routers.py`；Greenlight 的其余接口见 [api.md](api.md) 的英文表格）：不带网关打开 Greenlight 页面时显示的列表。
+
+| 方法 | 路径 | 鉴权 | 结果 |
+|---|---|---|---|
+| `GET` | `/api/greenlight-steward/conversations?kind=project` | project.use（项目范围） | 当前项目在所有网关上的对话，最近活动的在前：`{items, resume: null, capped}`，条目字段、拒绝规则和对成员的遮盖都与按网关查询时相同。最多 100 段，`capped` 表示还有更早的没有列出。只读控制台账本，不调用 AWS，因此没有 `memory`；不使用 `gateway_id`。网关已不存在的对话仍会列出；退款实验的对话和正在删除的对话不会。只有这个列表支持 `project` 范围，`/changes` 和新建对话不支持 |
+
 注册错误码：`auth.registration_disabled`（400，认证门未开启或注册已关闭）、
 `auth.invalid_username` / `auth.invalid_email` / `auth.email_domain_blocked` / `auth.weak_password`（400）、
 `auth.username_taken` / `auth.email_taken`（409）。
