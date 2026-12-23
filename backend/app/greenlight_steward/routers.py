@@ -73,7 +73,7 @@ def require_access(request: Request) -> None:
     if _restricted(request, cfg):
         raise AppError(
             "greenlight_steward.admin_only",
-            "Members can only view Greenlight on this console; an administrator operates it."
+            "Members can only view Greenlight on this console."
             if cfg and cfg.members_read
             else "Only administrators may use Greenlight on this console.",
             status_code=403,
@@ -206,7 +206,7 @@ def list_conversations(
     out = history.list_conversations(db, ws.id, scope_kind, scope_ref, principal_of(identity),
                                      view_only=viewer)
     if viewer:
-        return history.without_codes(db, ws.id, out)
+        return history.for_viewer(db, ws.id, out)
     out["memory"] = service.memory_state(db, ws.context)
     return out
 
@@ -225,7 +225,7 @@ def list_changes(
     scope_kind, scope_ref = _scope_key(kind, gateway_id)
     out = history.scope_changes(db, ws.id, scope_kind, scope_ref, principal_of(identity),
                                 view_only=viewer)
-    return history.without_codes(db, ws.id, out) if viewer else out
+    return history.for_viewer(db, ws.id, out) if viewer else out
 
 
 @router.post("/conversations", dependencies=ACCESS)
@@ -260,7 +260,7 @@ def get_conversation(
     # projection says which: ``read_only`` and its reason)
     row = service.visible_conversation(db, ws.id, conversation_id)
     out = service.projection(db, row, principal, view_only=viewer)
-    return history.without_codes(db, ws.id, out) if viewer else out
+    return history.for_viewer(db, ws.id, out) if viewer else out
 
 
 @router.delete("/conversations/{conversation_id}", dependencies=ACCESS)
@@ -366,7 +366,7 @@ def get_change(
     changes.settle_stale(db, row)
     # anyone who reads the conversation reads its cards; the one-time code is the owner's
     out = changes.projection(row, with_code=not viewer and row.owner_principal == principal)
-    return history.without_codes(db, ws.id, out) if viewer else out
+    return history.for_viewer(db, ws.id, out) if viewer else out
 
 
 @router.post("/changes/{change_id}/confirm", dependencies=ACCESS)

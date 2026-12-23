@@ -18,7 +18,7 @@ started it: an apply that closes the plugin's run only changes its status, so a 
 go on to the next change (the lab does Approve, Enforce and Switch to enforce in one).
 
 A member who may only view the steward (``members_read``) reads every conversation, their
-own included, as ``view_only`` and without any one-time code (``without_codes``).
+own included, as ``view_only`` and never with a change's one-time code (``for_viewer``).
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from app.core.errors import AppError
 from app.core.project_scope import project_context
 from app.models.greenlight import GreenlightChange, GreenlightConversation
 
+from . import binding
 from . import changes as changes_mod
 from . import memory as steward_memory
 
@@ -264,23 +265,48 @@ def scope_changes(
     return out
 
 
-# a one-time code standing on its own (``changes.new_code``: six letters or digits)
-_CODE_SHAPE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])")
+# a one-time code in one piece (``changes.new_code``: six letters or digits), also right
+# after a JSON escape, whose own letter or digits would otherwise count as part of it
+_CODE_SHAPE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4}))[A-Za-z0-9]{6}(?![A-Za-z0-9])")
 MASK = "••••••"
 
+# a conversation owner's project folder on the server (``binding.Steward.project_dir``),
+# archived or not and under any data folder: an earlier release may have recorded another.
+# The first group is what stands before the path in the same token (a JSON escape's letter)
+_PATH_CHAR = r"""[^\s"'`\\()=,:;<>]"""
+_NOT_SLASH = _PATH_CHAR.replace("^", "^/")
+_PROJECT_FOLDER = re.compile(
+    rf"(?<!{_PATH_CHAR})({_NOT_SLASH}*)/(?:{_PATH_CHAR}*/)?greenlight-steward/projects/"
+    r"(?:archive/)?[\w.-]*\w")
+PROJECT = "<project>"
 
-def without_codes(db: Session, workspace_id: str, payload: Any) -> Any:
-    """``payload`` with every one-time code of the workspace masked, for a reader who may
-    not confirm. The projections leave the ``code`` field out; a user can still have
-    typed one into the chat, from where it reaches the transcript, the title and what the
-    model writes about a change. A deny-list, so the project filter must not shorten it."""
+
+def without_project_folder(text: str) -> str:
+    """``text`` with every project folder's server path written as ``<project>``."""
+    projects = "/greenlight-steward/projects/"
+    if projects not in text:
+        return text
+    # this installation's own path may hold a space: shorten it to what the pattern takes
+    text = text.replace(f"{binding.STATE_ROOT / 'projects'}/", projects)
+    return _PROJECT_FOLDER.sub(rf"\1{PROJECT}", text)
+
+
+def for_viewer(db: Session, workspace_id: str, payload: Any) -> Any:
+    """``payload`` as a member who may only view reads it (``members_read``): the server's
+    path of a project folder reads ``<project>``, and every one-time code of the workspace
+    is masked where it stands in one piece. The projections leave the ``code`` field out;
+    a user can still have typed a code into the chat, from where it reaches the
+    transcript, the title and what the model writes about a change. The codes are a
+    deny-list, so the project filter must not shorten it."""
     with project_context(None):
         codes = {code.upper() for code in db.scalars(
             select(GreenlightChange.code).where(GreenlightChange.workspace_id == workspace_id))}
 
     def text(value: str) -> str:
         return _CODE_SHAPE.sub(
-            lambda m: MASK if m.group().upper() in codes else m.group(), value)
+            lambda m: MASK if m.group().upper() in codes else m.group(),
+            without_project_folder(value))
 
     def walk(value: Any) -> Any:
         if isinstance(value, str):
@@ -289,7 +315,7 @@ def without_codes(db: Session, workspace_id: str, payload: Any) -> Any:
             return {walk(k): walk(v) for k, v in value.items()}
         return [walk(v) for v in value] if isinstance(value, list) else value
 
-    return walk(payload) if codes else payload
+    return walk(payload)
 
 
 # ---------------------------------------------------------------------------

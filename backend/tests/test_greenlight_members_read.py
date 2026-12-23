@@ -10,6 +10,7 @@ not exist here and boto3 clients cannot be built, so what a member reads needs n
 
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -81,7 +82,8 @@ def me() -> str:
         db.close()
 
 
-def conversation(owner=ADMIN, name="admin", *, project=TEST_PROJECT, pending=True, **over):
+def conversation(owner=ADMIN, name="admin", *, project=TEST_PROJECT, pending=True, code=CODE,
+                 **over):
     """A conversation with one ran change and (``pending``) one that waits; its ids."""
     db = SessionLocal()
     try:
@@ -103,7 +105,7 @@ def conversation(owner=ADMIN, name="admin", *, project=TEST_PROJECT, pending=Tru
                 change = GreenlightChange(
                     workspace_id="default", conversation_id=row.id, owner_principal=owner,
                     kind="enforce", argv=["sh", "scripts/run", "agentcore.deploy", "apply"],
-                    stdin='{"keep": true}', summary="Enforce version 1", code=CODE,
+                    stdin='{"keep": true}', summary="Enforce version 1", code=code,
                     status=status, scope_kind="gateway", scope_ref=GW,
                     plan={"deployment": "d1", "changes": []},
                     result={"exitCode": 0, "result": {"deployed": ["pb_1"]}}
@@ -307,11 +309,105 @@ def test_the_code_is_masked_wherever_it_was_written(member, monkeypatch):
 
 
 def test_a_code_of_another_projects_change_is_masked_too(member, monkeypatch):
+    """The other project's code differs from every code of the reader's own project."""
     _project("alpha")
-    conversation(project="alpha")
-    mine = conversation(pending=False, transcript=[{"role": "user", "text": CODE, "at": "t"}])
+    conversation(project="alpha", code="WX3Y4Z")
+    mine = conversation(transcript=[{"role": "user", "text": "WX3Y4Z not WX3Y4A", "at": "t"}])
     setting(monkeypatch, READS)
-    assert CODE not in get(member, f"/conversations/{mine['conversation']}").text
+    text = get(member, f"/conversations/{mine['conversation']}").json()["transcript"][0]["text"]
+    assert text == "•••••• not WX3Y4A"
+
+
+def edit(ids, *, transcript=None, status="pending", **values):
+    db = SessionLocal()
+    with project_context(TEST_PROJECT):
+        if transcript is not None:
+            db.get(GreenlightConversation, ids["conversation"]).transcript = [
+                {"role": role, "text": text, "at": "t"} for role, text in transcript]
+        for name, value in values.items():
+            setattr(db.get(GreenlightChange, ids[status]), name, value)
+        db.commit()
+    db.close()
+
+
+@pytest.mark.parametrize("before", ["\\n", "\\r", "\\t", "\\u786e\\u8ba4\\u7801", "\\\\n"])
+def test_a_code_right_after_a_json_escape_is_masked(member, monkeypatch, before):
+    ids = conversation()
+    edit(ids, stdin=f'{{"note": "line{before}{CODE}"}}', summary=f"x{before}{CODE}{before}y",
+         argv=["sh", f"--reason={before}{CODE.lower()}"])
+    edit(ids, status="executed", result={"exitCode": 0, "result": f'"…{before}{CODE}"'})
+    setting(monkeypatch, READS)
+    for name, r in reads(member, ids).items():
+        assert CODE not in r.text.upper(), name
+    assert get(member, f"/changes/{ids['pending']}").json()["stdin"] == (
+        f'{{"note": "line{before}••••••"}}')
+
+
+def test_the_mask_leaves_ordinary_text_alone(member, monkeypatch):
+    """Part of a longer word, another six characters after an escape, or a code split on
+    purpose: all stay (docs/greenlight.md says so)."""
+    plain = [f"AB{CODE}", f"{CODE}9", f"n{CODE}", f"u786e{CODE}", "line\\nABC234", "K7P-2QD",
+             "K7P 2QD", "refund \\norder"]
+    ids = conversation()
+    edit(ids, transcript=[("user", text) for text in plain])
+    setting(monkeypatch, READS)
+    rows = get(member, f"/conversations/{ids['conversation']}").json()["transcript"]
+    assert [r["text"] for r in rows] == plain
+
+
+FOLDER = "123456789012-us-east-1-orders-gw-abcdefghij-0123456789abcdef"
+
+
+@pytest.mark.parametrize("root", ["here", "/srv/old release/data", "/srv/old/data"])
+def test_a_member_reads_the_project_folder_as_project(member, monkeypatch, root):
+    """The server's path is not shown, whichever installation recorded it."""
+    if " " in root:  # a path with a space is known only as this installation's own
+        monkeypatch.setattr(binding, "STATE_ROOT", Path(root) / "greenlight-steward")
+    base = str(binding.STATE_ROOT) if root == "here" or " " in root else (
+        f"{root}/greenlight-steward")
+    path = f"{base}/projects/{FOLDER}"
+    ids = conversation()
+    edit(ids, argv=["sh", "scripts/run", "agentcore.deploy", "apply", "--project-dir", path,
+                    "--deployment", "d1"], summary=f"Reads {path}.",
+         transcript=[("assistant", f"See `{path}/plans/d1.json`"),
+                     ("launchpad", f"the turn failed: [Errno 13] denied: '{path}'")])
+    edit(ids, status="executed", result={"exitCode": 1, "result": {
+        "error": f"{path}/.greenlight/config.json: denied",
+        "text": f'{{"a": "x\\n{path}/a", "dir": "{path}"}}',
+        "moved": f"{base}/projects/archive/{FOLDER}-20261220T100000Z"}})
+    setting(monkeypatch, READS)
+    for name, r in reads(member, ids).items():
+        assert r.status_code == 200 and "greenlight-steward/" not in r.text, name
+        assert FOLDER not in r.text and "/srv" not in r.text, name
+    waiting, ran = get(member, f"/conversations/{ids['conversation']}").json()["pending_changes"]
+    assert waiting["command"].replace("'", "") == (
+        "sh scripts/run agentcore.deploy apply --project-dir <project> --deployment d1")
+    assert waiting["summary"] == "Reads <project>."
+    assert ran["result"]["result"] == {
+        "error": "<project>/.greenlight/config.json: denied",
+        "text": '{"a": "x\\n<project>/a", "dir": "<project>"}', "moved": "<project>"}
+    rows = get(member, f"/conversations/{ids['conversation']}").json()["transcript"]
+    assert [r["text"] for r in rows] == [
+        "See `<project>/plans/d1.json`", "the turn failed: [Errno 13] denied: '<project>'"]
+
+
+def test_the_project_folder_is_hidden_when_no_code_is_on_record(monkeypatch):
+    db = SessionLocal()
+    try:
+        path = binding.STATE_ROOT / "projects" / FOLDER
+        assert history.for_viewer(db, "default", {"text": f"in {path}"}) == {
+            "text": "in <project>"}
+    finally:
+        db.close()
+
+
+def test_an_administrator_still_reads_the_real_folder(admin_session, monkeypatch):
+    path = f"{binding.STATE_ROOT}/projects/{FOLDER}"
+    ids = conversation()
+    edit(ids, argv=["sh", "--project-dir", path])
+    usable(monkeypatch)
+    setting(monkeypatch, READS)
+    assert path in get(admin_session, f"/changes/{ids['pending']}").json()["command"]
 
 
 # ─── what a member cannot do ─────────────────────────────────────────────────
