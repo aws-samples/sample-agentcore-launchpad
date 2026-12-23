@@ -58,6 +58,8 @@ export function GreenlightReadWorkspace({ request, project, gatewayGone = false 
   const { t } = useTranslation();
   const s = useGreenlightSession(request, project);
   const view = readerView(s);
+  // a missing conversation has its own text below; a refused delete is still said
+  const error = view === "missing" ? s.removeError : s.error;
   const [tab, setTab] = useState<"conversation" | "all">("conversation");
   return (
     <div className="v2-greenlight-grid">
@@ -67,9 +69,7 @@ export function GreenlightReadWorkspace({ request, project, gatewayGone = false 
             onDelete={gatewayGone ? s.remove : undefined} viewOnly={gatewayGone || undefined} />
         </Card>
         <Card title={t("v2.greenlight.threadTitle")} testId="greenlight-thread-card">
-          {s.error && view !== "missing" && (
-            <div style={{ marginBottom: 12 }}><Alert tone="error">{s.error}</Alert></div>
-          )}
+          {error && <div style={{ marginBottom: 12 }}><Alert tone="error">{error}</Alert></div>}
           {view === "none" ? (
             <div className="v2-muted" data-testid="greenlight-start">{t("v2.greenlight.viewer.startHint")}</div>
           ) : view === "missing" ? (

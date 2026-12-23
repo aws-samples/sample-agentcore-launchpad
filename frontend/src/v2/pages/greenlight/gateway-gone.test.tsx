@@ -100,7 +100,9 @@ describe.each(consoles)("$name, the gateway is not usable any more", ({ id, Gate
     load.state = GONE;
     const html = open(Gate, "&conversation=v1");
     expect(html).toContain(`data-testid="${id}-gateway-gone"`);
-    expect(html).toContain("This gateway is not available here, so this conversation can only be read.");
+    // and which of the reasons it is, as the backend's answer reads
+    expect(html).toContain(
+      "This gateway is not available here, so this conversation can only be read. That gateway was not found in this workspace.");
     for (const text of ["Cap refunds at the order", "Proposed two policies.", "Not mine", "Enforce it", "sh scripts/run x"]) {
       expect(html).toContain(text);
     }
@@ -133,8 +135,9 @@ describe.each(consoles)("$name, the gateway is not usable any more", ({ id, Gate
 
   it("says so in Chinese", async () => {
     await i18n.changeLanguage("zh-CN");
-    load.state = GONE;
-    expect(open(Gate, "&conversation=v1")).toContain("这个网关在这里不可用，因此这段对话只能查看。");
+    load.state = { ...GONE, data: { gone: "请先在网关治理页面为该网关关联策略引擎。" } };
+    expect(open(Gate, "&conversation=v1")).toContain(
+      "这个网关在这里不可用，因此这段对话只能查看。 请先在网关治理页面为该网关关联策略引擎。");
   });
 
   it.each([["", "without a conversation"], ["&conversation=v1", "with one"]])(

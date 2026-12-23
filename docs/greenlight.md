@@ -418,7 +418,7 @@ gateway that was deleted, is no longer managed, is not an MCP gateway of this wo
 policy engine attached, or (with [`isolation`](#running-the-plugin-isolated)) shares its
 engine with another gateway. When the URL names a conversation, whoever operates Greenlight
 then reads the history, the conversation and its changes from the console's own records, and
-one sentence says that the gateway is not available here. Nothing can be started, continued,
+the page says that the gateway is not available here and why. Nothing can be started, continued,
 confirmed or rejected; the person who started a conversation can still delete it. Without a
 conversation in the URL the page only says what is wrong with the gateway. When AWS refuses,
 throttles or does not answer, the page says that instead, with **Retry**: it says nothing

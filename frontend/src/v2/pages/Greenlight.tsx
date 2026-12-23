@@ -181,7 +181,7 @@ function GatewayScope({ gatewayId, project }: { gatewayId: string; project: stri
     <>
       <div className="v2-greenlight-notice">
         <Alert tone="warn" action={governance}>
-          <span data-testid="greenlight-gateway-gone">{t("v2.greenlight.gatewayGone")}</span>
+          <span data-testid="greenlight-gateway-gone">{t("v2.greenlight.gatewayGone")} {gateway.data.gone}</span>
         </Alert>
       </div>
       <GreenlightReadWorkspace request={request} project={project} gatewayGone />

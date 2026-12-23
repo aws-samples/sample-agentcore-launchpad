@@ -176,7 +176,7 @@ function GatewayScope({ gatewayId, project }: { gatewayId: string; project: stri
   }
   return (
     <>
-      {say(<span data-testid="v3-greenlight-gateway-gone">{t("v2.greenlight.gatewayGone")}</span>)}
+      {say(<span data-testid="v3-greenlight-gateway-gone">{t("v2.greenlight.gatewayGone")} {gateway.data.gone}</span>)}
       <ReadWorkspace request={request} project={project} gatewayGone />
     </>
   );
@@ -669,6 +669,8 @@ function ReadWorkspace({ request, project, gatewayGone = false }: {
   const { t } = useTranslation();
   const s = useGreenlightSession(request, project);
   const view = readerView(s);
+  // a missing conversation has its own text below; a refused delete is still said
+  const error = view === "missing" ? s.removeError : s.error;
   const [tab, setTab] = useState<"conversation" | "all">("conversation");
   return (
     <div className="v3-greenlight-grid">
@@ -678,7 +680,7 @@ function ReadWorkspace({ request, project, gatewayGone = false }: {
             onDelete={gatewayGone ? s.remove : undefined} viewOnly={gatewayGone || undefined} />
         </Panel>
         <Panel title={t("v2.greenlight.threadTitle")}>
-          {s.error && view !== "missing" && <Notice s="act">{s.error}</Notice>}
+          {error && <Notice s="act">{error}</Notice>}
           {view === "none" ? (
             <p className="v3-greenlight-hint" data-testid="v3-greenlight-start">{t("v2.greenlight.viewer.startHint")}</p>
           ) : view === "missing" ? (
