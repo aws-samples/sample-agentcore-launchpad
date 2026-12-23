@@ -405,14 +405,25 @@ it, when, its status, and whether its gateway started over. An entry opens its g
 at that conversation. A new conversation still starts from a gateway in Gateway governance,
 which the page links to. The list is the console's own records, so it makes no AWS call:
 
-- it shows the gateway's ID, not its name, and keeps the conversations of a gateway that has
-  since been deleted. A member who may only read opens those too; for anyone who operates
-  Greenlight, the page then says that the gateway cannot be found;
+- it shows the gateway's ID, not its name, and keeps the conversations of a gateway that
+  Greenlight can no longer act on (next paragraph);
 - it shows at most the 100 most recently active conversations, and says so when there are more;
 - a conversation that is being deleted is not in it, and neither is a deleted conversation's
   change card (**All changes on this gateway** still has it);
 - refund lab conversations are not in it: they are on no managed gateway. In the lab's own
   project the page opens the lab, as before.
+
+**A gateway that is not available any more.** Its conversations stay readable. That is a
+gateway that was deleted, is no longer managed, is not an MCP gateway of this workspace, has no
+policy engine attached, or (with [`isolation`](#running-the-plugin-isolated)) shares its
+engine with another gateway. When the URL names a conversation, whoever operates Greenlight
+then reads the history, the conversation and its changes from the console's own records, and
+one sentence says that the gateway is not available here. Nothing can be started, continued,
+confirmed or rejected; the person who started a conversation can still delete it. Without a
+conversation in the URL the page only says what is wrong with the gateway. When AWS refuses,
+throttles or does not answer, the page says that instead, with **Retry**: it says nothing
+about the gateway. A member who may only read is not affected, because their page never asks
+for the gateway.
 
 **Opening a gateway's page.** A `?conversation=` in the URL wins. Otherwise the page reopens
 your own most recent conversation on this gateway that is awaiting confirmation or in progress and had
@@ -681,7 +692,8 @@ project folders (account, Region, gateway and a hash of the owner). A project fo
 path on the server is not shown: a member reads `<project>` in its place, an
 administrator the real path. **Read through the existing conversations before you turn
 it on**, and delete the ones members should not read (only the person who started a
-conversation can delete it; its change cards stay and are readable under All changes).
+conversation can delete it, also when its gateway is not available any more: open it
+from the project's list; its change cards stay and are readable under All changes).
 Administrators see a note on the page that members can read it.
 
 **What a member never gets.** A change's one-time code as such: the field that carries it

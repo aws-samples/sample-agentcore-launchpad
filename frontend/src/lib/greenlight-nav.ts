@@ -44,11 +44,12 @@ function settle(next: typeof answer): void {
   listeners.forEach((notify) => notify());
 }
 
-/** Ask, and keep the answer; until it is there nothing is offered, and one that a later
- *  question overtook is dropped. No AWS call. */
+/** Ask, and keep the answer. Asked again for the same caller, workspace and project (a shell
+ *  mounted again), the earlier answer stands until this one is there; for any other nothing
+ *  is offered meanwhile. One that a later question overtook is dropped. No AWS call. */
 export async function loadGreenlightOffer(question: GreenlightQuestion): Promise<void> {
   const turn = ++latest;
-  settle(null);
+  if (answer !== null && answer.key !== question.key) settle(null);
   let value = false;
   try {
     value = offered(await greenlightApi.status(question.projectId));
@@ -58,10 +59,11 @@ export async function loadGreenlightOffer(question: GreenlightQuestion): Promise
   if (turn === latest) settle({ key: question.key, offered: value });
 }
 
-/** Test hook: forget the kept answer. */
-export function resetGreenlightOfferForTests(): void {
+/** Drop the kept answer, and one on its way: the caller is now somewhere nothing is asked,
+ *  so what held before must not show when they come back. */
+export function forgetGreenlightOffer(): void {
   latest += 1;
-  settle(null);
+  if (answer !== null) settle(null);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -80,6 +82,7 @@ export function useGreenlightListed(): boolean {
   const projectId = question?.projectId ?? null;
   useEffect(() => {
     if (key !== null && projectId !== null) void loadGreenlightOffer({ key, projectId });
+    else forgetGreenlightOffer();
   }, [key, projectId]);
   return isAdmin || (key !== null && kept?.key === key && kept.offered);
 }

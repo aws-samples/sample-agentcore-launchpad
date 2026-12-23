@@ -15,7 +15,7 @@ import { WorkspaceContext, type WorkspaceContextValue } from "../workspace/works
 import type { Workspace } from "./api";
 import { greenlightApi, type GreenlightStatus } from "./api/greenlight";
 import type { AccessProject } from "./api/projects";
-import { greenlightQuestion, loadGreenlightOffer, resetGreenlightOfferForTests } from "./greenlight-nav";
+import { forgetGreenlightOffer, greenlightQuestion, loadGreenlightOffer } from "./greenlight-nav";
 import { setNavMode } from "./nav-mode";
 
 // The Greenlight entry of both consoles' menus and ⌘K: whoever may neither use nor read
@@ -145,7 +145,7 @@ beforeAll(async () => {
 beforeEach(() => {
   menu.hidden = null;
   status.mockReset();
-  resetGreenlightOfferForTests();
+  forgetGreenlightOffer();
 });
 
 afterEach(() => closePalette());

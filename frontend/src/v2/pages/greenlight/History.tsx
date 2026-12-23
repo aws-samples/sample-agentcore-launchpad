@@ -13,8 +13,13 @@ import {
 import { Alert, Button, Confirm, Tag } from "../../ui";
 import { ChangeCard } from "./ChangeCard";
 
-/** What a list says about one conversation; `gateway` where it spans several of them. */
-export function HistoryEntry({ item, gateway = false }: { item: GreenlightHistoryItem; gateway?: boolean }) {
+/** What a list says about one conversation; `gateway` where it spans several of them,
+ *  `viewOnly` where nothing can be confirmed, whoever reads. */
+export function HistoryEntry({ item, gateway = false, viewOnly = item.read_only_reason === "view_only" }: {
+  item: GreenlightHistoryItem;
+  gateway?: boolean;
+  viewOnly?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <>
@@ -26,7 +31,7 @@ export function HistoryEntry({ item, gateway = false }: { item: GreenlightHistor
         </span>
         <span>{formatStarted(item.created_at)}</span>
         <Tag tone={statusTone(item.status)}>
-          {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
+          {t(readerKey(statusKey(item.status), viewOnly))}
         </Tag>
         {startedOver(item) && (
           <Tag tone="gray" testId="greenlight-history-reset">{t("v2.greenlight.history.startedOver")}</Tag>
@@ -44,12 +49,15 @@ export function GreenlightHistoryList({
   currentId,
   onOpen,
   onDelete,
+  viewOnly,
 }: {
   history: GreenlightHistory | null;
   currentId: string | null;
   onOpen: (id: string) => void;
   /** absent for a member who may only view */
   onDelete?: (id: string) => Promise<void>;
+  /** nothing here can be confirmed (a gateway that is not available any more) */
+  viewOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const [deleting, setDeleting] = useState<GreenlightHistoryItem | null>(null);
@@ -66,7 +74,7 @@ export function GreenlightHistoryList({
               data-testid={`greenlight-history-${item.id}`}>
               <button type="button" className="entry" aria-current={item.id === currentId}
                 onClick={() => onOpen(item.id)}>
-                <HistoryEntry item={item} />
+                <HistoryEntry item={item} viewOnly={viewOnly} />
               </button>
               {onDelete && canDelete(item) && (
                 <button type="button" className="delete" aria-label={t("v2.greenlight.history.delete")}

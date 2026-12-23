@@ -2,7 +2,7 @@ import "./chat.css";
 import "./greenlight.css";
 
 import { ArrowUp, Plus, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -10,6 +10,7 @@ import { Markdown } from "../../components/Markdown";
 import { useFollowBottom } from "../../lib/useFollowBottom";
 import {
   greenlightApi,
+  readGreenlightGateway,
   type GreenlightChange,
   type GreenlightChangeStatus,
   type GreenlightConversation,
@@ -146,21 +147,39 @@ export function V3GreenlightGate({
   );
 }
 
+/** The gateway as it is now. When Greenlight cannot act on it any more, a conversation the
+ *  URL names is still read from the ledger, read-only; a failed read is offered again. */
 function GatewayScope({ gatewayId, project }: { gatewayId: string; project: string | null }) {
   const { t } = useTranslation();
-  const scope = useLoad(() => greenlightApi.gateway(gatewayId, project), `greenlight-gw:${project}:${gatewayId}`);
-  if (scope.loading && !scope.data) return <Skeleton />;
-  if (scope.error || !scope.data) {
-    return (
-      <Notice s="wait">
-        <span data-testid="v3-greenlight-scope-error">{scope.error}</span>{" "}
-        <Link to={`/v2/governance?view=gateway&gateway=${encodeURIComponent(gatewayId)}`} style={{ textDecoration: "underline" }}>
-          {t("v2.greenlight.openGovernance")}
-        </Link>
-      </Notice>
-    );
+  const [params] = useSearchParams();
+  const gateway = useLoad(() => readGreenlightGateway(gatewayId, project), `greenlight-gw:${project}:${gatewayId}`);
+  const governance = (
+    <Link to={`/v2/governance?view=gateway&gateway=${encodeURIComponent(gatewayId)}`} style={{ textDecoration: "underline" }}>
+      {t("v2.greenlight.openGovernance")}
+    </Link>
+  );
+  // in a grid of its own: it can follow the note that members read the page
+  const say = (what: ReactNode) => (
+    <div className="v3-greenlight-whole"><Notice s="wait">{what}{" "}{governance}</Notice></div>
+  );
+  if (gateway.loading && !gateway.data) return <Skeleton />;
+  if (gateway.error || !gateway.data) {
+    return say(<>
+      <span data-testid="v3-greenlight-scope-error">{gateway.error}</span>{" "}
+      <Btn size="sm" onClick={gateway.reload} data-testid="v3-greenlight-scope-retry">{t("v2.common.retry")}</Btn>
+    </>);
   }
-  return <Scoped scope={scope.data} request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />;
+  const request = { kind: "gateway" as const, gateway_id: gatewayId };
+  if (gateway.data.scope) return <Scoped scope={gateway.data.scope} request={request} project={project} />;
+  if (!params.get("conversation")) {
+    return say(<span data-testid="v3-greenlight-scope-error">{gateway.data.gone}</span>);
+  }
+  return (
+    <>
+      {say(<span data-testid="v3-greenlight-gateway-gone">{t("v2.greenlight.gatewayGone")}</span>)}
+      <ReadWorkspace request={request} project={project} gatewayGone />
+    </>
+  );
 }
 
 export function V3PreviewNotice({ preview }: { preview: GreenlightPreview }) {
@@ -623,9 +642,9 @@ export function V3GreenlightReader({ gatewayId, refundLab, project }: {
     <>
       <Notice><span data-testid="v3-greenlight-view-only">{t("v2.greenlight.viewer.banner")}</span></Notice>
       {gatewayId ? (
-        <ReaderWorkspace request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />
+        <ReadWorkspace request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />
       ) : refundLab ? (
-        <ReaderWorkspace request={{ kind: "refund_lab" }} project={project} />
+        <ReadWorkspace request={{ kind: "refund_lab" }} project={project} />
       ) : (
         <div className="v3-greenlight-whole">
           <V3GreenlightProjectList project={project} />
@@ -639,7 +658,14 @@ export function V3GreenlightReader({ gatewayId, refundLab, project }: {
   );
 }
 
-function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest; project: string | null }) {
+/** The V3 twin of V2's `GreenlightReadWorkspace`: the ledger's history, one conversation and
+ *  its changes, for a member who may only view, or (`gatewayGone`) for whoever operates
+ *  Greenlight when it can no longer act on the gateway; those may delete their own. */
+function ReadWorkspace({ request, project, gatewayGone = false }: {
+  request: GreenlightScopeRequest;
+  project: string | null;
+  gatewayGone?: boolean;
+}) {
   const { t } = useTranslation();
   const s = useGreenlightSession(request, project);
   const view = readerView(s);
@@ -648,7 +674,8 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
     <div className="v3-greenlight-grid">
       <div className="v3-greenlight-main">
         <Panel title={t("v2.greenlight.history.title")}>
-          <V3GreenlightHistory history={s.history} currentId={s.conversationId} onOpen={s.select} />
+          <V3GreenlightHistory history={s.history} currentId={s.conversationId} onOpen={s.select}
+            onDelete={gatewayGone ? s.remove : undefined} viewOnly={gatewayGone || undefined} />
         </Panel>
         <Panel title={t("v2.greenlight.threadTitle")}>
           {s.error && view !== "missing" && <Notice s="act">{s.error}</Notice>}
@@ -657,7 +684,7 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
           ) : view === "missing" ? (
             <Notice><span data-testid="v3-greenlight-missing">{t("v2.greenlight.viewer.missing")}</span></Notice>
           ) : view === "open" && s.conversation ? (
-            <V3GreenlightReadThread conversation={s.conversation} rows={s.rows} />
+            <V3GreenlightReadThread conversation={s.conversation} rows={s.rows} gatewayGone={gatewayGone} />
           ) : view === "loading" ? (
             <Skeleton />
           ) : null}
@@ -700,20 +727,24 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
   );
 }
 
-/** One conversation to read: its rows, and where the composer would be, why there is none. */
-export function V3GreenlightReadThread({ conversation, rows }: {
+/** One conversation to read: its rows, and where the composer would be, why there is none
+ *  (`gatewayGone`: the page says it above). */
+export function V3GreenlightReadThread({ conversation, rows, gatewayGone = false }: {
   conversation: GreenlightConversation;
   rows: GreenlightLiveRow[];
+  gatewayGone?: boolean;
 }) {
   const { t } = useTranslation();
   return (
     <div className="v3-greenlight-thread">
       <V3GreenlightTranscript rows={rows} viewOnly empty={t("v2.greenlight.viewer.emptyThread")}
         user={conversation.owned ? null : conversation.owner} />
-      <p className="v3-greenlight-hint" data-testid="v3-greenlight-readonly"
-        data-reason={conversation.read_only_reason ?? undefined}>
-        {t("v2.greenlight.history.readOnly.view_only")}
-      </p>
+      {!gatewayGone && (
+        <p className="v3-greenlight-hint" data-testid="v3-greenlight-readonly"
+          data-reason={conversation.read_only_reason ?? undefined}>
+          {t("v2.greenlight.history.readOnly.view_only")}
+        </p>
+      )}
     </div>
   );
 }

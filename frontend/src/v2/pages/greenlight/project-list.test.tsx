@@ -23,11 +23,13 @@ vi.mock("react", async (original) => ({ ...(await original<object>()), useLayout
 const load = vi.hoisted(() => ({
   state: { data: null as unknown, error: null as string | null, loading: true },
   keys: [] as string[],
+  fetchers: [] as (() => Promise<unknown>)[],
 }));
 const canned = vi.hoisted(() => (original: object) => ({
   ...original,
-  useLoad: (_fetch: unknown, key: string) => {
+  useLoad: (fetcher: () => Promise<unknown>, key: string) => {
     load.keys.push(key);
+    load.fetchers.push(fetcher);
     return { ...load.state, failure: null, reload: () => undefined };
   },
 }));
@@ -73,7 +75,27 @@ beforeAll(async () => {
 beforeEach(async () => {
   load.state = { data: null, error: null, loading: true };
   load.keys = [];
+  load.fetchers = [];
   await i18n.changeLanguage("en");
+});
+
+describe.each(cases)("$name asks", ({ Gate, status }) => {
+  it("for the project the page shows", async () => {
+    const ask = vi.spyOn(greenlightApi, "projectHistory").mockResolvedValue(listed([]));
+    open(Gate, status);
+    expect(load.fetchers).toHaveLength(1);
+    await load.fetchers[0]();
+    expect(ask.mock.calls).toEqual([["p1"]]);
+    ask.mockRestore();
+  });
+});
+
+describe.each(consoles)("$name tells whoever operates that members can read the page", ({ id, Gate }) => {
+  it.each([["without a gateway", null], ["on a gateway", "orders-gw-abcdefghij"]])("%s", (_where, gatewayId) => {
+    const note = `data-testid="${id}-members-read"`;
+    expect(open(Gate, { ...OPERATOR, admin_only: true, members_read: true } as GreenlightStatus, gatewayId)).toContain(note);
+    expect(open(Gate, { ...OPERATOR, admin_only: true, members_read: false } as GreenlightStatus, gatewayId)).not.toContain(note);
+  });
 });
 
 describe.each(cases)("$name without a gateway, for $caller", ({ page, id, Gate, status }) => {

@@ -28,9 +28,9 @@ export function GreenlightReader({ gatewayId, refundLab, project }: {
         <Alert tone="info"><span data-testid="greenlight-view-only">{t("v2.greenlight.viewer.banner")}</span></Alert>
       </div>
       {gatewayId ? (
-        <ReaderWorkspace request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />
+        <GreenlightReadWorkspace request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />
       ) : refundLab ? (
-        <ReaderWorkspace request={{ kind: "refund_lab" }} project={project} />
+        <GreenlightReadWorkspace request={{ kind: "refund_lab" }} project={project} />
       ) : (
         <>
           <GreenlightProjectList project={project} />
@@ -44,7 +44,17 @@ export function GreenlightReader({ gatewayId, refundLab, project }: {
   );
 }
 
-function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest; project: string | null }) {
+/**
+ * The history, one conversation and its changes, from the ledger alone: nothing starts,
+ * continues, confirms or rejects. For a member who may only view, and (`gatewayGone`) for
+ * whoever operates Greenlight when it can no longer act on the gateway: they may still
+ * delete a conversation they started, as on the gateway's own page.
+ */
+export function GreenlightReadWorkspace({ request, project, gatewayGone = false }: {
+  request: GreenlightScopeRequest;
+  project: string | null;
+  gatewayGone?: boolean;
+}) {
   const { t } = useTranslation();
   const s = useGreenlightSession(request, project);
   const view = readerView(s);
@@ -53,7 +63,8 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
     <div className="v2-greenlight-grid">
       <div>
         <Card title={t("v2.greenlight.history.title")} testId="greenlight-history-card">
-          <GreenlightHistoryList history={s.history} currentId={s.conversationId} onOpen={s.select} />
+          <GreenlightHistoryList history={s.history} currentId={s.conversationId} onOpen={s.select}
+            onDelete={gatewayGone ? s.remove : undefined} viewOnly={gatewayGone || undefined} />
         </Card>
         <Card title={t("v2.greenlight.threadTitle")} testId="greenlight-thread-card">
           {s.error && view !== "missing" && (
@@ -64,7 +75,7 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
           ) : view === "missing" ? (
             <Alert tone="info"><span data-testid="greenlight-missing">{t("v2.greenlight.viewer.missing")}</span></Alert>
           ) : view === "open" && s.conversation ? (
-            <GreenlightReadThread conversation={s.conversation} rows={s.rows} />
+            <GreenlightReadThread conversation={s.conversation} rows={s.rows} gatewayGone={gatewayGone} />
           ) : view === "loading" ? (
             <Spin />
           ) : null}
@@ -103,19 +114,23 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
   );
 }
 
-/** One conversation to read: its rows, and where the composer would be, why there is none. */
-export function GreenlightReadThread({ conversation, rows }: {
+/** One conversation to read: its rows, and where the composer would be, why there is none
+ *  (`gatewayGone`: the page says it above). */
+export function GreenlightReadThread({ conversation, rows, gatewayGone = false }: {
   conversation: GreenlightConversation;
   rows: GreenlightLiveRow[];
+  gatewayGone?: boolean;
 }) {
   const { t } = useTranslation();
   return (
     <>
       <GreenlightTranscript rows={rows} viewOnly empty={t("v2.greenlight.viewer.emptyThread")}
         user={conversation.owned ? t("v2.greenlight.you") : conversation.owner} />
-      <div className="v2-muted" data-testid="greenlight-readonly" data-reason={conversation.read_only_reason ?? undefined}>
-        {t("v2.greenlight.history.readOnly.view_only")}
-      </div>
+      {!gatewayGone && (
+        <div className="v2-muted" data-testid="greenlight-readonly" data-reason={conversation.read_only_reason ?? undefined}>
+          {t("v2.greenlight.history.readOnly.view_only")}
+        </div>
+      )}
     </>
   );
 }

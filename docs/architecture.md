@@ -5778,8 +5778,10 @@ Greenlight is one of the essentials, and the one entry that also depends on the 
 both shells and their ⌘K drop it for a non-administrator unless
 `GET /api/greenlight-steward` answered, for the current project, that they may use or read
 it (`useGreenlightListed` in `lib/greenlight-nav.ts`, applied by `withGreenlightHidden` in
-`v2/nav.ts`). Nothing is asked for an administrator or without `project.use`; loading and
-failed read as not listed, unlike Menu settings, whose failed read hides nothing.
+`v2/nav.ts`). Nothing is asked for an administrator or without `project.use`. Until the
+first answer for this user, workspace and project, and after a failed one, it is not listed
+(unlike Menu settings, whose failed read hides nothing); a shell mounted again asks again and
+keeps the answer it has for the same three meanwhile.
 
 **PII protection (T12).** `AgentSpec.guardrail` (`{enabled, mode}`, off by default)
 opts an agent into screening by the **platform**, not by the agent: a managed Harness
@@ -7297,7 +7299,10 @@ none (`GET /conversations` → `resume`). Without a gateway in the URL the page 
 current project's conversations on every gateway (`GET /conversations?kind=project` →
 `list_project_conversations`; the refund lab's project opens the lab instead): the ledger
 alone, sorted and cut to 100 in the database, with the project taken from the caller's
-resolved membership and required. The transcript also stores one row per tool call
+resolved membership and required. When Greenlight can no longer act on a gateway (the scope
+route's definite codes, `readGreenlightGateway`), the page reads a conversation the URL names
+from the ledger, with nothing to operate but the owner's delete; an AWS failure is shown as
+one, with a retry. The transcript also stores one row per tool call
 (name and success only). Conversations are deleted 90 days after their last activity
 (scheduler task `greenlight.retention`), or by their owner at once, together with their
 Memory events; change cards and audit records stay (changes carry their own scope).

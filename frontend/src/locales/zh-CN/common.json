@@ -13215,6 +13215,7 @@
       },
       "descGateway": "网关 {{gateway}} · 你是它的策略所有者：助手运行 AWS Greenlight for Agents 并提出方案；你在这里确认之前，网关上什么都不会变。",
       "pickGateway": "请从网关治理页面的某个网关打开 Greenlight：先纳管网关、关联策略引擎，再选择 Greenlight。",
+      "gatewayGone": "这个网关在这里不可用，因此这段对话只能查看。",
       "openGovernance": "打开网关治理",
       "preview": {
         "region": "AWS Greenlight for Agents（预览版）在 {{region}} 不可用，只在 {{regions}} 提供。",

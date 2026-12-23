@@ -207,6 +207,28 @@ export interface GreenlightProjectHistory extends GreenlightHistory {
   capped: boolean;
 }
 
+/**
+ * The backend's definite answers that Greenlight cannot act on a gateway: deleted, no
+ * longer managed, its policy engine detached or (isolated) shared, or not an MCP gateway of
+ * this workspace. Anything else (AWS refused, throttled or did not answer) says nothing
+ * about the gateway.
+ */
+const GATEWAY_GONE: ReadonlySet<string> = new Set([
+  "gateway_not_found", "gateway_not_managed", "no_policy_engine", "engine_shared", "gateway_unsupported",
+].map((code) => `greenlight_steward.${code}`));
+
+/** A gateway's scope, or why Greenlight cannot act on it. A failed read is neither: it throws. */
+export type GreenlightGatewayRead = { scope: GreenlightScopeInfo; gone?: undefined } | { scope?: undefined; gone: string };
+
+export async function readGreenlightGateway(gatewayId: string, project: string | null): Promise<GreenlightGatewayRead> {
+  try {
+    return { scope: await greenlightApi.gateway(gatewayId, project) };
+  } catch (err) {
+    if (err instanceof ApiError && GATEWAY_GONE.has(err.code)) return { gone: err.message };
+    throw err;
+  }
+}
+
 /** A change of the gateway's "all changes" list, with the conversation that produced it. */
 export interface GreenlightScopeChange extends GreenlightChange {
   conversation: { id: string; exists: boolean; title: string; owner: string | null };

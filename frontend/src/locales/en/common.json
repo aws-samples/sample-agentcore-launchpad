@@ -13215,6 +13215,7 @@
       },
       "descGateway": "Gateway {{gateway}} · you own its policies: the steward runs AWS Greenlight for Agents and proposes; nothing changes on the gateway until you confirm it here.",
       "pickGateway": "Open Greenlight from a gateway on the governance page: Manage the gateway, attach a policy engine, then choose Greenlight.",
+      "gatewayGone": "This gateway is not available here, so this conversation can only be read.",
       "openGovernance": "Open gateway governance",
       "preview": {
         "region": "AWS Greenlight for Agents (preview) is not available in {{region}}. It runs in {{regions}}.",
