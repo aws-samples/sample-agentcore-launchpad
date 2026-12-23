@@ -7293,7 +7293,11 @@ change: awaiting confirmation; the last change that ran closed the plugin's run
 gateway started over or when somebody else started it (completed is a label, not a lock: the
 owner goes on in the same chat, as the lab's Approve / Enforce / Switch to enforce does); the page
 reopens the caller's own unfinished conversation of the last 24 hours when the URL names
-none (`GET /conversations` → `resume`). The transcript also stores one row per tool call
+none (`GET /conversations` → `resume`). Without a gateway in the URL the page lists the
+current project's conversations on every gateway (`GET /conversations?kind=project` →
+`list_project_conversations`; the refund lab's project opens the lab instead): the ledger
+alone, sorted and cut to 100 in the database, with the project taken from the caller's
+resolved membership and required. The transcript also stores one row per tool call
 (name and success only). Conversations are deleted 90 days after their last activity
 (scheduler task `greenlight.retention`), or by their owner at once, together with their
 Memory events; change cards and audit records stay (changes carry their own scope).

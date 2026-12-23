@@ -1,18 +1,92 @@
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
-import type {
-  GreenlightConversation,
-  GreenlightHistory,
-  GreenlightHistoryItem,
+import {
+  greenlightApi,
+  type GreenlightConversation,
+  type GreenlightHistory,
+  type GreenlightHistoryItem,
 } from "../../lib/api/greenlight";
-import { canDelete, formatStarted, readerKey, readOnlyKey, startedOver, statusKey } from "../../lib/greenlight";
-import { Chip, Confirm, Notice, type Signal } from "../ui";
+import {
+  canDelete, conversationPath, formatStarted, readerKey, readOnlyKey, startedOver, statusKey,
+} from "../../lib/greenlight";
+import { useLoad } from "../hooks";
+import { Btn, Chip, Confirm, Notice, Panel, type Signal, Skeleton } from "../ui";
 
 const STATUS_SIGNAL: Record<GreenlightHistoryItem["status"], Signal> = {
   awaiting: "wait", in_progress: "info", completed: "ok",
 };
+
+/** What a list says about one conversation; `gateway` where it spans several of them. */
+function HistoryEntry({ item, gateway = false }: { item: GreenlightHistoryItem; gateway?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <span className="title">{item.title || t("v2.greenlight.history.untitled")}</span>
+      <span className="meta">
+        {gateway && <span className="mono" data-testid="v3-greenlight-history-gateway">{item.scope.gateway_id}</span>}
+        <span data-testid="v3-greenlight-history-owner">
+          {item.owned ? t("v2.greenlight.history.you") : t("v2.greenlight.history.startedBy", { name: item.owner })}
+        </span>
+        <span>{formatStarted(item.created_at)}</span>
+        <Chip s={STATUS_SIGNAL[item.status]}>
+          {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
+        </Chip>
+        {startedOver(item) && (
+          <span data-testid="v3-greenlight-history-reset"><Chip s="off">{t("v2.greenlight.history.startedOver")}</Chip></span>
+        )}
+      </span>
+    </>
+  );
+}
+
+/**
+ * The page without a gateway (the V3 twin of V2's `GreenlightProjectList`): the current
+ * project's conversations on every gateway, most recently active first. An entry opens its
+ * gateway's page at that conversation.
+ */
+export function V3GreenlightProjectList({ project }: { project: string | null }) {
+  const { t } = useTranslation();
+  const list = useLoad(() => greenlightApi.projectHistory(project), `greenlight-project:${project}`);
+  const items = list.data?.items ?? [];
+  return (
+    <Panel title={t("v2.greenlight.projectList.title")}>
+      {list.error ? (
+        <Notice s="act">
+          <span data-testid="v3-greenlight-project-error">{list.error}</span>{" "}
+          <Btn size="sm" onClick={list.reload}>{t("v2.common.retry")}</Btn>
+        </Notice>
+      ) : !list.data ? (
+        <Skeleton />
+      ) : items.length === 0 ? (
+        <p className="v3-greenlight-hint" data-testid="v3-greenlight-project-empty">
+          {t("v2.greenlight.projectList.empty")}
+        </p>
+      ) : (
+        <div className="v3-greenlight-listed">
+          <p className="v3-greenlight-hint">{t("v2.greenlight.projectList.sub")}</p>
+          <ul className="v3-greenlight-history whole" data-testid="v3-greenlight-project-list">
+            {items.map((item) => (
+              <li key={item.id}>
+                <Link className="entry" to={conversationPath("/v3/greenlight", item)}
+                  data-testid={`v3-greenlight-project-${item.id}`}>
+                  <HistoryEntry item={item} gateway />
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {list.data.capped && (
+            <p className="v3-greenlight-hint" data-testid="v3-greenlight-project-capped">
+              {t("v2.greenlight.projectList.capped", { n: items.length })}
+            </p>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
 
 /** Every conversation on this gateway, newest activity first: who started it, when, and
  *  its derived status. Your own can be deleted (with its Memory events), except by a member
@@ -46,19 +120,7 @@ export function V3GreenlightHistory({
               data-testid={`v3-greenlight-history-${item.id}`}>
               <button type="button" className="entry" aria-current={item.id === currentId}
                 onClick={() => onOpen(item.id)}>
-                <span className="title">{item.title || t("v2.greenlight.history.untitled")}</span>
-                <span className="meta">
-                  <span data-testid="v3-greenlight-history-owner">
-                    {item.owned ? t("v2.greenlight.history.you") : t("v2.greenlight.history.startedBy", { name: item.owner })}
-                  </span>
-                  <span>{formatStarted(item.created_at)}</span>
-                  <Chip s={STATUS_SIGNAL[item.status]}>
-                    {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
-                  </Chip>
-                  {startedOver(item) && (
-                    <span data-testid="v3-greenlight-history-reset"><Chip s="off">{t("v2.greenlight.history.startedOver")}</Chip></span>
-                  )}
-                </span>
+                <HistoryEntry item={item} />
               </button>
               {onDelete && canDelete(item) && (
                 <button type="button" className="v3-greenlight-delete" aria-label={t("v2.greenlight.history.delete")}

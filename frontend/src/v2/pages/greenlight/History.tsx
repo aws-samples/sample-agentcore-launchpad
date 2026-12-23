@@ -13,6 +13,29 @@ import {
 import { Alert, Button, Confirm, Tag } from "../../ui";
 import { ChangeCard } from "./ChangeCard";
 
+/** What a list says about one conversation; `gateway` where it spans several of them. */
+export function HistoryEntry({ item, gateway = false }: { item: GreenlightHistoryItem; gateway?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <span className="title">{item.title || t("v2.greenlight.history.untitled")}</span>
+      <span className="meta v2-muted">
+        {gateway && <span className="mono" data-testid="greenlight-history-gateway">{item.scope.gateway_id}</span>}
+        <span data-testid="greenlight-history-owner">
+          {item.owned ? t("v2.greenlight.history.you") : t("v2.greenlight.history.startedBy", { name: item.owner })}
+        </span>
+        <span>{formatStarted(item.created_at)}</span>
+        <Tag tone={statusTone(item.status)}>
+          {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
+        </Tag>
+        {startedOver(item) && (
+          <Tag tone="gray" testId="greenlight-history-reset">{t("v2.greenlight.history.startedOver")}</Tag>
+        )}
+      </span>
+    </>
+  );
+}
+
 /** Every conversation on this gateway, newest activity first: who started it, when, and
  *  its derived status. Your own can be deleted (with its Memory events), except by a member
  *  who may only view. */
@@ -43,19 +66,7 @@ export function GreenlightHistoryList({
               data-testid={`greenlight-history-${item.id}`}>
               <button type="button" className="entry" aria-current={item.id === currentId}
                 onClick={() => onOpen(item.id)}>
-                <span className="title">{item.title || t("v2.greenlight.history.untitled")}</span>
-                <span className="meta v2-muted">
-                  <span data-testid="greenlight-history-owner">
-                    {item.owned ? t("v2.greenlight.history.you") : t("v2.greenlight.history.startedBy", { name: item.owner })}
-                  </span>
-                  <span>{formatStarted(item.created_at)}</span>
-                  <Tag tone={statusTone(item.status)}>
-                    {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
-                  </Tag>
-                  {startedOver(item) && (
-                    <Tag tone="gray" testId="greenlight-history-reset">{t("v2.greenlight.history.startedOver")}</Tag>
-                  )}
-                </span>
+                <HistoryEntry item={item} />
               </button>
               {onDelete && canDelete(item) && (
                 <button type="button" className="delete" aria-label={t("v2.greenlight.history.delete")}

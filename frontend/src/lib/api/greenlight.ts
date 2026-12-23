@@ -198,6 +198,15 @@ export interface GreenlightHistory {
   memory?: GreenlightMemoryState;
 }
 
+/** The current project's conversations on every gateway (`kind=project`), from the ledger
+ *  alone: nothing to reopen, no Memory state. */
+export interface GreenlightProjectHistory extends GreenlightHistory {
+  resume: null;
+  memory?: undefined;
+  /** older conversations were left out */
+  capped: boolean;
+}
+
 /** A change of the gateway's "all changes" list, with the conversation that produced it. */
 export interface GreenlightScopeChange extends GreenlightChange {
   conversation: { id: string; exists: boolean; title: string; owner: string | null };
@@ -215,6 +224,8 @@ export const greenlightApi = {
     getJson<GreenlightScopeInfo>(`${base}/gateways/${encodeURIComponent(gatewayId)}`, project),
   history: (scope: GreenlightScopeRequest, project: string | null) =>
     getJson<GreenlightHistory>(`${base}/conversations${scopeQuery(scope)}`, project),
+  projectHistory: (project: string | null) =>
+    getJson<GreenlightProjectHistory>(`${base}/conversations?kind=project`, project),
   scopeChanges: (scope: GreenlightScopeRequest, project: string | null) =>
     getJson<GreenlightScopeChange[]>(`${base}/changes${scopeQuery(scope)}`, project),
   deleteConversation: (id: string, project: string | null) =>

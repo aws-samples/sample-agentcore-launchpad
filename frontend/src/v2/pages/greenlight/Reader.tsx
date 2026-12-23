@@ -7,12 +7,14 @@ import { useGreenlightSession } from "../../../lib/useGreenlightSession";
 import { Alert, Card, Spin, SubTabs } from "../../ui";
 import { ChangeCard } from "./ChangeCard";
 import { GreenlightAllChanges, GreenlightHistoryList } from "./History";
+import { GreenlightProjectList } from "./ProjectList";
 import { GreenlightTranscript } from "./Thread";
 
 /**
  * Greenlight for a member who may only view it (`members_read`): the gateway's history,
- * each conversation's transcript and changes, and every change on the gateway. Nothing
- * here starts, continues, decides or deletes; the backend refuses each of those too.
+ * each conversation's transcript and changes, and every change on the gateway; without a
+ * gateway, the project's conversations on all of them. Nothing here starts, continues,
+ * decides or deletes; the backend refuses each of those too.
  */
 export function GreenlightReader({ gatewayId, refundLab, project }: {
   gatewayId?: string | null;
@@ -30,9 +32,13 @@ export function GreenlightReader({ gatewayId, refundLab, project }: {
       ) : refundLab ? (
         <ReaderWorkspace request={{ kind: "refund_lab" }} project={project} />
       ) : (
-        <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>
-          <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.viewer.pickGateway")}</span>
-        </Alert>
+        <>
+          <GreenlightProjectList project={project} />
+          <p className="v2-muted">
+            <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.viewer.pickGateway")}</span>{" "}
+            <a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>
+          </p>
+        </>
       )}
     </>
   );

@@ -28,16 +28,17 @@ import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenl
 import { useProject } from "../../workspace/project-context";
 import { useLoad } from "../hooks";
 import { Reasoned } from "../reason";
-import { Btn, Chip, Empty, Filters, Notice, PageHead, Panel, type Signal, Skeleton } from "../ui";
-import { V3GreenlightHistory, V3GreenlightNotices } from "./greenlight-history";
+import { Btn, Chip, Filters, Notice, PageHead, Panel, type Signal, Skeleton } from "../ui";
+import { V3GreenlightHistory, V3GreenlightNotices, V3GreenlightProjectList } from "./greenlight-history";
 
 /**
  * Greenlight (V3) — AWS Greenlight for Agents for one gateway, the V3 twin of
  * `/v2/greenlight` (same URL contract: `?gateway=<id>`, `?conversation=<id>`; the same
- * session hook and API). The user owns the gateway's policies: every change the
- * steward proposes waits here with its exact command, the model's explanation and a
- * one-time code, and runs only when the user confirms it. A member under `members_read`
- * gets the read-only page instead (`V3GreenlightReader`).
+ * session hook and API); without a gateway, the refund lab in its project and the
+ * project's conversations on all gateways in any other. The user owns the gateway's
+ * policies: every change the steward proposes waits here with its exact command, the
+ * model's explanation and a one-time code, and runs only when the user confirms it. A
+ * member under `members_read` gets the read-only page instead (`V3GreenlightReader`).
  */
 export function V3Greenlight() {
   const { t } = useTranslation();
@@ -134,10 +135,14 @@ export function V3GreenlightGate({
     return <>{note}<Scoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} /></>;
   }
   return (
-    <Empty title={t("v3.greenlight.pickTitle")}>
-      <p data-testid="v3-greenlight-pick-gateway">{t("v2.greenlight.pickGateway")}</p>
-      <Link className="v3-btn" to="/v3/governance">{t("v2.greenlight.openGovernance")}</Link>
-    </Empty>
+    <div className="v3-greenlight-whole">
+      {note}
+      <Notice>
+        <span data-testid="v3-greenlight-pick-gateway">{t("v2.greenlight.projectList.start")}</span>{" "}
+        <Link className="v3-btn sm" to="/v3/governance">{t("v2.greenlight.openGovernance")}</Link>
+      </Notice>
+      <V3GreenlightProjectList project={project} />
+    </div>
   );
 }
 
@@ -622,10 +627,13 @@ export function V3GreenlightReader({ gatewayId, refundLab, project }: {
       ) : refundLab ? (
         <ReaderWorkspace request={{ kind: "refund_lab" }} project={project} />
       ) : (
-        <Empty title={t("v3.greenlight.pickTitle")}>
-          <p data-testid="v3-greenlight-pick-gateway">{t("v2.greenlight.viewer.pickGateway")}</p>
-          <Link className="v3-btn" to="/v3/governance">{t("v2.greenlight.openGovernance")}</Link>
-        </Empty>
+        <div className="v3-greenlight-whole">
+          <V3GreenlightProjectList project={project} />
+          <p className="v3-greenlight-hint">
+            <span data-testid="v3-greenlight-pick-gateway">{t("v2.greenlight.viewer.pickGateway")}</span>{" "}
+            <Link className="v3-btn sm" to="/v3/governance">{t("v2.greenlight.openGovernance")}</Link>
+          </p>
+        </div>
       )}
     </>
   );

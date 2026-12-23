@@ -18,6 +18,7 @@ import { useLoad } from "../hooks";
 import { Alert, Button, Card, Descriptions, PageHeader, Spin, SubTabs } from "../ui";
 import { ChangeCard } from "./greenlight/ChangeCard";
 import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./greenlight/History";
+import { GreenlightProjectList } from "./greenlight/ProjectList";
 import { GreenlightReader } from "./greenlight/Reader";
 import { GreenlightThread } from "./greenlight/Thread";
 import "./assistant/assistant.css";
@@ -27,9 +28,9 @@ import "./greenlight/greenlight.css";
  * Greenlight — AWS Greenlight for Agents for one gateway (`/v2/greenlight`).
  * `?gateway=<id>` opens it for a gateway the workspace manages with a policy engine
  * attached (the governance page links here); without it, the refund lab's scope in its
- * lab project. Every change the steward proposes shows here with its exact command,
- * the model's explanation and a one-time code, and runs only when the user confirms
- * it. `?conversation=<id>` reopens a conversation. A member under `members_read` gets
+ * lab project, and in any other the project's conversations on all gateways. Every
+ * change the steward proposes shows here with its exact command, the model's
+ * explanation and a one-time code, and runs only when the user confirms it. `?conversation=<id>` reopens a conversation. A member under `members_read` gets
  * the read-only page instead (`GreenlightReader`).
  */
 export function V2Greenlight() {
@@ -129,9 +130,15 @@ export function GreenlightGate({
     return <>{note}<GreenlightScoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} /></>;
   }
   return (
-    <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>
-      <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.pickGateway")}</span>
-    </Alert>
+    <>
+      {note}
+      <div className="v2-greenlight-notice">
+        <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>
+          <span data-testid="greenlight-pick-gateway">{t("v2.greenlight.projectList.start")}</span>
+        </Alert>
+      </div>
+      <GreenlightProjectList project={project} />
+    </>
   );
 }
 

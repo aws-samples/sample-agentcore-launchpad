@@ -13225,6 +13225,13 @@
         "refund_lab": "退款实验",
         "gateway": "纳管网关"
       },
+      "projectList": {
+        "title": "本项目的对话",
+        "sub": "包括所有网关上的对话，最近活动的在前",
+        "empty": "本项目还没有 Greenlight 对话。有人在某个网关上开始对话后，会显示在这里。",
+        "capped": "只显示最近活动的 {{n}} 段对话。",
+        "start": "要开始新对话，请在网关治理中打开一个网关：先纳管网关、关联策略引擎，再选择 Greenlight。"
+      },
       "history": {
         "title": "历史对话",
         "empty": "这个网关上还没有对话。",
@@ -18359,7 +18366,6 @@
     },
     "greenlight": {
       "eyebrow": "Agent 运行 · Greenlight",
-      "pickTitle": "选择一个网关",
       "reason": {
         "preview": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
         "turnRunning": "本会话中还有一轮正在进行。",

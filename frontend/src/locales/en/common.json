@@ -13225,6 +13225,13 @@
         "refund_lab": "Refund lab",
         "gateway": "Managed gateway"
       },
+      "projectList": {
+        "title": "Conversations in this project",
+        "sub": "On every gateway, most recently active first",
+        "empty": "This project has no Greenlight conversations yet. They appear here once someone starts one on a gateway.",
+        "capped": "Only the {{n}} most recently active conversations are shown.",
+        "start": "To start a new conversation, open a gateway in Gateway governance: manage it, attach a policy engine, then choose Greenlight."
+      },
       "history": {
         "title": "History",
         "empty": "No conversations on this gateway yet.",
@@ -18359,7 +18366,6 @@
     },
     "greenlight": {
       "eyebrow": "Agent run · Greenlight",
-      "pickTitle": "Choose a gateway",
       "reason": {
         "preview": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
         "turnRunning": "A turn is still running in this conversation.",

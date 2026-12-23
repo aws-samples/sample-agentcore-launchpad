@@ -399,8 +399,23 @@ closes the plugin's run only changes its status, and the lab does Approve, a pol
 Enforce and Switch to enforce in one chat. The page still reopens by itself only an awaiting or
 in-progress conversation of yours (below), never a completed one.
 
-**Opening the page.** A `?conversation=` in the URL wins. Otherwise the page reopens your own
-most recent conversation on this gateway that is awaiting confirmation or in progress and had
+**Without a gateway.** Opened from the menu, the page lists the current project's
+conversations on **every** gateway, most recently active first: title, gateway ID, who started
+it, when, its status, and whether its gateway started over. An entry opens its gateway's page
+at that conversation. A new conversation still starts from a gateway in Gateway governance,
+which the page links to. The list is the console's own records, so it makes no AWS call:
+
+- it shows the gateway's ID, not its name, and keeps the conversations of a gateway that has
+  since been deleted. A member who may only read opens those too; for anyone who operates
+  Greenlight, the page then says that the gateway cannot be found;
+- it shows at most the 100 most recently active conversations, and says so when there are more;
+- a conversation that is being deleted is not in it, and neither is a deleted conversation's
+  change card (**All changes on this gateway** still has it);
+- refund lab conversations are not in it: they are on no managed gateway. In the lab's own
+  project the page opens the lab, as before.
+
+**Opening a gateway's page.** A `?conversation=` in the URL wins. Otherwise the page reopens
+your own most recent conversation on this gateway that is awaiting confirmation or in progress and had
 activity in the last 24 hours; otherwise it starts fresh. **New chat** is always there.
 
 **Changes.** The right panel shows the current conversation's changes, plus **All changes on
@@ -653,20 +668,21 @@ turn it on, add the key and restart the backend:
 LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"<plugin>/skills/agent-policies","admin_only":true,"members_read":true}'
 ```
 
-**What a member sees.** Every conversation of the project on that gateway, the existing
-ones too: the history list, the whole transcript, each change with its command, input,
-plan, summary, status and result, and **All changes on this gateway**. That includes
-whatever is written there: the AWS account ID, gateway, policy engine and results bucket
-names, IAM role names in commands and results, the usernames of the people who started or
-decided something, and everything an administrator typed. Error text is shown as it was
-recorded, in results and in the row a failed turn leaves: it can name roles, other server
-paths or why the isolation refused a run. The result of a full Remove lists the names of the
-archived project folders (account, Region, gateway and a hash of the owner). A project
-folder's path on the server is not shown: a member reads `<project>` in its place, an
-administrator the real path. **Read through the existing
-conversations before you turn it on**, and delete the ones members should not read (only
-the person who started a conversation can delete it; its change cards stay and are readable
-under All changes). Administrators see a note on the page that members can read it.
+**What a member sees.** Every conversation of the project, on every gateway, the
+existing ones too: the list of them all, each gateway's history list, the whole
+transcript, each change with its command, input, plan, summary, status and result, and
+**All changes on this gateway**. That includes whatever is written there: the AWS
+account ID, gateway, policy engine and results bucket names, IAM role names in commands
+and results, the usernames of the people who started or decided something, and
+everything an administrator typed. Error text is shown as it was recorded, in results
+and in the row a failed turn leaves: it can name roles, other server paths or why the
+isolation refused a run. The result of a full Remove lists the names of the archived
+project folders (account, Region, gateway and a hash of the owner). A project folder's
+path on the server is not shown: a member reads `<project>` in its place, an
+administrator the real path. **Read through the existing conversations before you turn
+it on**, and delete the ones members should not read (only the person who started a
+conversation can delete it; its change cards stay and are readable under All changes).
+Administrators see a note on the page that members can read it.
 
 **What a member never gets.** A change's one-time code as such: the field that carries it
 is not sent to them. A code that somebody typed into the chat is ordinary text there, and
@@ -685,7 +701,8 @@ A waiting change reads "Not confirmed yet". A link to a conversation that was de
 belongs to another project says that it does not exist or cannot be viewed.
 
 **Where they get in.** The Greenlight menu entry, which is in the everyday modules a
-member's sidebar starts with, and Gateway governance, where the button says **View
+member's sidebar starts with and opens the list of the project's conversations on every
+gateway ([above](#conversation-history)), and Gateway governance, where the button says **View
 Greenlight**. The page is marked read-only.
 
 **Who sees the menu entry.** An administrator always does, also while Greenlight is off.
