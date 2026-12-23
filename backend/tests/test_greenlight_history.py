@@ -701,7 +701,8 @@ def test_a_conversation_is_deleted_90_days_after_its_last_activity(db, steward, 
     deleted = []
     monkeypatch.setattr(
         steward_memory, "delete_events",
-        lambda ws, mid, actor, sess, client=None: deleted.append((mid, actor, sess)) or 3)
+        lambda ws, mid, actor, sess, client=None, **kw: (
+            deleted.append((mid, actor, sess)) or (3, True)))
     with project_context(None):
         out = retention.run(db, now=NOW, workspace_of=lambda wid: SimpleNamespace(id=wid))
     assert out["conversations"] == 3 and out["kept"] == 0

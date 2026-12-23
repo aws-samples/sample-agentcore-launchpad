@@ -137,7 +137,8 @@ def open_manual(
     return issue
 
 
-def sync_feedback(db: Session, workspace_id: str) -> int:
+def sync_feedback(db: Session, workspace_id: str,
+                  exclude_agents: frozenset[str] = frozenset()) -> int:
     """Open an issue for every down-voted answer that has none (the votes cast before
     the issue box existed). Idempotent; returns how many were opened."""
     rows = (
@@ -149,7 +150,7 @@ def sync_feedback(db: Session, workspace_id: str) -> int:
     )
     opened = 0
     for fb in rows:
-        if _existing(db, fb.agent_id, fb.message_id) is not None:
+        if fb.agent_id in exclude_agents or _existing(db, fb.agent_id, fb.message_id) is not None:
             continue
         try:
             if open_from_feedback(db, fb) is not None:
@@ -287,8 +288,11 @@ def transcript(db: Session, issue: Issue, limit: int = 30) -> list[dict[str, Any
 def list_issues(
     db: Session, workspace_id: str, *, status: str | None = None,
     agent_id: str | None = None, limit: int = 100,
+    exclude_agents: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     base = db.query(Issue).filter(Issue.workspace_id == workspace_id)
+    if exclude_agents:
+        base = base.filter(Issue.agent_id.not_in(sorted(exclude_agents)))
     if agent_id:
         base = base.filter(Issue.agent_id == agent_id)
     everything = base.all()

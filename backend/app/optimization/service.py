@@ -50,6 +50,7 @@ from app.services.agentcore.client import control_client
 from app.services.agentcore.gateway import sigv4_post
 from app.services.harness_convert import graft_config_bundle
 from app.services.visibility import Viewer
+from app.services.withheld import Withheld
 from app.services.workspace import WorkspaceContext, context_for_workspace
 from app.templates.toolkits import toolkit_tool_descriptions
 
@@ -542,8 +543,9 @@ def resolve_recommend_source(
     db = SessionLocal()
     try:
         run = db.get(EvalRun, run_id)
-        if run is not None and not visibility.sees(viewer, db, run.created_by):
-            run = None  # workspace isolation: a hidden run is a missing one
+        if run is not None and (not visibility.sees(viewer, db, run.created_by)
+                                or Withheld(db, viewer, run.workspace_id).run(run)):
+            run = None  # workspace isolation / a withheld preset's: a missing one
         if run is None:
             raise AppError(
                 "experiment.recommend_source_not_found",

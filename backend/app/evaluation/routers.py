@@ -50,6 +50,7 @@ from app.services.agentcore.client import control_client
 from app.services.aws_clients import is_assume_role_failure
 from app.services.creators import Creator
 from app.services.visibility import Viewer, require_viewer
+from app.services.withheld import Withheld
 
 router = APIRouter(prefix="/api/eval", tags=["evaluation"])
 logger = logging.getLogger(__name__)
@@ -356,7 +357,8 @@ def _dataset_in(
     share answers `share.read_only`); `own` — any change, here or on AWS (every share
     answers `share.read_only`, before the AWS call)."""
     dataset = db.get(EvalDataset, dataset_id)
-    if dataset is None or dataset.workspace_id != ws.id:
+    if (dataset is None or dataset.workspace_id != ws.id
+            or Withheld(db, viewer, ws.id).dataset(dataset)):
         raise NotFoundError("dataset.not_found", "dataset not found")
     if _shared_root(dataset) is None:
         visibility.require_seen(
@@ -413,6 +415,8 @@ def list_datasets(
         .order_by(EvalDataset.created_at.desc())
         .all()
     )
+    withheld = Withheld(db, viewer, ws.id)
+    rows = [d for d in rows if not withheld.dataset(d)]
     return {"datasets": _with_shared_from(db, [_dataset_out(d) for d in rows], rows)}
 
 
@@ -973,8 +977,9 @@ def _cloud_hidden(db: Session, ws: WorkspaceScope, viewer: Viewer, *,
     with this one through: `read` (list, detail) or `use` (a run replays it). Without
     it — every route that changes the cloud dataset — a shared copy stays hidden."""
     pid = current_project()
+    held = Withheld(db, viewer, ws.id).cloud_dataset_ids
     if not viewer.filters and pid is None:
-        return lambda _cloud_id: False
+        return lambda cloud_id: cloud_id in held
     lent = (resource_shares.received_ids(db, KIND_EVAL_DATASET, use=shared == "use")
             if shared else frozenset())
     with project_context(None):
@@ -997,6 +1002,8 @@ def _cloud_hidden(db: Session, ws: WorkspaceScope, viewer: Viewer, *,
     unlinked_hidden = pid is not None and not _workspace_default_project(db, ws, pid)
 
     def hidden(cloud_id: str) -> bool:
+        if cloud_id in held:
+            return True
         if cloud_id in linked:
             return not linked[cloud_id]
         return unlinked_hidden
@@ -1663,6 +1670,8 @@ def list_runs(
         query = query.filter(EvalRun.agent_id == agent_id)
     if dataset_id:
         query = query.filter(EvalRun.dataset_id == dataset_id)
+    if held := Withheld(db, viewer, ws.id).run_ids():  # before the count and the page
+        query = query.filter(EvalRun.id.not_in(held))
     total = query.count()
     rows = (
         query.order_by(EvalRun.created_at.desc()).offset(offset).limit(limit).all()
@@ -1699,6 +1708,8 @@ def get_scorecard(
     hidden = agent_access.hidden_agent_ids(db, viewer, ws.id)
     if hidden:  # in SQL, before the cap
         query = query.filter(EvalRun.agent_id.not_in(hidden))
+    if held := Withheld(db, viewer, ws.id).run_ids():  # runs with no agent of their own
+        query = query.filter(EvalRun.id.not_in(held))
     cap = scorecard.SCORECARD_RUN_CAP
     rows = query.order_by(EvalRun.created_at.desc(), EvalRun.id.desc()).limit(cap + 1).all()
     return scorecard.scorecard_out(
@@ -2274,9 +2285,10 @@ def _run_in(
     db: Session, ws: WorkspaceScope, run_id: str, *, viewer: Viewer = Viewer.ALL
 ) -> EvalRun:
     """The run, or 404 — a run of another workspace, or one hidden from the viewer
-    by workspace isolation, reads as absent, like every other foreign id."""
+    by workspace isolation or as a withheld preset's, reads as absent, like every other
+    foreign id."""
     run = db.get(EvalRun, run_id)
-    if run is None or run.workspace_id != ws.id:
+    if run is None or run.workspace_id != ws.id or Withheld(db, viewer, ws.id).run(run):
         raise NotFoundError("run.not_found", "run not found")
     visibility.require_seen(
         viewer, db, run.created_by, NotFoundError("run.not_found", "run not found")
@@ -2466,6 +2478,7 @@ def queue_state(
     named = set(state["running"]) | set(state["queued"])
     mine: set[str] = set()
     if named:
+        named -= Withheld(db, viewer, ws.id).run_ids()
         mine = set(
             db.scalars(
                 select(EvalRun.id).where(

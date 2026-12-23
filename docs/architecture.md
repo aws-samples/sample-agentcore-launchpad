@@ -7264,7 +7264,11 @@ Harness session:
 preset agent and its conversations' sessions from members everywhere agent visibility
 applies (`greenlight_steward/access.py`). It fails closed on a setting that does not
 validate. The evaluation routes that read a log group or service the caller names apply
-the same view to raw records (`evaluation/log_access.py`).
+the same view to raw records (`evaluation/log_access.py`; a restricted caller also reads
+the records of the runtime log group of an agent they see, and is told how many records
+were left out). Rows that quote the preset's conversations (feedback, issues, evaluation
+runs, online configs, datasets and what is made from them) read as missing through
+`services/withheld.py`.
 
 Each conversation owner has their own plugin project folder per scope. Spoke
 (cross-account) workspaces are not supported yet: the spoke role template grants no
@@ -7282,6 +7286,9 @@ none (`GET /conversations` → `resume`). The transcript also stores one row per
 (name and success only). Conversations are deleted 90 days after their last activity
 (scheduler task `greenlight.retention`), or by their owner at once, together with their
 Memory events; change cards and audit records stay (changes carry their own scope).
+`DeleteEvent` is paced under its quota; what a request cannot finish in about 10 seconds
+is finished on a background thread while the row stays, marked `deleting_at` and shown to
+nobody (resumed at startup and by the retention pass).
 
 **A gateway that starts over** (`greenlight_steward/reset.py`). The plugin decides whether
 to ask "Approve as version N?" from the version saved in its project folder. After a full

@@ -33,7 +33,8 @@ def expired_conversations(
     cutoff = now - RETENTION
     last = func.coalesce(GreenlightConversation.last_activity_at,
                          GreenlightConversation.updated_at, GreenlightConversation.created_at)
-    return db.query(GreenlightConversation).filter(last < cutoff).limit(limit).all()
+    return db.query(GreenlightConversation).filter(
+        last < cutoff, GreenlightConversation.deleting_at.is_(None)).limit(limit).all()
 
 
 def run(db: Session, *, now: datetime | None = None, workspace_of: Any = None) -> dict[str, Any]:
@@ -43,6 +44,7 @@ def run(db: Session, *, now: datetime | None = None, workspace_of: Any = None) -
     if workspace_of is None:
         from app.services.workspace import context_for_workspace as workspace_of
     deleted = kept = 0
+    history.resume_deletions(db)  # the ones a restart or a failure left unfinished
     contexts: dict[str, Any] = {}
     for row in expired_conversations(db, moment):
         try:

@@ -43,6 +43,15 @@ ARN_KEY = "greenlight_memory_arn"
 RUNTIME_IDLE_S = 15 * 60
 STATUS_TTL_S = 60.0
 ACTIVE_WAIT_S = 300
+# AgentCore's DeleteEvent quota is 5 a second per actor and session (20 a second overall);
+# a few turns already write a few hundred events, so deletes are paced under it
+DELETE_INTERVAL_S = 0.25
+THROTTLE_RETRIES = 6
+THROTTLE_CODES = frozenset(
+    {"ThrottledException", "ThrottlingException", "TooManyRequestsException"})
+
+_sleep = time.sleep  # tests replace both
+_clock = time.monotonic
 
 _STATUS: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 _STATUS_LOCK = threading.Lock()
@@ -201,26 +210,64 @@ def forget_status_for_tests() -> None:
 
 def delete_events(
     workspace: WorkspaceContext, memory_id: str, actor_id: str, session_id: str, client: Any = None,
-) -> int:
-    """Delete every event the Harness wrote for one session; the number deleted.
-    Raises on a failure the caller must know (it keeps the conversation then, so the
-    events can be removed later)."""
+    *, budget_s: float | None = None,
+) -> tuple[int, bool]:
+    """Delete the events the Harness wrote for one session, paced under the quota and
+    retrying a throttled call with backoff: ``(number deleted, all of them)``. With
+    ``budget_s`` it stops after about that long and says so; the caller keeps what
+    points at the events and goes on later. Raises on a failure the caller must know
+    (it keeps the conversation then, so the events can be removed later)."""
     if client is None:
         from app.services.agentcore.client import memory_data_client
 
         client = memory_data_client(workspace)
+    deadline = None if budget_s is None else _clock() + budget_s
+    scope = {"memoryId": memory_id, "actorId": actor_id, "sessionId": session_id}
     ids: list[str] = []
     token: str | None = None
-    while True:
-        page = client.list_events(
-            memoryId=memory_id, actorId=actor_id, sessionId=session_id, maxResults=100,
-            **({"nextToken": token} if token else {}),
-        )
-        ids.extend(event["eventId"] for event in page.get("events", []))
-        token = page.get("nextToken")
-        if not token:
-            break
-    for event_id in ids:  # after the listing: a delete never moves a page under it
-        client.delete_event(memoryId=memory_id, actorId=actor_id, sessionId=session_id,
-                            eventId=event_id)
-    return len(ids)
+    deleted = 0
+    try:
+        while True:
+            page = _unthrottled(client.list_events, deadline, **scope, maxResults=100,
+                                **({"nextToken": token} if token else {}))
+            ids.extend(event["eventId"] for event in page.get("events", []))
+            token = page.get("nextToken")
+            if not token:
+                break
+        for event_id in ids:  # after the listing: a delete never moves a page under it
+            if deadline is not None and _clock() >= deadline:
+                return deleted, False
+            if deleted:
+                _sleep(DELETE_INTERVAL_S)
+            try:
+                _unthrottled(client.delete_event, deadline, **scope, eventId=event_id)
+            except Exception as exc:
+                # this one event is already gone; the others still have to go
+                if _code(exc) != "ResourceNotFoundException":
+                    raise
+            deleted += 1
+    except _OutOfTime:
+        return deleted, False
+    return deleted, True
+
+
+class _OutOfTime(Exception):
+    """The next backoff would pass the caller's budget."""
+
+
+def _code(exc: Exception) -> str:
+    return str((getattr(exc, "response", None) or {}).get("Error", {}).get("Code") or "")
+
+
+def _unthrottled(call: Callable[..., Any], deadline: float | None, **kwargs: Any) -> Any:
+    for attempt in range(THROTTLE_RETRIES + 1):
+        try:
+            return call(**kwargs)
+        except Exception as exc:
+            if _code(exc) not in THROTTLE_CODES or attempt == THROTTLE_RETRIES:
+                raise
+            wait = min(0.5 * 2**attempt, 8.0)
+            if deadline is not None and _clock() + wait >= deadline:
+                raise _OutOfTime from exc
+            _sleep(wait)
+    raise AssertionError("unreachable")

@@ -19,7 +19,7 @@ import {
   sessionsFromOf,
   targetKind,
 } from "../../../lib/pipelineAgentcore";
-import { cleanSource, defaultLogFormat, logSourceProblem, PROBLEM_KEY } from "../../../lib/pipelineLogs";
+import { cleanSource, defaultLogFormat, logSourceProblem, PROBLEM_KEY, withheldNote } from "../../../lib/pipelineLogs";
 import { creatorLabel, fmtTime, RANGES, rangeLabel } from "../../format";
 import { useLoad, usePaged, useV2Toast } from "../../hooks";
 import {
@@ -432,6 +432,7 @@ export function PipelineEditor({ id }: { id: string | null }) {
   const current = stepKeys[Math.min(step, stepKeys.length - 1)];
   const lastStep = stepKeys.length - 1;
   const last = existing.data?.last_run;
+  const withheld = last?.log ? withheldNote(last.log.events, last.log.withheld) : null;
 
   return (
     <>
@@ -464,10 +465,11 @@ export function PipelineEditor({ id }: { id: string | null }) {
       {error && <Alert tone="error">{error}</Alert>}
       {last?.error && <Alert tone="error">{t("v2.pipelines.lastFailed", { error: last.error })}</Alert>}
 
-      {last?.log && (last.log.truncated || Object.keys(last.log.failed).length > 0) && (
+      {last?.log && (last.log.truncated || Object.keys(last.log.failed).length > 0 || withheld) && (
         <Alert tone="warn">
           {t("v2.pipelines.logs.lastRunStats", { events: last.log.events, parsed: last.log.parsed })}
           {last.log.truncated && ` ${t("v2.pipelines.logs.truncated")}`}
+          {withheld && ` ${t(withheld.key, { n: withheld.n })}`}
         </Alert>
       )}
 

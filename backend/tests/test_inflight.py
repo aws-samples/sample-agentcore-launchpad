@@ -25,6 +25,7 @@ from app.core.db import Base, SessionLocal, engine
 from app.evaluation.models import EvalPipeline, EvalRecommendation, EvalRun
 from app.evaluation.recommendations import PROVIDER_JOB_PREFIX
 from app.models.assistant import AssistantConversation, EvaluationAssetOperation
+from app.models.greenlight import GreenlightConversation
 from app.models.ledger import Agent, Job, PolicyChange
 from app.models.system_update import SystemUpdate
 from app.optimization.models import Experiment, RuntimeCanary
@@ -172,6 +173,11 @@ def _seed_every_kind() -> dict[str, str]:
                    active_turn_id="turn-1"),
         CodingRepo(id="cp-idle", workspace_id="default", owner_principal="user:u1",
                    name="q", session_id="s-idle".ljust(40, "x"), status="idle"),
+        GreenlightConversation(id="gl-del", workspace_id="default", owner="a",
+                               owner_principal="user:u1", harness_session_id="s" * 40,
+                               deleting_at=NOW - timedelta(minutes=1)),
+        GreenlightConversation(id="gl-idle", workspace_id="default", owner="a",
+                               owner_principal="user:u1", harness_session_id="t" * 40),
     )
     return {
         "job-deploy": RESUMES, "job-boot": RESUMES, "job-uninst": RESUMES,
@@ -185,6 +191,7 @@ def _seed_every_kind() -> dict[str, str]:
         "rec-agentcore": RESTART_SAFE, "conv-turn": FAILS_INTERRUPTED,
         "conv-prep": CLEARED_RETRY, "upd-prep": RESUMES,
         "agent-teardown": RESTART_SAFE, "cp-run": RESTART_SAFE,
+        "gl-del": RESUMES,
     }
 
 

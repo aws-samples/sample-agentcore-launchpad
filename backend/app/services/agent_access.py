@@ -92,9 +92,15 @@ def require_path_ids_visible(request: Request, db: Session = Depends(get_db)) ->
     workspace-only helper: under workspace isolation a hidden one answers the same 404
     as a missing one (`agent.not_found` / `run.not_found`) before the handler runs. A
     route without those ids (and any non-filtering viewer) is untouched, so it costs
-    nothing in a shared workspace."""
+    nothing in a shared workspace.
+
+    Records made from a preset withheld from the viewer (`services/withheld`) — a run,
+    a golden set, a labelling task or a golden-set candidate named in the path — read
+    as missing too."""
     agent_id = request.path_params.get("agent_id")
     run_id = request.path_params.get("run_id")
+    if request.path_params.keys() & {"run_id", "dataset_id", "task_id", "candidate_id"}:
+        _require_not_withheld(request, db)
     if not agent_id and not run_id:
         return
     viewer = Viewer.of_request(request)
@@ -110,6 +116,29 @@ def require_path_ids_visible(request: Request, db: Session = Depends(get_db)) ->
         run = db.get(EvalRun, run_id)
         if run is not None and not visibility.sees(viewer, db, run.created_by):
             raise NotFoundError("run.not_found", "run not found")
+
+
+def _require_not_withheld(request: Request, db: Session) -> None:
+    viewer = Viewer.of_request(request)
+    if not viewer.withheld:
+        return
+    from app.evaluation.models import EvalDataset, EvalRun  # import cycles
+    from app.models.dlc import AdmissionCandidate, AnnotationTask
+    from app.routers.workspaces import require_workspace
+    from app.services.withheld import Withheld
+
+    held = Withheld(db, viewer, require_workspace(request).id)
+    for param, model, holds, code, message in (
+        ("run_id", EvalRun, held.run, "run.not_found", "run not found"),
+        ("dataset_id", EvalDataset, held.dataset, "dataset.not_found", "dataset not found"),
+        ("task_id", AnnotationTask, held.task, "annotation.not_found",
+         "annotation task not found"),
+        ("candidate_id", AdmissionCandidate, held.candidate, "admission.not_found",
+         "candidate not found"),
+    ):
+        ident = request.path_params.get(param)
+        if ident and holds(db.get(model, ident)):
+            raise NotFoundError(code, message)
 
 
 def agent_visible(db: Session, viewer: Viewer, agent: Agent | None) -> bool:

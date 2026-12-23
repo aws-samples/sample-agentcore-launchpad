@@ -7627,6 +7627,8 @@
         },
         "node1": "读取日志并转换格式",
         "lastRunStats": "上次运行读取 {{events}} 条记录，转换 {{parsed}} 条。",
+        "withheld": "有 {{n}} 条记录因当前账号无权读取而未列出。",
+        "withheldUncounted": "可能有当前账号无权读取的记录未列出；填写关键字时不显示其数量。",
         "errGroups": "请至少添加一个日志组",
         "errPath": "字段路径只能包含字母、数字、_ $ -，以点分隔（或填 @logStream）",
         "errSession": "请填写会话字段",

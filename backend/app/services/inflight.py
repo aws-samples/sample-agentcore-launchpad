@@ -32,6 +32,7 @@ from app.evaluation.models import EvalPipeline, EvalRecommendation, EvalRun
 from app.evaluation.recommendations import PROVIDER_JOB_PREFIX
 from app.evaluation.service import INTERRUPTED_STATUSES
 from app.models.assistant import AssistantConversation, EvaluationAssetOperation
+from app.models.greenlight import GreenlightConversation
 from app.models.ledger import Agent, Job, PolicyChange
 from app.models.system_update import PREPARING as SYSTEM_UPDATE_PREPARING
 from app.models.system_update import SystemUpdate
@@ -73,6 +74,8 @@ SYSTEM_UPDATE_PREPARE = "system_update_prepare"
 # a deleted agent whose AWS teardown was deferred (`agents.teardown_pending_at`)
 AGENT_TEARDOWN = "agent_teardown"
 CODING_TURN = "coding_turn"
+# a deleted steward conversation whose Memory events are still being removed
+GREENLIGHT_DELETION = "greenlight_deletion"
 
 # Every call in the `if resume_jobs:` block of `create_app`, by the name main.py
 # calls it, with the inventory kinds it settles. Hooks that touch no ledger row map
@@ -103,6 +106,7 @@ STARTUP_HOOKS: dict[str, tuple[str, ...] | str] = {
     # checkpoints and reads the updater's apply.result
     "resume_system_updates": (SYSTEM_UPDATE_PREPARE,),
     "coding_watcher.start": (CODING_TURN,),
+    "resume_greenlight_deletions": (GREENLIGHT_DELETION,),
 }
 
 # Subsystems that fail an interrupted row only when it is next read — a startup
@@ -371,6 +375,12 @@ def collect_inflight(
             f"coding repo {r.name} — the turn runs on in its microVM; the watcher "
             "settles it after the restart", r.updated_at, RESTART_SAFE,
             "coding_watcher.start")
+
+    for r in reader.rows(GreenlightConversation, ["id", "workspace_id", "deleting_at"],
+                         lambda m: m.deleting_at.isnot(None)):
+        add(GREENLIGHT_DELETION, r.id, r.workspace_id, "deleting",
+            "deleted steward conversation — the rest of its Memory events are removed",
+            r.deleting_at, RESUMES, "resume_greenlight_deletions")
 
     if skipped is not None:
         skipped.extend(reader.skipped)

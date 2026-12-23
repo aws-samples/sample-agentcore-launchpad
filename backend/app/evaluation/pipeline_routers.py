@@ -53,12 +53,14 @@ from app.evaluation.routers import (
     _validate_items,
 )
 from app.evaluation.service import EVAL_SUPPORTED_METHODS, ProjectFence, resolve_telemetry
+from app.models.ledger import Agent
 from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import creators, observability, visibility
 from app.services.agentcore.client import control_client, data_client
 from app.services.creators import Creator
 from app.services.visibility import Viewer, require_viewer
+from app.services.withheld import Withheld
 
 router = APIRouter(prefix="/api/eval", tags=["evaluation"])
 
@@ -87,6 +89,7 @@ def _read_items(
     items: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     fence = ProjectFence(db, ws.id)
+    presets = Withheld.presets(db, ws.id)
     for session_id in session_ids:
         if not private.visible(session_id):
             skipped.append({"session_id": session_id, "reason": "not_found"})
@@ -117,8 +120,19 @@ def _read_items(
         if not found:
             skipped.append({"session_id": session_id, "reason": "no_exchange"})
             continue
+        _record_preset(presets, found, session_id=session_id,
+                       agent=(detail.get("summary") or {}).get("agent"))
         items.extend(found)
     return items, skipped
+
+
+def _record_preset(presets: Withheld, items: list[dict[str, Any]], **meta: Any) -> None:
+    """A prompt item (legacy dataset) keeps no provenance; one taken from a preset
+    records it, so ``admin_only`` can still tell (`services/withheld`)."""
+    meta = {k: v for k, v in meta.items() if v}
+    if presets.provenance(meta):
+        for item in items:
+            item.setdefault("metadata", meta)
 
 
 def _in_project(fence: ProjectFence, traces: list[dict[str, Any]] | None) -> bool:
@@ -339,14 +353,31 @@ class PipelineBody(BaseModel):
     output: PipelineOutput
 
 
-def _pipeline_out(row: EvalPipeline) -> dict[str, Any]:
+def _without_sessions(value: Any, hidden: set[str]) -> Any:
+    """``value`` (a `last_run`) without the hidden session ids: a list entry that is one,
+    or that is about one (``session_id``), is left out. Counts stay as recorded."""
+    if isinstance(value, dict):
+        return {k: _without_sessions(v, hidden) for k, v in value.items()}
+    if not isinstance(value, list):
+        return value
+    return [
+        _without_sessions(v, hidden) for v in value
+        if not (v in hidden if isinstance(v, str)
+                else isinstance(v, dict) and v.get("session_id") in hidden)
+    ]
+
+
+def _pipeline_out(row: EvalPipeline, private: CallerSessions) -> dict[str, Any]:
+    """The row as this caller reads it: the run was made under its starter's view, so
+    what it names is narrowed to the reader's (`log_access`)."""
     return {
         "id": row.id,
         "name": row.name,
         "description": row.description or "",
         "config": row.config,
         "status": row.status,
-        "last_run": row.last_run,
+        "last_run": _without_sessions(row.last_run, private.log_hidden)
+        if private.log_hidden else row.last_run,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         **creators.fields(row),
@@ -437,6 +468,7 @@ def _agentcore_agent(
 
 @router.get("/pipelines")
 def list_pipelines(
+    request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
@@ -449,7 +481,8 @@ def list_pipelines(
     ).all()
     for row in rows:
         _reap(db, row, ws)
-    return {"pipelines": [_pipeline_out(r) for r in rows]}
+    private = _private(request, ws, db)
+    return {"pipelines": [_pipeline_out(r, private) for r in rows]}
 
 
 @router.post("/pipelines", status_code=201)
@@ -461,7 +494,8 @@ def create_pipeline(
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     _check_output(db, ws, body.output, viewer=viewer, source=body.source)
-    _refuse_foreign_groups(db, ws, body.source, _private(request, ws, db))
+    private = _private(request, ws, db)
+    _refuse_foreign_groups(db, ws, body.source, private)
     row = EvalPipeline(
         workspace_id=ws.id,
         name=body.name,
@@ -471,19 +505,20 @@ def create_pipeline(
     creators.stamp(row, Creator.of_request(request))
     db.add(row)
     db.commit()
-    return _pipeline_out(row)
+    return _pipeline_out(row, private)
 
 
 @router.get("/pipelines/{pipeline_id}")
 def get_pipeline(
     pipeline_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
     row = _pipeline_in(db, ws, pipeline_id, viewer=viewer)
     _reap(db, row, ws)
-    return _pipeline_out(row)
+    return _pipeline_out(row, _private(request, ws, db))
 
 
 @router.put("/pipelines/{pipeline_id}")
@@ -500,12 +535,13 @@ def update_pipeline(
     if row.status == "running":
         raise AppError("pipeline.running", "the pipeline is running", status_code=409)
     _check_output(db, ws, body.output, viewer=viewer, source=body.source)
-    _refuse_foreign_groups(db, ws, body.source, _private(request, ws, db))
+    private = _private(request, ws, db)
+    _refuse_foreign_groups(db, ws, body.source, private)
     row.name = body.name
     row.description = body.description
     row.config = body.model_dump(include={"source", "processing", "output"})
     db.commit()
-    return _pipeline_out(row)
+    return _pipeline_out(row, private)
 
 
 @router.delete("/pipelines/{pipeline_id}")
@@ -567,6 +603,8 @@ def run_pipeline(
         _agentcore_agent(db, ws, config.source, viewer=viewer)
         if config.source.batch_run_id:
             _generation_run(db, ws, config.source, viewer=viewer)
+    if viewer.withheld and config.output.dataset_id:
+        _dataset_in(db, ws, config.output.dataset_id, viewer=viewer, need="own")
     private = _private(request, ws, db)  # snapshot under the caller's principal
     # whoever starts the run creates its output dataset (not necessarily the
     # pipeline's own creator)
@@ -576,7 +614,7 @@ def run_pipeline(
         raise AppError("pipeline.running", "the pipeline is already running", status_code=409)
     db.refresh(row)
     _spawn(lambda: _run_in_project(pid, rid, config, ws, private, creator=creator))
-    return _pipeline_out(row)
+    return _pipeline_out(row, private)
 
 
 def _run_in_project(project_id: str | None, *args: Any, **kwargs: Any) -> None:
@@ -671,7 +709,8 @@ def _run_pipeline(
                 kind = target.kind
             if src.type == "logs":
                 _refuse_foreign_groups(db, ws, src, private)
-                items, skipped, log_stats = _read_log_items(ws, private, src, proc, kind=kind)
+                items, skipped, log_stats = _read_log_items(db, ws, private, src, proc,
+                                                            kind=kind)
                 outcome["scanned"] = log_stats.pop("sessions_found")
                 outcome["matched"] = log_stats.pop("sessions_taken")
                 outcome["log"] = log_stats
@@ -1080,6 +1119,12 @@ def _finish_generation(
     kept, dropped = generation.keep_examples(
         examples, requested=set(state["session_ids"]), validate=_validate_items
     )
+    source_agent = db.get(Agent, config.source.agent_id)
+    if source_agent is not None and source_agent.system_key:
+        # a preset's scenarios say whose they are: AWS names only the session, which
+        # the ledger may no longer know (`services/withheld`)
+        kept = [{**item, "metadata": {**(item.get("metadata") or {}),
+                                      "agent": source_agent.name}} for item in kept]
     local_id = out.dataset_id or state.get("local_dataset_id")
     dataset = _dataset_in(db, ws, local_id, need="own") if local_id else None
     existing = list(dataset.items) if dataset is not None else []
@@ -1143,10 +1188,12 @@ def _convert_logs(
         observability.RANGE_HOURS[src.range], src.keyword, src.format.preset,
     )
     # before anything is built from them: the samples, field paths and counts too
+    read = len(rows)
     rows = private.readable_rows(rows, src.format)
     converted = pipeline_logs.convert(
         rows, src.format, max_sessions=src.max_sessions, visible=private.visible
     )
+    converted["withheld"] = private.left_out(read, len(rows), src.keyword)
     # a transcript naming another principal's private session is not read either
     converted["sessions"] = [
         s for s in converted["sessions"] if not private.mentions_hidden(s["turns"])
@@ -1169,6 +1216,7 @@ def _refuse_foreign_groups(
 
 
 def _read_log_items(
+    db: Session,
     ws: WorkspaceScope,
     private: CallerSessions,
     src: PipelineSource,
@@ -1180,6 +1228,7 @@ def _read_log_items(
     _rows, truncated, converted = _convert_logs(ws, private, src)
     items: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    presets = Withheld.presets(db, ws.id)
     for session in converted["sessions"]:
         found = pipelines.items_from_transcript(
             session["session_id"], session["turns"], kind=kind,
@@ -1190,12 +1239,14 @@ def _read_log_items(
         if not found:
             skipped.append({"session_id": session["session_id"], "reason": "no_exchange"})
             continue
+        _record_preset(presets, found, session_id=session["session_id"],
+                       log_group=session["log_group"])
         items.extend(found)
     stats = {
         "events": converted["events"], "parsed": converted["parsed"],
         "failed": converted["failed"], "truncated": truncated,
         "sessions_found": converted["sessions_found"],
-        "sessions_taken": len(converted["sessions"]),
+        "sessions_taken": len(converted["sessions"]), "withheld": converted["withheld"],
     }
     return items, skipped, stats
 
@@ -1217,7 +1268,8 @@ def preview_logs(
     """What a logs source reads and extracts right now — the raw newest records
     beside the sessions the format rule turns them into (the converter a run
     uses), with per-reason parse failures and the field paths seen in records.
-    All of it only from records the caller may read (`log_access`)."""
+    All of it only from records the caller may read (`log_access`); `withheld` is how
+    many were left out (null: not said, a keyword is set)."""
     src = body.source
     if src.type != "logs":
         raise AppError("pipeline.not_logs", "only a logs source can be previewed",

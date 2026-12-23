@@ -271,10 +271,10 @@ def config_results(
 ) -> dict[str, Any]:
     # An insights-mode config never writes score records, so this is simply empty
     # for it; the console reads `mode` from the detail and shows REPORTS instead.
-    if viewer.filters or (
+    if viewer.restricts or (
         current_project() is not None and several_projects(db, ws.id)
     ):
-        # workspace isolation / another project's config: its results are as
-        # absent as the config
+        # workspace isolation / a withheld preset's / another project's config: its
+        # results are as absent as the config
         online.get_config(db, ws, config_id, viewer=viewer)
     return online.results(ws, config_id, range)

@@ -12,6 +12,7 @@ import {
   pathOptions,
   PROBLEM_KEY,
   switchPreset,
+  withheldNote,
 } from "../../../lib/pipelineLogs";
 import { fmtTime, RANGES, rangeLabel } from "../../format";
 import { Alert, Button, Card, Field, OptionCard, Select, Spin, Tag } from "../../ui";
@@ -135,6 +136,7 @@ export function LogFormatStep({
   const paths = preview?.paths ?? [];
   const roleList = (roles: string[] | undefined) => (roles ?? []).join(",");
   const reasons = Object.entries(preview?.failed ?? {});
+  const withheld = preview ? withheldNote(preview.events, preview.withheld) : null;
 
   return (
     <>
@@ -273,10 +275,16 @@ export function LogFormatStep({
             </div>
           )}
           {preview && preview.events > 0 && preview.sessions.length === 0 && <Alert tone="warn">{t("v2.pipelines.logs.nothingParsed")}</Alert>}
+          {!loading && withheld && (
+            <div data-testid="v2-pipeline-logs-withheld">
+              <Alert tone="warn">{t(withheld.key, { n: withheld.n })}</Alert>
+            </div>
+          )}
           {loading ? (
             <Spin />
           ) : preview && preview.events === 0 ? (
-            <span className="v2-muted">{t("v2.pipelines.logs.noEvents")}</span>
+            // "no records" would not be true of records that were only left out
+            !withheld && <span className="v2-muted">{t("v2.pipelines.logs.noEvents")}</span>
           ) : preview ? (
             <div className="v2-grid-2">
               <div className="v2-stack" style={{ gap: 8 }}>

@@ -276,7 +276,8 @@ def _change_and_conversation(
 ) -> tuple[GreenlightChange, GreenlightConversation]:
     row = changes.owned(db, change_id, principal)
     conversation = db.get(GreenlightConversation, row.conversation_id)
-    if conversation is None or conversation.workspace_id != ws.id:
+    if (conversation is None or conversation.workspace_id != ws.id
+            or conversation.deleting_at is not None):
         raise NotFoundError("greenlight change", change_id)
     return row, conversation
 
