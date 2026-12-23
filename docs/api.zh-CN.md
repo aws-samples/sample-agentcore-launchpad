@@ -998,7 +998,7 @@ span，以及最近一次在多久之前。未带 ADOT 启动器部署的 BYOC �
 
 ## 对成员隐藏的系统预置 Agent 的记录
 
-开启 `greenlight_steward.admin_only` 时，引用 Greenlight 预置 Agent 对话内容的记录在以下接口上对成员视为不存在（返回该类资源自身的 404，或从列表、计数和总数中去除）：`GET /api/feedback`；`/api/issues` 系列接口（`POST /api/issues/sync` 不会为其开问题）；评估运行及 `/api/eval/runs/{run_id}` 下的全部接口、Agent-DLC 对运行的读取；其在线评估配置、结果和报告；含有取自其会话条目的数据集（本地数据集存在时包括其 AWS 副本，以及回放这些数据集的运行）；由这些内容生成的黄金集、标注任务和入库候选；由此类任务生成的 `GET /api/calibration/{criterion_key}` 记录（`status` 按剩余记录计算）。已保存流水线的 `last_run` 不列出对读者隐藏的会话 ID。管理员不受影响。
+开启 `greenlight_steward.admin_only` 时（是否同时开启 `members_read` 不影响本节：它只让成员以只读方式查看 Greenlight 页面，即 `/api/greenlight-steward` 的 `GET` 接口，见 [greenlight.md](greenlight.md#members-read-only)），引用 Greenlight 预置 Agent 对话内容的记录在以下接口上对成员视为不存在（返回该类资源自身的 404，或从列表、计数和总数中去除）：`GET /api/feedback`；`/api/issues` 系列接口（`POST /api/issues/sync` 不会为其开问题）；评估运行及 `/api/eval/runs/{run_id}` 下的全部接口、Agent-DLC 对运行的读取；其在线评估配置、结果和报告；含有取自其会话条目的数据集（本地数据集存在时包括其 AWS 副本，以及回放这些数据集的运行）；由这些内容生成的黄金集、标注任务和入库候选；由此类任务生成的 `GET /api/calibration/{criterion_key}` 记录（`status` 按剩余记录计算）。已保存流水线的 `last_run` 不列出对读者隐藏的会话 ID。管理员不受影响。
 
 ## 控制台评估数据集 API / Console Evaluation Datasets API
 

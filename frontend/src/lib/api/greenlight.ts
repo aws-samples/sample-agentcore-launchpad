@@ -68,13 +68,24 @@ export type GreenlightIsolation =
     };
 
 export type GreenlightStatus =
-  | { enabled: false; restricted?: undefined }
+  | { enabled: false; restricted?: undefined; read_only?: undefined }
   /** `admin_only` is set and the caller is not an administrator: nothing else is said */
-  | { enabled: true; restricted: true }
+  | { enabled: true; restricted: true; read_only?: undefined }
+  /** `members_read` too: the caller reads the page and operates nothing */
   | {
       enabled: true;
       restricted?: undefined;
+      read_only: true;
+      /** the page's project is the refund lab's (its history has no gateway in the URL) */
+      refund_lab: boolean;
+    }
+  | {
+      enabled: true;
+      restricted?: undefined;
+      read_only?: undefined;
       admin_only?: boolean;
+      /** members can read what is written on this page */
+      members_read?: boolean;
       isolation?: GreenlightIsolation;
       installed: boolean;
       plugin?: GreenlightPluginCheck | null;
@@ -139,8 +150,9 @@ export interface GreenlightTranscriptRow {
 /** Derived from the conversation's changes, never stored (there is no "abandoned"). */
 export type GreenlightConversationStatus = "awaiting" | "in_progress" | "completed";
 /** Why a conversation can only be read: the gateway started over, or it is someone else's
- *  (a completed conversation of the caller's own can still be continued). */
-export type GreenlightReadOnlyReason = "reset" | "not_owner";
+ *  (a completed conversation of the caller's own can still be continued), or the caller is
+ *  a member who may only view Greenlight, whoever started it (`members_read`). */
+export type GreenlightReadOnlyReason = "reset" | "not_owner" | "view_only";
 
 /** One entry of the gateway's history (and the head of an opened conversation). */
 export interface GreenlightHistoryItem {
@@ -154,6 +166,8 @@ export interface GreenlightHistoryItem {
   status: GreenlightConversationStatus;
   read_only: boolean;
   read_only_reason: GreenlightReadOnlyReason | null;
+  /** its gateway started over since it began (also when another reason is given above) */
+  started_over?: boolean;
   /** the assistant does not remember the earlier part (its session was reclaimed, no Memory events) */
   context_lost: boolean;
   scope: { kind: "refund_lab" | "gateway"; gateway_id: string | null };
@@ -180,7 +194,8 @@ export interface GreenlightHistory {
   items: GreenlightHistoryItem[];
   /** the caller's own unfinished conversation active in the last 24 h, the page reopens it */
   resume: string | null;
-  memory: GreenlightMemoryState;
+  /** not sent to a member who may only view */
+  memory?: GreenlightMemoryState;
 }
 
 /** A change of the gateway's "all changes" list, with the conversation that produced it. */

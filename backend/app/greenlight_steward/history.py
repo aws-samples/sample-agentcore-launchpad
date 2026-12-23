@@ -16,23 +16,29 @@ it (``not_owner``). The reasons are checked in that order; whichever applies, no
 and no card is confirmed. A **completed** conversation is not read-only for the one who
 started it: an apply that closes the plugin's run only changes its status, so a chat can
 go on to the next change (the lab does Approve, Enforce and Switch to enforce in one).
+
+A member who may only view the steward (``members_read``) reads every conversation, their
+own included, as ``view_only`` and never with a change's one-time code (``for_viewer``).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.project_scope import project_context
 from app.models.greenlight import GreenlightChange, GreenlightConversation
 
+from . import binding
 from . import changes as changes_mod
 from . import memory as steward_memory
 
@@ -117,9 +123,14 @@ def derive_status(rows: list[GreenlightChange], moment: datetime | None = None) 
     return IN_PROGRESS
 
 
-def read_only_reason(row: GreenlightConversation, principal: str) -> str | None:
+def read_only_reason(
+    row: GreenlightConversation, principal: str, *, view_only: bool = False
+) -> str | None:
     """Why ``principal`` can only read the conversation, or ``None``. The derived status
-    plays no part: completed is a label, not a lock."""
+    plays no part: completed is a label, not a lock. ``view_only`` (a member under
+    ``members_read``) comes first: it holds whoever started the conversation."""
+    if view_only:
+        return "view_only"
     if row.reset_at is not None:
         return "reset"
     if row.owner_principal != principal:
@@ -157,11 +168,11 @@ def context_lost(row: GreenlightConversation, moment: datetime | None = None) ->
 
 def summary(
     row: GreenlightConversation, rows: list[GreenlightChange], principal: str,
-    moment: datetime | None = None,
+    moment: datetime | None = None, *, view_only: bool = False,
 ) -> dict[str, Any]:
     moment = moment or now()
     status = derive_status(rows, moment)
-    reason = read_only_reason(row, principal)
+    reason = read_only_reason(row, principal, view_only=view_only)
     return {
         "id": row.id,
         "title": title_of(row),
@@ -170,6 +181,7 @@ def summary(
         "status": status,
         "read_only": reason is not None,
         "read_only_reason": reason,
+        "started_over": row.reset_at is not None,
         "context_lost": context_lost(row, moment),
         "scope": {"kind": row.scope_kind, "gateway_id": row.scope_ref or None},
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -193,7 +205,7 @@ def resumable(items: list[dict[str, Any]], moment: datetime | None = None) -> st
 
 def list_conversations(
     db: Session, workspace_id: str, scope_kind: str, scope_ref: str, principal: str,
-    *, limit: int = LIST_LIMIT, moment: datetime | None = None,
+    *, limit: int = LIST_LIMIT, moment: datetime | None = None, view_only: bool = False,
 ) -> dict[str, Any]:
     """The conversations on one scope (the current project's), newest activity first."""
     moment = moment or now()
@@ -208,13 +220,14 @@ def list_conversations(
     rows.sort(key=lambda r: (activity(r), r.id), reverse=True)
     rows = rows[: max(1, min(limit, 200))]
     grouped = changes_by_conversation(db, workspace_id, [r.id for r in rows])
-    items = [summary(r, grouped.get(r.id, []), principal, moment) for r in rows]
+    items = [summary(r, grouped.get(r.id, []), principal, moment, view_only=view_only)
+             for r in rows]
     return {"items": items, "resume": resumable(items, moment)}
 
 
 def scope_changes(
     db: Session, workspace_id: str, scope_kind: str, scope_ref: str, principal: str,
-    *, limit: int = CHANGES_LIMIT,
+    *, limit: int = CHANGES_LIMIT, view_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Every change on one scope, newest first, each with the conversation that produced
     it (``conversation.exists`` is false once that conversation was deleted; the change
@@ -240,7 +253,8 @@ def scope_changes(
         changes_mod.expire(db, row)
         changes_mod.settle_stale(db, row)
         conv = conversations.get(row.conversation_id)
-        card = changes_mod.projection(row, with_code=row.owner_principal == principal)
+        card = changes_mod.projection(
+            row, with_code=not view_only and row.owner_principal == principal)
         card["conversation"] = {
             "id": row.conversation_id,
             "exists": conv is not None,
@@ -249,6 +263,59 @@ def scope_changes(
         }
         out.append(card)
     return out
+
+
+# a one-time code in one piece (``changes.new_code``: six letters or digits), also right
+# after a JSON escape, whose own letter or digits would otherwise count as part of it
+_CODE_SHAPE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4}))[A-Za-z0-9]{6}(?![A-Za-z0-9])")
+MASK = "••••••"
+
+# a conversation owner's project folder on the server (``binding.Steward.project_dir``),
+# archived or not and under any data folder: an earlier release may have recorded another.
+# The first group is what stands before the path in the same token (a JSON escape's letter)
+_PATH_CHAR = r"""[^\s"'`\\()=,:;<>]"""
+_NOT_SLASH = _PATH_CHAR.replace("^", "^/")
+_PROJECT_FOLDER = re.compile(
+    rf"(?<!{_PATH_CHAR})({_NOT_SLASH}*)/(?:{_PATH_CHAR}*/)?greenlight-steward/projects/"
+    r"(?:archive/)?[\w.-]*\w")
+PROJECT = "<project>"
+
+
+def without_project_folder(text: str) -> str:
+    """``text`` with every project folder's server path written as ``<project>``."""
+    projects = "/greenlight-steward/projects/"
+    if projects not in text:
+        return text
+    # this installation's own path may hold a space: shorten it to what the pattern takes
+    text = text.replace(f"{binding.STATE_ROOT / 'projects'}/", projects)
+    return _PROJECT_FOLDER.sub(rf"\1{PROJECT}", text)
+
+
+def for_viewer(db: Session, workspace_id: str, payload: Any) -> Any:
+    """``payload`` as a member who may only view reads it (``members_read``): the server's
+    path of a project folder reads ``<project>``, and every one-time code of the workspace
+    is masked where it stands in one piece. The projections leave the ``code`` field out;
+    a user can still have typed a code into the chat, from where it reaches the
+    transcript, the title and what the model writes about a change. The codes are a
+    deny-list, so the project filter must not shorten it."""
+    with project_context(None):
+        codes = {code.upper() for code in db.scalars(
+            select(GreenlightChange.code).where(GreenlightChange.workspace_id == workspace_id))}
+
+    def text(value: str) -> str:
+        return _CODE_SHAPE.sub(
+            lambda m: MASK if m.group().upper() in codes else m.group(),
+            without_project_folder(value))
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, str):
+            return text(value)
+        if isinstance(value, dict):
+            return {walk(k): walk(v) for k, v in value.items()}
+        return [walk(v) for v in value] if isinstance(value, list) else value
+
+    return walk(payload)
 
 
 # ---------------------------------------------------------------------------

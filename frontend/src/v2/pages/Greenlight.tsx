@@ -11,12 +11,14 @@ import {
   type GreenlightScopeRequest,
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
+import { readerKey } from "../../lib/greenlight";
 import { useGreenlightSession } from "../../lib/useGreenlightSession";
 import { useProject } from "../../workspace/project-context";
 import { useLoad } from "../hooks";
 import { Alert, Button, Card, Descriptions, PageHeader, Spin, SubTabs } from "../ui";
 import { ChangeCard } from "./greenlight/ChangeCard";
 import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./greenlight/History";
+import { GreenlightReader } from "./greenlight/Reader";
 import { GreenlightThread } from "./greenlight/Thread";
 import "./assistant/assistant.css";
 import "./greenlight/greenlight.css";
@@ -27,7 +29,8 @@ import "./greenlight/greenlight.css";
  * attached (the governance page links here); without it, the refund lab's scope in its
  * lab project. Every change the steward proposes shows here with its exact command,
  * the model's explanation and a one-time code, and runs only when the user confirms
- * it. `?conversation=<id>` reopens a conversation.
+ * it. `?conversation=<id>` reopens a conversation. A member under `members_read` gets
+ * the read-only page instead (`GreenlightReader`).
  */
 export function V2Greenlight() {
   const { t } = useTranslation();
@@ -36,12 +39,10 @@ export function V2Greenlight() {
   const [params] = useSearchParams();
   const gatewayId = params.get("gateway");
   const status = useLoad(() => greenlightApi.status(project), `greenlight:${project}`);
+  const desc = readerKey(`v2.greenlight.${gatewayId ? "descGateway" : "desc"}`, !!status.data?.read_only);
   return (
     <div data-testid="v2-greenlight">
-      <PageHeader
-        title={t("v2.greenlight.title")}
-        desc={gatewayId ? t("v2.greenlight.descGateway", { gateway: gatewayId }) : t("v2.greenlight.desc")}
-      />
+      <PageHeader title={t("v2.greenlight.title")} desc={t(desc, { gateway: gatewayId })} />
       {status.loading && !status.data ? (
         <Spin />
       ) : status.error ? (
@@ -71,6 +72,9 @@ export function GreenlightGate({
   }
   if (status.restricted) {
     return <Alert tone="info"><span data-testid="greenlight-admin-only">{t("v2.greenlight.adminOnly")}</span></Alert>;
+  }
+  if (status.read_only) {
+    return <GreenlightReader gatewayId={gatewayId} refundLab={status.refund_lab} project={project} />;
   }
   const isolation = status.isolation;
   if (isolation?.configured && !isolation.ready) {
@@ -115,9 +119,14 @@ export function GreenlightGate({
       </Alert>
     );
   }
-  if (gatewayId) return <GatewayScope gatewayId={gatewayId} project={project} />;
+  const note = status.members_read ? (
+    <div className="v2-greenlight-notice">
+      <Alert tone="info"><span data-testid="greenlight-members-read">{t("v2.greenlight.membersRead")}</span></Alert>
+    </div>
+  ) : null;
+  if (gatewayId) return <>{note}<GatewayScope gatewayId={gatewayId} project={project} /></>;
   if (status.refund_lab) {
-    return <GreenlightScoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} />;
+    return <>{note}<GreenlightScoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} /></>;
   }
   return (
     <Alert tone="info" action={<a className="v2-link" href="/v2/governance">{t("v2.greenlight.openGovernance")}</a>}>

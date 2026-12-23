@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 
 import type { GreenlightChange } from "../../../lib/api/greenlight";
 import {
-  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, resetNotes, resultText, runNote,
+  changeTone, codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, readerKey, resetNotes, resultText,
+  runNote,
 } from "../../../lib/greenlight";
 import { Alert, Button, Tag } from "../../ui";
 
@@ -17,6 +18,7 @@ export function ChangeCard({
   busy,
   error,
   readOnly = false,
+  viewOnly = false,
   onConfirm,
   onReject,
 }: {
@@ -25,12 +27,15 @@ export function ChangeCard({
   error: string | null;
   /** a read-only conversation (or the "all changes" list): no Confirm / Reject */
   readOnly?: boolean;
-  onConfirm: (code: string) => void;
-  onReject: () => void;
+  /** a member who may only view: nothing on the card asks the reader to act */
+  viewOnly?: boolean;
+  onConfirm?: (code: string) => void;
+  onReject?: () => void;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
-  const pending = isPending(change) && !readOnly;
+  const pending = isPending(change) && !readOnly && !viewOnly;
+  const text = (key: string, values?: Record<string, string>) => t(readerKey(key, viewOnly), values);
   const matches = codeMatches(typed, change.code);
   const result = resultText(change.result);
   const run = runNote(change);
@@ -40,8 +45,8 @@ export function ChangeCard({
       <div className="head">
         <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
         <Tag tone={changeTone(change.status)} dot={isRunning(change)} testId="greenlight-change-status">
-          {change.status === "pending" && !change.code
-            ? t("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
+          {change.status === "pending" && (viewOnly || !change.code)
+            ? text("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
             : t(`v2.greenlight.status.${change.status}`)}
         </Tag>
         {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
@@ -54,7 +59,7 @@ export function ChangeCard({
           <p data-testid="greenlight-change-summary">{change.summary}</p>
         </div>
       )}
-      <div className="v2-muted">{t("v2.greenlight.commandLabel")}</div>
+      <div className="v2-muted">{text("v2.greenlight.commandLabel")}</div>
       <pre className="mono command" data-testid="greenlight-change-command">{change.command}</pre>
       {change.stdin && (
         <>
@@ -89,7 +94,7 @@ export function ChangeCard({
             <Button
               kind="primary"
               disabled={!matches || busy !== null}
-              onClick={() => onConfirm(typed.trim())}
+              onClick={() => onConfirm?.(typed.trim())}
               testId="greenlight-confirm"
             >
               {busy === "confirm" ? t("v2.greenlight.confirming") : t("v2.greenlight.confirm")}
@@ -104,20 +109,20 @@ export function ChangeCard({
       {isRunning(change) && <div className="v2-muted">{t("v2.greenlight.runningNote")}</div>}
       {error && <Alert tone="error">{error}</Alert>}
       {change.status === "stale" && (
-        <Alert tone="info"><span data-testid="greenlight-change-stale">{t("v2.greenlight.staleNote")}</span></Alert>
+        <Alert tone="info"><span data-testid="greenlight-change-stale">{text("v2.greenlight.staleNote")}</span></Alert>
       )}
       {change.status === "unknown" && (
-        <Alert tone="warn"><span data-testid="greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Alert>
+        <Alert tone="warn"><span data-testid="greenlight-change-unknown">{text("v2.greenlight.unknownNote")}</span></Alert>
       )}
       {run && (
         <Alert tone={run.key === "v2.greenlight.runClosed" ? "info" : "warn"}>
-          <span data-testid="greenlight-change-run">{t(run.key, run.values)}</span>
+          <span data-testid="greenlight-change-run">{text(run.key, run.values)}</span>
         </Alert>
       )}
       {resetNotes(change).map((note) => (
         <Alert key={note.key} tone={note.failed ? "warn" : "info"}>
           <span data-testid={note.failed ? "greenlight-change-reset-failed" : "greenlight-change-reset"}>
-            {t(note.key, note.values)}
+            {text(note.key, note.values)}
           </span>
         </Alert>
       ))}

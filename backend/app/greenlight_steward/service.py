@@ -139,17 +139,20 @@ def change_rows(db: Session, conversation_id: str) -> list[GreenlightChange]:
     return rows
 
 
-def projection(db: Session, row: GreenlightConversation, principal: str) -> dict[str, Any]:
+def projection(
+    db: Session, row: GreenlightConversation, principal: str, *, view_only: bool = False
+) -> dict[str, Any]:
     """One conversation as the console reads it: the history entry's fields, the
     transcript and its changes. The one-time code of a pending change goes only to the
-    change's owner."""
+    change's owner, and to nobody who may only view (``view_only``)."""
     rows = change_rows(db, row.id)
     return {
-        **history.summary(row, rows, principal),
+        **history.summary(row, rows, principal, view_only=view_only),
         "busy": row.busy,
         "transcript": row.transcript or [],
         "pending_changes": [
-            changes.projection(r, with_code=r.owner_principal == principal) for r in rows
+            changes.projection(r, with_code=not view_only and r.owner_principal == principal)
+            for r in rows
         ],
         "memory_backed": bool(row.memory_id),
     }

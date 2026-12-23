@@ -7,12 +7,15 @@ import type {
   GreenlightHistoryItem,
   GreenlightScopeChange,
 } from "../../../lib/api/greenlight";
-import { formatStarted, readOnlyKey, statusKey, statusTone } from "../../../lib/greenlight";
+import {
+  canDelete, formatStarted, readerKey, readOnlyKey, startedOver, statusKey, statusTone,
+} from "../../../lib/greenlight";
 import { Alert, Button, Confirm, Tag } from "../../ui";
 import { ChangeCard } from "./ChangeCard";
 
 /** Every conversation on this gateway, newest activity first: who started it, when, and
- *  its derived status. Your own can be deleted (with its Memory events). */
+ *  its derived status. Your own can be deleted (with its Memory events), except by a member
+ *  who may only view. */
 export function GreenlightHistoryList({
   history,
   currentId,
@@ -22,7 +25,8 @@ export function GreenlightHistoryList({
   history: GreenlightHistory | null;
   currentId: string | null;
   onOpen: (id: string) => void;
-  onDelete: (id: string) => Promise<void>;
+  /** absent for a member who may only view */
+  onDelete?: (id: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [deleting, setDeleting] = useState<GreenlightHistoryItem | null>(null);
@@ -45,13 +49,15 @@ export function GreenlightHistoryList({
                     {item.owned ? t("v2.greenlight.history.you") : t("v2.greenlight.history.startedBy", { name: item.owner })}
                   </span>
                   <span>{formatStarted(item.created_at)}</span>
-                  <Tag tone={statusTone(item.status)}>{t(statusKey(item.status))}</Tag>
-                  {item.read_only_reason === "reset" && (
+                  <Tag tone={statusTone(item.status)}>
+                    {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
+                  </Tag>
+                  {startedOver(item) && (
                     <Tag tone="gray" testId="greenlight-history-reset">{t("v2.greenlight.history.startedOver")}</Tag>
                   )}
                 </span>
               </button>
-              {item.owned && (
+              {onDelete && canDelete(item) && (
                 <button type="button" className="delete" aria-label={t("v2.greenlight.history.delete")}
                   title={t("v2.greenlight.history.delete")} onClick={() => setDeleting(item)}
                   data-testid={`greenlight-history-delete-${item.id}`}>
@@ -71,7 +77,7 @@ export function GreenlightHistoryList({
         busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={() => {
-          if (!deleting) return;
+          if (!deleting || !onDelete) return;
           setBusy(true);
           void onDelete(deleting.id).finally(() => { setBusy(false); setDeleting(null); });
         }}
@@ -109,7 +115,7 @@ export function GreenlightNotices({
           </Alert>
         </div>
       )}
-      {history && !history.memory.ready && (
+      {history?.memory && !history.memory.ready && (
         <div className="v2-greenlight-notice">
           <Alert tone="info">
             <span data-testid="greenlight-memory-down">{t("v2.greenlight.history.memoryUnavailable")}</span>
@@ -124,9 +130,11 @@ export function GreenlightNotices({
  *  produced it (a deleted conversation leaves the card, not the link). */
 export function GreenlightAllChanges({
   changes,
+  viewOnly = false,
   onOpen,
 }: {
   changes: GreenlightScopeChange[] | null;
+  viewOnly?: boolean;
   onOpen: (conversationId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -138,7 +146,7 @@ export function GreenlightAllChanges({
     <div className="v2-greenlight-changes" data-testid="greenlight-all-changes">
       {changes.map((c) => (
         <div key={c.id} className="v2-greenlight-scoped">
-          <ChangeCard change={c} busy={null} error={null} readOnly onConfirm={() => undefined} onReject={() => undefined} />
+          <ChangeCard change={c} busy={null} error={null} readOnly viewOnly={viewOnly} onConfirm={() => undefined} onReject={() => undefined} />
           <div className="origin">
             {c.conversation.exists ? (
               <>

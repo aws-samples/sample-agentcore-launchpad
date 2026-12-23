@@ -7263,7 +7263,11 @@ Harness session:
 `admin_only` keeps every steward route but the status to administrators, and hides the
 preset agent and its conversations' sessions from members everywhere agent visibility
 applies (`greenlight_steward/access.py`). It fails closed on a setting that does not
-validate. The evaluation routes that read a log group or service the caller names apply
+validate. `members_read` (with `admin_only` only) opens the steward's own read routes to
+members, from the ledger alone, without the one-time code field, with codes typed into a
+text masked and project folder paths shown as `<project>` (`routers.view_only`,
+`history.for_viewer`); each write still refuses them, and nothing
+outside those routes changes. The evaluation routes that read a log group or service the caller names apply
 the same view to raw records (`evaluation/log_access.py`; a restricted caller also reads
 the records of the runtime log group of an agent they see, and is told how many records
 were left out). Rows that quote the preset's conversations (feedback, issues, evaluation

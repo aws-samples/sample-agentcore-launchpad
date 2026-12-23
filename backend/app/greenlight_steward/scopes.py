@@ -204,6 +204,14 @@ def results_location(cfg: Any, ws: Any, key: str) -> tuple[str, str] | None:
 # ---------------------------------------------------------------------------
 
 
+def is_refund_lab(ws: Any, project: str | None) -> bool:
+    """Whether this project is the configured lab project (settings and ledger only)."""
+    from app.services import refund_workshop
+
+    return ws.id == "default" and refund_workshop.configured(
+        ws.account_id, ws.region, project) is not None
+
+
 def refund_lab_scope(ws: Any, project: str | None, cfg: Any) -> GreenlightScope | None:
     """The refund workshop lab, when this project is its configured lab project."""
     from app.services import refund_workshop

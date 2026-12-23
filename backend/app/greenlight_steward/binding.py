@@ -78,6 +78,9 @@ class StewardConfig(BaseModel):
     isolation: IsolationConfig | None = None
     # opt-in: only administrators use the steward (open, turns, history, confirm)
     admin_only: bool = False
+    # opt-in, with ``admin_only`` only: members read the steward's page (history,
+    # transcripts, changes) and operate nothing; everywhere else stays hidden
+    members_read: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -86,6 +89,12 @@ class StewardConfig(BaseModel):
         if isinstance(data, dict) and "isolation" in data and data["isolation"] is None:
             raise ValueError("isolation is set but empty; give role_arn or remove the key")
         return data
+
+    @model_validator(mode="after")
+    def _members_read_needs_admin_only(self) -> StewardConfig:
+        if self.members_read and not self.admin_only:
+            raise ValueError("members_read: true needs admin_only: true")
+        return self
 
 
 @dataclass(frozen=True)

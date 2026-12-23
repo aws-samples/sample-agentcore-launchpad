@@ -104,6 +104,7 @@ boundary](#security-boundary-and-enabling-prerequisites).
    | `allow_unverified_plugin` | `true` runs a plugin release other than 0.2.2 (default `false`). The page shows a warning while it is set; the command checks were not written for that release |
    | `isolation` | `{"role_arn": "..."}`: run the plugin in an OS sandbox with narrowed credentials ([below](#running-the-plugin-isolated)). Optional `launcher` and `socket` (defaults `/usr/local/libexec/launchpad-greenlight/launcher` and `/run/launchpad-greenlight/launcher.sock`, where the installer puts them). Absent (the default): off |
    | `admin_only` | `true` lets only administrators use the steward: opening, turns, history, changes and confirmations (default `false`) |
+   | `members_read` | `true` lets members read the Greenlight page and operate nothing ([below](#members-read-only)). Default `false`. Valid only together with `admin_only: true`; on its own it is an invalid setting, which turns Greenlight off |
 
    Example:
 
@@ -571,7 +572,8 @@ source IPs or VPC endpoints refuses the FAS write.
 With `admin_only: true` every route above except the status needs an administrator
 (403 `greenlight_steward.admin_only`); the status answers a member only `{enabled,
 restricted}`, the page says it is for administrators, and Gateway governance offers no
-Greenlight button. The menu entry stays. The rest of the console treats the steward preset
+Greenlight button. The menu entry stays. (`members_read` changes only this: see
+[Members read only](#members-read-only).) The rest of the console treats the steward preset
 the same way: to a member (and to a member's `/v1` API key) the preset agent and every
 session of a steward conversation read as missing, so it cannot be run or continued from
 Chat or the API, its traces and transcripts do not appear in Observability, and its
@@ -629,7 +631,8 @@ What a member can still see:
   AgentCore Memory).
 
 **`admin_only` fails closed.** If the Greenlight setting does not validate (a typo, an
-unknown key, an empty `isolation`, an `admin_only` that is not `true` or `false`), the
+unknown key, an empty `isolation`, an `admin_only` that is not `true` or `false`, a
+`members_read: true` without `admin_only: true`), the
 plugin is off, and the preset and its sessions stay hidden from members unless the setting
 says `admin_only: false`. Removing the whole setting ends the hiding, so uninstall the
 preset first.
@@ -638,6 +641,65 @@ A conversation is **continued** and its changes are **confirmed** only by the me
 started it; anyone who can use the steward on that gateway can read it (see
 [Conversation history](#conversation-history)). A change runs once, within 30 minutes, for
 its owner, with its code, which no one else is sent. A newer request supersedes an open one.
+
+### Members read only
+
+`members_read: true`, together with `admin_only: true`, lets members **read** the
+Greenlight page of the projects they belong to (`perm:project.use`, as before). It is one
+setting for the whole console, off by default; there is no switch per conversation. To
+turn it on, add the key and restart the backend:
+
+```
+LAUNCHPAD_GREENLIGHT_STEWARD='{"plugin_dir":"<plugin>/skills/agent-policies","admin_only":true,"members_read":true}'
+```
+
+**What a member sees.** Every conversation of the project on that gateway, the existing
+ones too: the history list, the whole transcript, each change with its command, input,
+plan, summary, status and result, and **All changes on this gateway**. That includes
+whatever is written there: the AWS account ID, gateway, policy engine and results bucket
+names, IAM role names in commands and results, the usernames of the people who started or
+decided something, and everything an administrator typed. Error text is shown as it was
+recorded, in results and in the row a failed turn leaves: it can name roles, other server
+paths or why the isolation refused a run. The result of a full Remove lists the names of the
+archived project folders (account, Region, gateway and a hash of the owner). A project
+folder's path on the server is not shown: a member reads `<project>` in its place, an
+administrator the real path. **Read through the existing
+conversations before you turn it on**, and delete the ones members should not read (only
+the person who started a conversation can delete it; its change cards stay and are readable
+under All changes). Administrators see a note on the page that members can read it.
+
+**What a member never gets.** A change's one-time code as such: the field that carries it
+is not sent to them. A code that somebody typed into the chat is ordinary text there, and
+the model may repeat it; it is masked (`••••••`) in the title, the transcript and the
+changes wherever it stands as one piece. One that was split with spaces, hyphens or
+markup is not recognised. Either way a member cannot use it: confirming is refused to
+them. An administrator who loses the role while a turn is still streaming gets the
+change card without its code.
+
+**What a member cannot do.** Open a conversation, send a turn, confirm, reject or delete:
+the backend answers each with 403 `greenlight_steward.admin_only`, also in a conversation
+the member started (before `admin_only` was on, or as an administrator then). Such a
+conversation reads `read_only_reason: view_only` like every other, and nobody else can
+continue it or confirm its changes either: only the person who started a conversation can.
+A waiting change reads "Not confirmed yet". A link to a conversation that was deleted or
+belongs to another project says that it does not exist or cannot be viewed.
+
+**Where they get in.** The Greenlight menu entry (in the sidebar's full module list; a
+member's sidebar shows the everyday modules first) and Gateway governance, where the button
+says **View Greenlight**. The page is marked read-only.
+
+**It works while Greenlight does not.** What a member reads comes from the console's own
+database. The page needs no AWS call and stays readable when the plugin is missing or
+unreviewed, the isolation is not ready or the preview is unavailable; the status tells a
+member none of that. An administrator's page still needs an installed, accepted plugin.
+
+**Everywhere else nothing changes.** Chat, `/v1`, Observability, evaluation, datasets,
+feedback, issues, calibration, the registry and log previews keep hiding the preset and
+its sessions from members exactly as described above.
+
+**Rolling back.** A Launchpad version without this key does not know it, so the whole
+Greenlight setting is invalid there: the plugin is off for everyone, and the preset and
+its sessions stay hidden from members. Remove `members_read` before you roll back.
 
 ## What has been checked in an AWS account
 

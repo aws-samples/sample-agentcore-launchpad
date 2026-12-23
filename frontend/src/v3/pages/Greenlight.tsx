@@ -12,6 +12,7 @@ import {
   greenlightApi,
   type GreenlightChange,
   type GreenlightChangeStatus,
+  type GreenlightConversation,
   type GreenlightPreview,
   type GreenlightScopeChange,
   type GreenlightScopeInfo,
@@ -19,7 +20,8 @@ import {
   type GreenlightStatus,
 } from "../../lib/api/greenlight";
 import {
-  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, readOnlyKey, resetNotes, resultText, runNote,
+  codeMatches, hasOutcome, isPending, isRunning, planHead, planLines, readerKey, readerView, readOnlyKey, resetNotes,
+  resultText, runNote,
   type GreenlightLiveRow,
 } from "../../lib/greenlight";
 import { useGreenlightSession, type GreenlightAction } from "../../lib/useGreenlightSession";
@@ -34,7 +36,8 @@ import { V3GreenlightHistory, V3GreenlightNotices } from "./greenlight-history";
  * `/v2/greenlight` (same URL contract: `?gateway=<id>`, `?conversation=<id>`; the same
  * session hook and API). The user owns the gateway's policies: every change the
  * steward proposes waits here with its exact command, the model's explanation and a
- * one-time code, and runs only when the user confirms it.
+ * one-time code, and runs only when the user confirms it. A member under `members_read`
+ * gets the read-only page instead (`V3GreenlightReader`).
  */
 export function V3Greenlight() {
   const { t } = useTranslation();
@@ -43,12 +46,13 @@ export function V3Greenlight() {
   const [params] = useSearchParams();
   const gatewayId = params.get("gateway");
   const status = useLoad(() => greenlightApi.status(project), `greenlight:${project}`);
+  const sub = readerKey(`v2.greenlight.${gatewayId ? "descGateway" : "desc"}`, !!status.data?.read_only);
   return (
     <div data-testid="v3-greenlight">
       <PageHead
         eyebrow={t("v3.greenlight.eyebrow")}
         title={t("v2.greenlight.title")}
-        sub={gatewayId ? t("v2.greenlight.descGateway", { gateway: gatewayId }) : t("v2.greenlight.desc")}
+        sub={t(sub, { gateway: gatewayId })}
       />
       {status.loading && !status.data ? (
         <Skeleton />
@@ -76,6 +80,9 @@ export function V3GreenlightGate({
   }
   if (status.restricted) {
     return <Notice><span data-testid="v3-greenlight-admin-only">{t("v2.greenlight.adminOnly")}</span></Notice>;
+  }
+  if (status.read_only) {
+    return <V3GreenlightReader gatewayId={gatewayId} refundLab={status.refund_lab} project={project} />;
   }
   const isolation = status.isolation;
   if (isolation?.configured && !isolation.ready) {
@@ -119,9 +126,12 @@ export function V3GreenlightGate({
       </Notice>
     );
   }
-  if (gatewayId) return <GatewayScope gatewayId={gatewayId} project={project} />;
+  const note = status.members_read ? (
+    <Notice><span data-testid="v3-greenlight-members-read">{t("v2.greenlight.membersRead")}</span></Notice>
+  ) : null;
+  if (gatewayId) return <>{note}<GatewayScope gatewayId={gatewayId} project={project} /></>;
   if (status.refund_lab) {
-    return <Scoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} />;
+    return <>{note}<Scoped scope={status.refund_lab} request={{ kind: "refund_lab" }} project={project} /></>;
   }
   return (
     <Empty title={t("v3.greenlight.pickTitle")}>
@@ -268,36 +278,9 @@ export function V3GreenlightThread({
   onSend: () => void;
 }) {
   const { t } = useTranslation();
-  const last = rows[rows.length - 1];
-  const thread = useFollowBottom<HTMLDivElement>(`${rows.length}:${last?.text.length ?? 0}`);
   return (
     <div className="v3-greenlight-thread">
-      <div className="v3-greenlight-messages" data-testid="v3-greenlight-thread"
-        ref={thread.ref} onScroll={thread.onScroll}>
-        {rows.length === 0 && <p className="v3-greenlight-hint">{t("v2.greenlight.emptyThread")}</p>}
-        {rows.map((row, i) =>
-          row.role === "user" ? (
-            <div key={i} className="v3-msg user"><div className="bubble">{row.text}</div></div>
-          ) : row.role === "assistant" ? (
-            <div key={i} className={`v3-msg agent${row.streaming ? " streaming" : ""}`}
-              data-testid={row.streaming ? "v3-greenlight-streaming" : undefined}>
-              <div className="bubble">
-                <Markdown text={row.text} />
-                {row.streaming && <span className="v3-caret" />}
-              </div>
-            </div>
-          ) : row.role === "tool" ? (
-            <div key={i} className="v3-msg tool" data-testid="v3-greenlight-tool" data-ok={row.ok === undefined ? undefined : String(row.ok)}>
-              {t(`v2.greenlight.tool.${row.text}`, t("v2.greenlight.toolCalled"))}
-              {row.ok === false && <> · <span data-testid="v3-greenlight-tool-failed">{t("v2.greenlight.toolFailed")}</span></>}
-            </div>
-          ) : row.role === "launchpad" ? (
-            <div key={i} className="v3-msg tool" data-testid="v3-greenlight-note">{row.text}</div>
-          ) : (
-            <div key={i} className="v3-msg" data-testid="v3-greenlight-error"><Notice s="act">{row.text}</Notice></div>
-          ),
-        )}
-      </div>
+      <V3GreenlightTranscript rows={rows} empty={t("v2.greenlight.emptyThread")} />
       <div className="v3-greenlight-composer">
         <label className="v3-greenlight-hint" htmlFor="v3-greenlight-composer">{t("v2.greenlight.composerLabel")}</label>
         <Reasoned disabledReason={blocked}>
@@ -335,6 +318,54 @@ export function V3GreenlightThread({
   );
 }
 
+/** The conversation's rows alone, as a member who may only view reads them. */
+export function V3GreenlightTranscript({ rows, empty, user, viewOnly = false }: {
+  rows: GreenlightLiveRow[];
+  /** what a conversation without rows says */
+  empty: string;
+  /** who asked, when it is not the reader */
+  user?: string | null;
+  /** a member who may only view: a requested change was not asked of them */
+  viewOnly?: boolean;
+}) {
+  const { t } = useTranslation();
+  const last = rows[rows.length - 1];
+  const thread = useFollowBottom<HTMLDivElement>(`${rows.length}:${last?.text.length ?? 0}`);
+  return (
+    <div className="v3-greenlight-messages" data-testid="v3-greenlight-thread"
+      ref={thread.ref} onScroll={thread.onScroll}>
+      {rows.length === 0 && <p className="v3-greenlight-hint">{empty}</p>}
+      {rows.map((row, i) =>
+        row.role === "user" ? (
+          <div key={i} className="v3-msg user">
+            <div className="bubble">
+              {user && <div className="v3-greenlight-hint">{user}</div>}
+              {row.text}
+            </div>
+          </div>
+        ) : row.role === "assistant" ? (
+          <div key={i} className={`v3-msg agent${row.streaming ? " streaming" : ""}`}
+            data-testid={row.streaming ? "v3-greenlight-streaming" : undefined}>
+            <div className="bubble">
+              <Markdown text={row.text} />
+              {row.streaming && <span className="v3-caret" />}
+            </div>
+          </div>
+        ) : row.role === "tool" ? (
+          <div key={i} className="v3-msg tool" data-testid="v3-greenlight-tool" data-ok={row.ok === undefined ? undefined : String(row.ok)}>
+            {t(readerKey(`v2.greenlight.tool.${row.text}`, viewOnly), t("v2.greenlight.toolCalled"))}
+            {row.ok === false && <> · <span data-testid="v3-greenlight-tool-failed">{t("v2.greenlight.toolFailed")}</span></>}
+          </div>
+        ) : row.role === "launchpad" ? (
+          <div key={i} className="v3-msg tool" data-testid="v3-greenlight-note">{row.text}</div>
+        ) : (
+          <div key={i} className="v3-msg" data-testid="v3-greenlight-error"><Notice s="act">{row.text}</Notice></div>
+        ),
+      )}
+    </div>
+  );
+}
+
 const SIGNAL: Record<GreenlightChangeStatus, Signal> = {
   pending: "wait", running: "info", executed: "ok", failed: "act", unknown: "act",
   rejected: "off", expired: "off", superseded: "off", stale: "off",
@@ -345,6 +376,7 @@ export function V3ChangeCard({
   busy,
   error,
   readOnly = false,
+  viewOnly = false,
   onConfirm,
   onReject,
 }: {
@@ -353,12 +385,15 @@ export function V3ChangeCard({
   error: string | null;
   /** a read-only conversation (or the "all changes" list): no Confirm / Reject */
   readOnly?: boolean;
-  onConfirm: (code: string) => void;
-  onReject: () => void;
+  /** a member who may only view: nothing on the card asks the reader to act */
+  viewOnly?: boolean;
+  onConfirm?: (code: string) => void;
+  onReject?: () => void;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
-  const pending = isPending(change) && !readOnly;
+  const pending = isPending(change) && !readOnly && !viewOnly;
+  const text = (key: string, values?: Record<string, string>) => t(readerKey(key, viewOnly), values);
   const result = resultText(change.result);
   const run = runNote(change);
   const inputId = `v3-greenlight-code-${change.id}`;
@@ -368,8 +403,8 @@ export function V3ChangeCard({
         <ShieldCheck size={14} aria-hidden="true" />
         <strong>{t(`v2.greenlight.kind.${change.kind}`, change.label)}</strong>
         <Chip s={SIGNAL[change.status]}>
-          {change.status === "pending" && !change.code
-            ? t("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
+          {change.status === "pending" && (viewOnly || !change.code)
+            ? text("v2.greenlight.history.status.awaiting") // someone else's: not waiting for you
             : t(`v2.greenlight.status.${change.status}`)}
         </Chip>
         {change.decided_by && change.status !== "pending" && change.status !== "stale" && (
@@ -382,7 +417,7 @@ export function V3ChangeCard({
           <p data-testid="v3-greenlight-change-summary">{change.summary}</p>
         </>
       )}
-      <div className="label">{t("v2.greenlight.commandLabel")}</div>
+      <div className="label">{text("v2.greenlight.commandLabel")}</div>
       <pre data-testid="v3-greenlight-change-command">{change.command}</pre>
       {change.stdin && (
         <>
@@ -419,7 +454,7 @@ export function V3ChangeCard({
               busy={busy === "confirm"}
               disabled={busy !== null || !codeMatches(typed, change.code)}
               disabledReason={t("v3.greenlight.reason.typeCode")}
-              onClick={() => onConfirm(typed.trim())}
+              onClick={() => onConfirm?.(typed.trim())}
               data-testid="v3-greenlight-confirm"
             >
               {t("v2.greenlight.confirm")}
@@ -435,20 +470,20 @@ export function V3ChangeCard({
       {isRunning(change) && <p className="v3-greenlight-hint">{t("v2.greenlight.runningNote")}</p>}
       {error && <Notice s="act">{error}</Notice>}
       {change.status === "stale" && (
-        <Notice><span data-testid="v3-greenlight-change-stale">{t("v2.greenlight.staleNote")}</span></Notice>
+        <Notice><span data-testid="v3-greenlight-change-stale">{text("v2.greenlight.staleNote")}</span></Notice>
       )}
       {change.status === "unknown" && (
-        <Notice s="act"><span data-testid="v3-greenlight-change-unknown">{t("v2.greenlight.unknownNote")}</span></Notice>
+        <Notice s="act"><span data-testid="v3-greenlight-change-unknown">{text("v2.greenlight.unknownNote")}</span></Notice>
       )}
       {run && (
         <Notice s={run.key === "v2.greenlight.runClosed" ? undefined : "act"}>
-          <span data-testid="v3-greenlight-change-run">{t(run.key, run.values)}</span>
+          <span data-testid="v3-greenlight-change-run">{text(run.key, run.values)}</span>
         </Notice>
       )}
       {resetNotes(change).map((note) => (
         <Notice key={note.key} s={note.failed ? "act" : undefined}>
           <span data-testid={note.failed ? "v3-greenlight-change-reset-failed" : "v3-greenlight-change-reset"}>
-            {t(note.key, note.values)}
+            {text(note.key, note.values)}
           </span>
         </Notice>
       ))}
@@ -502,9 +537,11 @@ export function V3GreenlightChanges({
  *  produced it (a deleted conversation leaves the card, not the link). */
 export function V3GreenlightAllChanges({
   changes,
+  viewOnly = false,
   onOpen,
 }: {
   changes: GreenlightScopeChange[] | null;
+  viewOnly?: boolean;
   onOpen: (conversationId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -516,7 +553,7 @@ export function V3GreenlightAllChanges({
     <div className="v3-greenlight-changes" data-testid="v3-greenlight-all-changes">
       {changes.map((c) => (
         <div key={c.id} className="v3-greenlight-scoped">
-          <V3ChangeCard change={c} busy={null} error={null} readOnly onConfirm={() => undefined} onReject={() => undefined} />
+          <V3ChangeCard change={c} busy={null} error={null} readOnly viewOnly={viewOnly} onConfirm={() => undefined} onReject={() => undefined} />
           <div className="v3-greenlight-origin">
             {c.conversation.exists ? (
               <>
@@ -563,5 +600,112 @@ export function V3GreenlightFacts({ scope }: { scope: GreenlightScopeInfo }) {
         ))}
       </dl>
     </Panel>
+  );
+}
+
+/**
+ * Greenlight (V3) for a member who may only view it (`members_read`), the twin of V2's
+ * `GreenlightReader`: history, transcripts and changes to read, and nothing that starts,
+ * continues, decides or deletes (the backend refuses each of those too).
+ */
+export function V3GreenlightReader({ gatewayId, refundLab, project }: {
+  gatewayId?: string | null;
+  refundLab: boolean;
+  project: string | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Notice><span data-testid="v3-greenlight-view-only">{t("v2.greenlight.viewer.banner")}</span></Notice>
+      {gatewayId ? (
+        <ReaderWorkspace request={{ kind: "gateway", gateway_id: gatewayId }} project={project} />
+      ) : refundLab ? (
+        <ReaderWorkspace request={{ kind: "refund_lab" }} project={project} />
+      ) : (
+        <Empty title={t("v3.greenlight.pickTitle")}>
+          <p data-testid="v3-greenlight-pick-gateway">{t("v2.greenlight.viewer.pickGateway")}</p>
+          <Link className="v3-btn" to="/v3/governance">{t("v2.greenlight.openGovernance")}</Link>
+        </Empty>
+      )}
+    </>
+  );
+}
+
+function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest; project: string | null }) {
+  const { t } = useTranslation();
+  const s = useGreenlightSession(request, project);
+  const view = readerView(s);
+  const [tab, setTab] = useState<"conversation" | "all">("conversation");
+  return (
+    <div className="v3-greenlight-grid">
+      <div className="v3-greenlight-main">
+        <Panel title={t("v2.greenlight.history.title")}>
+          <V3GreenlightHistory history={s.history} currentId={s.conversationId} onOpen={s.select} />
+        </Panel>
+        <Panel title={t("v2.greenlight.threadTitle")}>
+          {s.error && view !== "missing" && <Notice s="act">{s.error}</Notice>}
+          {view === "none" ? (
+            <p className="v3-greenlight-hint" data-testid="v3-greenlight-start">{t("v2.greenlight.viewer.startHint")}</p>
+          ) : view === "missing" ? (
+            <Notice><span data-testid="v3-greenlight-missing">{t("v2.greenlight.viewer.missing")}</span></Notice>
+          ) : view === "open" && s.conversation ? (
+            <V3GreenlightReadThread conversation={s.conversation} rows={s.rows} />
+          ) : view === "loading" ? (
+            <Skeleton />
+          ) : null}
+        </Panel>
+      </div>
+      <div className="v3-greenlight-side">
+        <Panel
+          title={t("v2.greenlight.changesTitle")}
+          end={
+            <Filters
+              value={tab}
+              options={[
+                { value: "conversation", label: t("v2.greenlight.history.tabConversation") },
+                { value: "all", label: t("v2.greenlight.history.tabAll") },
+              ]}
+              onChange={(next) => {
+                setTab(next);
+                if (next === "all") void s.loadAllChanges();
+              }}
+            />
+          }
+        >
+          {tab === "all" ? (
+            <V3GreenlightAllChanges changes={s.allChanges} viewOnly
+              onOpen={(id) => { s.select(id); setTab("conversation"); }} />
+          ) : view === "loading" ? (
+            <Skeleton />
+          ) : view !== "open" ? (
+            <p className="v3-greenlight-hint" data-testid="v3-greenlight-changes-none">{t("v2.greenlight.viewer.changesHint")}</p>
+          ) : s.changes.length === 0 ? (
+            <p className="v3-greenlight-hint" data-testid="v3-greenlight-no-changes">{t("v2.greenlight.viewer.noChanges")}</p>
+          ) : (
+            <div className="v3-greenlight-changes">
+              {s.changes.map((c) => <V3ChangeCard key={c.id} change={c} busy={null} error={null} viewOnly />)}
+            </div>
+          )}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+/** One conversation to read: its rows, and where the composer would be, why there is none. */
+export function V3GreenlightReadThread({ conversation, rows }: {
+  conversation: GreenlightConversation;
+  rows: GreenlightLiveRow[];
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="v3-greenlight-thread">
+      <V3GreenlightTranscript rows={rows} viewOnly empty={t("v2.greenlight.viewer.emptyThread")}
+        user={conversation.owned ? null : conversation.owner} />
+      <p className="v3-greenlight-hint" data-testid="v3-greenlight-readonly"
+        data-reason={conversation.read_only_reason ?? undefined}>
+        {t("v2.greenlight.history.readOnly.view_only")}
+      </p>
+    </div>
   );
 }

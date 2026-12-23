@@ -220,6 +220,48 @@ export function readOnlyKey(reason: GreenlightReadOnlyReason | null): string | n
   return reason ? `v2.greenlight.history.readOnly.${reason}` : null;
 }
 
+/** Whether an entry offers Delete: the caller's own, unless they may only view Greenlight. */
+export const canDelete = (item: Pick<GreenlightHistoryItem, "owned" | "read_only_reason">) =>
+  item.owned && item.read_only_reason !== "view_only";
+
+/** Whether an entry is marked as belonging to a gateway that has started over. */
+export const startedOver = (item: Pick<GreenlightHistoryItem, "started_over" | "read_only_reason">) =>
+  !!item.started_over || item.read_only_reason === "reset";
+
+/**
+ * The texts that tell the reader to act (confirm, ask the steward, delete a dashboard),
+ * and what a member who may only view reads instead: the same fact without the request,
+ * true also in a conversation nobody can continue or decide any more (one a member
+ * started, or one whose gateway started over).
+ */
+export const VIEWER_TEXT: ReadonlySet<string> = new Set([
+  "changesSub", "noChanges", "commandLabel", "emptyThread", "startHint", "pickGateway", "desc", "descGateway",
+  "unknownNote", "staleNote", "runOpenRetry", "runOpenBlocked", "resetDone", "resetDashboardFailed",
+  "history.status.awaiting", "tool.greenlight_request_change",
+]);
+
+/** The key of a `v2.greenlight.*` text as this reader should see it. */
+export function readerKey(key: string, viewOnly: boolean): string {
+  const name = key.replace(/^v2\.greenlight\./, "");
+  return viewOnly && VIEWER_TEXT.has(name) ? `v2.greenlight.viewer.${name}` : key;
+}
+
+/** What a member who may only view sees where the opened conversation would be. */
+export type ReaderView = "none" | "open" | "missing" | "error" | "loading";
+
+export function readerView(s: {
+  conversationId: string | null;
+  conversation: Pick<GreenlightHistoryItem, "id"> | null;
+  missingId: string | null;
+  error: string | null;
+}): ReaderView {
+  if (!s.conversationId) return "none";
+  if (s.missingId === s.conversationId) return "missing";
+  // another conversation stays loaded until the one in the URL has been read
+  if (s.conversation?.id === s.conversationId) return "open";
+  return s.error ? "error" : "loading";
+}
+
 /** Whether a card may offer Confirm / Reject: the conversation can be continued by the caller. */
 export const canDecide = (conversation: Pick<GreenlightHistoryItem, "read_only"> | null) =>
   !!conversation && !conversation.read_only;

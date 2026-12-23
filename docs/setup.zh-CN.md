@@ -854,7 +854,7 @@ systemctl status launchpad-updater.path      # 预期 active (waiting)
 
 ### 在工作坊之外启用 AWS Greenlight
 
-Greenlight 助手默认关闭（见 [greenlight.md](greenlight.md)）。在有真实成员使用的托管控制台上，请以隔离方式启用：部署 IAM 堆栈（`infra/greenlight/plugin-role.yaml`），在主机上执行安装脚本（`scripts/greenlight_isolation.py install`，然后 `verify`；后端服务单元可保留 `NoNewPrivileges=yes`），并在 `LAUNCHPAD_GREENLIGHT_STEWARD` 中设置 `isolation` 和 `admin_only`。每次升级后需重新执行 `install`。具体步骤、所需 IAM 权限和撤销方法见 [Running the plugin isolated](greenlight.md#running-the-plugin-isolated)。
+Greenlight 助手默认关闭（见 [greenlight.md](greenlight.md)）。在有真实成员使用的托管控制台上，请以隔离方式启用：部署 IAM 堆栈（`infra/greenlight/plugin-role.yaml`），在主机上执行安装脚本（`scripts/greenlight_isolation.py install`，然后 `verify`；后端服务单元可保留 `NoNewPrivileges=yes`），并在 `LAUNCHPAD_GREENLIGHT_STEWARD` 中设置 `isolation` 和 `admin_only`。如果希望成员能查看 Greenlight 页面但不能操作，再加上 `members_read: true`（只有与 `admin_only: true` 同时设置才有效）；开启前请先阅读[成员能看到什么](greenlight.md#members-read-only)，回退到不支持该项的版本之前要先删除它。每次升级后需重新执行 `install`。具体步骤、所需 IAM 权限和撤销方法见 [Running the plugin isolated](greenlight.md#running-the-plugin-isolated)。
 
 ## 资源清理
 

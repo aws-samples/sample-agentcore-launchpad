@@ -14,8 +14,9 @@ import type {
 import { sortChanges } from "../../../lib/greenlight";
 import { GreenlightChanges, GreenlightFactsCard, GreenlightGate, PreviewNotice } from "../Greenlight";
 import { ChangeCard } from "./ChangeCard";
-import { offered } from "./GreenlightEntry";
+import { GreenlightEntryButton, offered } from "./GreenlightEntry";
 import { GreenlightAllChanges, GreenlightHistoryList, GreenlightNotices } from "./History";
+import { GreenlightReadThread } from "./Reader";
 import { GreenlightThread } from "./Thread";
 
 const change = (over: Partial<GreenlightChange> = {}): GreenlightChange => ({
@@ -417,5 +418,127 @@ describe("V2 Greenlight: admin_only and isolation", () => {
     const good = gate({ ...on, isolation: { configured: true, ready: true, reason: null, credentials: "ok" } });
     expect(good).not.toContain("greenlight-isolation-unavailable");
     expect(gate({ ...on, isolation: { configured: false } })).toContain("greenlight-pick-gateway");
+  });
+});
+
+/** What a member who may only view must never be offered, whatever the page shows. */
+const OPERATING = [
+  "greenlight-new", "greenlight-input", "greenlight-send", "greenlight-confirm", "greenlight-reject",
+  "greenlight-change-confirm", "greenlight-change-code", "greenlight-code-input", "greenlight-history-delete",
+];
+const offersNothing = (html: string) => {
+  for (const id of OPERATING) expect(html).not.toContain(`data-testid="${id}`);
+  expect(html).not.toContain("K7P2QD");
+  expect(html).not.toContain("<input");
+  expect(html).not.toContain("<textarea");
+};
+
+describe("V2 Greenlight: members_read", () => {
+  beforeAll(async () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    await i18n.changeLanguage("en");
+  });
+  const gate = (status: Parameters<typeof GreenlightGate>[0]["status"], gatewayId?: string) =>
+    renderToStaticMarkup(<MemoryRouter><GreenlightGate status={status} project="p" gatewayId={gatewayId} /></MemoryRouter>);
+  const viewer = { enabled: true as const, read_only: true as const, refund_lab: false };
+  const admin = { enabled: true as const, installed: true, model_id: "m", preview: PREVIEW, refund_lab: null };
+  const theirs = { read_only: true, read_only_reason: "view_only" as const };
+
+  it("a member's page is marked read-only and has the history, the thread and the changes", () => {
+    for (const html of [gate(viewer, "orders-gw-abcdefghij"), gate({ ...viewer, refund_lab: true })]) {
+      expect(html).toContain('data-testid="greenlight-view-only"');
+      expect(html).toContain("Read only.");
+      expect(html).toContain('data-testid="greenlight-history-card"');
+      expect(html).toContain("Choose a conversation from the history to read it.");
+      expect(html).toContain("All changes on this gateway");
+      expect(html).toContain("Each runs only after it is confirmed");
+      expect(html).not.toContain("greenlight-facts");
+      expect(html).not.toContain("greenlight-members-read");
+      offersNothing(html);
+    }
+    const pick = gate(viewer);
+    expect(pick).toContain('data-testid="greenlight-pick-gateway"');
+    expect(pick).toContain("choose View Greenlight");
+    offersNothing(pick);
+  });
+
+  it("the history offers no Delete, also on a conversation the member started", () => {
+    const html = renderToStaticMarkup(
+      <GreenlightHistoryList currentId={null} onOpen={() => undefined} history={{ resume: null, items: [
+        entry({ id: "own", status: "awaiting", started_over: true, ...theirs }),
+        entry({ id: "other", owned: false, owner: "ben", ...theirs })] }}
+        onDelete={async () => undefined} />,
+    );
+    offersNothing(html);
+    expect(html).toContain("Not confirmed yet");
+    expect(html).toContain("started by ben");
+    expect(html.match(/greenlight-history-reset/g)).toHaveLength(1);
+  });
+
+  it("a conversation reads with who asked, and says why there is no composer", () => {
+    const thread = (over: Partial<GreenlightConversation>) => renderToStaticMarkup(
+      <GreenlightReadThread conversation={conversationOf({ ...theirs, ...over })}
+        rows={[{ role: "user", text: "cap refunds" }, { role: "assistant", text: "Proposed." }]} />,
+    );
+    const html = thread({ owned: false, owner: "ben" });
+    expect(html).toContain('<div class="who">ben</div>');
+    expect(html).toContain('data-reason="view_only"');
+    expect(html).toContain("Members can only view this conversation.");
+    offersNothing(html);
+    expect(thread({ owned: true })).toContain('<div class="who">You</div>');
+  });
+
+  it("a waiting change is not confirmed yet, even if a code were sent", () => {
+    for (const code of [undefined, "K7P2QD"]) {
+      const html = renderToStaticMarkup(<ChangeCard change={change({ code })} busy={null} error={null} viewOnly />);
+      expect(html).toContain("Not confirmed yet");
+      expect(html).toContain("sh scripts/run agentcore.deploy apply");
+      expect(html).not.toContain("runs on confirm");
+      offersNothing(html);
+    }
+    const all = renderToStaticMarkup(<GreenlightAllChanges viewOnly onOpen={() => undefined} changes={[
+      { ...change({ code: undefined }), conversation: { id: "v1", exists: true, title: "t", owner: "ben" } }]} />);
+    expect(all).toContain("Not confirmed yet");
+    expect(all).toContain('data-testid="greenlight-view-c1"');
+    offersNothing(all);
+  });
+
+  it("no card asks the member to do something", () => {
+    const run = (value: unknown) => ({ exitCode: 1, result: {}, run: value });
+    const cards = [
+      change({ status: "stale" }), change({ status: "unknown", exit_code: 124 }),
+      change({ status: "failed", result: run({ closed: false, reason: "not_applied" }) }),
+      change({ status: "executed", result: run({ closed: false, reason: "deploy_unfinished" }) }),
+      change({ status: "executed", result: { exitCode: 0, gateway_reset: { dashboard: { name: "PB", error: "denied" } } } }),
+    ].map((c) => renderToStaticMarkup(<ChangeCard change={{ ...c, code: undefined }} busy={null} error={null} viewOnly />));
+    for (const html of cards) expect(html).not.toMatch(/tell the steward|ask the steward|delete that dashboard|before you do/i);
+    expect(cards[3]).toContain("could not complete the steward&#x27;s run (deploy_unfinished)");
+  });
+
+  it("an administrator is told that members can read, only while they can", () => {
+    const on = gate({ ...admin, admin_only: true, members_read: true }, "orders-gw-abcdefghij");
+    expect(on).toContain('data-testid="greenlight-members-read"');
+    expect(on).toContain("Members can read this page");
+    expect(gate({ ...admin, admin_only: true, members_read: false }, "orders-gw-abcdefghij"))
+      .not.toContain("greenlight-members-read");
+  });
+
+  it("governance offers View to a member, whatever the gateway has now", () => {
+    expect(offered(viewer)).toBe(true);
+    const view = renderToStaticMarkup(<GreenlightEntryButton enabled ready={false} viewOnly onOpen={() => undefined} />);
+    expect(view).toMatch(/<button(?![^>]*disabled)[^>]*data-testid="v2-governance-greenlight"/);
+    expect(view).toContain("View Greenlight");
+    expect(renderToStaticMarkup(<GreenlightEntryButton enabled ready onOpen={() => undefined} />)).not.toContain("View");
+  });
+
+  it("reads in Chinese too", async () => {
+    await i18n.changeLanguage("zh-CN");
+    try {
+      expect(gate(viewer, "gw")).toContain("只读。");
+      expect(renderToStaticMarkup(<ChangeCard change={change({ code: undefined })} busy={null} error={null} viewOnly />))
+        .toContain("尚未确认");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 });
