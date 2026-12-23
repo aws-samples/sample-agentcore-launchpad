@@ -134,8 +134,9 @@ export const V2_NAV: V2NavGroup[] = [
       { to: "/v2/memory", labelKey: "nav.memory", icon: Layers, v2: true, hintKey: "glossary.memory" },
       { to: "/v2/governance", labelKey: "nav.governance", icon: ShieldCheck, v2: true, hintKey: "glossary.cedarPolicy" },
       // AWS Greenlight for Agents: plain-language rules → Cedar policies on a managed
-      // gateway, each Approve / Enforce confirmed by the user (docs/greenlight.md)
-      { to: "/v2/greenlight", labelKey: "v2.nav.greenlight", icon: BadgeCheck, v2: true, isNew: true },
+      // gateway, each Approve / Enforce confirmed by the user (docs/greenlight.md); in the
+      // pared-down sidebar too, for whoever may use or read it (`withGreenlightHidden`)
+      { to: "/v2/greenlight", labelKey: "v2.nav.greenlight", icon: BadgeCheck, v2: true, business: true, isNew: true },
       { to: "/v2/my-connections", labelKey: "nav.myConnections", icon: Link2, v2: true },
       // T28/T29: spend attribution and the thresholds the platform watches
       { to: "/v2/costs", labelKey: "v2.nav.costs", icon: Wallet, v2: true, admin: true },
@@ -204,6 +205,15 @@ export const CLAUDE_ONLY_ENTRIES: readonly string[] = ["/v2/skill-lab"];
 /** `hidden` plus the Claude-only entries when those features are off. */
 export function withClaudeOnlyHidden(hidden: ReadonlySet<string>, claudeOnly: boolean): ReadonlySet<string> {
   return claudeOnly ? hidden : new Set([...hidden, ...CLAUDE_ONLY_ENTRIES]);
+}
+
+/** The Greenlight entry: it leaves both consoles' rails and ⌘K for a caller who may
+ * neither use nor read Greenlight (`lib/greenlight-nav.ts`). */
+export const GREENLIGHT_ENTRY = "/v2/greenlight";
+
+/** `hidden` plus the Greenlight entry when it is not `listed` for this caller. */
+export function withGreenlightHidden(hidden: ReadonlySet<string>, listed: boolean): ReadonlySet<string> {
+  return listed ? hidden : new Set([...hidden, GREENLIGHT_ENTRY]);
 }
 
 /**

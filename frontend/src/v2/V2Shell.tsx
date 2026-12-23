@@ -10,6 +10,7 @@ import { Link, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/auth-context";
 import { RouteChunk } from "../layout/RouteChunk";
 import { navSettingsApi } from "../lib/api/navSettings";
+import { useGreenlightListed } from "../lib/greenlight-nav";
 import { useClaudeOnlyFeatures } from "../lib/model-defaults";
 import { setUiVersion } from "../lib/ui-version";
 import { useNavMode } from "../lib/nav-mode";
@@ -24,7 +25,7 @@ import { HelpMenu } from "./HelpMenu";
 import { useLoad } from "./hooks";
 import { V2Lang } from "./Lang";
 import { V2Logo } from "./Logo";
-import { isNavItemActive, navGroupsFor, withClaudeOnlyHidden } from "./nav";
+import { isNavItemActive, navGroupsFor, withClaudeOnlyHidden, withGreenlightHidden } from "./nav";
 import { TourHost } from "./onboarding/Tour";
 import { closePalette, isPaletteToggle, isSlashOpen, openPalette, togglePalette } from "./palette";
 import { ModuleDemoProvider } from "./pages/videos/ModuleDemo";
@@ -142,9 +143,12 @@ export function V2Shell({ classic = false }: { classic?: boolean }) {
   const hiddenLoad = useLoad(() => navSettingsApi.hiddenModules(), "v2-shell-hidden");
   // the Claude-only features (Skill Lab) leave the sidebar and ⌘K when they are off
   const claudeOnly = useClaudeOnlyFeatures();
+  // and Greenlight for a caller who may neither use nor read it
+  const greenlight = useGreenlightListed();
   const hidden = useMemo(
-    () => withClaudeOnlyHidden(new Set(effectiveHidden(hiddenLoad.data)), claudeOnly),
-    [hiddenLoad.data, claudeOnly],
+    () => withGreenlightHidden(
+      withClaudeOnlyHidden(new Set(effectiveHidden(hiddenLoad.data)), claudeOnly), greenlight),
+    [hiddenLoad.data, claudeOnly, greenlight],
   );
   const navGroups = navGroupsFor(navMode, isAdmin, hidden);
 

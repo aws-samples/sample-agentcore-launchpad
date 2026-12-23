@@ -16,6 +16,7 @@ const BUSINESS = [
   "/v2/promotions",
   "/v2/issues",
   "/v2/observability",
+  "/v2/greenlight",
   "/v2/eval/intents",
   "/v2/eval/standards",
   "/v2/videos",

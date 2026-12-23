@@ -569,15 +569,15 @@ source IPs or VPC endpoints refuses the FAS write.
 | confirm a change on a **managed gateway** | `perm:project.use` for the route, then `infra` in the handler, like Gateway governance's own policy writes: `project.write` while the workspace holds one project, an administrator once it holds several (one project's writer never changes the gateway another project runs on) |
 | confirm a change in the **refund lab** | `perm:project.use` for the route, then the lab project's `project.write` (the lab's gateway is bound to that project only) |
 
-With `admin_only: true` every route above except the status needs an administrator
-(403 `greenlight_steward.admin_only`); the status answers a member only `{enabled,
-restricted}`, the page says it is for administrators, and Gateway governance offers no
-Greenlight button. The menu entry stays. (`members_read` changes only this: see
-[Members read only](#members-read-only).) The rest of the console treats the steward preset
-the same way: to a member (and to a member's `/v1` API key) the preset agent and every
-session of a steward conversation read as missing, so it cannot be run or continued from
-Chat or the API, its traces and transcripts do not appear in Observability, and its
-registry record is not listed.
+With `admin_only: true` every route above except the status needs an administrator (403
+`greenlight_steward.admin_only`); the status answers a member only `{enabled,
+restricted}`, the page says it is for administrators, Gateway governance offers no
+Greenlight button, and the menus and ⌘K do not list Greenlight for that member.
+(`members_read` changes only this: see [Members read only](#members-read-only).) The
+rest of the console treats the steward preset the same way: to a member (and to a
+member's `/v1` API key) the preset agent and every session of a steward conversation
+read as missing, so it cannot be run or continued from Chat or the API, its traces and
+transcripts do not appear in Observability, and its registry record is not listed.
 
 The evaluation routes that take a log group or a service name (the runtime-log data
 source and its preview, log sessions, and evaluation runs over a log source) answer a
@@ -684,9 +684,19 @@ continue it or confirm its changes either: only the person who started a convers
 A waiting change reads "Not confirmed yet". A link to a conversation that was deleted or
 belongs to another project says that it does not exist or cannot be viewed.
 
-**Where they get in.** The Greenlight menu entry (in the sidebar's full module list; a
-member's sidebar shows the everyday modules first) and Gateway governance, where the button
-says **View Greenlight**. The page is marked read-only.
+**Where they get in.** The Greenlight menu entry, which is in the everyday modules a
+member's sidebar starts with, and Gateway governance, where the button says **View
+Greenlight**. The page is marked read-only.
+
+**Who sees the menu entry.** An administrator always does, also while Greenlight is off.
+Anyone else sees it (in the sidebar of either console, simplified or full, and in ⌘K) only
+where they can open the page to use or read it: not while Greenlight is off or its setting
+is invalid, not under `admin_only` without `members_read`, not in a project where they lack
+`project.use` (the project role `viewer`), and not until the status has answered. It is
+asked again when the page loads and when the workspace or project changes, so a member's
+open console follows a changed setting after a reload. Menu settings can hide the entry
+from everyone. This only filters the menu: the page still opens by its URL and says why it
+has nothing to show, and the routes above check every request.
 
 **It works while Greenlight does not.** What a member reads comes from the console's own
 database. The page needs no AWS call and stays readable when the plugin is missing or
@@ -910,7 +920,7 @@ describes one without it.
 | Cancelling an abandoned turn | A turn keeps running after its browser disconnects | A second turn on the same session can run alongside it | Give the turn a cancel flag checked between hand-offs, and refresh its claim while it runs |
 | The credential helper's settings (not used with `isolation`) | The helper reads `config/launchpad.yaml` and the variables Launchpad passes it | A console configured only through other `LAUNCHPAD_*` variables can resolve another workspace and refuse to sign (fail-closed, hard to diagnose) | Pass the helper the resolved workspace context instead of letting it rebuild one |
 | `alignment.digest sizes --read` | The gate takes one value per `--read` (the plugin's option takes several in one) | Repeating `--read` keeps only the last one, so one source is sized at a time | Allow several values after one `--read` |
-| The menu entry and the reserved name | The menu entry shows while Greenlight is off; `greenlight-steward` is reserved only while it is on | An agent created with that name blocks a later install | Show the entry by `status.enabled`; reserve the name always |
+| The reserved name | `greenlight-steward` is reserved only while Greenlight is on | An agent created with that name blocks a later install | Reserve the name always |
 
 ### Before you enable it outside a workshop
 

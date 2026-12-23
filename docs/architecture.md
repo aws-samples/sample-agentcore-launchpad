@@ -4433,7 +4433,8 @@ backend surface.
   keyboard-driven and skippable, shown once (`launchpad_v3_tour_done`). The
   *glossary* reuses V2's `glossary.*` sentences: inline `Term` tooltips, a glossary
   dialog, and a ⌘K entry per term. The rail honours V2's business / expert mode
-  (`lib/nav-mode.ts`) — a view filter only; ⌘K and URLs reach every page. The "?"
+  (`lib/nav-mode.ts`) — a view filter only; ⌘K and URLs reach every page (⌘K leaves
+  Greenlight out for a caller who can neither use nor read it, see T11 below). The "?"
   menu in the top bar reopens the tour, the launch sequence and the glossary.
 - **Menu settings (`/v3/menu-settings`, `services/nav_settings.py`).** An
   administrator hides entries from **everyone's** rail and ⌘K, administrators
@@ -5773,6 +5774,12 @@ Learn, the default for a member — and `expert`, the full table and the default
 administrator. `navGroupsFor(mode, isAdmin)` in `v2/nav.ts` does the filtering and a
 quiet switch at the foot of the rail flips it. It is a **view filter, not
 authorization**: every route stays reachable by URL and `route_policy` is untouched.
+Greenlight is one of the essentials, and the one entry that also depends on the caller:
+both shells and their ⌘K drop it for a non-administrator unless
+`GET /api/greenlight-steward` answered, for the current project, that they may use or read
+it (`useGreenlightListed` in `lib/greenlight-nav.ts`, applied by `withGreenlightHidden` in
+`v2/nav.ts`). Nothing is asked for an administrator or without `project.use`; loading and
+failed read as not listed, unlike Menu settings, whose failed read hides nothing.
 
 **PII protection (T12).** `AgentSpec.guardrail` (`{enabled, mode}`, off by default)
 opts an agent into screening by the **platform**, not by the agent: a managed Harness
