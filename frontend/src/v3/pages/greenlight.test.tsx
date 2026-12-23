@@ -398,7 +398,7 @@ describe("V3 Greenlight: members_read", () => {
         entry({ id: "other", owned: false, owner: "ben", ...theirs })] }} />,
     );
     offersNothing(html);
-    expect(html).toContain("Waiting for an administrator");
+    expect(html).toContain("Not confirmed yet");
     expect(html.match(/v3-greenlight-history-reset/g)).toHaveLength(1);
   });
 
@@ -413,16 +413,16 @@ describe("V3 Greenlight: members_read", () => {
     offersNothing(html);
   });
 
-  it("a waiting change waits for an administrator, even if a code were sent", () => {
+  it("a waiting change is not confirmed yet, even if a code were sent", () => {
     for (const code of [undefined, "Q4WX7M"]) {
       const html = renderToStaticMarkup(<V3ChangeCard change={change({ code })} busy={null} error={null} viewOnly />);
-      expect(html).toContain("Waiting for an administrator");
+      expect(html).toContain("Not confirmed yet");
       expect(html).toContain("sh scripts/run agentcore.deploy apply");
       offersNothing(html);
     }
     const all = renderToStaticMarkup(<V3GreenlightAllChanges viewOnly onOpen={() => undefined} changes={[
       { ...change({ code: undefined }), conversation: { id: "v1", exists: true, title: "t", owner: "ben" } }]} />);
-    expect(all).toContain("Waiting for an administrator");
+    expect(all).toContain("Not confirmed yet");
     offersNothing(all);
   });
 

@@ -13239,7 +13239,7 @@
         "readOnly": {
           "reset": "这个网关已重新开始，这段对话只能回看",
           "not_owner": "这段对话由 {{name}} 发起，你只能回看。",
-          "view_only": "成员只能查看这段对话；只有管理员能继续对话并决定其中的变更。"
+          "view_only": "成员只能查看这段对话。"
         },
         "contextLost": "助手不记得这段对话之前的内容",
         "memoryUnavailable": "对话记忆暂时不可用。对话仍可使用，但会话被回收（空闲约 15 分钟）后无法接着聊。管理员可以在系统预设里更新 Greenlight 助手。",
@@ -13253,27 +13253,32 @@
         "allEmpty": "这个网关上还没有提出过变更。",
         "startedOver": "网关已重新开始"
       },
-      "membersRead": "成员可以查看本页的全部内容：对话、你输入的文字和变更。他们看不到确认码，也不能做任何操作。",
+      "membersRead": "成员可以查看本页：对话、其中输入的所有文字，以及变更。系统不会把变更的确认码发给他们；输入到对话里的确认码，只要是连续写在一起的，就会被遮住。成员不能做任何操作。",
       "viewer": {
-        "banner": "只读。你可以查看本页的对话和变更；只有管理员能发起或继续对话、确认或拒绝变更，以及删除对话。",
-        "desc": "管理员在这里用 AWS Greenlight for Agents 设置网关的策略。你可以查看他们的对话和变更。",
-        "descGateway": "网关 {{gateway}} · 管理员在这里用 AWS Greenlight for Agents 设置它的策略。你可以查看他们的对话和变更。",
+        "banner": "只读。成员可以查看本页的对话和变更，但不能发起或继续对话、确认或拒绝变更，也不能删除任何内容。",
+        "desc": "网关的策略在这里通过 AWS Greenlight for Agents 设置。你可以查看对话和变更。",
+        "descGateway": "网关 {{gateway}} · 它的策略在这里通过 AWS Greenlight for Agents 设置。你可以查看对话和变更。",
         "pickGateway": "请在网关治理页面打开某个网关，再点“查看 Greenlight”，即可查看它的对话和变更。",
         "startHint": "从历史对话中选择一个来查看。",
         "emptyThread": "这段对话还没有消息。",
-        "changesSub": "每个变更都要由管理员确认后才执行",
+        "changesSub": "每个变更都要经过确认才会执行",
         "noChanges": "这段对话没有提出过变更。",
         "commandLabel": "确切命令",
         "unknownNote": "运行在结束前被停止，所以不知道它改了什么。",
         "staleNote": "未执行：请求这项变更之后，项目中的计划或策略集已经改变。",
-        "runOpenRetry": "助手的这次运行保持未结束，以便重试这项变更。",
-        "runOpenBlocked": "Launchpad 未能自动完成助手的这次运行（{{reason}}），它仍未结束。",
+        "runOpenRetry": "助手的这次运行没有结束。",
+        "runOpenBlocked": "Launchpad 未能自动完成助手的这次运行（{{reason}}），因此它没有结束。",
         "resetDone": "这个网关已重新开始：之前的对话不能再继续。",
         "resetDashboardFailed": "这个网关的 CloudWatch 控制面板 {{name}} 没能删除（{{error}}）。Remove 已经完成。",
         "history": {
           "status": {
-            "awaiting": "等待管理员确认"
+            "awaiting": "尚未确认"
           }
+        },
+        "changesHint": "从历史对话中选择一个来查看它的变更，或打开本网关全部变更。",
+        "missing": "这段对话不存在，或者你无权查看。",
+        "tool": {
+          "greenlight_request_change": "请求确认一项变更"
         }
       }
     }

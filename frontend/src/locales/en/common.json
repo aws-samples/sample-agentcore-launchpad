@@ -13239,7 +13239,7 @@
         "readOnly": {
           "reset": "This gateway has started over; this conversation is read-only",
           "not_owner": "{{name}} started this conversation, so you can only read it.",
-          "view_only": "Members can only view this conversation. Only administrators continue it and decide its changes."
+          "view_only": "Members can only view this conversation."
         },
         "contextLost": "The assistant doesn't remember the earlier part of this conversation",
         "memoryUnavailable": "Conversation memory is unavailable right now. Conversations still work, but one cannot be resumed after its session is reclaimed (about 15 minutes idle). An administrator can update the Greenlight steward in System presets.",
@@ -13253,27 +13253,32 @@
         "allEmpty": "No change has been proposed on this gateway yet.",
         "startedOver": "Gateway started over"
       },
-      "membersRead": "Members can read everything on this page: the conversations, what you type, and the changes. They never see a confirmation code and cannot operate anything.",
+      "membersRead": "Members can read this page: the conversations, everything typed into them, and the changes. They are not sent a change's confirmation code, and a code typed into the chat is masked where it stands as one piece. They cannot operate anything.",
       "viewer": {
-        "banner": "Read only. You can read the conversations and changes on this page. Only administrators start or continue a conversation, confirm or reject a change, or delete.",
-        "desc": "Administrators set gateway policies here with AWS Greenlight for Agents. You can read their conversations and changes.",
-        "descGateway": "Gateway {{gateway}} · administrators set its policies here with AWS Greenlight for Agents. You can read their conversations and changes.",
+        "banner": "Read only. Members can read the conversations and changes on this page, but not start or continue a conversation, confirm or reject a change, or delete anything.",
+        "desc": "Gateway policies are set here with AWS Greenlight for Agents. You can read the conversations and changes.",
+        "descGateway": "Gateway {{gateway}} · its policies are set here with AWS Greenlight for Agents. You can read the conversations and changes.",
         "pickGateway": "Open a gateway on the governance page, then choose View Greenlight to read its conversations and changes.",
         "startHint": "Choose a conversation from the history to read it.",
         "emptyThread": "No messages in this conversation yet.",
-        "changesSub": "Each runs only after an administrator confirms it",
+        "changesSub": "Each runs only after it is confirmed",
         "noChanges": "No change was proposed in this conversation.",
         "commandLabel": "Exact command",
         "unknownNote": "The run was stopped before it ended, so what it changed is not known.",
         "staleNote": "Not run: the project's plans or policy sets changed after this change was requested.",
-        "runOpenRetry": "The steward's run stays open so this change can be retried.",
-        "runOpenBlocked": "Launchpad could not complete the steward's run ({{reason}}), so it is still open.",
+        "runOpenRetry": "The steward's run was left open.",
+        "runOpenBlocked": "Launchpad could not complete the steward's run ({{reason}}), so it was left open.",
         "resetDone": "This gateway started over: its earlier conversations can no longer be continued.",
         "resetDashboardFailed": "The gateway's CloudWatch dashboard {{name}} could not be deleted ({{error}}). The Remove is done.",
         "history": {
           "status": {
-            "awaiting": "Waiting for an administrator"
+            "awaiting": "Not confirmed yet"
           }
+        },
+        "changesHint": "Choose a conversation from the history to see its changes, or open all changes on this gateway.",
+        "missing": "This conversation does not exist, or you cannot view it.",
+        "tool": {
+          "greenlight_request_change": "asked for confirmation of a change"
         }
       }
     }

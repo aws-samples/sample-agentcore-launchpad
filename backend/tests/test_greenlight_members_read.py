@@ -479,6 +479,8 @@ def test_another_projects_conversations_are_not_readable(member, monkeypatch):
     answers = reads(member, theirs)
     assert answers["list"].json()["items"] == [] and answers["all changes"].json() == []
     assert answers["detail"].status_code == answers["change"].status_code == 404
+    # the page tells a missing conversation by this code (useGreenlightSession)
+    assert answers["detail"].json()["code"] == "greenlight conversation"
     for path in ("", "/conversations", "/changes", f"/conversations/{theirs['conversation']}",
                  f"/changes/{theirs['pending']}"):
         r = get(member, path, project="alpha", **SCOPE)

@@ -658,21 +658,31 @@ ones too: the history list, the whole transcript, each change with its command, 
 plan, summary, status and result, and **All changes on this gateway**. That includes
 whatever is written there: the AWS account ID, gateway, policy engine and results bucket
 names, IAM role names in commands and results, the usernames of the people who started or
-decided something, and everything an administrator typed. **Read through the existing
+decided something, and everything an administrator typed. Error text is shown as it was
+recorded, in results and in the row a failed turn leaves: it can name roles, other server
+paths or why the isolation refused a run. The result of a full Remove lists the names of the
+archived project folders (account, Region, gateway and a hash of the owner). A project
+folder's path on the server is not shown: a member reads `<project>` in its place, an
+administrator the real path. **Read through the existing
 conversations before you turn it on**, and delete the ones members should not read (only
 the person who started a conversation can delete it; its change cards stay and are readable
 under All changes). Administrators see a note on the page that members can read it.
 
-**What a member never gets.** The one-time code. It is in no answer, and where somebody
-typed one into the chat it is masked (`••••••`) in the title, the transcript and the
-changes. An administrator who loses the role while a turn is still streaming gets the
+**What a member never gets.** A change's one-time code as such: the field that carries it
+is not sent to them. A code that somebody typed into the chat is ordinary text there, and
+the model may repeat it; it is masked (`••••••`) in the title, the transcript and the
+changes wherever it stands as one piece. One that was split with spaces, hyphens or
+markup is not recognised. Either way a member cannot use it: confirming is refused to
+them. An administrator who loses the role while a turn is still streaming gets the
 change card without its code.
 
 **What a member cannot do.** Open a conversation, send a turn, confirm, reject or delete:
 the backend answers each with 403 `greenlight_steward.admin_only`, also in a conversation
 the member started (before `admin_only` was on, or as an administrator then). Such a
-conversation reads `read_only_reason: view_only` like every other. A waiting change reads
-"Waiting for an administrator".
+conversation reads `read_only_reason: view_only` like every other, and nobody else can
+continue it or confirm its changes either: only the person who started a conversation can.
+A waiting change reads "Not confirmed yet". A link to a conversation that was deleted or
+belongs to another project says that it does not exist or cannot be viewed.
 
 **Where they get in.** The Greenlight menu entry (in the sidebar's full module list; a
 member's sidebar shows the everyday modules first) and Gateway governance, where the button

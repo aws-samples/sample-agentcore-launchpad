@@ -451,7 +451,7 @@ describe("V2 Greenlight: members_read", () => {
       expect(html).toContain('data-testid="greenlight-history-card"');
       expect(html).toContain("Choose a conversation from the history to read it.");
       expect(html).toContain("All changes on this gateway");
-      expect(html).toContain("Each runs only after an administrator confirms it");
+      expect(html).toContain("Each runs only after it is confirmed");
       expect(html).not.toContain("greenlight-facts");
       expect(html).not.toContain("greenlight-members-read");
       offersNothing(html);
@@ -470,7 +470,7 @@ describe("V2 Greenlight: members_read", () => {
         onDelete={async () => undefined} />,
     );
     offersNothing(html);
-    expect(html).toContain("Waiting for an administrator");
+    expect(html).toContain("Not confirmed yet");
     expect(html).toContain("started by ben");
     expect(html.match(/greenlight-history-reset/g)).toHaveLength(1);
   });
@@ -488,17 +488,17 @@ describe("V2 Greenlight: members_read", () => {
     expect(thread({ owned: true })).toContain('<div class="who">You</div>');
   });
 
-  it("a waiting change waits for an administrator, even if a code were sent", () => {
+  it("a waiting change is not confirmed yet, even if a code were sent", () => {
     for (const code of [undefined, "K7P2QD"]) {
       const html = renderToStaticMarkup(<ChangeCard change={change({ code })} busy={null} error={null} viewOnly />);
-      expect(html).toContain("Waiting for an administrator");
+      expect(html).toContain("Not confirmed yet");
       expect(html).toContain("sh scripts/run agentcore.deploy apply");
       expect(html).not.toContain("runs on confirm");
       offersNothing(html);
     }
     const all = renderToStaticMarkup(<GreenlightAllChanges viewOnly onOpen={() => undefined} changes={[
       { ...change({ code: undefined }), conversation: { id: "v1", exists: true, title: "t", owner: "ben" } }]} />);
-    expect(all).toContain("Waiting for an administrator");
+    expect(all).toContain("Not confirmed yet");
     expect(all).toContain('data-testid="greenlight-view-c1"');
     offersNothing(all);
   });
@@ -518,7 +518,7 @@ describe("V2 Greenlight: members_read", () => {
   it("an administrator is told that members can read, only while they can", () => {
     const on = gate({ ...admin, admin_only: true, members_read: true }, "orders-gw-abcdefghij");
     expect(on).toContain('data-testid="greenlight-members-read"');
-    expect(on).toContain("Members can read everything on this page");
+    expect(on).toContain("Members can read this page");
     expect(gate({ ...admin, admin_only: true, members_read: false }, "orders-gw-abcdefghij"))
       .not.toContain("greenlight-members-read");
   });
@@ -536,7 +536,7 @@ describe("V2 Greenlight: members_read", () => {
     try {
       expect(gate(viewer, "gw")).toContain("只读。");
       expect(renderToStaticMarkup(<ChangeCard change={change({ code: undefined })} busy={null} error={null} viewOnly />))
-        .toContain("等待管理员确认");
+        .toContain("尚未确认");
     } finally {
       await i18n.changeLanguage("en");
     }

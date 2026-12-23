@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GreenlightConversation, GreenlightScopeRequest } from "../../../lib/api/greenlight";
-import type { GreenlightLiveRow } from "../../../lib/greenlight";
+import { readerView, type GreenlightLiveRow } from "../../../lib/greenlight";
 import { useGreenlightSession } from "../../../lib/useGreenlightSession";
 import { Alert, Card, Spin, SubTabs } from "../../ui";
 import { ChangeCard } from "./ChangeCard";
@@ -41,6 +41,7 @@ export function GreenlightReader({ gatewayId, refundLab, project }: {
 function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest; project: string | null }) {
   const { t } = useTranslation();
   const s = useGreenlightSession(request, project);
+  const view = readerView(s);
   const [tab, setTab] = useState<"conversation" | "all">("conversation");
   return (
     <div className="v2-greenlight-grid">
@@ -49,14 +50,18 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
           <GreenlightHistoryList history={s.history} currentId={s.conversationId} onOpen={s.select} />
         </Card>
         <Card title={t("v2.greenlight.threadTitle")} testId="greenlight-thread-card">
-          {s.error && <div style={{ marginBottom: 12 }}><Alert tone="error">{s.error}</Alert></div>}
-          {!s.conversationId ? (
-            <div className="v2-muted" data-testid="greenlight-start">{t("v2.greenlight.viewer.startHint")}</div>
-          ) : s.conversation ? (
-            <GreenlightReadThread conversation={s.conversation} rows={s.rows} />
-          ) : s.error ? null : (
-            <Spin />
+          {s.error && view !== "missing" && (
+            <div style={{ marginBottom: 12 }}><Alert tone="error">{s.error}</Alert></div>
           )}
+          {view === "none" ? (
+            <div className="v2-muted" data-testid="greenlight-start">{t("v2.greenlight.viewer.startHint")}</div>
+          ) : view === "missing" ? (
+            <Alert tone="info"><span data-testid="greenlight-missing">{t("v2.greenlight.viewer.missing")}</span></Alert>
+          ) : view === "open" && s.conversation ? (
+            <GreenlightReadThread conversation={s.conversation} rows={s.rows} />
+          ) : view === "loading" ? (
+            <Spin />
+          ) : null}
         </Card>
       </div>
       <div>
@@ -75,6 +80,10 @@ function ReaderWorkspace({ request, project }: { request: GreenlightScopeRequest
           {tab === "all" ? (
             <GreenlightAllChanges changes={s.allChanges} viewOnly
               onOpen={(id) => { s.select(id); setTab("conversation"); }} />
+          ) : view === "loading" ? (
+            <Spin />
+          ) : view !== "open" ? (
+            <div className="v2-muted" data-testid="greenlight-changes-none">{t("v2.greenlight.viewer.changesHint")}</div>
           ) : s.changes.length === 0 ? (
             <div className="v2-muted" data-testid="greenlight-no-changes">{t("v2.greenlight.viewer.noChanges")}</div>
           ) : (
@@ -96,7 +105,7 @@ export function GreenlightReadThread({ conversation, rows }: {
   const { t } = useTranslation();
   return (
     <>
-      <GreenlightTranscript rows={rows} empty={t("v2.greenlight.viewer.emptyThread")}
+      <GreenlightTranscript rows={rows} viewOnly empty={t("v2.greenlight.viewer.emptyThread")}
         user={conversation.owned ? t("v2.greenlight.you") : conversation.owner} />
       <div className="v2-muted" data-testid="greenlight-readonly" data-reason={conversation.read_only_reason ?? undefined}>
         {t("v2.greenlight.history.readOnly.view_only")}

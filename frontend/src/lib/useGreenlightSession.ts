@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { errorMessage } from "./api";
+import { ApiError, errorMessage } from "./api";
 import {
   greenlightApi,
   openGreenlightTurn,
@@ -36,6 +36,9 @@ import {
   type GreenlightTurnEvent,
 } from "./greenlight";
 
+/** The backend's code for a conversation that is missing or not visible (404). */
+const GREENLIGHT_CONVERSATION_MISSING = "greenlight conversation";
+
 export type GreenlightAction = { id: string; kind: "confirm" | "reject" };
 
 export function useGreenlightSession(request: GreenlightScopeRequest, project: string | null) {
@@ -47,6 +50,8 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // the conversation the URL names that does not exist or is not readable here
+  const [missingId, setMissingId] = useState<string | null>(null);
   const [acting, setActing] = useState<GreenlightAction | null>(null);
   const [cardError, setCardError] = useState<{ id: string; message: string } | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -62,7 +67,9 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
       setRows(rowsFromTranscript(conv.transcript));
       setChanges(sortChanges(conv.pending_changes));
       setError(null);
+      setMissingId(null);
     } catch (err) {
+      if (err instanceof ApiError && err.code === GREENLIGHT_CONVERSATION_MISSING) setMissingId(id);
       setError(errorMessage(err));
     }
   }, [project]);
@@ -251,7 +258,7 @@ export function useGreenlightSession(request: GreenlightScopeRequest, project: s
   };
 
   return {
-    conversationId, conversation, rows, changes, input, setInput, busy, error, acting, cardError,
+    conversationId, conversation, rows, changes, input, setInput, busy, error, missingId, acting, cardError,
     start, send, decide,
     history, allChanges, loadAllChanges, select, remove,
   };

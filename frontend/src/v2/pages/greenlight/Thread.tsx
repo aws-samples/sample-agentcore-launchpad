@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { Markdown } from "../../../components";
-import type { GreenlightLiveRow } from "../../../lib/greenlight";
+import { readerKey, type GreenlightLiveRow } from "../../../lib/greenlight";
 import { useFollowBottom } from "../../../lib/useFollowBottom";
 import { Alert, Button, Tag } from "../../ui";
 
@@ -60,12 +60,14 @@ export function GreenlightThread({
 }
 
 /** The conversation's rows alone, as a member who may only view reads them. */
-export function GreenlightTranscript({ rows, empty, user }: {
+export function GreenlightTranscript({ rows, empty, user, viewOnly = false }: {
   rows: GreenlightLiveRow[];
   /** what a conversation without rows says */
   empty: string;
   /** who the questions are labelled with */
   user: string;
+  /** a member who may only view: a requested change was not asked of them */
+  viewOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const last = rows[rows.length - 1];
@@ -96,7 +98,7 @@ export function GreenlightTranscript({ rows, empty, user }: {
           <div key={i} className="v2-assistant-tool" data-testid="greenlight-tool">
             <span className="mono">⇄ {row.text}</span>
             <Tag tone={row.ok === false ? "red" : "green"} testId={row.ok === false ? "greenlight-tool-failed" : undefined}>
-              {t(`v2.greenlight.tool.${row.text}`, t("v2.greenlight.toolCalled"))}
+              {t(readerKey(`v2.greenlight.tool.${row.text}`, viewOnly), t("v2.greenlight.toolCalled"))}
               {row.ok === false && ` · ${t("v2.greenlight.toolFailed")}`}
             </Tag>
           </div>
