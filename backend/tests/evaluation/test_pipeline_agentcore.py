@@ -486,6 +486,8 @@ def test_hidden_and_fenced_sessions_never_reach_aws(client, aws, agent_id, monke
     """Another principal's private session is never sent, even though it is the
     agent's own traffic: selection happens locally, AWS only ever sees ids."""
     class Hidden:
+        log_hidden = frozenset()
+
         def visible(self, sid):
             return sid != "sess-two-bbbbbbbb"
 
