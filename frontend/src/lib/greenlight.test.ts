@@ -3,23 +3,27 @@ import { describe, expect, it } from "vitest";
 import type { GreenlightChange } from "./api/greenlight";
 import {
   applyTurnEvent,
+  canDecide,
+  canDelete,
   changeTone,
   codeMatches,
+  formatStarted,
   hasOutcome,
   isPending,
-  canDecide,
-  formatStarted,
   planHead,
   planLines,
+  readerKey,
   readOnlyKey,
   reopenTarget,
   resetNotes,
   resultText,
   rowsFromTranscript,
   sortChanges,
+  startedOver,
   statusKey,
   statusTone,
   upsertChange,
+  VIEWER_TEXT,
 } from "./greenlight";
 
 const change = (over: Partial<GreenlightChange>): GreenlightChange => ({
@@ -226,5 +230,40 @@ describe("greenlight Remove: the gateway started over", () => {
     expect(resetNotes(removed({ dashboard: { name: "PolicyBuilder-gw", deleted: false } })).length).toBe(1);
     expect(resetNotes(change({ status: "executed", result: { exitCode: 0, result: {} } }))).toEqual([]);
     expect(resetNotes(change({ result: null }))).toEqual([]);
+  });
+});
+
+describe("greenlight for a member who may only view", () => {
+  it("deletes nothing, not even their own; an owner still can", () => {
+    expect(canDelete({ owned: true, read_only_reason: "view_only" })).toBe(false);
+    expect(canDelete({ owned: false, read_only_reason: "not_owner" })).toBe(false);
+    expect(canDelete({ owned: true, read_only_reason: "reset" })).toBe(true);
+    expect(canDelete({ owned: true, read_only_reason: null })).toBe(true);
+  });
+
+  it("still says that the gateway started over", () => {
+    expect(startedOver({ started_over: true, read_only_reason: "view_only" })).toBe(true);
+    expect(startedOver({ read_only_reason: "reset" })).toBe(true);
+    expect(startedOver({ started_over: false, read_only_reason: "view_only" })).toBe(false);
+  });
+
+  it("swaps only the texts that ask the reader to act", () => {
+    expect(readerKey("v2.greenlight.staleNote", true)).toBe("v2.greenlight.viewer.staleNote");
+    expect(readerKey("v2.greenlight.staleNote", false)).toBe("v2.greenlight.staleNote");
+    expect(readerKey("v2.greenlight.runClosed", true)).toBe("v2.greenlight.runClosed");
+    expect(readerKey("v2.greenlight.history.status.awaiting", true)).toBe("v2.greenlight.viewer.history.status.awaiting");
+  });
+
+  it("has a text in both languages for every key it swaps to", async () => {
+    const { default: en } = await import("../locales/en/common.json");
+    const { default: zh } = await import("../locales/zh-CN/common.json");
+    const at = (tree: unknown, key: string) =>
+      key.split(".").reduce<unknown>((node, k) => (node as Record<string, unknown> | undefined)?.[k], tree);
+    for (const name of VIEWER_TEXT) {
+      for (const tree of [en, zh]) {
+        expect(typeof at(tree, `v2.greenlight.${name}`), name).toBe("string");
+        expect(typeof at(tree, `v2.greenlight.viewer.${name}`), name).toBe("string");
+      }
+    }
   });
 });

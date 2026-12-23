@@ -20,6 +20,7 @@ import {
   V3GreenlightChanges,
   V3GreenlightFacts,
   V3GreenlightGate,
+  V3GreenlightReadThread,
   V3GreenlightThread,
   V3PreviewNotice,
 } from "./Greenlight";
@@ -353,3 +354,82 @@ describe("V3 Greenlight, all changes on the gateway", () => {
   });
 });
 
+/** What a member who may only view must never be offered, whatever the page shows. */
+const OPERATING = [
+  "v3-greenlight-new", "v3-greenlight-input", "v3-greenlight-send", "v3-greenlight-confirm", "v3-greenlight-reject",
+  "v3-greenlight-change-code", "v3-greenlight-code-input", "v3-greenlight-history-delete",
+];
+const offersNothing = (html: string) => {
+  for (const id of OPERATING) expect(html).not.toContain(`data-testid="${id}`);
+  expect(html).not.toContain("Q4WX7M");
+  expect(html).not.toContain("<input");
+  expect(html).not.toContain("<textarea");
+};
+
+describe("V3 Greenlight: members_read", () => {
+  beforeAll(async () => {
+    vi.stubGlobal("document", { documentElement: {} });
+    await i18n.changeLanguage("en");
+  });
+  const viewer = { enabled: true as const, read_only: true as const, refund_lab: false };
+  const admin = { enabled: true as const, installed: true, model_id: "m", preview: PREVIEW, refund_lab: null };
+  const theirs = { read_only: true, read_only_reason: "view_only" as const };
+
+  it("a member's page is marked read-only and offers nothing to operate", () => {
+    for (const html of [
+      router(<V3GreenlightGate status={viewer} project="p" gatewayId="orders-gw-abcdefghij" />),
+      router(<V3GreenlightGate status={{ ...viewer, refund_lab: true }} project="p" />),
+    ]) {
+      expect(html).toContain('data-testid="v3-greenlight-view-only"');
+      expect(html).toContain("Choose a conversation from the history to read it.");
+      expect(html).toContain("All changes on this gateway");
+      expect(html).not.toContain("v3-greenlight-facts");
+      offersNothing(html);
+    }
+    const pick = router(<V3GreenlightGate status={viewer} project="p" />);
+    expect(pick).toContain('data-testid="v3-greenlight-pick-gateway"');
+    expect(pick).toContain("choose View Greenlight");
+  });
+
+  it("the history has no Delete, also on a conversation the member started", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightHistory currentId={null} onOpen={() => undefined} onDelete={noop} history={{ resume: null, items: [
+        entry({ id: "own", status: "awaiting", started_over: true, ...theirs }),
+        entry({ id: "other", owned: false, owner: "ben", ...theirs })] }} />,
+    );
+    offersNothing(html);
+    expect(html).toContain("Waiting for an administrator");
+    expect(html.match(/v3-greenlight-history-reset/g)).toHaveLength(1);
+  });
+
+  it("a conversation reads with who asked, and says why there is no composer", () => {
+    const html = renderToStaticMarkup(
+      <V3GreenlightReadThread conversation={conversationOf({ ...theirs, owned: false, owner: "ben" })}
+        rows={[{ role: "user", text: "cap refunds" }]} />,
+    );
+    expect(html).toContain(">ben<");
+    expect(html).toContain('data-reason="view_only"');
+    expect(html).toContain("Members can only view this conversation.");
+    offersNothing(html);
+  });
+
+  it("a waiting change waits for an administrator, even if a code were sent", () => {
+    for (const code of [undefined, "Q4WX7M"]) {
+      const html = renderToStaticMarkup(<V3ChangeCard change={change({ code })} busy={null} error={null} viewOnly />);
+      expect(html).toContain("Waiting for an administrator");
+      expect(html).toContain("sh scripts/run agentcore.deploy apply");
+      offersNothing(html);
+    }
+    const all = renderToStaticMarkup(<V3GreenlightAllChanges viewOnly onOpen={() => undefined} changes={[
+      { ...change({ code: undefined }), conversation: { id: "v1", exists: true, title: "t", owner: "ben" } }]} />);
+    expect(all).toContain("Waiting for an administrator");
+    offersNothing(all);
+  });
+
+  it("an administrator is told that members can read, only while they can", () => {
+    const page = (members_read: boolean) =>
+      router(<V3GreenlightGate status={{ ...admin, admin_only: true, members_read }} project="p" gatewayId="gw" />);
+    expect(page(true)).toContain('data-testid="v3-greenlight-members-read"');
+    expect(page(false)).not.toContain("v3-greenlight-members-read");
+  });
+});

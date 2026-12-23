@@ -9,6 +9,9 @@ points as workspace isolation (``services.agent_access``, ``PrivateSessions``), 
 evaluation routes that read a log group or service the caller names refuse the preset's
 (``evaluation.log_access``).
 Off by default, and then nothing here filters anything.
+
+``members_read`` opens only the steward's own page to members, read-only
+(``routers.view_only``); it changes nothing here.
 """
 
 from __future__ import annotations

@@ -7,7 +7,7 @@ import type {
   GreenlightHistory,
   GreenlightHistoryItem,
 } from "../../lib/api/greenlight";
-import { formatStarted, readOnlyKey, statusKey } from "../../lib/greenlight";
+import { canDelete, formatStarted, readerKey, readOnlyKey, startedOver, statusKey } from "../../lib/greenlight";
 import { Chip, Confirm, Notice, type Signal } from "../ui";
 
 const STATUS_SIGNAL: Record<GreenlightHistoryItem["status"], Signal> = {
@@ -15,7 +15,8 @@ const STATUS_SIGNAL: Record<GreenlightHistoryItem["status"], Signal> = {
 };
 
 /** Every conversation on this gateway, newest activity first: who started it, when, and
- *  its derived status. Your own can be deleted (with its Memory events). */
+ *  its derived status. Your own can be deleted (with its Memory events), except by a member
+ *  who may only view. */
 export function V3GreenlightHistory({
   history,
   currentId,
@@ -25,7 +26,8 @@ export function V3GreenlightHistory({
   history: GreenlightHistory | null;
   currentId: string | null;
   onOpen: (id: string) => void;
-  onDelete: (id: string) => Promise<void>;
+  /** absent for a member who may only view */
+  onDelete?: (id: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [deleting, setDeleting] = useState<GreenlightHistoryItem | null>(null);
@@ -50,13 +52,15 @@ export function V3GreenlightHistory({
                     {item.owned ? t("v2.greenlight.history.you") : t("v2.greenlight.history.startedBy", { name: item.owner })}
                   </span>
                   <span>{formatStarted(item.created_at)}</span>
-                  <Chip s={STATUS_SIGNAL[item.status]}>{t(statusKey(item.status))}</Chip>
-                  {item.read_only_reason === "reset" && (
+                  <Chip s={STATUS_SIGNAL[item.status]}>
+                    {t(readerKey(statusKey(item.status), item.read_only_reason === "view_only"))}
+                  </Chip>
+                  {startedOver(item) && (
                     <span data-testid="v3-greenlight-history-reset"><Chip s="off">{t("v2.greenlight.history.startedOver")}</Chip></span>
                   )}
                 </span>
               </button>
-              {item.owned && (
+              {onDelete && canDelete(item) && (
                 <button type="button" className="v3-greenlight-delete" aria-label={t("v2.greenlight.history.delete")}
                   title={t("v2.greenlight.history.delete")} onClick={() => setDeleting(item)}
                   data-testid={`v3-greenlight-history-delete-${item.id}`}>
@@ -67,7 +71,7 @@ export function V3GreenlightHistory({
           ))}
         </ul>
       )}
-      {deleting && (
+      {deleting && onDelete && (
         <Confirm
           title={t("v2.greenlight.history.deleteTitle")}
           confirmLabel={t("v2.greenlight.history.delete")}
@@ -98,7 +102,7 @@ export function V3GreenlightNotices({
 }) {
   const { t } = useTranslation();
   const reason = readOnlyKey(conversation?.read_only_reason ?? null);
-  const memoryDown = !!history && !history.memory.ready;
+  const memoryDown = !!history?.memory && !history.memory.ready;
   return (
     <>
       {conversation && reason && (

@@ -174,7 +174,8 @@ class Settings(BaseSettings):
     # us-east-1), accounts (optional preview allowlist), allow_unverified_plugin (run a
     # plugin release other than the reviewed 0.2.2), isolation ({role_arn, launcher}: the
     # plugin in an OS sandbox with narrowed credentials), admin_only (only administrators
-    # use the steward). See docs/greenlight.md.
+    # use the steward), members_read (with admin_only: members read its page).
+    # See docs/greenlight.md.
     greenlight_steward: dict[str, Any] = {}
 
     # Each agent gets its own least-privilege execution role derived from its spec
