@@ -7,13 +7,13 @@ import { api, errorMessage } from "../../../lib/api";
 import { coverageInfo, hasInsightTrees, runCoverage } from "../../../lib/evaluation";
 import { previousComparable } from "../../compare";
 import { fmtTime } from "../../format";
-import { useLoad, useV2Toast } from "../../hooks";
+import { useLoad, useReasonFilledIn, useV2Toast } from "../../hooks";
 import { BatchFindingResults } from "../../../components/AgentFindings";
 import { FAILURE_ANALYSIS_ID } from "../../../lib/agent-findings";
 import { InsightClusters } from "../../InsightClusters";
 import { EvaluatorBreakdown, ResultsTable, SummaryKpis } from "../../ResultsView";
 import { rowsFromRun, summarize } from "../../results";
-import { RunCoverageNote, RunCoverageTag } from "../../RunCoverage";
+import { RunCoverageNote, RunCoverageTag, UnparsedTelemetryNote } from "../../RunCoverage";
 import { sourceLabel, STATUS_TONE, statusLabel, taskFromRun, taskItemLabel, type V2Task } from "../../tasks";
 import { Alert, Button, Card, Confirm, Descriptions, FlowHeader, Spin, Tag } from "../../ui";
 import { backState, backTarget, returnPath } from "./back";
@@ -67,14 +67,7 @@ export function TaskDetail({ id }: { id: string }) {
     `task-results:run:${id}:${data ? `${data.status}` : "none"}`,
   );
   const rows = useMemo(() => results.data?.rows ?? [], [results.data]);
-  // reading a pre-summary partial run's results backfills why its sessions were not
-  // scored (server side): re-read the row once so the reason replaces the bare count
-  const legacyPartial = !!(data?.run && runCoverage(data.run)?.legacy);
-  const resultsRead = !!results.data?.available;
-  const reloadTask = task.reload;
-  useEffect(() => {
-    if (legacyPartial && resultsRead) reloadTask();
-  }, [legacyPartial, resultsRead, reloadTask]);
+  useReasonFilledIn(data?.run, !!results.data?.available, task.reload);
   const summary = useMemo(() => summarize(rows), [rows]);
 
   // "compare with the previous run": the newest earlier completed, scored run of the same
@@ -176,7 +169,12 @@ export function TaskDetail({ id }: { id: string }) {
           <RunCoverageNote coverage={coverage} rawError={data.run.error}
             onReadDetail={mayRun ? () => void recheck() : undefined} reading={busy} />
         </Alert>
-      ) : data.run?.error && <Alert tone={data.status === "failed" ? "error" : "warn"}>{data.run.error}</Alert>}
+      ) : data.run?.error && (
+        <Alert tone={data.status === "failed" ? "error" : "warn"}>
+          <UnparsedTelemetryNote run={data.run} />
+          {data.run.error}
+        </Alert>
+      )}
       {!!data.run?.budget_stops?.length && (
         <div data-testid="v2-task-budget-stops">
           <Alert tone="warn">

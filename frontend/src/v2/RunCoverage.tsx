@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import { coverageInfo, type RunCoverage } from "../lib/evaluation";
+import { coverageInfo, type EvaluationRunInfo, type RunCoverage, unparsedTelemetry } from "../lib/evaluation";
 import { LinkButton, Tag } from "./ui";
 
 /**
@@ -38,11 +38,15 @@ export function RunCoverageNote({
   reading?: boolean;
 }) {
   const { t } = useTranslation();
-  const counts = { failed: coverage.failed, scored: coverage.scored, total: coverage.total };
+  const counts = {
+    failed: coverage.failed, scored: coverage.scored, total: coverage.total,
+    reasons: coverage.kinds.map((k) => t(`v2.runCoverage.reason.${k}`)).join(t("v2.runCoverage.scenarioSep")),
+  };
   const raw = coverage.firstError ?? rawError;
   return (
     <div className="v2-run-coverage" data-testid="v2-run-coverage" data-kind={coverage.kind}>
       <div>{t(coverage.legacy ? "v2.runCoverage.legacy" : `v2.runCoverage.${coverage.kind}`, counts)}</div>
+      {coverage.kinds.includes("telemetry_unparsed") && <div>{t("v2.runCoverage.unparsedFix")}</div>}
       {coverage.excluded.length > 0 && (
         <div className="v2-muted">
           {t("v2.runCoverage.scenarios", {
@@ -64,6 +68,28 @@ export function RunCoverageNote({
           <div className="mono">{raw}</div>
         </details>
       )}
+    </div>
+  );
+}
+
+/**
+ * What a run says when AWS could not parse its sessions' traces, where the page shows the
+ * raw error rather than a coverage note: a run in which every session failed for that
+ * reason (V2, V3), and V3's partial run. Nothing for any other run.
+ */
+export function UnparsedTelemetryNote({ run }: { run: EvaluationRunInfo }) {
+  const { t } = useTranslation();
+  const unparsed = unparsedTelemetry(run);
+  if (!unparsed) return null;
+  const { scope, firstError, ...counts } = unparsed;
+  // a mixed run's other sessions failed for another reason: do not count them here
+  const mixed = scope === "some" && run.session_failures?.kind === "mixed";
+  return (
+    <div data-testid="run-unparsed-telemetry" data-scope={scope}>
+      <div>{t(`v2.runCoverage.${scope === "all" ? "unparsedAll" : mixed ? "unparsedMixed" : "telemetry_unparsed"}`, counts)}</div>
+      <div>{t("v2.runCoverage.unparsedFix")}</div>
+      {/* a failed run's own error already carries it */}
+      {scope === "some" && firstError && <div className="mono" style={{ overflowWrap: "anywhere" }}>{firstError}</div>}
     </div>
   );
 }

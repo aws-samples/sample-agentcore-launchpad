@@ -183,8 +183,11 @@ export interface EvaluationBudgetStop {
 
 /** `telemetry_incomplete`: every error on the session is a missing/incomplete-span
  *  error (the session's traces never fully reached CloudWatch, so re-evaluating
- *  cannot recover it); `evaluator_error`: anything else. */
-export type SessionFailureKind = "telemetry_incomplete" | "evaluator_error";
+ *  cannot recover it); `telemetry_unparsed`: the traces arrived but AgentCore
+ *  Evaluations could not parse them (the agent's instrumentation is what to fix);
+ *  `evaluator_error`: anything else. */
+export type SessionFailureKind = "telemetry_incomplete" | "telemetry_unparsed" | "evaluator_error";
+const FAILURE_KINDS: SessionFailureKind[] = ["telemetry_incomplete", "telemetry_unparsed", "evaluator_error"];
 
 export interface EvaluationSessionFailures {
   total: number;
@@ -199,6 +202,8 @@ export interface RunCoverage {
   scored: number;
   failed: number;
   kind: EvaluationSessionFailures["kind"];
+  /** the reasons among the failed sessions; more than one on a `mixed` run */
+  kinds: SessionFailureKind[];
   /** 1-based scenario positions that were not scored (sorted) */
   excluded: number[];
   firstError: string | null;
@@ -215,11 +220,13 @@ export function runCoverage(run: Pick<EvaluationRunInfo, "status" | "error" | "s
   const f = run.session_failures;
   if (f) {
     const first = f.sessions[0];
+    const present = new Set(f.sessions.map((s) => s.kind));
     return {
       total: f.total,
       failed: f.failed,
       scored: Math.max(0, f.total - f.failed),
       kind: f.kind,
+      kinds: FAILURE_KINDS.filter((k) => present.has(k)),
       excluded: f.sessions.map((s) => s.index).filter((i): i is number => i != null).sort((a, b) => a - b),
       firstError: first ? `${first.error_type}: ${first.message}` : null,
       legacy: false,
@@ -229,7 +236,34 @@ export function runCoverage(run: Pick<EvaluationRunInfo, "status" | "error" | "s
   if (!m) return null;
   const failed = Number(m[1]);
   const total = Number(m[2]) || run.session_ids.length;
-  return { total, failed, scored: Math.max(0, total - failed), kind: "unknown", excluded: [], firstError: null, legacy: true };
+  return { total, failed, scored: Math.max(0, total - failed), kind: "unknown", kinds: [], excluded: [], firstError: null, legacy: true };
+}
+
+/** The sessions of a run that have no score because AWS could not parse their traces:
+ *  `all` for a failed run where that is the only reason, `some` for a partial run where
+ *  it is one of them. Null when the run has no such session (or none is recorded). */
+export function unparsedTelemetry(
+  run: Pick<EvaluationRunInfo, "status" | "error" | "session_failures" | "session_ids">,
+): { scope: "all" | "some"; failed: number; total: number; scored: number; firstError: string | null } | null {
+  const f = run.session_failures;
+  const session = f?.sessions.find((s) => s.kind === "telemetry_unparsed");
+  if (!f || !session) return null;
+  const counts = {
+    failed: f.failed, total: f.total, scored: Math.max(0, f.total - f.failed),
+    firstError: `${session.error_type}: ${session.message}`,
+  };
+  if (run.status === "failed") return f.kind === "telemetry_unparsed" ? { scope: "all", ...counts } : null;
+  return runCoverage(run) ? { scope: "some", ...counts } : null;
+}
+
+const SPAN_PARSE_ERRORS = new Set(["AgentSpanMappingException", "SpanEventParsingException", "ToolSpanMappingException"]);
+
+/** Whether reading the run's results settles why its sessions have no score: the row
+ *  predates that summary, or files a parse error as an evaluator error. */
+export function failureReasonPending(run: EvaluationRunInfo): boolean {
+  if (run.mode !== "evaluators" || !run.batch_eval_id || !run.error?.trim()) return false;
+  if (!run.session_failures) return run.status === "failed" || !!runCoverage(run)?.legacy;
+  return run.session_failures.sessions.some((s) => s.kind === "evaluator_error" && SPAN_PARSE_ERRORS.has(s.error_type));
 }
 
 /** Telemetry-only losses are informational (nothing to fix on the platform side):
@@ -246,7 +280,7 @@ export function coverageDiffers(coverages: (RunCoverage | null)[]): boolean {
   return keys.size > 1;
 }
 
-export type RecommendableReason = "evaluator_error" | "low_coverage" | "legacy" | "unknown" | "not_completed";
+export type RecommendableReason = "evaluator_error" | "telemetry_unparsed" | "low_coverage" | "legacy" | "unknown" | "not_completed";
 
 /** Whether a run may seed AI recommendations in the console: a clean completed
  *  batch, or one whose only losses are telemetry gaps and that still scored at
@@ -258,7 +292,11 @@ export function runRecommendable(run: EvaluationRunInfo): { ok: boolean; reason?
   // a pre-summary row: "Read failure details" (re-check) can still qualify it
   if (coverage?.legacy) return { ok: false, reason: "legacy", coverage };
   if (!coverage || coverage.kind === "unknown") return { ok: false, reason: "unknown", coverage };
-  if (coverage.kind !== "telemetry_incomplete") return { ok: false, reason: "evaluator_error", coverage };
+  if (coverage.kind !== "telemetry_incomplete") {
+    // an evaluator error is the reason to name whenever there is one
+    const unparsed = coverage.kinds.includes("telemetry_unparsed") && !coverage.kinds.includes("evaluator_error");
+    return { ok: false, reason: unparsed ? "telemetry_unparsed" : "evaluator_error", coverage };
+  }
   if (coverage.scored * 2 < coverage.total) return { ok: false, reason: "low_coverage", coverage };
   return { ok: true, coverage };
 }

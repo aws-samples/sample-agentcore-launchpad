@@ -104,6 +104,35 @@ entry below was observed during implementation — none is speculative.
   (`/aws/bedrock-agentcore/evaluations/batch-evaluations/results/<workspace>`,
   stream `run-<batchEvaluationId>`). The run's error now carries both, so read the
   run row first and go to the log stream only for the remaining traces.
+- **"AWS could not parse the trace data": a tracing problem in the agent, not an
+  evaluator error.** The raw error is `ToolSpanMappingException`,
+  `AgentSpanMappingException` or `SpanEventParsingException`: AgentCore Evaluations
+  received the spans but could not read a value it needs, so those sessions have no
+  score. The rest of the run is scored; if no session is left, the run fails. Such a
+  run cannot seed a recommendation in the architect.
+
+  | Raw message ([AWS documentation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/diagnose-evaluation-skill-source.html)) | What could not be read |
+  |---|---|
+  | `Failed to parse tool_output from tool-span with spanId: X and scope: Y` | The result of a tool call |
+  | `Failed to parse user_query from agent-span with spanId: X and scope: Y` | The user's question on the agent span |
+  | `Failed to parse event body for span with id: X` | The body of the span's event record |
+
+  The word after `Failed to parse` names the value, `spanId` the span to open and
+  `scope` the tracing library that wrote it. AWS documents only the names above; read
+  another one the same way.
+
+  What to do: check the tracing library the agent uses, redeploy, then evaluate **new**
+  sessions. Recorded sessions keep the trace data they were recorded with. For your own
+  or imported code, update its OpenInference instrumentation or use the agent SDK's own
+  tracing. [Where the service looks for each value](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/supported-frameworks-generic.html)
+  is documented per convention.
+
+  A known gap: `openinference-instrumentation-strands-agents` up to 0.1.10 writes no
+  `input.value` when a tool is called with empty input, for example a tool without
+  parameters, and that attribute is where the arguments are read from. From 0.1.11 it
+  writes `{}`. Tested locally on the spans the library writes (0.1.0, 0.1.2–0.1.6,
+  0.1.8 and 0.1.10 have the gap; 0.1.11 and eight later versions up to 0.1.26 do not),
+  not against the service. The Launchpad templates do not use this package.
 - **Harness agents are excluded from batch evaluation.** Managed-harness agents
   don't expose a span service name for trace scoping, so batch eval targets
   runtime-backed agents (`zip_runtime` / `studio` / `container`). The UI states

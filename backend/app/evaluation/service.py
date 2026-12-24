@@ -855,7 +855,8 @@ def _finish_from_result(
 
     A non-completed batch raises, and the message carries everything the
     operator needs: the service's errorDetails plus the first per-trace
-    evaluator error, which lives only in the batch's results log stream. (A run
+    evaluator error, which lives only in the batch's results log stream; the
+    per-session reasons go to ``session_failures`` as for a partial batch. (A run
     whose judge prompt wants ground truth the dataset lacks fails every single
     session with exactly that reason, and used to surface as a bare "ended
     FAILED".)"""
@@ -896,6 +897,9 @@ def _finish_from_result(
         )
         if reason:
             message += f" · {reason}"
+        if mode == "evaluators":
+            _update(run_id, session_failures=_session_failures(
+                run_id, result, _records_reader(workspace, result)))
         raise RuntimeError(message)
     error = "; ".join(str(d) for d in details)[:500] or None
     if mode == "insights":
@@ -927,7 +931,7 @@ def _record_cost(run_id: str, workspace: WorkspaceContext | None, *,
 
 
 def _session_failures(run_id: str, result: dict[str, Any], reader: Any) -> dict[str, Any] | None:
-    """The partial batch's skipped sessions, best-effort: an unreadable stream still
+    """The sessions a batch did not score, best-effort: an unreadable stream still
     records AWS's counters (kind ``unknown``) so the console can say how many."""
     db = SessionLocal()
     try:
@@ -1129,12 +1133,18 @@ def run_results(run: EvalRun, *, workspace: WorkspaceContext) -> dict[str, Any]:
     except Exception as exc:  # ClientError, network, malformed stream — all degrade
         return {**base, "reason": "unreadable", "detail": f"{type(exc).__name__}: {exc}"[:300]}
 
-    if (run.status == "completed" and run.error and run.session_failures is None
-            and detail.get("status") == "COMPLETED_WITH_ERRORS"):
-        # a partial run finished before the summary existed: backfill it from the
-        # records just read (no extra AWS call)
-        _update(run.id, session_failures=ac.summarize_session_failures(
-            detail, records, list(run.session_ids or [])))
+    unsummarized = run.session_failures is None and bool(run.error) and (
+        (run.status, detail.get("status")) in (
+            ("completed", "COMPLETED_WITH_ERRORS"), ("failed", "FAILED")))
+    if unsummarized or ac.span_parse_errors_misfiled(run.session_failures):
+        # a run finished before the summary, or its telemetry_unparsed kind, existed:
+        # settle it from the records just read (no extra AWS call)
+        summary = ac.summarize_session_failures(
+            detail, records, list(run.session_ids or []))
+        # records without any error (an expired stream) must not wipe the stored reasons
+        if unsummarized or (summary and summary["sessions"]
+                            and summary != run.session_failures):
+            _update(run.id, session_failures=summary)
     by_session: dict[str, list[dict[str, Any]]] = {}
     for attrs in records:
         sid = attrs.get("session.id")

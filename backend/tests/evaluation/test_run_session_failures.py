@@ -233,3 +233,158 @@ def test_recheck_never_puts_a_finished_run_back_to_polling(monkeypatch):
     assert err.value.code == "run.not_recheckable"
     run = get_run(run_id)
     assert run.status == "completed" and run.error.startswith("1 of 4")
+
+
+# ── trace data AWS received but could not parse (telemetry_unparsed) ─────────
+# Error types and message formats as published in the AgentCore devguide, "Diagnostic
+# skill source": diagnose-evaluation-skill-source.html.
+PARSE_ERRORS = {
+    "ToolSpanMappingException":
+        "Failed to parse tool_output from tool-span with spanId: a1 and scope: x",
+    "AgentSpanMappingException":
+        "Failed to parse user_query from agent-span with spanId: a1 and scope: x",
+    "SpanEventParsingException": "Failed to parse event body for span with id: a1",
+}
+
+
+def _unparsed(sid, evaluator="Builtin.Correctness", error_type="ToolSpanMappingException"):
+    return _record(sid, evaluator, error_type=error_type, message=PARSE_ERRORS[error_type])
+
+
+@pytest.mark.parametrize("error_type", sorted(PARSE_ERRORS))
+def test_a_span_aws_could_not_parse_is_its_own_kind(error_type):
+    summary = ac.summarize_session_failures(
+        _result(1), [_record("s1", score=1.0), _unparsed("s2", error_type=error_type)], SIDS)
+
+    assert summary["kind"] == "telemetry_unparsed"
+    assert summary["sessions"] == [{
+        "session_id": "s2", "index": 2, "kind": "telemetry_unparsed",
+        "error_type": error_type, "message": PARSE_ERRORS[error_type]}]
+
+
+def test_a_parse_error_outranks_a_delivery_gap_on_the_same_session():
+    records = [
+        _record("s2", "Custom.ToolSurface", error_type="NO_SPANS", message="no spans"),
+        _unparsed("s2"),
+    ]
+
+    session = ac.summarize_session_failures(_result(1), records, SIDS)["sessions"][0]
+
+    assert session["kind"] == "telemetry_unparsed"
+    assert session["error_type"] == "ToolSpanMappingException"
+
+
+def test_an_evaluators_own_error_is_never_filed_as_a_parse_error():
+    records = [
+        _unparsed("s2"),
+        _record("s2", "Custom.Judge", error_type="ValidationException", message="placeholder"),
+    ]
+
+    session = ac.summarize_session_failures(_result(1), records, SIDS)["sessions"][0]
+
+    assert (session["kind"], session["error_type"]) == ("evaluator_error", "ValidationException")
+
+
+@pytest.mark.parametrize("other", ["LogEventMissingException", "ThrottlingException"])
+def test_parse_errors_next_to_another_reason_are_mixed(other):
+    records = [_unparsed("s1"), _record("s2", error_type=other, message=MISSING if
+               other == "LogEventMissingException" else "Rate exceeded")]
+
+    summary = ac.summarize_session_failures(_result(2), records, SIDS)
+
+    assert summary["kind"] == "mixed"
+    assert summary["sessions"][0]["kind"] == "telemetry_unparsed"
+
+
+def _failed_result():
+    result = _result(4, status="FAILED")
+    result["errorDetails"] = ["All 4 sessions failed during batch evaluation."]
+    return result
+
+
+def test_a_failed_batch_stores_why_every_session_failed(monkeypatch):
+    run_id = _evaluator_run(status="evaluating", batch_eval_id="run_f-1")
+    _stream(monkeypatch, [_unparsed(sid) for sid in SIDS])
+
+    with pytest.raises(RuntimeError, match="batch evaluation ended FAILED — All 4 sessions"):
+        svc._finish_from_result(run_id, "evaluators", _failed_result(), workspace=MagicMock())
+
+    failures = get_run(run_id).session_failures
+    assert (failures["kind"], failures["failed"], failures["total"]) == ("telemetry_unparsed", 4, 4)
+
+
+def test_a_failed_insights_batch_stores_no_summary(monkeypatch):
+    run_id = make_run(status="evaluating", batch_eval_id="run_f-2")
+    reads = _stream(monkeypatch, [_unparsed("s1")])
+
+    with pytest.raises(RuntimeError):
+        svc._finish_from_result(run_id, "insights", _failed_result(), workspace=MagicMock())
+
+    assert get_run(run_id).session_failures is None and reads == []
+
+
+def _read_results(monkeypatch, run_id, result, records):
+    monkeypatch.setattr(svc, "data_client", lambda _ws=None: _data(result))
+    _stream(monkeypatch, records)
+    svc.run_results(get_run(run_id), workspace=MagicMock())
+    return get_run(run_id).session_failures
+
+
+def test_reading_a_stored_failed_runs_results_fills_in_the_reason(monkeypatch):
+    run_id = _evaluator_run(status="failed", batch_eval_id="run_f-3", error="batch ended FAILED")
+
+    failures = _read_results(
+        monkeypatch, run_id, _failed_result(), [_unparsed(sid) for sid in SIDS])
+
+    assert failures["kind"] == "telemetry_unparsed"
+    assert get_run(run_id).status == "failed"
+
+
+def test_a_failed_run_whose_batch_did_not_fail_is_left_alone(monkeypatch):
+    # the poller gave up and AWS finished later: re-check settles that, not a read
+    run_id = _evaluator_run(status="failed", batch_eval_id="run_f-4", error="still IN_PROGRESS")
+
+    assert _read_results(monkeypatch, run_id, _result(1), [_unparsed("s2")]) is None
+
+
+def _stored_before(kind="evaluator_error", error_type="ToolSpanMappingException"):
+    return {"total": 4, "failed": 1, "kind": kind, "sessions": [{
+        "session_id": "s2", "index": 2, "kind": "evaluator_error",
+        "error_type": error_type, "message": "m"}]}
+
+
+def _partial_run(batch_id, stored):
+    return _evaluator_run(status="completed", batch_eval_id=batch_id, session_failures=stored,
+                          error="1 of 4 sessions failed during batch evaluation.")
+
+
+def test_a_summary_stored_before_the_kind_existed_is_refiled_from_the_records(monkeypatch):
+    run_id = _partial_run("run_o-1", _stored_before())
+
+    assert _read_results(
+        monkeypatch, run_id, _result(1), [_unparsed("s2")])["kind"] == "telemetry_unparsed"
+
+
+def test_a_stored_summary_keeps_an_evaluator_error_the_records_confirm(monkeypatch):
+    run_id = _partial_run("run_o-2", _stored_before())
+
+    failures = _read_results(monkeypatch, run_id, _result(1), [
+        _unparsed("s2"),
+        _record("s2", "Custom.Judge", error_type="ValidationException", message="placeholder"),
+    ])
+
+    assert failures["kind"] == "evaluator_error"
+
+
+def test_an_expired_stream_does_not_wipe_a_stored_summary(monkeypatch):
+    stored = _stored_before()
+    run_id = _partial_run("run_o-3", stored)
+
+    assert _read_results(monkeypatch, run_id, _result(1), []) == stored
+
+
+def test_a_stored_evaluator_error_of_another_type_is_not_recomputed(monkeypatch):
+    stored = _stored_before(error_type="ThrottlingException")
+    run_id = _partial_run("run_o-4", stored)
+
+    assert _read_results(monkeypatch, run_id, _result(1), [_unparsed("s2")]) == stored

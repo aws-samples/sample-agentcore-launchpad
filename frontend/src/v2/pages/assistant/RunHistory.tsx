@@ -15,7 +15,7 @@ import { evaluatorLabel } from "../../../lib/evaluators";
 import { fmtScore, fmtTime } from "../../format";
 import { useLoad } from "../../hooks";
 import { Score } from "../../ResultsView";
-import { RunCoverageNote, RunCoverageTag } from "../../RunCoverage";
+import { RunCoverageNote, RunCoverageTag, UnparsedTelemetryNote } from "../../RunCoverage";
 import {
   type Benchmark,
   benchEvaluators,
@@ -199,7 +199,10 @@ export function RunHistory({
                 />
               </div>
             ) : (
-              <div className={presentation.status === "completed_with_errors" ? "err warn" : "err"}>{error}</div>
+              <div className={presentation.status === "completed_with_errors" ? "err warn" : "err"}>
+                {row && <UnparsedTelemetryNote run={row} />}
+                {error}
+              </div>
             )}
           </div>
         );

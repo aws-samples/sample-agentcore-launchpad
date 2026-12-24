@@ -23,6 +23,8 @@ import { downloadCsv, fmtTime } from "../../../v2/format";
 import { BatchFindingResults } from "../../../components/AgentFindings";
 import { FAILURE_ANALYSIS_ID } from "../../../lib/agent-findings";
 import { InsightClusters } from "../../../v2/InsightClusters";
+import { useReasonFilledIn } from "../../../v2/hooks";
+import { UnparsedTelemetryNote } from "../../../v2/RunCoverage";
 import { AddToDatasetModal } from "../../../v2/pages/data/AddToDataset";
 import { RunRecommendations } from "../../../v2/pages/tasks/RunRecommendations";
 import {
@@ -87,7 +89,8 @@ function useTask(id: string) {
     const timer = window.setInterval(() => setTick((n) => n + 1), POLL_MS);
     return () => window.clearInterval(timer);
   }, [active]);
-  return { ...task, reload: () => setTick((n) => n + 1) };
+  // `refresh` re-reads in place; `reload` starts over behind the skeleton
+  return { ...task, reload: () => setTick((n) => n + 1), refresh: task.reload };
 }
 
 /** queued → invoke → wait for telemetry → evaluate → done, read off the raw run status. */
@@ -543,11 +546,12 @@ export function TaskDetail({ id }: { id: string }) {
     async () => {
       // an insights run carries its clusters on the run row — no judged records to read
       if (!data || insightsRun)
-        return { rows: [] as ResultRow[], note: null as string | null };
+        return { rows: [] as ResultRow[], note: null as string | null, available: false };
       if (!terminal)
         return {
           rows: [] as ResultRow[],
           note: t("v2.taskDetail.waitResults"),
+          available: false,
         };
       const res = await api.evaluationRunResults(data.id);
       return {
@@ -557,11 +561,13 @@ export function TaskDetail({ id }: { id: string }) {
             ? t("v2.taskDetail.truncated")
             : null
           : t(`v2.taskDetail.reason.${res.reason ?? "unreadable"}`),
+        available: res.available,
       };
     },
     `v3-task-results:run:${id}:${data ? `${data.status}` : "none"}`,
   );
   const rows = useMemo(() => results.data?.rows ?? [], [results.data]);
+  useReasonFilledIn(data?.run, !!results.data?.available, task.refresh);
   const summary = useMemo(() => summarize(rows), [rows]);
   // "build an annotation task from this run" (calibration-run-picker §3): the same key
   // as the criteria page's new-task button; the run's evaluator criteria and their
@@ -749,6 +755,7 @@ export function TaskDetail({ id }: { id: string }) {
 
         {data.run?.error && (
           <Notice s={data.status === "failed" ? "act" : "wait"}>
+            <UnparsedTelemetryNote run={data.run} />
             {data.run.error}
           </Notice>
         )}

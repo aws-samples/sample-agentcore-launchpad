@@ -390,6 +390,15 @@ def batch_failure_reason(logs_factory: Any, result: dict[str, Any]) -> str | Non
 # such a session, and re-evaluating the same batch cannot recover it.
 TELEMETRY_ERROR_TYPES = frozenset({"LogEventMissingException", "NO_SPANS"})
 _TELEMETRY_MESSAGE = "span data is incomplete"
+# Error types meaning the session's telemetry arrived but AgentCore Evaluations could
+# not read it: a value it needs is absent from the span, or not in the form it expects.
+# The list and the message formats are public:
+# https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/diagnose-evaluation-skill-source.html
+# The agent's instrumentation is what to fix, so this is neither a delivery gap nor an
+# evaluator's own error.
+SPAN_PARSE_ERROR_TYPES = frozenset({
+    "AgentSpanMappingException", "SpanEventParsingException", "ToolSpanMappingException",
+})
 FAILED_SESSIONS_MAX = 50
 
 
@@ -398,16 +407,41 @@ def _telemetry_error(error_type: Any, message: Any) -> bool:
             or _TELEMETRY_MESSAGE in str(message or "").lower())
 
 
+def _session_failure_kind(found: list[tuple[Any, Any]]) -> str:
+    """One session's failure kind from every ``(error.type, error.message)`` on it. An
+    error of the evaluator itself wins; between the two telemetry kinds the unreadable
+    one does, because that is the one somebody can fix."""
+    kinds = {
+        "telemetry_unparsed" if str(kind or "") in SPAN_PARSE_ERROR_TYPES
+        else "telemetry_incomplete" if _telemetry_error(kind, message)
+        else "evaluator_error"
+        for kind, message in found
+    }
+    return next(k for k in ("evaluator_error", "telemetry_unparsed", "telemetry_incomplete")
+                if k in kinds)
+
+
+def span_parse_errors_misfiled(summary: dict[str, Any] | None) -> bool:
+    """A stored summary that files a span-parse error under ``evaluator_error``: written
+    before ``telemetry_unparsed`` existed. Only the results stream can tell whether that
+    session has an evaluator error as well, because the summary keeps one error each."""
+    return any(
+        s.get("kind") == "evaluator_error" and s.get("error_type") in SPAN_PARSE_ERROR_TYPES
+        for s in (summary or {}).get("sessions") or []
+    )
+
+
 def summarize_session_failures(
     result: dict[str, Any], records: list[dict[str, Any]], session_ids: list[str]
 ) -> dict[str, Any] | None:
-    """Which sessions a COMPLETED_WITH_ERRORS batch skipped, and why.
+    """Which sessions a COMPLETED_WITH_ERRORS or FAILED batch did not score, and why.
 
     ``errorDetails`` only counts the casualties; each failed judgement is a results-
     stream record carrying ``error.type`` / ``error.message``. A session is
     ``telemetry_incomplete`` when every error on it is a missing/incomplete-span
-    error, ``evaluator_error`` otherwise. The run-level ``kind`` folds the sessions
-    (``mixed`` when both occur, ``unknown`` when AWS counts failures the stream does
+    error, ``telemetry_unparsed`` when AWS received the spans but could not parse them,
+    ``evaluator_error`` when any other error is on it. The run-level ``kind`` folds the
+    sessions (``mixed`` when they differ, ``unknown`` when AWS counts failures the stream does
     not show). ``index`` is the 1-based position in the run's ``session_ids`` — the
     dataset scenario order — so runs on one dataset can be compared. None when
     nothing failed."""
@@ -431,12 +465,14 @@ def summarize_session_failures(
     sessions = []
     for sid in ordered:
         found = errors[sid]
-        telemetry = all(_telemetry_error(kind, msg) for kind, msg in found)
-        first_type, first_message = found[0]
+        session_kind = _session_failure_kind(found)
+        # show the error the kind is about, not whichever evaluator reported first
+        first_type, first_message = next(
+            pair for pair in found if _session_failure_kind([pair]) == session_kind)
         sessions.append({
             "session_id": sid,
             "index": position.get(sid),
-            "kind": "telemetry_incomplete" if telemetry else "evaluator_error",
+            "kind": session_kind,
             "error_type": str(first_type or "error"),
             "message": str(first_message)[:300],
         })
