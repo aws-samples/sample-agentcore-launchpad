@@ -88,6 +88,32 @@ English: [troubleshooting.md](troubleshooting.md)
   (`/aws/bedrock-agentcore/evaluations/batch-evaluations/results/<workspace>`,
   流名 `run-<batchEvaluationId>`)。现在运行记录的 error 同时带上两者,先读运行行,
   只在需要看其余 trace 时才去翻日志流。
+- **「AWS 无法解析追踪数据」：是 Agent 的追踪问题，不是评估器出错。** 原始错误为
+  `ToolSpanMappingException`、`AgentSpanMappingException` 或
+  `SpanEventParsingException`：AgentCore Evaluations 收到了 span，但读不出所需的值，
+  所以这些会话未能完整评分。其余会话照常评分；如果没有剩下任何会话，运行失败。这样的
+  运行不能在架构助手中作为优化建议的来源。
+
+  | 原始消息（[AWS 文档](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/diagnose-evaluation-skill-source.html)） | 读不出的内容 |
+  |---|---|
+  | `Failed to parse tool_output from tool-span with spanId: X and scope: Y` | 工具调用的结果 |
+  | `Failed to parse user_query from agent-span with spanId: X and scope: Y` | Agent span 上的用户问题 |
+  | `Failed to parse event body for span with id: X` | 该 span 事件记录的正文 |
+
+  `Failed to parse` 后面的词是读不出的值，`spanId` 是要查看的 span，`scope` 是写入它的
+  追踪库。AWS 文档只列出了上面这些名称；遇到其他名称时按同样方式理解。
+
+  处理方法：检查该 Agent 使用的追踪库，重新部署，然后评估**新的**会话。已记录会话的
+  追踪数据不会改变。如果是自有或导入的代码，请升级其 OpenInference 插桩库，或改用
+  Agent SDK 自带的追踪。[服务从哪里读取每个值](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/supported-frameworks-generic.html)
+  在 AWS 文档中按规范分别列出。
+
+  已知缺口：`openinference-instrumentation-strands-agents` 在 0.1.10 及更早版本中，
+  工具以空输入被调用时（例如没有参数的工具）不写 `input.value`。对于 OpenInference
+  span，服务先从这个属性读取参数，没有时再读该 span 事件记录正文里的 `input`。
+  从 0.1.11 起会写入 `{}`。以上是在本地检查该库写出的 span 得到的结果
+  （0.1.0、0.1.2–0.1.6、0.1.8 和 0.1.10 有此缺口；0.1.11 和之后测过的八个版本没有，
+  最高到 0.1.26），没有对服务实测。Launchpad 的模板不使用这个包。
 - **Harness Agent 不参与 batch evaluation。** Managed-harness Agent 不暴露用于
   trace 范围限定的 span service name,因此 batch eval 面向 runtime 型 Agent
   (`zip_runtime` / `studio` / `container`)。UI 会说明这一限制。

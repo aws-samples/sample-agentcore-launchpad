@@ -1,6 +1,7 @@
 import { type ComponentType, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorMessage } from "../lib/api";
+import { type EvaluationRunInfo, failureReasonPending } from "../lib/evaluation";
 import { loadScope, saveScope, type ScopeDismissals, withDismissal, withoutDismissal } from "./attentionDismiss";
 
 export type ToastFn = (tone: "success" | "error", text: string) => void;
@@ -68,6 +69,18 @@ export function useLoad<T>(fetcher: () => Promise<T>, key: string): Loaded<T> {
   }, [key, nonce]);
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { ...state, reload };
+}
+
+/**
+ * Reading a run's results fills in, server side, why its sessions have no score when the
+ * row does not say yet: re-read the row then. Once per run, given a `reload` that is
+ * stable and keeps the row on the page while it reads.
+ */
+export function useReasonFilledIn(run: EvaluationRunInfo | undefined | null, resultsRead: boolean, reload: () => void): void {
+  const id = run && resultsRead && failureReasonPending(run) ? run.id : null;
+  useEffect(() => {
+    if (id) reload();
+  }, [id, reload]);
 }
 
 export interface AttentionDismissals {

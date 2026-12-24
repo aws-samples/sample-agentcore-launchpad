@@ -90,7 +90,7 @@ class EvalRun(ProjectOwned, Base):
     budget_stops: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, default=None)
     # simulated persona scenarios skipped after their retries (the run went on)
     scenario_failures: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, default=None)
-    # Sessions a COMPLETED_WITH_ERRORS batch skipped ({total, failed, kind, sessions:
+    # Sessions a COMPLETED_WITH_ERRORS / FAILED batch did not score ({total, failed, kind, sessions:
     # [{session_id, index, kind, error_type, message}]}, see
     # ``agentcore_eval.summarize_session_failures``); NULL on clean or older rows.
     session_failures: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)

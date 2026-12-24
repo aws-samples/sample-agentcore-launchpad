@@ -6128,6 +6128,7 @@
       "sourceCoverage": "{{scored}}/{{total}} sessions",
       "blocked": {
         "evaluator_error": "A run completed partially with evaluator errors (not just missing traces), so it cannot seed a recommendation. Review the errors and run again.",
+        "telemetry_unparsed": "A run completed partially because AWS could not parse the trace data of some sessions, so it cannot seed a recommendation. Check the tracing library the agent uses, redeploy the agent, then evaluate new sessions.",
         "low_coverage": "A run completed partially but scored fewer than half of its sessions, so it cannot seed a recommendation. Run again.",
         "legacy": "A run completed partially and predates the failure details. Click “Read failure details” in step 2 — if it only lost traces, the run can seed a recommendation.",
         "unknown": "A run completed partially and AWS gave no reason for the unscored sessions, so it cannot seed a recommendation. Run again."
@@ -12920,8 +12921,19 @@
     "runCoverage": {
       "tagTelemetry": "Completed · {{scored}}/{{total}} sessions",
       "telemetry_incomplete": "{{failed}} session(s) have incomplete traces and were not scored.",
-      "evaluator_error": "{{failed}} session(s) hit evaluator errors and were not scored; scores cover the other {{scored}}. Review the errors and run again.",
-      "mixed": "{{failed}} session(s) were not scored — some have incomplete traces, some hit evaluator errors; scores cover the other {{scored}}.",
+      "telemetry_unparsed": "AWS could not parse the trace data of {{failed}} session(s), so they could not be fully scored. {{scored}} of {{total}} session(s) had no error.",
+      "unparsedAll": "AWS could not parse this agent's trace data, so none of its {{total}} session(s) could be fully scored.",
+      "unparsedMixed": "AWS could not parse the trace data of some sessions, so they could not be fully scored; others failed for a different reason.",
+      "undetailed": "Details are available for only {{detailed}} of the {{failed}} session(s) that failed.",
+      "unparsedSome": "AWS could not parse the trace data of {{failed}} session(s), so they could not be fully scored.",
+      "unparsedFix": "Check the tracing library the agent uses. For your own or imported code, update its OpenInference instrumentation, or use the agent SDK's own tracing instead. Then redeploy the agent and evaluate new sessions: these sessions keep the trace data they were recorded with.",
+      "evaluator_error": "{{failed}} session(s) hit evaluator errors and were not scored; scores cover {{scored}} of {{total}} session(s). Review the errors and run again.",
+      "mixed": "{{failed}} session(s) were not fully scored, for more than one reason, including: {{reasons}}. {{scored}} of {{total}} session(s) had no error.",
+      "reason": {
+        "telemetry_incomplete": "incomplete traces",
+        "telemetry_unparsed": "trace data AWS could not parse",
+        "evaluator_error": "evaluator errors"
+      },
       "unknown": "{{failed}} session(s) were not scored and AWS gave no reason; scores cover the other {{scored}}.",
       "legacy": "{{failed}} of {{total}} sessions were not scored. This run predates the failure details — click “Read failure details” to fetch the reasons from AWS.",
       "scenarios": "Unscored scenarios: {{list}}",

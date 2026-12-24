@@ -6128,6 +6128,7 @@
       "sourceCoverage": "{{scored}}/{{total}} 会话",
       "blocked": {
         "evaluator_error": "已有运行部分失败，且包含评估器错误（不只是追踪数据缺失），不能作为建议来源。请查看错误后再启动一次运行。",
+        "telemetry_unparsed": "已有运行部分失败，原因是 AWS 无法解析部分会话的追踪数据，不能作为建议来源。请检查该 Agent 使用的追踪库，重新部署该 Agent，再评估新的会话。",
         "low_coverage": "已有运行部分失败，评分的会话不到一半，不能作为建议来源。请再启动一次运行。",
         "legacy": "已有运行部分失败，且早于失败明细的记录。在第 2 步点击「读取失败明细」；如果只是追踪数据缺失，该运行就能作为建议来源。",
         "unknown": "已有运行部分失败，AWS 没有给出未评分会话的原因，不能作为建议来源。请再启动一次运行。"
@@ -12920,8 +12921,19 @@
     "runCoverage": {
       "tagTelemetry": "已完成 · {{scored}}/{{total}} 会话",
       "telemetry_incomplete": "{{failed}} 个会话的追踪数据不完整，未参与评分。",
-      "evaluator_error": "{{failed}} 个会话在评估器调用时出错，未参与评分；分数基于其余 {{scored}} 个会话。请查看错误后重新运行。",
-      "mixed": "{{failed}} 个会话未参与评分：一部分因追踪数据不完整，一部分因评估器出错；分数基于其余 {{scored}} 个会话。",
+      "telemetry_unparsed": "AWS 无法解析 {{failed}} 个会话的追踪数据，这些会话未能完整评分。{{total}} 个会话中有 {{scored}} 个没有出错。",
+      "unparsedAll": "AWS 无法解析该 Agent 的追踪数据，全部 {{total}} 个会话都未能完整评分。",
+      "unparsedMixed": "AWS 无法解析部分会话的追踪数据，这些会话未能完整评分；另有会话因其他原因失败。",
+      "undetailed": "失败的 {{failed}} 个会话中，只有 {{detailed}} 个有明细。",
+      "unparsedSome": "AWS 无法解析 {{failed}} 个会话的追踪数据，这些会话未能完整评分。",
+      "unparsedFix": "请检查该 Agent 使用的追踪库。如果是自有或导入的代码，请升级其 OpenInference 插桩库，或改用 Agent SDK 自带的追踪。然后重新部署该 Agent，并评估新的会话：现有会话的追踪数据不会改变。",
+      "evaluator_error": "{{failed}} 个会话在评估器调用时出错，未参与评分；分数基于 {{total}} 个会话中的 {{scored}} 个。请查看错误后重新运行。",
+      "mixed": "{{failed}} 个会话未能完整评分，原因不止一种，其中包括：{{reasons}}。{{total}} 个会话中有 {{scored}} 个没有出错。",
+      "reason": {
+        "telemetry_incomplete": "追踪数据不完整",
+        "telemetry_unparsed": "AWS 无法解析追踪数据",
+        "evaluator_error": "评估器出错"
+      },
       "unknown": "{{failed}} 个会话未参与评分，AWS 没有给出具体原因；分数基于其余 {{scored}} 个会话。",
       "legacy": "{{failed}}/{{total}} 个会话未参与评分。这次运行早于失败明细的记录，点击「读取失败明细」可从 AWS 补齐原因。",
       "scenarios": "未评分的场景：{{list}}",
