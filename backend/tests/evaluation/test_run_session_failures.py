@@ -531,7 +531,7 @@ def test_a_failed_write_of_the_reasons_keeps_the_runs_own_error(monkeypatch):
         svc._finish_from_result(run_id, "evaluators", _failed_result(), workspace=MagicMock())
 
 
-def test_a_failed_write_of_the_reasons_still_returns_the_results(monkeypatch):
+def test_a_failed_write_of_the_reasons_still_returns_the_results(monkeypatch, caplog):
     run_id = _failed_run("run_w-2")
     monkeypatch.setattr(svc, "data_client", lambda _ws=None: _data(_failed_result()))
     _stream(monkeypatch, [_unparsed(sid) for sid in SIDS])
@@ -541,3 +541,4 @@ def test_a_failed_write_of_the_reasons_still_returns_the_results(monkeypatch):
 
     assert out["available"] is True and out["count"] == 4
     assert get_run(run_id).session_failures is None
+    assert f"failure reasons of run {run_id} not recorded" in caplog.text

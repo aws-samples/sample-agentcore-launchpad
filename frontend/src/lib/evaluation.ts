@@ -255,7 +255,7 @@ export function unparsedTelemetry(
   if (!f || !session || (run.status !== "failed" && !partial)) return null;
   const detailed = f.sessions.length;
   return {
-    text: f.kind === "mixed" ? "unparsedMixed" : partial ? "telemetry_unparsed" : detailed < f.failed ? "unparsedSome" : "unparsedAll",
+    text: f.kind === "mixed" ? "unparsedMixed" : partial ? "telemetry_unparsed" : detailed < f.total ? "unparsedSome" : "unparsedAll",
     detailed, failed: f.failed, total: f.total, scored: Math.max(0, f.total - f.failed),
     error: `${session.error_type}: ${session.message}`,
   };

@@ -112,7 +112,9 @@ describe("telemetry AWS could not parse", () => {
     });
     expect(unparsedTelemetry(partial(of("telemetry_unparsed", "telemetry_unparsed")))?.text).toBe("telemetry_unparsed");
     const failed = (f: EvaluationSessionFailures) => run({ status: "failed", error: "ended FAILED", session_failures: f });
-    expect(unparsedTelemetry(failed(of("telemetry_unparsed", "telemetry_unparsed")))?.text).toBe("unparsedAll");
+    expect(unparsedTelemetry(failed({ ...of("telemetry_unparsed", "telemetry_unparsed", "telemetry_unparsed"), total: 2 }))?.text).toBe("unparsedAll");
+    // AWS gave no count of failed sessions, or one below the total: only the detailed ones are known
+    expect(unparsedTelemetry(failed({ ...of("telemetry_unparsed", "telemetry_unparsed"), total: 2 }))).toMatchObject({ text: "unparsedSome", failed: 1, detailed: 1 });
     for (const other of ["evaluator_error", "telemetry_incomplete"] as const)
       expect(unparsedTelemetry(failed(of("mixed", other, "telemetry_unparsed")))?.text).toBe("unparsedMixed");
     expect(unparsedTelemetry(failed(of("evaluator_error", "evaluator_error")))).toBeNull();
@@ -131,6 +133,8 @@ describe("telemetry AWS could not parse", () => {
     misfiled.sessions[0].error_type = "AgentSpanMappingException";
     expect(failureReasonPending(partial(misfiled))).toBe(true);
     misfiled.sessions[0].error_type = "NO_SPANS"; // the first of several errors, as older rows kept it
+    expect(failureReasonPending(partial(misfiled))).toBe(true);
+    Object.assign(misfiled.sessions[0], { error_type: "error", message: "Session span data is incomplete." });
     expect(failureReasonPending(partial(misfiled))).toBe(true);
     expect(failureReasonPending(partial({ ...of("unknown"), failed: 2 }))).toBe(true);
     expect(failureReasonPending(run({ status: "failed", error: "ended FAILED" }))).toBe(true);
