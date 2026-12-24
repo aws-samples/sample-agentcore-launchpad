@@ -108,19 +108,31 @@ describe("telemetry AWS could not parse", () => {
 
   it("tells a partial run from one where every session failed for it", () => {
     expect(unparsedTelemetry(partial(of("mixed", "evaluator_error", "telemetry_unparsed")))).toMatchObject({
-      scope: "some", failed: 2, scored: 14, firstError: "ToolSpanMappingException: m2",
+      text: "unparsedMixed", failed: 2, scored: 14, error: "ToolSpanMappingException: m2",
     });
+    expect(unparsedTelemetry(partial(of("telemetry_unparsed", "telemetry_unparsed")))?.text).toBe("telemetry_unparsed");
     const failed = (f: EvaluationSessionFailures) => run({ status: "failed", error: "ended FAILED", session_failures: f });
-    expect(unparsedTelemetry(failed(of("telemetry_unparsed", "telemetry_unparsed")))?.scope).toBe("all");
-    expect(unparsedTelemetry(failed(of("mixed", "evaluator_error", "telemetry_unparsed")))).toBeNull();
+    expect(unparsedTelemetry(failed(of("telemetry_unparsed", "telemetry_unparsed")))?.text).toBe("unparsedAll");
+    for (const other of ["evaluator_error", "telemetry_incomplete"] as const)
+      expect(unparsedTelemetry(failed(of("mixed", other, "telemetry_unparsed")))?.text).toBe("unparsedMixed");
+    expect(unparsedTelemetry(failed(of("evaluator_error", "evaluator_error")))).toBeNull();
     expect(unparsedTelemetry(partial(of("telemetry_incomplete", "telemetry_incomplete")))).toBeNull();
     expect(unparsedTelemetry(run({}))).toBeNull();
+  });
+
+  it("claims no more sessions than the summary details", () => {
+    const few = { ...of("telemetry_unparsed", "telemetry_unparsed"), failed: 3 };
+    expect(runCoverage(partial(few))).toMatchObject({ detailed: 1, failed: 3 });
+    expect(unparsedTelemetry(run({ status: "failed", error: "ended FAILED", session_failures: few }))).toMatchObject({ text: "unparsedSome", detailed: 1 });
   });
 
   it("asks for the reason once more only where reading the results can settle it", () => {
     const misfiled = of("evaluator_error", "evaluator_error");
     misfiled.sessions[0].error_type = "AgentSpanMappingException";
     expect(failureReasonPending(partial(misfiled))).toBe(true);
+    misfiled.sessions[0].error_type = "NO_SPANS"; // the first of several errors, as older rows kept it
+    expect(failureReasonPending(partial(misfiled))).toBe(true);
+    expect(failureReasonPending(partial({ ...of("unknown"), failed: 2 }))).toBe(true);
     expect(failureReasonPending(run({ status: "failed", error: "ended FAILED" }))).toBe(true);
     expect(failureReasonPending(run({ error: PARTIAL(2) }))).toBe(true);
     expect(failureReasonPending(run({ status: "failed", error: "no batch", batch_eval_id: null }))).toBe(false);

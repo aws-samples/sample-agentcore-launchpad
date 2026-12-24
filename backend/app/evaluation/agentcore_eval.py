@@ -421,14 +421,28 @@ def _session_failure_kind(found: list[tuple[Any, Any]]) -> str:
                 if k in kinds)
 
 
-def span_parse_errors_misfiled(summary: dict[str, Any] | None) -> bool:
-    """A stored summary that files a span-parse error under ``evaluator_error``: written
-    before ``telemetry_unparsed`` existed. Only the results stream can tell whether that
-    session has an evaluator error as well, because the summary keeps one error each."""
-    return any(
-        s.get("kind") == "evaluator_error" and s.get("error_type") in SPAN_PARSE_ERROR_TYPES
-        for s in (summary or {}).get("sessions") or []
+def session_reasons_pending(summary: dict[str, Any] | None) -> bool:
+    """Whether a run's stored summary still has to be settled from its records: there is
+    none, it names no session (the stream was unreadable when the run ended), or a
+    session's error is not one of its kind. The last is a row written before
+    ``telemetry_unparsed`` existed: it kept a session's first error whatever the kind was
+    about, so only the records tell what else is on that session."""
+    sessions = (summary or {}).get("sessions") or []
+    return not sessions or any(
+        _session_failure_kind([(s.get("error_type"), s.get("message"))]) != s.get("kind")
+        for s in sessions
     )
+
+
+def richer_session_failures(
+    stored: dict[str, Any] | None, fresh: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """``fresh``, unless it names fewer sessions than ``stored``. A terminal batch's
+    records never change, so fewer means they were unreadable or have expired."""
+    named = len((fresh or {}).get("sessions") or [])
+    if stored and (not named or named < len(stored.get("sessions") or [])):
+        return stored
+    return fresh
 
 
 def summarize_session_failures(

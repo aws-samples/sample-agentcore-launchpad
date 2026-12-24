@@ -19,6 +19,7 @@ content-log group is discovered by log-group prefix instead of derived.
 """
 
 import copy
+import logging
 import math
 import threading
 import time
@@ -34,6 +35,7 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -57,6 +59,8 @@ from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client, data_client, stream_data_client
 from app.services.workspace import WorkspaceContext, context_for_workspace
 from app.templates import gateway_support
+
+logger = logging.getLogger(__name__)
 
 PREVIEW_RETIRED_MESSAGE = (
     "Preview Insights reports are read-only. Select Failure Analysis in a new evaluation."
@@ -373,6 +377,26 @@ def _update(run_id: str, **fields: Any) -> None:
         for key, value in fields.items():
             setattr(run, key, value)
         db.commit()
+    finally:
+        db.close()
+
+
+def _store_session_failures(run_id: str, read: Callable[[], dict[str, Any] | None]) -> None:
+    """Record why a run's sessions have no score. An annotation of a run that already
+    ended: it leaves ``updated_at`` (the run's finish time) alone, and a failure to
+    compute or write it is logged, never raised over what the caller has to say."""
+    db = SessionLocal()
+    try:
+        summary = read()
+        run = db.get(EvalRun, run_id)
+        if run is None or summary is None or summary == run.session_failures:
+            return
+        run.session_failures = summary
+        flag_modified(run, "updated_at")  # written as it is, so onupdate does not apply
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("failure reasons of run %s not recorded: %s", run_id, exc)
     finally:
         db.close()
 
@@ -898,7 +922,7 @@ def _finish_from_result(
         if reason:
             message += f" · {reason}"
         if mode == "evaluators":
-            _update(run_id, session_failures=_session_failures(
+            _store_session_failures(run_id, lambda: _session_failures(
                 run_id, result, _records_reader(workspace, result)))
         raise RuntimeError(message)
     error = "; ".join(str(d) for d in details)[:500] or None
@@ -932,18 +956,21 @@ def _record_cost(run_id: str, workspace: WorkspaceContext | None, *,
 
 def _session_failures(run_id: str, result: dict[str, Any], reader: Any) -> dict[str, Any] | None:
     """The sessions a batch did not score, best-effort: an unreadable stream still
-    records AWS's counters (kind ``unknown``) so the console can say how many."""
+    records AWS's counters (kind ``unknown``) so the console can say how many, but
+    never replaces reasons the run already has (a re-check after the stream expired)."""
     db = SessionLocal()
     try:
         run = db.get(EvalRun, run_id)
         session_ids = list(run.session_ids or []) if run is not None else []
+        stored = run.session_failures if run is not None else None
     finally:
         db.close()
     try:
         records = (reader() or []) if reader is not None else []
     except Exception:
         records = []
-    return ac.summarize_session_failures(result, records, session_ids)
+    return ac.richer_session_failures(
+        stored, ac.summarize_session_failures(result, records, session_ids))
 
 
 def _records_reader(workspace: WorkspaceContext | None, result: dict[str, Any]) -> Any:
@@ -1058,7 +1085,7 @@ def recheck_run(run_id: str, *, workspace: WorkspaceContext) -> EvalRun:
                 status_code=409,
             )
         mode, batch_id = run.mode, run.batch_eval_id
-        run_project = run.project_id
+        run_project, finished = run.project_id, run.updated_at
     finally:
         db.close()
     data = data_client(workspace)
@@ -1071,6 +1098,8 @@ def recheck_run(run_id: str, *, workspace: WorkspaceContext) -> EvalRun:
     if result.get("status") in ac.EVAL_TERMINAL:
         try:
             _finish_from_result(run_id, mode, result, workspace=workspace)
+            if legacy_partial:  # only its reasons were filled in: it ended when it did
+                _update(run_id, updated_at=finished)
         except RuntimeError as exc:
             _update(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
             _record_cost(run_id, workspace, only_if_missing=True)
@@ -1133,18 +1162,13 @@ def run_results(run: EvalRun, *, workspace: WorkspaceContext) -> dict[str, Any]:
     except Exception as exc:  # ClientError, network, malformed stream — all degrade
         return {**base, "reason": "unreadable", "detail": f"{type(exc).__name__}: {exc}"[:300]}
 
-    unsummarized = run.session_failures is None and bool(run.error) and (
-        (run.status, detail.get("status")) in (
-            ("completed", "COMPLETED_WITH_ERRORS"), ("failed", "FAILED")))
-    if unsummarized or ac.span_parse_errors_misfiled(run.session_failures):
-        # a run finished before the summary, or its telemetry_unparsed kind, existed:
-        # settle it from the records just read (no extra AWS call)
-        summary = ac.summarize_session_failures(
-            detail, records, list(run.session_ids or []))
-        # records without any error (an expired stream) must not wipe the stored reasons
-        if unsummarized or (summary and summary["sessions"]
-                            and summary != run.session_failures):
-            _update(run.id, session_failures=summary)
+    if (run.error and ac.session_reasons_pending(run.session_failures)
+            and (run.status, detail.get("status")) in (
+                ("completed", "COMPLETED_WITH_ERRORS"), ("failed", "FAILED"))):
+        # settle the run's reasons from the records just read (no extra AWS call)
+        _store_session_failures(run.id, lambda: ac.richer_session_failures(
+            run.session_failures, ac.summarize_session_failures(
+                detail, records, list(run.session_ids or []))))
     by_session: dict[str, list[dict[str, Any]]] = {}
     for attrs in records:
         sid = attrs.get("session.id")

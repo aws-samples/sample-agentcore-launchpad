@@ -91,7 +91,7 @@ English: [troubleshooting.md](troubleshooting.md)
 - **「AWS 无法解析追踪数据」：是 Agent 的追踪问题，不是评估器出错。** 原始错误为
   `ToolSpanMappingException`、`AgentSpanMappingException` 或
   `SpanEventParsingException`：AgentCore Evaluations 收到了 span，但读不出所需的值，
-  所以这些会话没有分数。其余会话照常评分；如果没有剩下任何会话，运行失败。这样的
+  所以这些会话未能完整评分。其余会话照常评分；如果没有剩下任何会话，运行失败。这样的
   运行不能在架构助手中作为优化建议的来源。
 
   | 原始消息（[AWS 文档](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/diagnose-evaluation-skill-source.html)） | 读不出的内容 |
@@ -109,8 +109,9 @@ English: [troubleshooting.md](troubleshooting.md)
   在 AWS 文档中按规范分别列出。
 
   已知缺口：`openinference-instrumentation-strands-agents` 在 0.1.10 及更早版本中，
-  工具以空输入被调用时（例如没有参数的工具）不写 `input.value`，而参数正是从这个属性
-  读取的。从 0.1.11 起会写入 `{}`。以上是在本地检查该库写出的 span 得到的结果
+  工具以空输入被调用时（例如没有参数的工具）不写 `input.value`。对于 OpenInference
+  span，服务先从这个属性读取参数，没有时再读该 span 事件记录正文里的 `input`。
+  从 0.1.11 起会写入 `{}`。以上是在本地检查该库写出的 span 得到的结果
   （0.1.0、0.1.2–0.1.6、0.1.8 和 0.1.10 有此缺口；0.1.11 和之后测过的八个版本没有，
   最高到 0.1.26），没有对服务实测。Launchpad 的模板不使用这个包。
 - **Harness Agent 不参与 batch evaluation。** Managed-harness Agent 不暴露用于

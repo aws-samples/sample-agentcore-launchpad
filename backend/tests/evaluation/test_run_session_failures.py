@@ -7,9 +7,12 @@ cycles never arrived) and one code evaluator ``NO_SPANS``. The row only kept the
 sentence, so the console could neither say why nor that a retry cannot help.
 """
 
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import inspect
+from sqlalchemy.exc import OperationalError
 
 import app.evaluation.agentcore_eval as ac
 import app.evaluation.service as svc
@@ -388,3 +391,153 @@ def test_a_stored_evaluator_error_of_another_type_is_not_recomputed(monkeypatch)
     run_id = _partial_run("run_o-4", stored)
 
     assert _read_results(monkeypatch, run_id, _result(1), [_unparsed("s2")]) == stored
+
+
+def test_an_older_row_that_kept_another_first_error_is_refiled(monkeypatch):
+    # NO_SPANS came first, the parse error second: the old code kept the first error and
+    # filed the session under evaluator errors
+    run_id = _partial_run("run_o-5", _stored_before(error_type="NO_SPANS"))
+
+    failures = _read_results(monkeypatch, run_id, _result(1), [
+        _record("s2", "Custom.ToolSurface", error_type="NO_SPANS", message="no spans"),
+        _unparsed("s2"),
+    ])
+
+    assert failures["kind"] == "telemetry_unparsed"
+
+
+UNKNOWN = {"total": 4, "failed": 4, "kind": "unknown", "sessions": []}
+
+
+def _failed_run(batch_id, stored=None):
+    return _evaluator_run(status="failed", batch_eval_id=batch_id, session_failures=stored,
+                          error="RuntimeError: batch evaluation ended FAILED")
+
+
+def test_reading_the_results_fills_in_a_summary_without_sessions(monkeypatch):
+    # the stream could not be read when the batch ended
+    failed = _failed_run("run_k-1", UNKNOWN)
+    partial = _partial_run("run_k-2", {**UNKNOWN, "failed": 1})
+
+    assert _read_results(monkeypatch, failed, _failed_result(), [
+        _unparsed(sid) for sid in SIDS])["kind"] == "telemetry_unparsed"
+    assert _read_results(
+        monkeypatch, partial, _result(1), [_unparsed("s2")])["kind"] == "telemetry_unparsed"
+    assert _read_results(
+        monkeypatch, _failed_run("run_k-3", UNKNOWN), _failed_result(), []) == UNKNOWN
+
+
+def _recheck(monkeypatch, run_id, result, read):
+    monkeypatch.setattr(svc, "data_client", lambda _ws=None: _data(result))
+    monkeypatch.setattr(svc.ac, "read_result_records", read)
+    return svc.recheck_run(run_id, workspace=MagicMock())
+
+
+def _throttled(*_a, **_k):
+    raise RuntimeError("ThrottlingException")
+
+
+@pytest.mark.parametrize("read", [
+    _throttled, lambda *_a, **_k: [], lambda *_a, **_k: [_unparsed("s1")],
+], ids=["unreadable", "expired", "partly expired"])
+def test_a_recheck_never_loses_the_reasons_a_run_has(monkeypatch, read):
+    stored = ac.summarize_session_failures(
+        _failed_result(), [_unparsed(sid) for sid in SIDS], SIDS)
+    run_id = _failed_run("run_k-4", stored)
+
+    run = _recheck(monkeypatch, run_id, _failed_result(), read)
+
+    assert run.status == "failed" and run.session_failures == stored
+
+
+def test_a_recheck_still_replaces_reasons_with_better_ones(monkeypatch):
+    run_id = _failed_run("run_k-5", UNKNOWN)
+
+    run = _recheck(monkeypatch, run_id, _failed_result(),
+                   lambda *_a, **_k: [_unparsed(sid) for sid in SIDS])
+
+    assert run.session_failures["kind"] == "telemetry_unparsed"
+
+
+ENDED = datetime(2026, 1, 2, tzinfo=UTC)
+
+
+def _ended_long_ago(run_id):
+    db = svc.SessionLocal()
+    db.get(svc.EvalRun, run_id).updated_at = ENDED
+    db.commit()
+    db.close()
+    return run_id
+
+
+def _finish_time(run_id):
+    return get_run(run_id).updated_at.replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("make", "result"), [
+    (lambda: _failed_run("run_t-1"), _failed_result),
+    (lambda: _partial_run("run_t-2", None), lambda: _result(1)),
+    (lambda: _partial_run("run_t-3", _stored_before()), lambda: _result(1)),
+], ids=["failed", "no summary", "refiled"])
+def test_filling_in_reasons_does_not_move_the_finish_time(monkeypatch, make, result):
+    run_id = _ended_long_ago(make())
+
+    assert _read_results(
+        monkeypatch, run_id, result(), [_unparsed("s2")])["kind"] == "telemetry_unparsed"
+    assert _finish_time(run_id) == ENDED
+
+
+def test_a_recheck_that_only_fills_in_reasons_keeps_the_finish_time(monkeypatch):
+    run_id = _ended_long_ago(_partial_run("run_t-4", None))
+
+    run = _recheck(monkeypatch, run_id, _result(1), lambda *_a, **_k: [_unparsed("s2")])
+
+    assert run.session_failures["kind"] == "telemetry_unparsed"
+    assert _finish_time(run_id) == ENDED
+
+
+def test_a_recheck_that_changes_the_status_moves_the_finish_time(monkeypatch):
+    run_id = _ended_long_ago(_failed_run("run_t-5"))
+
+    run = _recheck(monkeypatch, run_id, _result(1), lambda *_a, **_k: [_unparsed("s2")])
+
+    assert run.status == "completed" and _finish_time(run_id) > ENDED
+
+
+def _reasons_cannot_be_written(monkeypatch):
+    real = svc.SessionLocal
+
+    def session():
+        db = real()
+        commit = db.commit
+
+        def guarded():
+            if any("session_failures" in inspect(row).committed_state for row in db.dirty):
+                raise OperationalError("UPDATE eval_runs", {}, Exception("database is locked"))
+            commit()
+
+        db.commit = guarded
+        return db
+
+    monkeypatch.setattr(svc, "SessionLocal", session)
+
+
+def test_a_failed_write_of_the_reasons_keeps_the_runs_own_error(monkeypatch):
+    run_id = _evaluator_run(status="evaluating", batch_eval_id="run_w-1")
+    _stream(monkeypatch, [_unparsed(sid) for sid in SIDS])
+    _reasons_cannot_be_written(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="batch evaluation ended FAILED — All 4 sessions"):
+        svc._finish_from_result(run_id, "evaluators", _failed_result(), workspace=MagicMock())
+
+
+def test_a_failed_write_of_the_reasons_still_returns_the_results(monkeypatch):
+    run_id = _failed_run("run_w-2")
+    monkeypatch.setattr(svc, "data_client", lambda _ws=None: _data(_failed_result()))
+    _stream(monkeypatch, [_unparsed(sid) for sid in SIDS])
+    _reasons_cannot_be_written(monkeypatch)
+
+    out = svc.run_results(get_run(run_id), workspace=MagicMock())
+
+    assert out["available"] is True and out["count"] == 4
+    assert get_run(run_id).session_failures is None

@@ -107,8 +107,8 @@ entry below was observed during implementation — none is speculative.
 - **"AWS could not parse the trace data": a tracing problem in the agent, not an
   evaluator error.** The raw error is `ToolSpanMappingException`,
   `AgentSpanMappingException` or `SpanEventParsingException`: AgentCore Evaluations
-  received the spans but could not read a value it needs, so those sessions have no
-  score. The rest of the run is scored; if no session is left, the run fails. Such a
+  received the spans but could not read a value it needs, so those sessions are not
+  fully scored. The rest of the run is scored; if no session is left, the run fails. Such a
   run cannot seed a recommendation in the architect.
 
   | Raw message ([AWS documentation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/diagnose-evaluation-skill-source.html)) | What could not be read |
@@ -129,7 +129,8 @@ entry below was observed during implementation — none is speculative.
 
   A known gap: `openinference-instrumentation-strands-agents` up to 0.1.10 writes no
   `input.value` when a tool is called with empty input, for example a tool without
-  parameters, and that attribute is where the arguments are read from. From 0.1.11 it
+  parameters. For OpenInference spans the service reads the arguments from that
+  attribute, then from `input` in the body of the span's event record. From 0.1.11 it
   writes `{}`. Tested locally on the spans the library writes (0.1.0, 0.1.2–0.1.6,
   0.1.8 and 0.1.10 have the gap; 0.1.11 and eight later versions up to 0.1.26 do not),
   not against the service. The Launchpad templates do not use this package.

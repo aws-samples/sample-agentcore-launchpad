@@ -202,8 +202,11 @@ export interface RunCoverage {
   scored: number;
   failed: number;
   kind: EvaluationSessionFailures["kind"];
-  /** the reasons among the failed sessions; more than one on a `mixed` run */
+  /** the reasons among the failed sessions the summary details (a `mixed` run may
+   *  have one more: AWS's count can exceed them, and at most 50 are kept) */
   kinds: SessionFailureKind[];
+  /** how many of the failed sessions the summary details */
+  detailed: number;
   /** 1-based scenario positions that were not scored (sorted) */
   excluded: number[];
   firstError: string | null;
@@ -227,6 +230,7 @@ export function runCoverage(run: Pick<EvaluationRunInfo, "status" | "error" | "s
       scored: Math.max(0, f.total - f.failed),
       kind: f.kind,
       kinds: FAILURE_KINDS.filter((k) => present.has(k)),
+      detailed: f.sessions.length,
       excluded: f.sessions.map((s) => s.index).filter((i): i is number => i != null).sort((a, b) => a - b),
       firstError: first ? `${first.error_type}: ${first.message}` : null,
       legacy: false,
@@ -236,34 +240,41 @@ export function runCoverage(run: Pick<EvaluationRunInfo, "status" | "error" | "s
   if (!m) return null;
   const failed = Number(m[1]);
   const total = Number(m[2]) || run.session_ids.length;
-  return { total, failed, scored: Math.max(0, total - failed), kind: "unknown", kinds: [], excluded: [], firstError: null, legacy: true };
+  return { total, failed, scored: Math.max(0, total - failed), kind: "unknown", kinds: [], detailed: 0, excluded: [], firstError: null, legacy: true };
 }
 
-/** The sessions of a run that have no score because AWS could not parse their traces:
- *  `all` for a failed run where that is the only reason, `some` for a partial run where
- *  it is one of them. Null when the run has no such session (or none is recorded). */
+/** What a run may say about trace data AWS could not parse, or null when no failed session
+ *  has that reason. `text` is the `v2.runCoverage` key the records support: every session
+ *  (`unparsedAll`), next to another reason (`unparsedMixed`), or a count of sessions. */
 export function unparsedTelemetry(
   run: Pick<EvaluationRunInfo, "status" | "error" | "session_failures" | "session_ids">,
-): { scope: "all" | "some"; failed: number; total: number; scored: number; firstError: string | null } | null {
+): { text: "unparsedAll" | "unparsedSome" | "unparsedMixed" | "telemetry_unparsed"; detailed: number; failed: number; total: number; scored: number; error: string } | null {
   const f = run.session_failures;
   const session = f?.sessions.find((s) => s.kind === "telemetry_unparsed");
-  if (!f || !session) return null;
-  const counts = {
-    failed: f.failed, total: f.total, scored: Math.max(0, f.total - f.failed),
-    firstError: `${session.error_type}: ${session.message}`,
+  const partial = !!runCoverage(run);
+  if (!f || !session || (run.status !== "failed" && !partial)) return null;
+  const detailed = f.sessions.length;
+  return {
+    text: f.kind === "mixed" ? "unparsedMixed" : partial ? "telemetry_unparsed" : detailed < f.failed ? "unparsedSome" : "unparsedAll",
+    detailed, failed: f.failed, total: f.total, scored: Math.max(0, f.total - f.failed),
+    error: `${session.error_type}: ${session.message}`,
   };
-  if (run.status === "failed") return f.kind === "telemetry_unparsed" ? { scope: "all", ...counts } : null;
-  return runCoverage(run) ? { scope: "some", ...counts } : null;
 }
 
-const SPAN_PARSE_ERRORS = new Set(["AgentSpanMappingException", "SpanEventParsingException", "ToolSpanMappingException"]);
+const TELEMETRY_ERRORS = new Set([
+  "LogEventMissingException", "NO_SPANS",
+  "AgentSpanMappingException", "SpanEventParsingException", "ToolSpanMappingException",
+]);
 
-/** Whether reading the run's results settles why its sessions have no score: the row
- *  predates that summary, or files a parse error as an evaluator error. */
+/** Whether reading the run's results may settle why its sessions have no score: the row has
+ *  no such summary, one without any session, or a session filed under evaluator errors
+ *  whose own error is a telemetry one (`session_reasons_pending` on the server). */
 export function failureReasonPending(run: EvaluationRunInfo): boolean {
   if (run.mode !== "evaluators" || !run.batch_eval_id || !run.error?.trim()) return false;
   if (!run.session_failures) return run.status === "failed" || !!runCoverage(run)?.legacy;
-  return run.session_failures.sessions.some((s) => s.kind === "evaluator_error" && SPAN_PARSE_ERRORS.has(s.error_type));
+  const { sessions } = run.session_failures;
+  return sessions.length === 0 || sessions.some((s) =>
+    s.kind === "evaluator_error" && (TELEMETRY_ERRORS.has(s.error_type) || /span data is incomplete/i.test(s.message)));
 }
 
 /** Telemetry-only losses are informational (nothing to fix on the platform side):
