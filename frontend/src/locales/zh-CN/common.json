@@ -1063,7 +1063,7 @@
       "gitUrl": "GIT 仓库 URL · https",
       "gitRef": "分支 / 标签（选填）",
       "gitSubdir": "子目录（选填）",
-      "gitToken": "访问令牌（选填，私有仓库；仅内存使用）",
+      "gitToken": "访问令牌（私有仓库需要；仅内存使用；不使用服务器上的 git 凭证助手）",
       "gitScan": "扫描仓库",
       "gitScanning": "扫描中……",
       "gitNoSkill": "仓库中未找到 SKILL.md。",
@@ -10162,7 +10162,7 @@
         "gitRef": "分支 / 标签",
         "gitSubdir": "子目录",
         "gitToken": "访问令牌",
-        "gitTokenHint": "仅私有仓库需要；只在内存中使用，不会保存"
+        "gitTokenHint": "私有仓库必填：不使用服务器上的 git 凭证助手。只在内存中使用，不会保存"
       },
       "how": {
         "title": "注册流程",
@@ -10184,7 +10184,7 @@
       "chooseAnother": "重新选择",
       "importing": "导入中…",
       "gitTitle": "从 Git 导入",
-      "gitSub": "单个技能或包含多个 SKILL.md 的仓库",
+      "gitSub": "单个技能或包含多个 SKILL.md 的仓库。Git LFS 文件不会下载",
       "gitScan": "扫描仓库",
       "gitFound": "发现 {{n}} 个技能",
       "gitFoundSub": "勾选要注册的技能；名称可修改",

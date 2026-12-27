@@ -63,6 +63,19 @@ English: [troubleshooting.md](troubleshooting.md)
   再返回。
 - Descriptor schema 版本要求严格(MCP `2025-07-09`,skills `0.1.0`)——平台发送
   服务所期望的确切版本。
+- **从 git 或 URL 导入技能被拒绝。** 后端只连接检查过的公网地址
+  （见 [architecture.zh-CN.md](architecture.zh-CN.md#技能下载可以连接到哪里)）：
+  - `host '…' does not resolve`：域名必须能在后端主机上解析；只有 git 导入且该域名走代理时例外。
+  - `importing from git needs git 2.37 or newer`：旧版 git 无法固定到检查过的地址。请升级 git，
+    或把技能打成 `.zip` 上传。
+  - `A private repository needs an access token`：不使用服务器 git 配置里的凭证助手、
+    `http.extraHeader` 和 cookie 文件，请在 Registry 的 git 导入里填写访问令牌。创建 Agent 向导和
+    **重新导入**没有令牌输入框：请改用 `.zip`，或把凭证写进运行后端的用户的 `~/.netrc`，git 仍会读取它。
+  - 服务器上的 `url.<base>.insteadOf` 改写同样不生效，请直接填写镜像自己的地址。
+  - 只能经代理出网的主机上，URL 导入会失败：它从不使用 `HTTPS_PROXY`。git 导入会使用。
+    `NO_PROXY` 列出的主机按直连处理。
+- **技能文件的内容是 `version https://git-lfs.github.com/spec/v1`。** Git LFS 文件不会下载，
+  只保留指针。请把含真实文件的技能打成 `.zip` 上传。
 
 ## 评估与优化
 

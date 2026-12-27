@@ -2079,7 +2079,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → 记录：重新获取 git 或 URL 来源的技能并递增版本。`400 registry.not_reimportable`，`422 registry.skill_invalid` |
 | `POST` | `/api/registry/sync-defaults` | `infra` | project | `202 {job_id, status, done, results[], error, started}`：排队一个 `registry_sync_defaults` 作业，注册网关的 MCP 目标与示例技能包（每条新记录都要等到离开 CREATING，超过源站 60 秒超时）。已有排队或运行中的同步时直接返回它，`started: false`；重启后重跑（每一步都是 upsert） |
 | `GET` | `/api/registry/sync-defaults/{job_id}` | `infra` | project | `{job_id, status: queued\|running\|succeeded\|failed, done, results[{name, type, record_id, created}], error}`：同步进度；每条记录落定后 `results` 追加一项。`404 job.not_found` |
-| `POST` | `/api/registry/skills/inspect` | `perm:agents.deploy` | project | multipart `.zip` 或 JSON `{source{…}}`（git）→ `{staging_id, skills[…]}`：校验后的技能包暂存以供预览，绑定调用者、Workspace 与项目。不写 S3 |
+| `POST` | `/api/registry/skills/inspect` | `perm:agents.deploy` | project | multipart `.zip` 或 JSON `{source{kind: git\|url, url, ref?, subdir?, token?}}` → `{staging_id, skills[…]}`：校验后的技能包暂存以供预览，绑定调用者、Workspace 与项目。不写 S3。仅限 `https`；首个 URL 或任一跳重定向的主机不是公网或无法解析时返回 `422 registry.skill_invalid`（[规则](architecture.zh-CN.md#技能下载可以连接到哪里)） |
 | `POST` | `/api/registry/skills/import` | `infra` | project | 请求体 `{staging_id, selections[{index, name?, name_override?, description_override?}]}` → `{records[{name, ok, record?, error?, error_code?}]}`。单项失败不中止整批。`410 registry.staging_expired` |
 | `GET` | `/api/registry/skills/capabilities` | member | ws | `{git{…}}`：git 导入所需的 `git` CLI 是否可用 |
 | `POST` | `/api/registry/skills/capabilities/git-install` | `infra` | project | 尽力在后端主机上安装 `git` CLI |

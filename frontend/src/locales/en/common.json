@@ -1063,7 +1063,7 @@
       "gitUrl": "GIT REPOSITORY URL · https",
       "gitRef": "BRANCH / TAG (optional)",
       "gitSubdir": "SUBDIRECTORY (optional)",
-      "gitToken": "ACCESS TOKEN (optional, private repos; in-memory only)",
+      "gitToken": "ACCESS TOKEN (private repos; in-memory only; the server's git credential helper is not used)",
       "gitScan": "SCAN REPOSITORY",
       "gitScanning": "Scanning…",
       "gitNoSkill": "No SKILL.md found in the repository.",
@@ -10162,7 +10162,7 @@
         "gitRef": "Branch / tag",
         "gitSubdir": "Subdirectory",
         "gitToken": "Access token",
-        "gitTokenHint": "Private repositories only; used in memory, never stored"
+        "gitTokenHint": "Required for a private repository: the server's git credential helper is not used. Kept in memory, never stored"
       },
       "how": {
         "title": "How registration works",
@@ -10184,7 +10184,7 @@
       "chooseAnother": "Choose another",
       "importing": "Importing…",
       "gitTitle": "Import from Git",
-      "gitSub": "A single skill or a monorepo with many SKILL.md files",
+      "gitSub": "A single skill or a monorepo with many SKILL.md files. Git LFS files are not downloaded",
       "gitScan": "Scan repository",
       "gitFound": "Found {{n}} skill(s)",
       "gitFoundSub": "Select the skills to register; names can be changed",

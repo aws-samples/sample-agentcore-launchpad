@@ -25,17 +25,19 @@ import shutil
 import socket
 import stat
 import subprocess
+import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 import yaml
 
 from app.core.errors import AppError
+from app.services.public_fetch import PublicFetchError, resolve_public
 
 _logger = logging.getLogger("launchpad.registry")
 
@@ -101,6 +103,11 @@ _ALLOWED_GIT_SCHEMES = ("https://",)
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 _GIT_CLONE_TIMEOUT_S = 60
+# `http.curloptResolve`, which pins a clone to the checked address. An older git
+# ignores the setting without an error, so the version is checked first.
+_GIT_PIN_MIN_VERSION = (2, 37)
+# Redirect hops one download may take, each checked like the first URL.
+_MAX_REDIRECTS = 10
 _GIT_INSTALL_TIMEOUT_S = 120
 _STDERR_TAIL_CHARS = 2000
 
@@ -207,9 +214,10 @@ def bundles_from_git(
     """Acquire one or more skill bundles from an https git repository.
 
     When the ``git`` CLI is present, shallow-clones the repo (``--depth 1``,
-    optional ``--branch ref``, ``GIT_TERMINAL_PROMPT=0``, 60s timeout); an
-    optional token is injected into the clone URL as
-    ``https://x-access-token:{token}@…`` and redacted from every error/log.
+    optional ``--branch ref``, ``GIT_TERMINAL_PROMPT=0``, 60s timeout) under the
+    address checks of :func:`_git_clone`; an optional token is injected into the
+    clone URL as ``https://x-access-token:{token}@…`` and redacted from every
+    error/log.
     When git is missing, falls back to downloading the host's HTTPS archive zip
     for the known hosts in :data:`GIT_ARCHIVE_HOSTS` (token via Authorization
     header); any other host raises :class:`GitUnavailableError`.
@@ -221,11 +229,6 @@ def bundles_from_git(
     """
     if not url or not str(url).startswith(_ALLOWED_GIT_SCHEMES):
         raise SkillValidationError("git import requires an https:// repository URL")
-    # SSRF parity with the url/archive paths; file:// (tests-only scheme) has no
-    # host to judge, so the guard applies to real https URLs only.
-    if str(url).startswith("https://"):
-        _assert_public_url(url)
-
     tmp = TemporaryDirectory(prefix="skill-git-")
     try:
         available, _ = git_available()
@@ -472,10 +475,73 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
     Returns the resolved commit SHA. It has to be read here: ``.git`` is removed at
     the end of this function, and that is the only place the SHA exists.
 
+    git resolves and connects on its own, so checking the URL first is not enough:
+
+    - **no proxy**: the host must resolve to public addresses only, and git is pinned
+      to them (``http.curloptResolve``), so a DNS answer that changes after the check
+      cannot reach inside;
+    - **a proxy** (whatever git itself would use, see :func:`_git_proxy`): the proxy
+      resolves the name and opens the connection, so **nothing can be pinned and where
+      the clone connects is the proxy's decision**. What can be checked still is: https
+      only, no non-public IP literal, no name this host resolves to a non-public
+      address. A name this host cannot resolve is left to the proxy;
+    - git follows no redirect. Each hop comes back here, is checked and pinned like the
+      first URL, and gets the credentials only while the host and port stay the same;
+    - the server's git configuration is not used, except its ``http.*`` connection
+      settings (:func:`_git_http_settings`): a ``url.*.insteadOf`` would rewrite the
+      checked URL, and an LFS filter would fetch from an address the repository names.
+
     Never prompts (``GIT_TERMINAL_PROMPT=0``); a non-zero exit or timeout raises
     SkillValidationError with the token redacted from the message."""
-    clone_url = _inject_token(url, token)
-    cmd = ["git", "clone", "--depth", "1"]
+    deadline = time.monotonic() + _GIT_CLONE_TIMEOUT_S
+    with TemporaryDirectory(prefix="skill-git-home-") as tmp:
+        home = Path(tmp)
+        if not url.startswith("https://"):  # file://, a tests-only scheme: no host to check
+            _run_git_clone(url, ref, token, dst, home, {}, deadline)
+        else:
+            target = _parse_url(url)
+            # quoted: a "/" or "@" in the token would otherwise move the URL's host
+            userinfo = (
+                f"x-access-token:{quote(token, safe='')}" if token
+                else target.userinfo.decode("ascii")
+            )
+            for _ in range(_MAX_REDIRECTS + 1):
+                settings = _checked_git_settings(target, home)
+                location = _run_git_clone(
+                    _git_url(target, userinfo), ref, token, dst, home, settings, deadline
+                )
+                if location is None:
+                    break
+                redirected = _redirected_repo(target, location)
+                if (redirected.host, redirected.port) != (target.host, target.port):
+                    userinfo = ""
+                target = redirected
+            else:
+                raise SkillValidationError("git clone failed: too many redirects")
+    commit = _git_head_sha(dst)
+    shutil.rmtree(dst / ".git", ignore_errors=True)
+    return commit
+
+
+def _run_git_clone(
+    clone_url: str,
+    ref: str | None,
+    token: str | None,
+    dst: Path,
+    home: Path,
+    settings: dict[str, str | None],
+    deadline: float,
+) -> str | None:
+    """One ``git clone`` with ``settings`` as its only configuration. Returns None when
+    it succeeded, or the ``Location`` it was redirected to; any other failure raises."""
+    # A private HOME rather than GIT_CONFIG_GLOBAL: every git version honours it.
+    (home / ".gitconfig").write_text(_git_config_text(settings), encoding="utf-8")
+    netrc = Path.home() / ".netrc"
+    if netrc.is_file() and not (home / ".netrc").exists():
+        (home / ".netrc").symlink_to(netrc)
+    trace = home / "trace"
+    trace.unlink(missing_ok=True)
+    cmd = ["git", "clone", "--depth", "1", "--no-recurse-submodules"]
     if ref:
         cmd += ["--branch", ref]
     # '--' ends git option parsing so a crafted url can never be read as a git
@@ -483,26 +549,201 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
     # value regardless of leading dashes — this is belt-and-suspenders).
     cmd += ["--", clone_url, str(dst)]
     env = {
-        **os.environ,
+        name: value for name, value in os.environ.items()
+        # GIT_CONFIG*: more configuration. NO_PROXY: `settings` already decided.
+        if not name.startswith("GIT_CONFIG") and name.upper() != "NO_PROXY"
+    }
+    env |= {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_ALLOW_PROTOCOL": clone_url.split(":", 1)[0],
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "",
         "GCM_INTERACTIVE": "never",
+        "LANGUAGE": "en",  # _GIT_AUTH_FAILURES are git's English messages
+        # The only place git reports where a redirect it did not follow points to.
+        "GIT_TRACE_CURL": str(trace),
+        "GIT_TRACE_CURL_NO_DATA": "1",
     }
     try:
         # URL/ref remain single argv values and '--' terminates git option parsing.
         proc = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            cmd, capture_output=True, text=True, timeout=_GIT_CLONE_TIMEOUT_S, env=env
+            cmd, capture_output=True, text=True, env=env,
+            timeout=max(deadline - time.monotonic(), 0.1),
         )
     except subprocess.TimeoutExpired:
         raise SkillValidationError(
             f"git clone timed out after {_GIT_CLONE_TIMEOUT_S}s"
         ) from None
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        raise SkillValidationError(f"git clone failed: {_redact(detail, token)}")
-    commit = _git_head_sha(dst)
-    shutil.rmtree(dst / ".git", ignore_errors=True)
-    return commit
+    if proc.returncode == 0:
+        return None
+    location = _refused_redirect(trace)
+    if location:
+        return location
+    detail = _redact((proc.stderr or proc.stdout or "").strip(), token)
+    if any(sign in detail for sign in _GIT_AUTH_FAILURES):
+        detail += (
+            "\nA private repository needs an access token, which the Registry's git import "
+            "takes; or upload the skill as a .zip. The server's git credential helper is not used."
+        )
+    raise SkillValidationError(f"git clone failed: {detail}")
+
+
+_GIT_AUTH_FAILURES = ("could not read Username", "could not read Password", "Authentication failed")
+
+
+def _git_url(target: httpx.URL, userinfo: str) -> str:
+    """The clone URL rebuilt from its parsed parts, so git cannot read another host out
+    of it than the one that was checked."""
+    netloc = target.netloc.decode("ascii")
+    path = target.raw_path.decode("ascii")
+    return f"https://{userinfo}@{netloc}{path}" if userinfo else f"https://{netloc}{path}"
+
+
+def _checked_git_settings(target: httpx.URL, home: Path) -> dict[str, str | None]:
+    """Check ``target`` and return the ``http.*`` settings that hold git to the result:
+    pinned and past any proxy, or through the proxy and nothing else."""
+    host = target.raw_host.decode("ascii")
+    settings = _git_http_settings(_git_url(target, ""), home)
+    proxy = _git_proxy(settings.get("proxy"), host)
+    addresses = _public_addresses(target, proxied=bool(proxy))
+    if not proxy:
+        version = git_available()[1] or "unknown"
+        found = re.match(r"(\d+)\.(\d+)", version)
+        if not found or (int(found[1]), int(found[2])) < _GIT_PIN_MIN_VERSION:
+            raise SkillValidationError(
+                "importing from git needs git {}.{} or newer on the server, to connect only "
+                "to the address that was checked (found: {}). Upgrade git, or upload the "
+                "skill as a .zip".format(*_GIT_PIN_MIN_VERSION, version)
+            )
+    settings |= {"proxy": proxy, "followredirects": "false"}
+    # An IPv6 literal needs no lookup. Behind a proxy this only matters for socks4/socks5,
+    # where the name is resolved on this side.
+    if addresses and ":" not in host:
+        pinned = ",".join(f"[{ip}]" if ":" in ip else ip for ip in addresses)
+        settings["curloptresolve"] = f"{host}:{target.port or 443}:{pinned}"
+    return settings
+
+
+# Server-side settings a clone must not inherit: the two decided per hop, and the ones
+# that would send the server's own credentials.
+_GIT_HTTP_DROPPED = {
+    "followredirects", "curloptresolve", "extraheader", "cookiefile", "savecookies",
+}
+
+
+def _git_http_settings(url: str, cwd: Path) -> dict[str, str | None]:
+    """The server's ``http.*`` git settings as git resolves them for ``url`` (``http.<url>.*``
+    and ``remote.origin.proxy`` included): proxy, custom CA, client certificate, TLS
+    options. A value is None for a key written without one (git reads that as true)."""
+    settings: dict[str, str | None] = {}
+    # In git's order: a proxy set for the remote wins.
+    for query in (["--get-urlmatch", "http", url], ["--get-regexp", r"^remote\.origin\.proxy"]):
+        try:
+            proc = subprocess.run(
+                ["git", "config", "-z", *query],
+                capture_output=True, text=True, timeout=10, cwd=cwd,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise SkillValidationError("cannot read the server's git configuration") from exc
+        if proc.returncode not in (0, 1):  # 1 = nothing set
+            _logger.warning("git config failed: %s", _redact(proc.stderr.strip(), None))
+            raise SkillValidationError("cannot read the server's git configuration")
+        for entry in filter(None, proc.stdout.split("\0")):
+            name, has_value, value = entry.partition("\n")
+            key = name.rsplit(".", 1)[-1].lower()
+            if key not in _GIT_HTTP_DROPPED:
+                # `~/ca.pem`: git would expand it against the private HOME
+                settings[key] = os.path.expanduser(value) if has_value else None
+    return settings
+
+
+def _git_config_text(settings: dict[str, str | None]) -> str:
+    lines = ["[http]"]
+    for key, value in settings.items():
+        if value is None:
+            lines.append(f"\t{key}")
+            continue
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        lines.append(f'\t{key} = "{escaped}"')
+    return "\n".join(lines) + "\n"
+
+
+def _git_proxy(configured: str | None, host: str) -> str:
+    """The proxy git would use for an https URL on ``host``, or "" for a direct connection.
+
+    git's own order: the configured proxy, then the first of these variables that is set,
+    where an empty value turns the proxy off. The caller writes the answer back as
+    ``http.proxy``, so git does what was decided here even if it would have read
+    ``NO_PROXY`` differently."""
+    proxy = configured
+    for name in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        if proxy is None:
+            proxy = os.environ.get(name)
+    no_proxy = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
+    return "" if not proxy or _bypasses_proxy(host, no_proxy) else proxy
+
+
+def _bypasses_proxy(host: str, no_proxy: str) -> bool:
+    """libcurl's ``NO_PROXY`` rules: ``*``, or a list of names (each covers its
+    subdomains) and IP addresses or CIDR ranges (which only match an IP host). A list
+    separated by spaces counts too: libcurl took it for years, recent ones no longer do."""
+    if no_proxy == "*":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    for token in filter(None, re.split(r"[\s,]+", no_proxy.lower())):
+        if address is None:
+            name = token.removesuffix(".").removeprefix(".")
+            if name and (host == name or host.endswith(f".{name}")):
+                return True
+            continue
+        try:
+            if address in ipaddress.ip_network(token, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _refused_redirect(trace: Path) -> str | None:
+    """The ``Location`` of the last response in a ``GIT_TRACE_CURL`` log, when that
+    response was a redirect."""
+    if not trace.is_file():
+        return None
+    redirected, location = False, None
+    for line in trace.read_text(encoding="utf-8", errors="replace").splitlines():
+        _, found, header = line.partition("<= Recv header: ")
+        if not found:
+            continue
+        if header.startswith("HTTP/"):  # the status line of a new response
+            redirected = re.match(r"\S+ 30[12378]\b", header) is not None
+            location = None
+        elif redirected and header.lower().startswith("location:"):
+            location = header.split(":", 1)[1].strip()
+    return location
+
+
+_GIT_DISCOVERY = "/info/refs?service=git-upload-pack"
+
+
+def _redirected_repo(target: httpx.URL, location: str) -> httpx.URL:
+    """The repository URL behind a redirected discovery request. Like git, accept only a
+    redirect that keeps the request's tail: anything else is no repository."""
+    asked = httpx.URL(_git_url(target, "").rstrip("/") + _GIT_DISCOVERY)
+    try:
+        moved = asked.join(location)
+    except httpx.InvalidURL as exc:
+        raise SkillValidationError("git clone failed: redirected to an invalid URL") from exc
+    if moved.scheme != "https" or not _git_url(moved, "").endswith(_GIT_DISCOVERY):
+        raise SkillValidationError(
+            "git clone failed: the server redirected to something other than an https git "
+            "repository (a sign-in page, for a private repository without an access token)"
+        )
+    return _parse_url(_git_url(moved, "").removesuffix(_GIT_DISCOVERY))
 
 
 def _git_head_sha(repo: Path) -> str | None:
@@ -643,50 +884,80 @@ def _archive_request(
 _BLOCKED_URL_HOSTS = ("localhost", "metadata.google.internal")
 
 
-def _assert_public_url(url: str) -> None:
-    """SSRF guard for the url acquirer + archive fallback: refuse non-web schemes
-    and hosts that resolve to a non-public address (loopback, RFC1918 private,
-    link-local incl. the 169.254.169.254 cloud-metadata endpoint, reserved,
-    multicast). The host is *resolved* and the ACTUAL IPs judged so decimal/hex/
-    IPv6 encodings and DNS names pointing at private ranges can't slip through.
-    Mirrors ``routers/tools._validate_demo_url``. Applied on the initial request
-    and every redirect hop (see :class:`_GuardingTransport`); not a complete
-    defense (a DNS-rebinding TOCTOU window remains) — proportionate for a single
-    -tenant lab tool."""
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme not in ("http", "https") or not host:
-        raise SkillValidationError(f"refusing to fetch a non-web URL: {url}")
+_URL_HOST_RE = re.compile(r"[a-z0-9_.:-]+")
+
+
+def _parse_url(url: str) -> httpx.URL:
+    """``url`` normalized (ASCII host, no trailing dot), refused unless its host is one
+    every resolver, proxy and HTTP client reads the same way."""
+    try:
+        parsed = httpx.URL(url)
+        host = parsed.raw_host.decode("ascii")
+        if host.endswith("."):
+            host = host.rstrip(".")
+            parsed = parsed.copy_with(host=host)
+    except httpx.InvalidURL as exc:
+        raise SkillValidationError("not a valid URL") from exc
+    if not _URL_HOST_RE.fullmatch(host):
+        raise SkillValidationError("the URL has no valid host")
+    return parsed
+
+
+def _public_addresses(url: httpx.URL, *, proxied: bool = False) -> list[str]:
+    """SSRF guard for every skill download: the public addresses ``url``'s host resolves
+    to, which the caller then connects to. Refuses anything but https, internal host
+    names, and a host with ANY non-public address (loopback, RFC1918, CGNAT, link-local
+    incl. the 169.254.169.254 cloud-metadata endpoint …, see ``public_fetch``). The host
+    is *resolved*, so decimal/hex/IPv6 spellings of an address are judged too.
+
+    A host that does not resolve is refused as well, unless ``proxied``: the proxy may
+    know a name this host does not, and gets to decide (empty list)."""
+    host = url.raw_host.decode("ascii")
+    if url.scheme != "https":
+        raise SkillValidationError("refusing to fetch a URL that is not https")
     if host in _BLOCKED_URL_HOSTS or host.endswith(".internal"):
         raise SkillValidationError(f"refusing to fetch from an internal host: {host}")
     try:
-        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
-    except (OSError, ValueError):
-        addresses = []  # unresolvable — let the download itself fail
-    if any(
-        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-        or ip.is_multicast or ip.is_unspecified
-        for ip in addresses
-    ):
+        # Looked up at call time, so a stubbed `socket.getaddrinfo` is honoured.
+        return resolve_public(host, url.port or 443, socket.getaddrinfo)
+    except PublicFetchError as exc:
+        if exc.reason == "unresolvable":
+            if proxied:
+                return []
+            raise SkillValidationError(f"host '{host}' does not resolve") from exc
         raise SkillValidationError(
             f"refusing to fetch from a non-public address (host '{host}')"
-        )
+        ) from exc
 
 
-class _GuardingTransport(httpx.BaseTransport):
-    """Wraps the default transport so :func:`_assert_public_url` runs on the
-    initial request AND every redirect hop — httpx routes each hop through the
-    transport, so this closes the redirect-based SSRF that a one-shot pre-check
-    would miss, while keeping ``follow_redirects=True`` (the github→codeload
-    archive redirect still works)."""
+class _PinnedTransport(httpx.BaseTransport):
+    """Checks every request and connects it to an address that passed: the URL host is
+    swapped for the IP, with the original Host header and TLS SNI / certificate name.
+    httpx routes each redirect hop through the transport, so ``follow_redirects=True``
+    stays safe (the github→codeload archive redirect still works), and drops the
+    Authorization header itself when a hop leaves the host."""
 
     def __init__(self, inner: httpx.BaseTransport) -> None:
         self._inner = inner
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        _assert_public_url(str(request.url))
-        return self._inner.handle_request(request)
+        url = _parse_url(str(request.url))
+        addresses = _public_addresses(url)
+        host = url.raw_host.decode("ascii")
+        for address in addresses:
+            pinned = httpx.Request(
+                request.method,
+                url.copy_with(host=address),
+                headers=request.headers,  # carries the original Host
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": host},
+            )
+            try:
+                return self._inner.handle_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if address == addresses[-1]:
+                    raise
+        raise httpx.ConnectError("no address")  # unreachable: there is at least one
 
     def close(self) -> None:
         self._inner.close()
@@ -696,14 +967,21 @@ def _stream_download(
     url: str, headers: dict[str, str], max_bytes: int
 ) -> tuple[bytes, str]:
     """Stream a GET with a 60s timeout, aborting once ``max_bytes`` bytes have
-    arrived (streamed cap, not post-hoc). Every request hop is SSRF-guarded via
-    the guarding transport. Returns (body, content-type)."""
+    arrived (streamed cap, not post-hoc). Every hop is checked and pinned by the
+    transport; an explicit transport also keeps httpx off an environment proxy, which
+    would connect past the pinned address. Returns (body, content-type)."""
     buf = bytearray()
     content_type = ""
     try:
-        transport = _GuardingTransport(httpx.HTTPTransport())
+        # No keep-alive: pooled by IP, a connection could serve another host's request.
+        transport = _PinnedTransport(
+            httpx.HTTPTransport(limits=httpx.Limits(max_keepalive_connections=0))
+        )
         with httpx.Client(
-            timeout=60.0, follow_redirects=True, transport=transport
+            timeout=60.0,
+            follow_redirects=True,
+            max_redirects=_MAX_REDIRECTS,
+            transport=transport,
         ) as client, client.stream("GET", url, headers=headers) as resp:
             resp.raise_for_status()
             content_type = resp.headers.get("content-type", "")
@@ -713,7 +991,7 @@ def _stream_download(
                     raise SkillValidationError(
                         f"download exceeds the {max_bytes} byte limit"
                     )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise SkillValidationError(f"failed to download: {exc}") from exc
     return bytes(buf), content_type
 
@@ -731,16 +1009,6 @@ def _fetch_url(url: str, max_bytes: int = SKILL_BUNDLE_MAX_BYTES) -> tuple[bytes
     """Downloader seam for the url acquirer — returns (body, content-type) so
     ``bundle_from_url`` can tell a zip archive from a raw SKILL.md."""
     return _stream_download(url, {}, max_bytes)
-
-
-def _inject_token(url: str, token: str | None) -> str:
-    if not token:
-        return url
-    parsed = urlparse(url)
-    host = parsed.hostname or ""
-    if parsed.port:
-        host = f"{host}:{parsed.port}"
-    return urlunparse(parsed._replace(netloc=f"x-access-token:{token}@{host}"))
 
 
 _USERINFO_RE = re.compile(r"://[^/\s@]+@")

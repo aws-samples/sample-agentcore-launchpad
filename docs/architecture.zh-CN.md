@@ -829,6 +829,27 @@ Registry 上的编辑与重新导入不会热更新 zip、container 或 Studio �
 抓取新的快照。A2A 有两个彼此独立的 Skill 概念:`AgentSpec.skills` 挂载指令/资源 bundle，而
 `AgentSpec.a2a_skills` 发布 AgentCard 的路由元数据。
 
+### 技能下载可以连接到哪里
+
+从 URL 或 git 仓库导入的技能，地址由控制台用户填写，重新导入时还会再取一次。因此
+`services/skill_ingest.py` 只接受 `https`，先解析主机，只要有一个结果不是公网地址就拒绝
+（检查逻辑在 `services/public_fetch.py`），然后只连接通过检查的地址，中途变化的 DNS 结果无法把连接
+引向内网。每一跳重定向都做同样的检查，最多 10 跳；一旦离开原主机就不再携带凭证。上传 zip 和粘贴
+`SKILL.md` 不发起下载。
+
+| 路径 | 没有代理 | 有代理 |
+|---|---|---|
+| URL 导入；未安装 git 时的压缩包下载 | 固定到检查过的地址 | 不使用代理 |
+| `git clone` | 固定（`http.curloptResolve`，需要 git 2.37 或更新版本，旧版会被拒绝） | 走代理，**不固定** |
+
+有代理时，**域名由代理解析，连到哪里也由代理决定**，所以 DNS 重绑定要靠代理防范。后端仍会拒绝
+非公网的 IP 字面量、自己能解析出非公网地址的域名，以及指向它们的重定向；只有代理才能解析的域名会放行。
+
+是否有代理按 git 的规则判断：先看 `remote.origin.proxy`、`http.<url>.proxy` / `http.proxy`，再依次看
+`https_proxy`、`HTTPS_PROXY`、`all_proxy`、`ALL_PROXY`；`NO_PROXY` 中的主机按直连处理，因此会固定。
+clone 使用一份独立的配置，只保留服务器的 `http.*` 连接设置（代理、自定义 CA、客户端证书），不使用
+`url.*.insteadOf`、凭证助手、额外请求头和过滤器。子模块和 Git LFS 文件不会下载，LFS 文件只保留指针。
+
 ### 系统托管预置（`aws-agent-solution-architect`）
 
 **系统托管预置**是身份与配置归平台、而非成员所有的 Agent。第一个预置是

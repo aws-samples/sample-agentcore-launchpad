@@ -1497,6 +1497,33 @@ artifacts. Re-publish the agent to capture a new snapshot. A2A has two separate
 Skill concepts: `AgentSpec.skills` mounts instruction/resource bundles, while
 `AgentSpec.a2a_skills` publishes AgentCard routing metadata.
 
+### Where a Skill download may connect
+
+A Skill imported from a URL or a git repository comes from an address a console user typed,
+and re-import fetches it again. `services/skill_ingest.py` therefore accepts `https` only,
+resolves the host, refuses it when any answer is not public (the check in
+`services/public_fetch.py`), and connects to the addresses that passed, so a DNS answer that
+changes in between cannot lead inside. Every redirect hop is checked the same way, at most 10,
+and credentials are dropped when a hop leaves the host. Zip uploads and pasted `SKILL.md`
+text fetch nothing.
+
+| Path | Without a proxy | With a proxy |
+|---|---|---|
+| URL import; archive download when git is not installed | Pinned to the checked address | The proxy is not used |
+| `git clone` | Pinned (`http.curloptResolve`, git 2.37 or newer; an older git is refused) | Goes through the proxy, **not pinned** |
+
+Behind a proxy, **the proxy resolves the name and decides where the clone connects**, so DNS
+rebinding is the proxy's to prevent. The backend still refuses a non-public IP literal, a name it
+can itself resolve to a non-public address, and such a redirect. A name only the proxy can
+resolve is allowed.
+
+Whether a proxy applies follows git: `remote.origin.proxy`, `http.<url>.proxy` / `http.proxy`,
+then `https_proxy`, `HTTPS_PROXY`, `all_proxy`, `ALL_PROXY`; a host in `NO_PROXY` is direct,
+and so pinned. The clone gets a private configuration that keeps the server's `http.*`
+connection settings (proxy, custom CA, client certificate) and nothing else: no
+`url.*.insteadOf`, credential helper, extra header or filter. Submodules and Git LFS files are
+not fetched; an LFS file arrives as its pointer.
+
 ### System-managed presets (`aws-agent-solution-architect`)
 
 A **system-managed preset** is an agent whose identity and spec belong to the

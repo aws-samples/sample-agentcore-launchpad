@@ -75,6 +75,22 @@ entry below was observed during implementation — none is speculative.
   record moves it to `DEPRECATED`, from which it cannot return.
 - Descriptor schema versions are strict (MCP `2025-07-09`, skills `0.1.0`) — the
   platform sends the exact versions the service expects.
+- **A Skill import from git or a URL is refused.** The backend connects only to the public
+  address it checked ([architecture.md](architecture.md#where-a-skill-download-may-connect)):
+  - `host '…' does not resolve` — the name must resolve on the backend host, unless a proxy
+    applies to it (git imports only).
+  - `importing from git needs git 2.37 or newer` — an older git cannot be held to the checked
+    address. Upgrade git, or upload the Skill as a `.zip`.
+  - `A private repository needs an access token` — a credential helper, `http.extraHeader` or
+    cookie file in the server's git configuration is not used. Fill in the token on the
+    Registry's git import. The Create Agent wizard and **re-import** have no token field: there,
+    use a `.zip`, or put the credentials in `~/.netrc` of the user the backend runs as, which
+    git still reads.
+  - The server's `url.<base>.insteadOf` rewrites are ignored too: enter the mirror's own URL.
+  - A URL import on a host that reaches the internet only through a proxy fails: it never
+    uses `HTTPS_PROXY`. A git import does. A list in `NO_PROXY` makes the named hosts direct.
+- **A Skill file contains `version https://git-lfs.github.com/spec/v1`.** Git LFS files are
+  not downloaded, only their pointers. Upload the Skill as a `.zip` that has the real files.
 
 ## Evaluation & optimization
 
