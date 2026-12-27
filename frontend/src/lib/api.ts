@@ -4837,7 +4837,7 @@ export interface ModelDefaults {
   architect_model_id: string;
   /** default simulated-user (actor) model of persona scenarios */
   actor_model_id: string;
-  /** Strands Studio fallback for canvas nodes without a model */
+  /** existing Strands Studio agents: the model of their nodes that name none */
   studio_fallback_model_id: string;
   /** Claude Agent SDK (container method) default */
   claude_sdk_model_id: string;
@@ -4845,7 +4845,6 @@ export interface ModelDefaults {
   greenlight_steward_model_id: string;
   /** backend `AgentSpec` DEFAULT_MODEL_ID — what a stored spec without `model_id` means */
   agent_default_model_id: string;
-  codegen_model: string;
   prompt_opt_default_model_id: string;
   skill_lab_judge_model_id: string;
   skill_lab_target_model_id: string;

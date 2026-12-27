@@ -12,7 +12,7 @@ import type { AgentMethod } from "./agent-spec";
 import type { StorageKind } from "./api/storage";
 import { runtimeConfigSupported } from "./runtime-config";
 
-/** The wizard's methods plus Studio (published from the canvas, not the wizard). */
+/** The wizard's methods plus the retired Studio canvas's (existing agents only). */
 export type MountMethod = AgentMethod | "studio";
 
 /** Methods whose spec accepts BYO mounts — kept equal to the backend set. */

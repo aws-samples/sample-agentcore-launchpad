@@ -10,6 +10,7 @@ import { NotFound } from "./pages/NotFound";
 import { Overview } from "./pages/Overview";
 import { ProjectProvider } from "./workspace/ProjectProvider";
 import { WorkspaceProvider } from "./workspace/WorkspaceProvider";
+import { retiredStudioTarget } from "./lib/agent-admin/studio";
 import { api } from "./lib/api";
 import { classicAgentNewToV2, v2EditPath } from "./v2/pages/agents/classicUrl";
 import { classicAssistantToV2 } from "./v2/pages/assistant/classicUrl";
@@ -28,8 +29,8 @@ import { v3TwinOf } from "./v3/nav";
 import { classicOnlineToTasksUrl, onlineToTasksUrl } from "./v2/pages/tasks/urls";
 
 // Every module but the index route and the catch-all is fetched on navigation.
-// The pages carry the console's weight (the Studio canvas alone pulls
-// @xyflow/react + the monaco loader, Chat and the session detail pull the
+// The pages carry the console's weight (Agent IDE pulls the monaco loader, the
+// context graph @xyflow/react, Chat and the session detail pull the
 // markdown/highlight stack), so a static route table shipped all thirteen to
 // every visitor in the entry chunk. The pages export their component by name,
 // hence the `.then()` shim `React.lazy` needs — same shape as the live-view
@@ -57,9 +58,13 @@ function LegacyCreateRedirect() {
   const rest = params.toString();
   return <Navigate to={`/agents/new${rest ? `?${rest}` : ""}`} replace />;
 }
-const CreateAgentStudio = lazy(() =>
-  import("./pages/CreateAgentStudio").then((m) => ({ default: m.CreateAgentStudio })),
-);
+
+/** The retired Strands Studio canvas: its old links open the create page with a notice, or
+ *  the settings of the agent they edited. */
+function RetiredStudioRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={retiredStudioTarget(search, useUiVersion())} replace />;
+}
 const CreateAgentAssistant = lazy(() =>
   import("./pages/CreateAgentAssistant").then((m) => ({ default: m.CreateAgentAssistant })),
 );
@@ -247,9 +252,9 @@ function AgentsRoute({ mode }: { mode: "list" | "detail" }) {
 }
 
 /**
- * `/agents/:id/edit` in V2 opens the native re-publish wizard. A system preset keeps
- * its preset configure flow (the classic page, inside the V2 shell) and a canvas
- * agent its Studio editor, so the row is read first to pick the target.
+ * `/agents/:id/edit` in V2 opens the native edit page. A system preset keeps its
+ * preset configure flow (the classic page, inside the V2 shell), so the row is read
+ * first to pick the target.
  */
 function AgentsEditRoute() {
   const { agentId } = useParams();
@@ -504,7 +509,7 @@ export default function App() {
               <Route path="agents/:agentId" element={<AgentsRoute mode="detail" />} />
               <Route path="agents/:agentId/edit" element={<AgentsEditRoute />} />
               <Route path="create" element={<LegacyCreateRedirect />} />
-              <Route path="create/studio" element={<CreateAgentStudio />} />
+              <Route path="create/studio" element={<RetiredStudioRedirect />} />
                 <Route
                   path="create/assistant"
                   element={<V2OrClassic classic={<CreateAgentAssistant />} toV2={classicAssistantToV2} />}

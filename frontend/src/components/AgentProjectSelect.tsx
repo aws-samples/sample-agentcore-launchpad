@@ -10,8 +10,8 @@ import { Btn } from "./Btn";
 
 /**
  * The classic console's picker for the business project a NEW agent is filed under
- * (`useAgentProjectPick`): the wizard, the import page, the Studio publish dialog,
- * the architect's approve and convert confirmations. A failed, loading or empty
+ * (`useAgentProjectPick`): the wizard, the import page, the architect's approve and
+ * convert confirmations. A failed, loading or empty
  * eligible list says why the action cannot go on and links the projects page.
  */
 export function AgentProjectSelect({

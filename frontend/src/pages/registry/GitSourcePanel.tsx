@@ -352,7 +352,7 @@ export function GitSourcePanel({ onImported }: GitSourcePanelProps) {
         <div style={{ marginTop: 14 }} data-testid="git-skill-list">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <label>{t("registry.register.gitSkills", { n: skills.length })}</label>
-            <label className="studio-check" style={{ cursor: "pointer" }}>
+            <label className="check-row" style={{ cursor: "pointer" }}>
               <input
                 type="checkbox"
                 checked={allSelectableChecked}
@@ -391,7 +391,7 @@ export function GitSourcePanel({ onImported }: GitSourcePanelProps) {
                   opacity: s.valid ? 1 : 0.65,
                 }}
               >
-                <label className="studio-check" style={{ alignItems: "flex-start" }}>
+                <label className="check-row" style={{ alignItems: "flex-start" }}>
                   <input
                     type="checkbox"
                     checked={!!checked[s.index] || done}

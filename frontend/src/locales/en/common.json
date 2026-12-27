@@ -114,7 +114,7 @@
       "steps": {
         "create": {
           "title": "Create",
-          "body": "Claude Agent SDK, managed Harness, the Strands Studio canvas or your own code."
+          "body": "Generated Strands code, Claude Agent SDK, managed Harness or your own code."
         },
         "deploy": {
           "title": "Deploy",
@@ -466,13 +466,12 @@
         "spec3": "deploy ≈ 30s",
         "assistant": "Design it with the architect assistant"
       },
-      "studio": {
-        "badge": "ZIP PATH LIVE · STUDIO LIVE",
-        "title": "Strands Studio",
-        "desc": "Native drag-and-drop canvas for single, hierarchical, graph and swarm topologies. Generates Strands code, deploys via zip fast path.",
-        "spec2": "multi-agent topologies",
-        "spec3": "config-bundle + ADOT baked in",
-        "open": "Open the Strands Studio canvas"
+      "strands": {
+        "badge": "ZIP PATH LIVE",
+        "title": "Strands",
+        "desc": "The platform generates a Strands agent from this form and deploys it via the zip fast path. It can use other agents as tools or serve them over A2A.",
+        "spec2": "built-in tools · memory · skills",
+        "spec3": "config-bundle + ADOT baked in"
       },
       "otherSdk": {
         "badge": "CONTAINER · ~6 MIN",
@@ -2451,8 +2450,6 @@
     "validation.invalid_request": "Request validation failed",
     "auth.forbidden": "Administrator access is required for this action.",
     "auth.open_console_refused": "This console has no authentication configured and refuses non-local requests. Set an operator password to enable the sign-in gate.",
-    "studio.exec.disabled": "Local code execution is disabled in this deployment.",
-    "studio.ai_fix.disabled": "Studio AI Fix is turned off on this console.",
     "auth.route_unclassified": "This route has no authorization entry — it is refused until one is added.",
     "http.404": "Resource not found",
     "http.500": "Internal server error",
@@ -3526,13 +3523,6 @@
     "sso.saml_metadata_changed": "The identity provider's metadata changed — load it again.",
     "sso.saml_metadata_invalid": "The SAML metadata document is not valid.",
     "sso.secret_unreadable": "The stored client secret cannot be decrypted (the SSO secret key changed) — enter the client secret again.",
-    "studio.chat.code_update_failed": "Updating the conversation's code failed.",
-    "studio.chat.send_failed": "Sending the message failed.",
-    "studio.exec.docker_unavailable": "Local execution needs Docker, which is not available on the server.",
-    "studio.exec.interpreter_unavailable": "The Python interpreter for local execution is not available on the server.",
-    "studio.exec.user_unavailable": "The local execution user is not set up on the server.",
-    "studio.session.create_failed": "Creating the conversation failed.",
-    "studio.session.not_found": "Conversation not found.",
     "system_skill.not_a_preset": "This agent is not that system preset.",
     "system_skill.not_installed": "This system preset is not installed in this workspace.",
     "system_skill.workspace_not_ready": "This workspace is not ready yet — finish its bootstrap first.",
@@ -4558,8 +4548,8 @@
     "pickAgent": "pick an agent to canary…",
     "candidatePrompt": "CANDIDATE SYSTEM PROMPT",
     "candidatePromptPlaceholder": "Edit the system prompt for the candidate version…",
-    "candidateCode": "CANDIDATE CODE (studio)",
-    "candidateCodePlaceholder": "Edit the studio agent code for the candidate version…",
+    "candidateCode": "CANDIDATE CODE (Studio agent)",
+    "candidateCodePlaceholder": "Edit the Studio agent's stored code for the candidate version…",
     "candidateHint": "The candidate version is minted from this agent's current spec plus your edits below. Until you promote, it only receives the current ramp stage's share of this agent's live traffic.",
     "versionFraming": "current v{{current}} → candidate v{{candidate}}",
     "eligibilityHint": "Only active HTTP AgentCore Runtime agents can be canaried. Disabled reasons come from the backend capability contract.",
@@ -4845,333 +4835,6 @@
     "page": "PAGE {{page}} / {{pages}}",
     "perPage": "{{size}} / PAGE",
     "sizeLabel": "Rows per page"
-  },
-  "studio": {
-    "head": {
-      "kicker": "Agent management · Strands Studio",
-      "title": "Strands Studio",
-      "titleEdit": "Edit {{name}}",
-      "editFallback": "studio agent",
-      "meta": "Compose a Strands agent on the canvas, then publish through the shared pipeline",
-      "publishingTitle": "Publishing agent",
-      "republishingTitle": "Re-publishing {{name}}",
-      "publishingMeta": "Deploying through the shared pipeline"
-    },
-    "toolbar": {
-      "agents": "Agents",
-      "rePublishChip": "re-publish · {{name}}",
-      "generateCode": "Generate code",
-      "hideCode": "Hide code",
-      "clearCanvas": "Clear canvas",
-      "samples": "Samples",
-      "publish": "Publish",
-      "rePublish": "Re-publish",
-      "localChat": "Local debug",
-      "debugDisabled": "Fix the code generation errors to start local debugging.",
-      "regen": "Regenerate from flow",
-      "regenHint": "Discard the AI-fixed code and regenerate from the canvas.",
-      "publishDisabledNoNodes": "Add at least one node"
-    },
-    "samples": {
-      "title": "Sample gallery",
-      "sub": "Preset flows you can load onto the canvas as a starting point.",
-      "basic": "Basic",
-      "advanced": "Advanced",
-      "level": {
-        "basic": "basic",
-        "advanced": "advanced"
-      },
-      "counts": "{{nodes}} nodes · {{edges}} edges",
-      "graphMode": "graph mode",
-      "requiresSkill": "Requires registry skill: {{names}}",
-      "registerSkill": "Register skill",
-      "load": "Load",
-      "loaded": "Loaded sample \"{{name}}\" onto the canvas.",
-      "openRegistry": "Open Registry",
-      "replaceTitle": "Replace canvas",
-      "replaceBody": "Loading this sample replaces the current canvas and clears the saved draft. Continue?",
-      "replaceConfirm": "Load sample"
-    },
-    "noFlow": {
-      "notice": "This agent was created in the standalone studio, so no canvas graph is stored. Build a flow below to enable re-publish; the current deployed code is shown read-only until then."
-    },
-    "readonly": {
-      "title": "Deployed code (read-only)",
-      "sub": "Build a flow to regenerate and re-publish"
-    },
-    "published": {
-      "title": "Agent published",
-      "sub": "Runtime is active and registered",
-      "openChat": "Open chat",
-      "backToAgents": "Back to agents"
-    },
-    "publish": {
-      "title": "Publish agent",
-      "rePublishTitle": "Re-publish agent",
-      "nameLabel": "Name",
-      "agentName": "Agent name",
-      "namePlaceholder": "studio-canvas-agent",
-      "nameRule": "Lowercase letters, digits and hyphens; 3–48 chars, must start with a letter.",
-      "generatedCode": "Generated code",
-      "codeStat": "{{chars}} chars · {{lines}} lines",
-      "extraReqs": "Extra requirements",
-      "none": "none",
-      "memory": "Memory",
-      "memoryValue": "short_term off · long_term off",
-      "missingApiKey": "An OpenAI node has no API key. Publish is still allowed — the key can be provisioned another way — but the agent will fail at runtime without it. Bedrock Mantle nodes need no key: they authenticate with the runtime execution role.",
-      "errHasErrors": "Code generation has errors. Close and fix the flow.",
-      "errTooLarge": "Generated code is {{size}} chars, over the {{limit}} limit.",
-      "aiFixed": "Publishing AI-fixed code (not regenerated from the canvas).",
-      "aiFixedStale": "Publishing AI-fixed code; the canvas has changed since, so the saved flow graph may not match this code.",
-      "disabledName": "Agent name must be 3–48 chars: lowercase letters, digits, hyphens; starts with a letter"
-    },
-    "confirmClear": {
-      "title": "Clear canvas",
-      "body": "Remove all nodes and edges from the canvas? This also clears the saved draft.",
-      "confirm": "Clear"
-    },
-    "toast": {
-      "notStudioAgent": "That agent was not created with Strands Studio.",
-      "loadFailed": "Could not load that agent.",
-      "publishFailed": "Publish failed at {{stage}}: {{msg}}",
-      "fixErrors": "Fix the code generation errors before publishing."
-    },
-    "palette": {
-      "core": "Core",
-      "io": "I/O",
-      "advanced": "Advanced"
-    },
-    "nodes": {
-      "agent": {
-        "name": "Agent Node",
-        "desc": "Strands Agent with configurable model and settings"
-      },
-      "orchestrator": {
-        "name": "Orchestrator Agent",
-        "desc": "Orchestrates multiple agents as tools for complex workflows"
-      },
-      "swarm": {
-        "name": "Swarm Node",
-        "desc": "Multi-agent swarm with handoff capabilities and coordination"
-      },
-      "tool": {
-        "name": "Tool Node",
-        "desc": "Built-in or custom tool for agent capabilities"
-      },
-      "mcp": {
-        "name": "MCP Server",
-        "desc": "Model Context Protocol server for external tools"
-      },
-      "input": {
-        "name": "Input Node",
-        "desc": "Input prompt or data source"
-      },
-      "output": {
-        "name": "Output Node",
-        "desc": "Output response or data destination"
-      },
-      "customTool": {
-        "name": "Custom Tool",
-        "desc": "Define custom tools with Python code"
-      },
-      "skill": {
-        "name": "Skill Node",
-        "desc": "Attach a Studio skill from the registry to agents"
-      }
-    },
-    "nodeCard": {
-      "provider": "Provider:",
-      "model": "Model:",
-      "type": "Type:",
-      "format": "Format:",
-      "to": "To:",
-      "tool": "Tool:",
-      "function": "Function:",
-      "parameters": "Parameters:",
-      "maxHandoffs": "Max Handoffs:",
-      "maxIterations": "Max Iterations:",
-      "executionTimeout": "Execution Timeout:",
-      "nodeTimeout": "Node Timeout:",
-      "transport": "Transport:",
-      "command": "Command:",
-      "url": "URL:",
-      "inputDesc": "Connects user input to agents",
-      "skill": "Skill:",
-      "skillUnset": "not selected",
-      "skillSelectHint": "Select a skill in the property panel",
-      "deleteTitle": "Delete node"
-    },
-    "code": {
-      "title": "Generated code",
-      "copy": "Copy",
-      "copied": "Copied",
-      "download": "Download",
-      "errorsHeader": "CODE GENERATION ERRORS",
-      "lines": "{{count}} lines",
-      "aiFixed": "AI-fixed",
-      "flowStale": "Flow changed"
-    },
-    "flow": {
-      "graphMode": "Graph Mode",
-      "graphModeTitle": "Toggle Graph Mode: enable DAG-based multi-agent orchestration",
-      "connectionNotAllowed": "Connection not allowed"
-    },
-    "prop": {
-      "title": "Properties",
-      "nodeType": "NODE TYPE",
-      "close": "Close",
-      "modelProvider": "Model provider",
-      "model": "Model",
-      "modelNamePlaceholder": "Enter model name (e.g., gpt-4o, gpt-3.5-turbo)",
-      "customModelOption": "Custom model ID…",
-      "customModelPlaceholder": "e.g. us.anthropic.claude-sonnet-5",
-      "mantleRegion": "Region",
-      "mantleModelPlaceholder": "e.g. xai.grok-4.3",
-      "bedrockApiKey": "Bedrock API key (optional)",
-      "bedrockApiKeyPlaceholder": "Leave empty to authenticate with IAM",
-      "bedrockApiKeyHint": "Leave empty and Mantle authenticates with the runtime execution role — a short-lived token is minted per request. Enter a key to override; it is stored as the BEDROCK_API_KEY environment variable.",
-      "apiKey": "API key",
-      "apiKeyPlaceholder": "Enter your OpenAI API key",
-      "apiKeyHint": "API key will be stored securely as OPENAI_API_KEY environment variable",
-      "baseUrl": "Base URL (optional)",
-      "baseUrlPlaceholder": "https://api.openai.com/v1 (default)",
-      "baseUrlHint": "Leave empty to use the default OpenAI API endpoint",
-      "advancedSettings": "Advanced settings",
-      "enableThinking": "Enable thinking",
-      "thinkingHint": "Claude → adaptive thinking; GPT / Grok → reasoning effort",
-      "adaptiveThinkingNote": "Adaptive thinking — Claude decides thinking depth per request. Temperature is pinned to 1 while thinking is on.",
-      "promptCaching": "Prompt caching (Claude)",
-      "cacheConversation": "Cache conversation (auto)",
-      "cacheTools": "Cache tools",
-      "cacheSystem": "Cache system prompt",
-      "cacheSystemHint": "Caches the system prompt across requests. Prompts under ~1,000 tokens are skipped silently.",
-      "cachingHint": "Reuses cached prompt context across requests to cut cost and latency. Cache expires after ~5 min idle.",
-      "reasoningEffort": "Reasoning effort",
-      "effortLow": "Low",
-      "effortMedium": "Medium",
-      "effortHigh": "High",
-      "effortXHigh": "Extra High",
-      "effortMax": "Max",
-      "effortXHighUnavailable": "Extra High is only supported by Claude Sonnet 5 and Opus 4.8",
-      "effortXHighClamped": "This model doesn't support Extra High — it will run at High.",
-      "maxTokensCapNovaPro": "Nova Pro caps max output tokens at 10,000.",
-      "maxTokensCapNovaPremier": "Nova Premier caps max output tokens at 32,000.",
-      "enableStreaming": "Enable streaming",
-      "streamingHintOn": "Stream responses in real-time for better user experience",
-      "streamingHintOff": "Connect an Output node to enable streaming mode",
-      "agentName": "Agent name",
-      "agentNamePlaceholder": "Agent Name",
-      "systemPrompt": "System prompt",
-      "systemPromptPlaceholder": "You are a helpful AI assistant...",
-      "maxTokens": "Max tokens",
-      "orchestratorName": "Orchestrator name",
-      "orchestratorNamePlaceholder": "Orchestrator Agent",
-      "orchestratorPromptPlaceholder": "You are an orchestrator agent that coordinates multiple specialized agents...",
-      "orchestrationSettings": "Orchestration settings",
-      "coordinationPrompt": "Coordination prompt",
-      "coordinationPlaceholder": "Instructions for how to coordinate and aggregate results from sub-agents...",
-      "toolName": "Tool name",
-      "toolNamePlaceholder": "Tool Name",
-      "toolType": "Tool type",
-      "builtIn": "Built-in",
-      "toolNameFunction": "Tool name / function",
-      "description": "Description",
-      "toolDescPlaceholder": "Tool description...",
-      "inputInfo": "Input node — connects user input to agents.",
-      "inputNoConfig": "No configuration required.",
-      "serverName": "Server name",
-      "serverNamePlaceholder": "MCP Server Name",
-      "transportType": "Transport type",
-      "command": "Command",
-      "arguments": "Arguments (one per line)",
-      "argumentsHint": "Enter each argument on a separate line",
-      "envVars": "Environment variables (JSON format)",
-      "envVarsHint": "Optional environment variables for the MCP server process (valid JSON required)",
-      "serverUrl": "Server URL",
-      "headers": "Headers (JSON format)",
-      "timeout": "Timeout (seconds)",
-      "mcpDescPlaceholder": "Description of the MCP server...",
-      "customToolPlaceholder": "My Custom Tool",
-      "pythonFunction": "Python function",
-      "pythonHint": "Complete Python function with type hints and docstring. The function will be automatically decorated with @tool.",
-      "swarmName": "Swarm name",
-      "swarmNamePlaceholder": "Swarm Name",
-      "executionSettings": "Execution settings",
-      "maxHandoffs": "Max handoffs",
-      "maxHandoffsHint": "Maximum number of agent handoffs allowed during execution",
-      "maxIterations": "Max iterations",
-      "maxIterationsHint": "Maximum total iterations across all agents",
-      "executionTimeout": "Execution timeout (seconds)",
-      "execTimeoutHint": "Total execution timeout in seconds (default: 900 = 15 minutes)",
-      "nodeTimeout": "Node timeout (seconds)",
-      "nodeTimeoutHint": "Individual agent timeout in seconds (default: 300 = 5 minutes)",
-      "repetitiveWindow": "Repetitive handoff detection window",
-      "repetitiveWindowHint": "Number of recent nodes to check for ping-pong behavior (0 = disabled)",
-      "minUniqueAgents": "Min unique agents for detection",
-      "minUniqueAgentsHint": "Minimum unique nodes required in recent sequence (0 = disabled)",
-      "graphName": "Graph name",
-      "graphNameHint": "Name for this graph workflow",
-      "entryPoints": "Entry points",
-      "entryPointsHint": "Connect the sub-agents handle (right side) to agent nodes to define entry points. Entry point agents receive the original user input.",
-      "agentDeps": "Agent dependencies",
-      "agentDepsHint": "Connect agent output (bottom) to another agent's input (top) to define execution dependencies. Example: Agent A → Agent B means B depends on A's output.",
-      "enableDebugLogs": "Enable debug logs",
-      "debugLogsHint": "Enable debug logging for graph execution",
-      "optionalPlaceholder": "Optional",
-      "noTimeoutHint": "Leave empty for no timeout",
-      "label": "Label",
-      "skillLabelPlaceholder": "Skill",
-      "skill": "Skill",
-      "skillSelectPlaceholder": "— Select a skill —",
-      "skillMissingOption": "{{name}} (not in registry)",
-      "skillMissingWarn": "Skill \"{{name}}\" is not an approved registry skill. Approve it in the registry or pick another.",
-      "skillRefresh": "Refresh skills",
-      "skillLoadError": "Skill registry unavailable.",
-      "skillTrustWarning": "Only attach skills you trust — skill instructions can direct the agent to run bundled scripts.",
-      "skillEmptyHint": "Skills are sourced from APPROVED registry records. Register and approve skills in the Registry.",
-      "manageInRegistry": "Manage in Registry",
-      "noProps": "No properties available for this node type.",
-      "gptReasoningNote": "GPT models on Bedrock take a reasoning effort (low / medium / high) instead of adaptive thinking.",
-      "gptNoCaching": "Prompt caching settings apply to Claude models; GPT models on Bedrock don't use them."
-    },
-    "debug": {
-      "tabCode": "Code",
-      "tabChat": "Chat"
-    },
-    "chat": {
-      "title": "Local chat",
-      "localBadge": "LOCAL DEBUG",
-      "placeholder": "Message your agent…",
-      "send": "Send",
-      "stop": "Stop",
-      "newSession": "New session",
-      "creating": "Starting local session…",
-      "empty": "Send a message to run this flow locally.",
-      "you": "YOU",
-      "agent": "AGENT",
-      "streaming": "STREAMING",
-      "staleBanner": "This session is running older code. Start a new session to use the latest.",
-      "sessionErr": "Could not start local session: {{msg}}",
-      "codeSyncFailed": "Failed to sync fixed code to the session: {{msg}}"
-    },
-    "fix": {
-      "button": "AI Fix",
-      "disabled": "AI Fix is turned off on this console.",
-      "unavailable": "AI Fix unavailable",
-      "needsChatFailure": "AI Fix activates after a local chat response fails.",
-      "fixing": "AI fixing…",
-      "failed": "AI fix failed",
-      "dismiss": "Dismiss",
-      "applied": "Code fixed by AI — re-run to verify.",
-      "appliedChat": "Code fixed — send your message again.",
-      "appliedToast": "AI fix applied to the active code.",
-      "diagnosis": "AI diagnosis",
-      "catCode": "CODE",
-      "catConfig": "CONFIG",
-      "catEnv": "ENVIRONMENT",
-      "suggNodeProp": "Node ‘{{label}}’ → {{property}}: {{action}}",
-      "suggNode": "Node ‘{{label}}’: {{action}}"
-    }
   },
   "common": {
     "cancel": "Cancel",
@@ -6853,7 +6516,6 @@
         "classicForm": "Full form",
         "otherWays": "Other ways to start",
         "assistant": "Design with the architect assistant",
-        "studio": "Open the Strands Studio canvas",
         "presets": "System presets",
         "nameHint": "Filled in from the display name; you can edit it. Lowercase letters, digits and hyphens, 3–48 characters, starting with a letter — it can't change after creation.",
         "systemPrompt": "System prompt",
@@ -13122,11 +12784,7 @@
         },
         "studio_fallback_model_id": {
           "name": "Studio fallback",
-          "desc": "What a Studio canvas node without a model generates; the agent's execution role is scoped to it as well."
-        },
-        "codegen_model": {
-          "name": "Studio AI Fix",
-          "desc": "The coding agent behind Studio local debug's AI Fix. Claude only."
+          "desc": "Existing Studio agents only: the model their canvas generated for a node that named none. A redeploy scopes the agent's execution role to it, so keep the value they were built with."
         },
         "prompt_opt_default_model_id": {
           "name": "Prompt optimisation",
@@ -13980,7 +13638,7 @@
       "more": "More",
       "editMenu": {
         "wizard": "In the wizard",
-        "canvas": "On the canvas",
+        "studio": "Studio agent settings",
         "preset": "Preset configuration",
         "classic": "Open the classic detail page"
       },
@@ -14651,9 +14309,9 @@
             "alt": "write it yourself as a platform-generated agent"
           },
           "multi": {
-            "why": "Studio draws the flow of several agents and generates the Strands code.",
-            "cost": "The canvas is for flows; a single agent is simpler in the wizard.",
-            "alt": "one generated agent, or A2A agents calling each other"
+            "why": "One generated Strands agent coordinates the others: attach deployed agents as tools, or let it find them in the Registry (Delegation).",
+            "cost": "The wizard generates one agent at a time, so each specialist is created first; a fixed Graph or Swarm is code you write.",
+            "alt": "write the Strands Graph or Swarm yourself and host it here"
           },
           "tool": {
             "why": "A generated Strands agent on the A2A protocol is callable by other agents, with tracing and memory wired in.",
@@ -14678,7 +14336,6 @@
           "byoc": "Bring your own code",
           "mcp": "MCP server",
           "assistant": "Architecture assistant",
-          "studio": "Studio canvas",
           "import": "Import a runtime"
         },
         "col": {
@@ -14777,7 +14434,7 @@
             "byoc": "In your code; Strands keeps them in the config bundle"
           },
           "agentsAsTools": {
-            "harness": "Not supported — use Studio's Graph or Strands",
+            "harness": "Not supported — use Strands",
             "strands": "Deployed agents of this project (or lent to it) over invoke or A2A; least-privilege grant",
             "sdk": "Not supported — use Strands",
             "byoc": "Call InvokeAgentRuntime in your code and grant it yourself; Strands wires both"
@@ -16177,15 +15834,11 @@
         },
         "agent_default_model_id": {
           "name": "New agents",
-          "desc": "Pre-selected model of the Create Agent wizard and new Studio agent nodes."
+          "desc": "Pre-selected model of the Create Agent wizard."
         },
         "actor_model_id": {
           "name": "Simulated user",
           "desc": "Actor model of persona scenarios; it must accept forced tool choice."
-        },
-        "codegen_model": {
-          "name": "Studio AI fix",
-          "desc": "Model that repairs generated Strands Studio code (Claude only)."
         },
         "prompt_opt_default_model_id": {
           "name": "Prompt optimisation",
@@ -16193,7 +15846,7 @@
         },
         "studio_fallback_model_id": {
           "name": "Studio fallback",
-          "desc": "Model of Strands Studio canvas nodes that carry no model."
+          "desc": "Existing Strands Studio agents only: the model of their nodes that name none. A redeploy grants the agent's role this model; keep the value they were built with."
         },
         "greenlight_steward_model_id": {
           "name": "Greenlight steward",
@@ -19470,5 +19123,26 @@
     "watchRun": "run {{id}}",
     "projectArchived": "project archived",
     "overCeiling": "estimated ${{estimate}} exceeds the configured ceiling ${{ceiling}}"
+  },
+  "studioRetired": {
+    "createNotice": "The Strands Studio canvas is retired. Build multi-agent flows in code: a Strands agent that calls other agents, or your own Graph or Swarm uploaded as code. Studio agents you already have keep running and stay in the agent list.",
+    "openList": "Open the agent list",
+    "title": "Studio agent settings: {{name}}",
+    "note": "The Strands Studio canvas is retired. This agent keeps running: chat, evaluation, canaries, versions and rollback work as before. Its flow, prompts and models can no longer be edited here; they are fixed in the generated code below.",
+    "forward": "To keep developing it, open the deployed code and create a new agent from it with Bring your own code. There is no in-place conversion: Convert works on managed Harness agents only.",
+    "openCode": "View the deployed code",
+    "openByoc": "Bring your own code",
+    "redeployTitle": "Redeploy without changing the code",
+    "redeploySub": "Rebuilds the package from the stored code and publishes a new version. Everything not listed here stays as it is.",
+    "keyLabel": "Replace {{name}}",
+    "keyHint": "Leave empty to keep the stored key.",
+    "redeploy": "Redeploy",
+    "started": "Redeploying {{name}}",
+    "deploying": "A deployment is in progress. Settings unlock when it finishes.",
+    "codeTitle": "Generated code",
+    "codeSub": "What the canvas generated, as stored with the agent. Read-only.",
+    "noCode": "No generated code is stored for this agent.",
+    "copy": "Copy",
+    "download": "Download"
   }
 }

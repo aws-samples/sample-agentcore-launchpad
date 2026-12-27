@@ -31,7 +31,6 @@ export const STATIC_MODEL_DEFAULTS: Readonly<ModelDefaults> = Object.freeze({
   claude_sdk_model_id: "global.anthropic.claude-sonnet-5-5",
   greenlight_steward_model_id: "global.openai.gpt-6.1-sol",
   agent_default_model_id: "global.moonshotai.kimi-k3",
-  codegen_model: "global.anthropic.claude-sonnet-5-5",
   prompt_opt_default_model_id: "global.anthropic.claude-opus-5-5",
   skill_lab_judge_model_id: "global.openai.gpt-6.1-sol",
   skill_lab_target_model_id: "global.anthropic.claude-opus-5-5",
@@ -40,8 +39,8 @@ export const STATIC_MODEL_DEFAULTS: Readonly<ModelDefaults> = Object.freeze({
 
 let resolved: ModelDefaults | null = null;
 let inflight: Promise<ModelDefaults> | null = null;
-// `claude_only_features_enabled` of the same answer: the Claude Agent SDK method, Studio
-// AI fix and Skill Lab are shown until a server says they are off
+// `claude_only_features_enabled` of the same answer: the Claude Agent SDK method
+// and Skill Lab are shown until a server says they are off
 let claudeOnly = true;
 const listeners = new Set<(defaults: ModelDefaults) => void>();
 
@@ -117,7 +116,7 @@ export function peekClaudeOnlyFeatures(): boolean {
 
 /**
  * Whether the features that run on Anthropic Claude models only — the Claude Agent SDK
- * creation method, Strands Studio AI fix and Skill Lab — are on
+ * creation method and Skill Lab — are on
  * (`claude_only_features_enabled` of `GET /api/models/defaults`). True while loading
  * and when the read fails, so an older server keeps them; re-renders on arrival.
  */

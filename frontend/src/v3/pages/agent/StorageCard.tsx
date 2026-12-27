@@ -68,7 +68,9 @@ export function StorageCardView({
   if (!data.session_storage && data.mounts.length === 0 && data.inline.length === 0 && external.length === 0
     && !data.outputs && data.live?.status !== "unavailable") return null;
   const route = data.nfs_route;
-  const change = <Link to={editPath(agent)} className="v3-inline-link">{t("v3.storage.card.change")}</Link>;
+  // a Studio agent's settings page (the canvas is retired) has no storage controls
+  const change = agent.method === "studio" ? null
+    : <Link to={editPath(agent)} className="v3-inline-link">{t("v3.storage.card.change")}</Link>;
   return (
     <Panel title={title} end={change}>
       <table className="v3-table" data-testid="v3-agent-storage">

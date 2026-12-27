@@ -3,8 +3,8 @@
  * and the global `window.fetch` wrapper that stamps them on every backend call.
  *
  * Wrapping `fetch` rather than the typed client is deliberate: most console
- * pages call `fetch("/api/...")` directly (the SSE chat turn, the studio debug
- * client, `useHealth`, the registry/evaluation/knowledge surfaces), each with
+ * pages call `fetch("/api/...")` directly (the SSE chat turn,
+ * `useHealth`, the registry/evaluation/knowledge surfaces), each with
  * its own `res.ok` error handling. One wrapper reaches all of them, including
  * the streams, without rewriting those branches.
  */

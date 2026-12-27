@@ -79,7 +79,7 @@ describe("console versions", () => {
 describe("activeNavItem", () => {
   it("maps sub-pages and classic flows to their sidebar module", () => {
     expect(activeNavItem("/v2/agents/abc", "")?.to).toBe("/v2/agents");
-    expect(activeNavItem("/create/studio", "")?.to).toBe("/v2/agents");
+    expect(activeNavItem("/agents/new", "")?.to).toBe("/v2/agents");
     expect(activeNavItem("/v2/eval/tasks", "?view=detail&id=1")?.to).toBe("/v2/eval/tasks");
   });
 

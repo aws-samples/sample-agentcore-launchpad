@@ -45,6 +45,7 @@ import type {
   SystemPresetStatus,
   Toolkit,
 } from "../lib/api";
+import { editPath } from "../lib/agent-admin/edit";
 import { api, ApiError, HARNESS_NATIVE_TOOLS } from "../lib/api";
 import { useAgentProjectPick } from "../lib/useAgentProjectPick";
 import { catalogRowsFromSpec } from "../lib/api/storage";
@@ -1045,8 +1046,8 @@ function CreateAgentWizard({ mode, agentId }: { mode: AgentsMode; agentId?: stri
   useEffect(() => reloadAgents(), [reloadAgents]);
 
   // All three wizard methods can mount KBs — harness through launchpad-kb-gw,
-  // zip_runtime/container through a generated kb_search tool. Only the Studio
-  // canvas (its own page) has no retrieval contract, so no reset here.
+  // zip_runtime/container through a generated kb_search tool. The other
+  // methods have no retrieval contract, so no reset here.
 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [launch, setLaunch] = useState<LaunchState | null>(null);
@@ -1706,7 +1707,7 @@ const deployLock = !canDeploy
         if (mode === "edit") {
           if (info.system) void openSystemEdit(info);
           else if (info.method === "studio")
-            navigate(`/create/studio?agent=${info.id}`, { replace: true });
+            navigate(editPath(info), { replace: true });
           else startEdit(info);
           return;
         }
@@ -1947,7 +1948,7 @@ const deployLock = !canDeploy
                 <span>{t("create.methods.harness.spec3")}</span>
               </div>
               <Link
-                className="studio-link"
+                className="method-link"
                 to="/create/assistant"
                 onClick={(e) => e.stopPropagation()}
                 data-testid="open-assistant"
@@ -1961,22 +1962,15 @@ const deployLock = !canDeploy
               onClick={() => pickMethod("zip_runtime")}
               data-method="zip_runtime"
             >
-              <div className="m-badge">{t("create.methods.studio.badge")}</div>
+              <div className="m-badge">{t("create.methods.strands.badge")}</div>
               <div className="m-icon">⬡</div>
-              <h3>{t("create.methods.studio.title")}</h3>
-              <p>{t("create.methods.studio.desc")}</p>
+              <h3>{t("create.methods.strands.title")}</h3>
+              <p>{t("create.methods.strands.desc")}</p>
               <div className="m-specs">
                 <span>pip (arm64) → zip → S3 → Runtime</span>
-                <span>{t("create.methods.studio.spec2")}</span>
-                <span>{t("create.methods.studio.spec3")}</span>
+                <span>{t("create.methods.strands.spec2")}</span>
+                <span>{t("create.methods.strands.spec3")}</span>
               </div>
-              <Link
-                className="studio-link"
-                to="/create/studio"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {t("create.methods.studio.open")}
-              </Link>
             </div>
             <div
               className={`method${method === "container" ? " sel" : ""}`}
@@ -2052,7 +2046,7 @@ const deployLock = !canDeploy
                 void openSystemEdit(a); // the shared editor, saved through the maintenance route
                 return;
               }
-              if (a.method === "studio") navigate(`/create/studio?agent=${a.id}`);
+              if (a.method === "studio") navigate(editPath(a));
               else navigate(`/agents/${a.id}/edit`);
             }}
             onDetails={(a) => navigate(`/agents/${a.id}`)}

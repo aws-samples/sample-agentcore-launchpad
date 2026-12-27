@@ -13,8 +13,7 @@ function crumbKeyFor(pathname: string): string {
   // An unrouted path (typo, stale bookmark) renders the catch-all NotFound
   // view; label it as such instead of the nearest prefix match's module.
   if (!ROUTE_PATHS.some((pattern) => matchPath(pattern, pathname))) return "nav.notFound";
-  // longest prefix wins: /create/assistant is the assistant, /create/studio is
-  // Agent management
+  // longest prefix wins: /create/assistant is the assistant
   return (navEntryFor(pathname) ?? NAV_ENTRIES[0]).labelKey;
 }
 

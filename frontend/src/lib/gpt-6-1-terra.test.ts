@@ -1,11 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  gptBedrockModelConfig,
-  isBedrockOpenAiGpt,
-  setStudioModelContext,
-  studioBedrockModels,
-} from "../studio/lib/models";
 import { api } from "./api";
 import { resetModelCatalogForTests } from "./model-catalog";
 import { loadModelDefaults, resetModelDefaultsForTests, STATIC_MODEL_DEFAULTS } from "./model-defaults";
@@ -19,7 +13,6 @@ afterEach(() => {
   resetModelDefaultsForTests();
   resetModelCatalogForTests();
   setActiveRegion(null);
-  setStudioModelContext({});
 });
 
 describe("GPT-6.1 Terra", () => {
@@ -42,14 +35,5 @@ describe("GPT-6.1 Terra", () => {
     await loadModelDefaults();
     const first = modelOptionsFor("bedrock")[0];
     expect(first).toEqual({ model_id: TERRA, label: "GPT-6.1 Terra (global)", api_format: "converse_stream" });
-  });
-
-  it("is a Studio Bedrock model that takes the GPT request shape", () => {
-    expect(studioBedrockModels().find((m) => m.model_id === TERRA)?.model_name).toBe("GPT-6.1 Terra (global)");
-    expect(isBedrockOpenAiGpt(TERRA)).toBe(true);
-    const code = gptBedrockModelConfig("agent", TERRA, 4096, true, "low", "");
-    expect(code).toContain(`model_id="${TERRA}"`);
-    expect(code).toContain('"effort": "low"');
-    expect(code).not.toContain("thinking");
   });
 });

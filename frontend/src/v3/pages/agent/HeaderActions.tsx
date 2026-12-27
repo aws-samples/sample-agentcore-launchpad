@@ -13,7 +13,7 @@ import { isMcpServer } from "./tabs";
 /**
  * The detail page's header row: refresh, chat, gate, observability, identity,
  * then "Edit configuration ▾" (only the editor for the agent's method — wizard,
- * canvas or preset) and "⋯ More" (convert, roll back, the classic detail page,
+ * preset, or a Studio agent's settings) and "⋯ More" (convert, roll back, the classic detail page,
  * delete). Without the permission a control is hidden; on a locked prod
  * workspace, for a preset when not an admin, or while a deploy runs it is shown
  * disabled with the reason as its title (§2.4).
