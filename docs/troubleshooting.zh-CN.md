@@ -76,6 +76,9 @@ English: [troubleshooting.md](troubleshooting.md)
     所以导入会停止。请修正或删除该配置。
   - 只能经代理出网的主机上，URL 导入会失败：它从不使用 `HTTPS_PROXY`。git 导入会使用。
     `NO_PROXY` 列出的主机按直连处理。
+- **重新导入时提示技能来自带用户名或密码的 URL。** 它们不会保存，所以无法再次下载。请在记录的编辑页上传
+  `.zip` 替换文件，或用带用户名和密码的 URL 再导入一次（换个名称，或先删除此记录）。来源显示为
+  `https://***@…` 的记录是在此之前保存的，仍留有密码；重新导入一次或删除记录即可清除。
 - **`'…' is a symbolic link — refused`。** 技能只能包含普通文件。请在仓库里把链接换成真实文件，或把技能
   打成不含链接的 `.zip` 上传。仓库根目录本身就是技能、又有 `CLAUDE.md` 指向 `AGENTS.md` 这类链接时也一样。
 - **技能文件的内容是 `version https://git-lfs.github.com/spec/v1`。** Git LFS 文件不会下载，

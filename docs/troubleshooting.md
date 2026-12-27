@@ -91,6 +91,11 @@ entry below was observed during implementation — none is speculative.
     such as `http://` and connect directly, so the import stops. Fix or remove it.
   - A URL import on a host that reaches the internet only through a proxy fails: it never
     uses `HTTPS_PROXY`. A git import does. A list in `NO_PROXY` makes the named hosts direct.
+- **Re-import says the Skill was imported from a URL with a user name or password.** They are
+  not stored, so the file cannot be downloaded again. Replace the files with a `.zip` on the
+  record's edit page, or import again from the URL with them, under another name or after deleting
+  the record. A source shown as `https://***@…` was saved before this and still holds its password;
+  re-import it once, or delete the record, to remove it.
 - **`'…' is a symbolic link — refused`.** A Skill may hold plain files only. Replace the link with
   a copy of the file in the repository, or upload the Skill as a `.zip` without links. This also
   applies to a repository whose root is the Skill and links, say, `CLAUDE.md` to `AGENTS.md`.

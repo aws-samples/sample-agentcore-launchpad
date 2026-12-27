@@ -1655,7 +1655,9 @@ def reimport_skill(workspace: WorkspaceContext, record_id: str) -> dict[str, Any
     record's registered name is kept even if the source's frontmatter name
     changed, since the S3 prefix and record identity are keyed by name. Private
     git repos have no persisted token, so a private reimport surfaces the (token-
-    redacted) clone/download error — accepted by design.
+    redacted) clone/download error — accepted by design. A URL that was imported with a
+    user name or password raises ``registry.source_credentials_removed`` (422): they are
+    not persisted either.
     """
     from app.system_agents.skill_registry import refuse_protected_mutation
 

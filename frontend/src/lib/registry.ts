@@ -27,6 +27,9 @@ export interface SkillSourceMeta {
   commit?: string;
   subdir?: string;
   imported_at?: string;
+  /** A url source that needed a user name or password: they are not stored, so it cannot
+   *  be re-imported (`422 registry.source_credentials_removed`). */
+  credentials_removed?: boolean;
 }
 
 interface WithDescriptors {

@@ -105,6 +105,22 @@ class GitProxyConfigError(AppError):
         )
 
 
+class SourceCredentialsRemovedError(AppError):
+    """Re-import of a skill whose URL needed a user name or password. Refused before any
+    request: without them the server may answer with a sign-in page, which would replace
+    the skill's files."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "registry.source_credentials_removed",
+            "this skill was imported from a URL with a user name or password. They were used "
+            "for that download only and not stored, so it cannot be downloaded again. Replace "
+            "its files with a .zip on its edit page, or import it again from the URL with "
+            "them, under another name or after deleting this record",
+            status_code=422,
+        )
+
+
 # Hosts whose HTTPS archive endpoint lets us import without the git CLI. Keep in
 # sync with _archive_request below and the capabilities.fallback_hosts field.
 GIT_ARCHIVE_HOSTS = ("github.com", "gitlab.com", "gitee.com", "bitbucket.org")
@@ -142,6 +158,9 @@ class SkillSource:
     # become deployable code, so without it there is no way to say which revision
     # a deployed agent is carrying. None on records imported before this existed.
     commit: str | None = None
+    # A url import whose URL had a user name or password: ``url`` is stored without them, so
+    # it cannot be downloaded again (:class:`SourceCredentialsRemovedError`).
+    credentials_removed: bool = False
 
 
 @dataclass
@@ -266,7 +285,8 @@ def bundle_from_url(url: str) -> SkillBundle:
     a ``.zip`` path, or the ``PK\\x03\\x04`` magic — goes through the same safe
     extractor as an upload; anything else is treated as raw ``SKILL.md`` text
     (utf-8; an undecodable body is rejected). The stored source is stamped
-    ``kind="url"`` regardless of which branch produced the files.
+    ``kind="url"`` regardless of which branch produced the files, and never has the
+    ``user:password@`` the URL was fetched with.
     """
     if not url or not url.startswith("https://"):
         raise SkillValidationError("url import requires an https:// URL")
@@ -281,7 +301,8 @@ def bundle_from_url(url: str) -> SkillBundle:
                 "URL body is neither a zip archive nor valid UTF-8 SKILL.md text"
             ) from exc
         bundle = bundle_from_inline(text)
-    bundle.source = SkillSource(kind="url", url=url)
+    stored = _redact_url(url)
+    bundle.source = SkillSource(kind="url", url=stored, credentials_removed=stored != url)
     return bundle
 
 
@@ -293,6 +314,8 @@ def bundle_from_source(source: dict[str, Any]) -> SkillBundle:
     kind = source.get("kind")
     url = source.get("url") or ""
     if kind == "url":
+        if source.get("credentials_removed"):
+            raise SourceCredentialsRemovedError()
         return bundle_from_url(url)
     if kind == "git":
         subdir = source.get("subdir") or None
@@ -1165,7 +1188,7 @@ def _stream_download(
     try:
         # `user:password@` moves to the auth argument, which httpx sends as it did from the
         # URL: its log lines and errors quote the URL.
-        target = httpx.URL(url)
+        target = _parse_url(url)
         auth = httpx.BasicAuth(target.username, target.password) if target.userinfo else None
         target = target.copy_with(userinfo=b"")
         # No keep-alive: pooled by IP, a connection could serve another host's request.
@@ -1221,15 +1244,17 @@ def _redact(text: str, token: str | None) -> str:
 
 
 def _redact_url(url: str) -> str:
-    """Strip any embedded userinfo (defensive — the token is passed separately,
-    not in the URL) so no credential is stamped into the stored source."""
+    """``url`` as it may be stored and shown: without its ``user:password@``."""
     parsed = urlparse(url)
-    if parsed.username or parsed.password:
-        host = parsed.hostname or ""
-        if parsed.port:
-            host = f"{host}:{parsed.port}"
-        parsed = parsed._replace(netloc=host)
-    return urlunparse(parsed)
+    if "@" not in parsed.netloc:
+        return url
+    return urlunparse(parsed._replace(netloc=parsed.netloc.rpartition("@")[2]))
+
+
+def mask_url_credentials(url: str) -> str:
+    """``url`` with ``***`` for its ``user:password``: shows that the stored value has one."""
+    shown = _redact_url(url)
+    return url if shown == url else shown.replace("://", "://***@", 1)
 
 
 # ---------- git environment: probe, capabilities, install ----------

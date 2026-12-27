@@ -1532,6 +1532,14 @@ downloaded, is refused as a whole when it has a symbolic link. The files are ope
 following links again on upload and when Skill Lab copies them, so an entry replaced after the
 check is refused too. The subdirectory field may name a link that stays in the repository.
 
+**A user name and password in the URL are used for that import only.** The stored source, the
+responses and the logs have the URL without them. A git source may be re-imported as long as the
+repository is readable without them or through `~/.netrc`; a URL source that had them is marked
+`credentials_removed` and answers a re-import with `422 registry.source_credentials_removed`,
+without a request: a sign-in page would otherwise replace the Skill's files. A record saved before
+this keeps its password until its next re-import, which still uses it; the API shows it as
+`https://***@…`. The query string is part of the address and stays, a signature in it included.
+
 ### System-managed presets (`aws-agent-solution-architect`)
 
 A **system-managed preset** is an agent whose identity and spec belong to the

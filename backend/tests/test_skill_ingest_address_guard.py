@@ -728,13 +728,106 @@ def test_url_credentials_are_sent_but_not_repeated(client, world, caplog):
     world.redirects[f"{HOST}/moved"] = f"https://{OTHER}/SKILL.md"
     basic = "Basic " + base64.b64encode(b"u:s3c/ret").decode()
     skill = _imported(_inspect(client, f"https://u:s3c%2Fret@{HOST}/SKILL.md", "url"))
-    assert skill["source"]["url"].startswith("https://u:")  # a re-import needs them
+    assert skill["source"]["url"] == f"https://{HOST}/SKILL.md"
+    assert skill["source"]["credentials_removed"] is True
     _imported(_inspect(client, f"https://u:s3c%2Fret@{HOST}/moved", "url"))
     assert [(host, auth) for host, _, auth in world.requests] == [
         (HOST, basic), (HOST, basic), (OTHER, None)]
     world.private = True
     failed = _refused(_inspect(client, f"https://u:s3c%2Fret@{HOST}/o/none", "url"), "404")
     assert "s3c" not in failed and "s3c" not in caplog.text
+    # an unquoted "/" ends the host part, and "s3c" would be its port
+    failed = _refused(_inspect(client, f"https://u:s3c/ret@{HOST}/SKILL.md", "url"))
+    assert "s3c" not in failed and "s3c" not in caplog.text
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    """registry(source) → the registry holding one skill record with that source; its
+    `saved` is what was last written."""
+
+    class Registry:
+        def __init__(self, source):
+            self.s3 = FakeS3()
+            self.saved = _patch_reimport_aws(
+                monkeypatch, self.s3, _record(source, name="guarded-skill"))
+            record = registry_console.reg.get_record(None, None, "r1")
+            monkeypatch.setattr(registry_console, "registry_control_client", lambda _ws: object())
+            monkeypatch.setattr(registry_console.reg, "list_records", lambda *a, **k: [record])
+            monkeypatch.setattr(registry_console.reg, "find_record", lambda *a, **k: None)
+            monkeypatch.setattr(  # answers with what was written, as the service does
+                registry_console.reg, "wait_record_settled",
+                lambda c, r, rid: {**record, "descriptors": self.saved["descriptors"]})
+
+    return Registry
+
+
+@pytest.mark.parametrize("userinfo,basic", [
+    ("u:s3c%2Fret@", b"u:s3c/ret"), ("s3cret@", b"s3cret:"), (":s3cret@", b":s3cret")])
+def test_a_password_in_a_url_is_used_once_and_kept_nowhere(
+    client, world, registry, caplog, userinfo, basic
+):
+    caplog.set_level("DEBUG")
+    records = registry({"kind": "inline"})
+    world.resolve(HOST, [PUBLIC])
+    world.bodies[f"{HOST}/SKILL.md"] = ("text/markdown", SKILL.encode())
+    inspected = _inspect(client, f"https://{userinfo}{HOST}/SKILL.md", "url")
+    clean = f"https://{HOST}/SKILL.md"
+    assert inspected.status_code == 200, inspected.text
+    assert [auth for _, _, auth in world.requests] == [
+        "Basic " + base64.b64encode(basic).decode()]
+    staging_id = inspected.json()["staging_id"]
+    staged = repr(registry_router._staging[staging_id])
+    imported = client.post("/api/registry/skills/import", json={
+        "staging_id": staging_id, "selections": [{"index": 0}]})
+    assert imported.json()["records"][0]["ok"], imported.text
+    source = _definition_from(records.saved)["source"]
+    assert (source["url"], source["credentials_removed"]) == (clean, True)
+    for kept in (inspected.text, staged, imported.text, str(records.saved), caplog.text):
+        assert "s3c" not in kept
+
+
+def test_reimport_without_the_password_says_so_and_changes_nothing(client, world, registry):
+    records = registry(
+        {"kind": "url", "url": f"https://{HOST}/SKILL.md", "credentials_removed": True})
+    world.resolve(HOST, [PUBLIC])
+    world.bodies[f"{HOST}/SKILL.md"] = ("text/html", b"<h1>Sign in</h1>")
+    refused = client.post("/api/registry/records/r1/reimport")
+    assert (refused.status_code, refused.json()["code"]) == (
+        422, "registry.source_credentials_removed")
+    assert ".zip" in refused.json()["message"]
+    assert world.requests == [] and records.s3.ops == [] and records.saved == {}
+
+
+def test_reimport_of_a_public_url_still_works(client, world, registry):
+    records = registry({"kind": "url", "url": f"https://{HOST}/SKILL.md"})
+    world.resolve(HOST, [PUBLIC])
+    world.bodies[f"{HOST}/SKILL.md"] = ("text/markdown", SKILL.encode())
+    for _ in range(2):
+        assert client.post("/api/registry/records/r1/reimport").status_code == 200
+        assert _definition_from(records.saved)["source"]["credentials_removed"] is False
+
+
+@pytest.mark.parametrize("kind", ["url", "git"])
+def test_a_password_stored_before_is_hidden_and_gone_after_a_reimport(
+    client, world, registry, caplog, kind
+):
+    caplog.set_level("DEBUG")
+    path = f"{HOST}/SKILL.md" if kind == "url" else f"{HOST}:{world.port}/o/r"
+    records = registry({"kind": kind, "url": f"https://u:s3cret@{path}"})
+    world.resolve(HOST, [PUBLIC if kind == "url" else LOOPBACK])
+    world.private = kind == "git"
+    world.bodies[f"{HOST}/SKILL.md"] = ("text/markdown", SKILL.encode())
+    for read in ("/api/registry/records/r1", "/api/registry/records"):
+        shown = client.get(read)
+        assert shown.status_code == 200 and f"https://***@{path}" in shown.text
+        assert "s3cret" not in shown.text
+
+    done = client.post("/api/registry/records/r1/reimport")
+    assert done.status_code == 200, done.text
+    assert "Basic " + base64.b64encode(b"u:s3cret").decode() in {a for _, _, a in world.requests}
+    assert _definition_from(records.saved)["source"]["url"] == f"https://{path}"
+    assert not any("s3cret" in kept for kept in (done.text, str(records.saved), caplog.text))
 
 
 def test_archive_download_is_pinned_and_keeps_the_token_on_its_host(client, world, monkeypatch):

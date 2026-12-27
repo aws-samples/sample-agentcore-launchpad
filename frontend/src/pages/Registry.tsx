@@ -255,19 +255,12 @@ export function Registry() {
     setReimporting(true);
     setReimportError(null);
     try {
-      const res = await fetch(`/api/registry/records/${record.record_id}/reimport`, {
-        method: "POST",
-      });
-      const body = (await res.json().catch(() => ({}))) as RegistryRecord & { message?: string };
-      if (!res.ok) {
-        setReimportError(t("registry.drawer.reimportFailed", { msg: body.message ?? `HTTP ${res.status}` }));
-        return;
-      }
+      const body = await api.registryReimport(record.record_id);
       setSelected(body);
       toast(t("registry.drawer.reimportOk", { name: body.name }));
       void load();
     } catch (err) {
-      setReimportError(t("registry.drawer.reimportFailed", { msg: String(err) }));
+      setReimportError(t("registry.drawer.reimportFailed", { msg: errorMessage(err) }));
     } finally {
       setReimporting(false);
     }
