@@ -230,9 +230,8 @@ def bundles_from_git(
 
     When the ``git`` CLI is present, shallow-clones the repo (``--depth 1``,
     optional ``--branch ref``, ``GIT_TERMINAL_PROMPT=0``, 60s timeout) under the
-    address checks of :func:`_git_clone`; an optional token is injected into the
-    clone URL as ``https://x-access-token:{token}@…`` and redacted from every
-    error/log.
+    address checks of :func:`_git_clone`; an optional token reaches git through a
+    private credential file and is redacted from every error/log.
     When git is missing, falls back to downloading the host's HTTPS archive zip
     for the known hosts in :data:`GIT_ARCHIVE_HOSTS` (token via Authorization
     header); any other host raises :class:`GitUnavailableError`.
@@ -601,10 +600,10 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
     with TemporaryDirectory(prefix="skill-git-home-") as tmp:
         home = Path(tmp)
         if not url.startswith("https://"):  # file://, a tests-only scheme: no host to check
-            _run_git_clone(url, ref, token, dst, home, {}, deadline)
+            _run_git_clone(url, "", ref, token, dst, home, {}, deadline)
         else:
             target = _parse_url(url)
-            # quoted: a "/" or "@" in the token would otherwise move the URL's host
+            # quoted: a "/" or "@" in the token would otherwise end the credentials early
             userinfo = (
                 f"x-access-token:{quote(token, safe='')}" if token
                 else target.userinfo.decode("ascii")
@@ -612,7 +611,7 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
             for _ in range(_MAX_REDIRECTS + 1):
                 settings = _checked_git_settings(target, home)
                 location = _run_git_clone(
-                    _git_url(target, userinfo), ref, token, dst, home, settings, deadline
+                    _git_url(target), userinfo, ref, token, dst, home, settings, deadline
                 )
                 if location is None:
                     break
@@ -632,6 +631,7 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
 
 def _run_git_clone(
     clone_url: str,
+    userinfo: str,
     ref: str | None,
     token: str | None,
     dst: Path,
@@ -640,12 +640,22 @@ def _run_git_clone(
     deadline: float,
 ) -> str | None:
     """One ``git clone`` with ``settings`` as its only configuration. Returns None when
-    it succeeded, or the ``Location`` it was redirected to; any other failure raises."""
-    # A private HOME rather than GIT_CONFIG_GLOBAL: every git version honours it.
-    (home / ".gitconfig").write_text(_git_config_text(settings), encoding="utf-8")
+    it succeeded, or the ``Location`` it was redirected to; any other failure raises.
+    ``userinfo`` (``user:password``, URL-quoted) stays out of the process arguments."""
+    # A private HOME (mode 0700) rather than GIT_CONFIG_GLOBAL: every git version honours it.
+    config = _git_config_text(settings)
+    for name in (".git-credentials", ".netrc"):
+        (home / name).unlink(missing_ok=True)
     netrc = Path.home() / ".netrc"
-    if netrc.is_file() and not (home / ".netrc").exists():
+    if ":" in userinfo:  # a name without a password can only be completed by .netrc
+        # What `credential.helper=store` reads; git only offers it to this host and port.
+        (home / ".git-credentials").write_text(
+            clone_url.replace("https://", f"https://{userinfo}@", 1) + "\n", encoding="utf-8"
+        )
+        config += "[credential]\n\thelper = store\n"
+    elif netrc.is_file():  # it would win over credentials the user gave
         (home / ".netrc").symlink_to(netrc)
+    (home / ".gitconfig").write_text(config, encoding="utf-8")
     trace = home / "trace"
     trace.unlink(missing_ok=True)
     cmd = ["git", "clone", "--depth", "1", "--no-recurse-submodules"]
@@ -700,19 +710,17 @@ def _run_git_clone(
 _GIT_AUTH_FAILURES = ("could not read Username", "could not read Password", "Authentication failed")
 
 
-def _git_url(target: httpx.URL, userinfo: str) -> str:
-    """The clone URL rebuilt from its parsed parts, so git cannot read another host out
-    of it than the one that was checked."""
-    netloc = target.netloc.decode("ascii")
-    path = target.raw_path.decode("ascii")
-    return f"https://{userinfo}@{netloc}{path}" if userinfo else f"https://{netloc}{path}"
+def _git_url(target: httpx.URL) -> str:
+    """The clone URL rebuilt from its parsed parts, without credentials, so git cannot read
+    another host out of it than the one that was checked."""
+    return f"https://{target.netloc.decode('ascii')}{target.raw_path.decode('ascii')}"
 
 
 def _checked_git_settings(target: httpx.URL, home: Path) -> dict[str, str | None]:
     """Check ``target`` and return the ``http.*`` settings that hold git to the result:
     pinned and past any proxy, or through the proxy and nothing else."""
     host = target.raw_host.decode("ascii")
-    settings = _git_http_settings(_git_url(target, ""), home)
+    settings = _git_http_settings(_git_url(target), home)
     proxy = _git_proxy(settings.get("proxy"), host)
     addresses = _public_addresses(target, proxied=bool(proxy))
     if not proxy:
@@ -854,17 +862,17 @@ _GIT_DISCOVERY = "/info/refs?service=git-upload-pack"
 def _redirected_repo(target: httpx.URL, location: str) -> httpx.URL:
     """The repository URL behind a redirected discovery request. Like git, accept only a
     redirect that keeps the request's tail: anything else is no repository."""
-    asked = httpx.URL(_git_url(target, "").rstrip("/") + _GIT_DISCOVERY)
+    asked = httpx.URL(_git_url(target).rstrip("/") + _GIT_DISCOVERY)
     try:
         moved = asked.join(location)
     except httpx.InvalidURL as exc:
         raise SkillValidationError("git clone failed: redirected to an invalid URL") from exc
-    if moved.scheme != "https" or not _git_url(moved, "").endswith(_GIT_DISCOVERY):
+    if moved.scheme != "https" or not _git_url(moved).endswith(_GIT_DISCOVERY):
         raise SkillValidationError(
             "git clone failed: the server redirected to something other than an https git "
             "repository (a sign-in page, for a private repository without an access token)"
         )
-    return _parse_url(_git_url(moved, "").removesuffix(_GIT_DISCOVERY))
+    return _parse_url(_git_url(moved).removesuffix(_GIT_DISCOVERY))
 
 
 def _git_head_sha(repo: Path) -> str | None:

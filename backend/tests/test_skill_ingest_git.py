@@ -203,7 +203,7 @@ def test_git_clone_redacts_token_on_failure(tmp_path, monkeypatch):
     def fake_run(cmd, **kwargs):
         if cmd[1] == "config":  # reading the server's http.* settings: none
             return types.SimpleNamespace(returncode=1, stderr="", stdout="")
-        assert any(token in str(c) for c in cmd)  # token IS injected into clone URL
+        assert not any(token in str(c) for c in cmd)  # `ps` shows the arguments
         return types.SimpleNamespace(
             returncode=1,
             stderr=f"fatal: unable to access 'https://x-access-token:{token}@github.com/o/r/'",

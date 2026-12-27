@@ -405,6 +405,30 @@ def test_git_credentials_stay_on_the_host_they_were_given_for(
     assert [auth for host, _, auth in world.requests if host == OTHER and auth] == []
 
 
+@pytest.mark.parametrize("embedded", [False, True])
+def test_credentials_are_not_in_the_process_arguments(
+    client, world, monkeypatch, embedded
+):
+    world.resolve(HOST, [LOOPBACK])
+    world.private = True
+    world.netrc.write_text(f"machine {HOST} login other password other\n")  # the given ones win
+    world.netrc.chmod(0o600)
+    ran, real = [], subprocess.run
+
+    def record(args, *rest, **kwargs):
+        env = kwargs.get("env") or {}
+        ran.append(" ".join(map(str, args)) + " ".join(env.values()))
+        return real(args, *rest, **kwargs)
+
+    monkeypatch.setattr(si.subprocess, "run", record)
+    login = "x-access-token:s3c/r@t" if not embedded else "u:s3c/r@t"
+    url = f"https://{'u:s3c%2Fr%40t@' if embedded else ''}{HOST}:{world.port}/o/r"
+    _imported(_inspect(client, url, **({} if embedded else {"token": "s3c/r@t"})))
+    assert any("clone" in line for line in ran) and not any("s3c" in line for line in ran)
+    sent = {auth for _, _, auth in world.requests if auth}
+    assert [base64.b64decode(a.split()[1]).decode() for a in sent] == [login]
+
+
 def test_git_credentials_stay_on_the_port_they_were_given_for(client, world, monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", world.proxy)  # it forwards any port to the server
     world.private = True
@@ -438,12 +462,21 @@ def test_a_private_repository_needs_a_token_not_the_servers_helper(client, world
     assert not used.exists()
 
 
-def test_netrc_still_works(client, world):
+def test_an_empty_password_is_sent(client, world):
+    world.resolve(HOST, [LOOPBACK])
+    world.private = True
+    _imported(_inspect(client, f"https://tok:@{HOST}:{world.port}/o/r"))
+    assert base64.b64encode(b"tok:").decode() in {
+        auth.split()[1] for _, _, auth in world.requests if auth}
+
+
+@pytest.mark.parametrize("user", ["", "u@"])
+def test_netrc_still_works(client, world, user):
     world.resolve(HOST, [LOOPBACK])
     world.private = True
     world.netrc.write_text(f"machine {HOST} login u password p\n")
     world.netrc.chmod(0o600)
-    _imported(_inspect(client, f"https://{HOST}:{world.port}/o/r"))
+    _imported(_inspect(client, f"https://{user}{HOST}:{world.port}/o/r"))
 
 
 # ── git through a proxy ────────────────────────────────────────────────────────
