@@ -107,6 +107,9 @@ and in memory (`agentcore-api-shape-lookup` style).
 **Files:**
 - Create: `backend/scripts/e2e_delegation_probe.py` (real AWS; not part of `make verify`)
 
+> The probe script has since been removed from the repo: its findings are recorded under
+> [Spike findings](#spike-findings), and its source is kept in Step 1 below.
+
 **Step 1: Write the probe script**
 
 ```python
@@ -2385,6 +2388,8 @@ Record findings in memory: a `delegation-live-facts` file, linked to
 ## Spike findings
 
 Settled 2026-12-01 on dev (434444145045 / us-west-2), `scripts/e2e_delegation_probe.py`:
+
+(The script has since been removed; the findings stand.)
 
 - `InvokeAgentRuntime(qualifier="live")` on a runtime without that endpoint →
   `ResourceNotFoundException`, message "No endpoint or agent found with qualifier 'live' for agent '<arn>'".

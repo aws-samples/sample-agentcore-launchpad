@@ -23,7 +23,6 @@ WIZARD = FRONTEND / "pages" / "CreateAgent.tsx"
 HELPERS = FRONTEND / "pages" / "create" / "presetSettings.ts"
 SPEC = FRONTEND / "lib" / "agent-spec.ts"
 DIALOG = FRONTEND / "pages" / "create" / "PresetSettingsDialog.tsx"
-MOCK = ROOT / "backend" / "scripts" / "ui_system_preset_settings_mock.py"
 
 pytestmark = pytest.mark.skipif(not WIZARD.is_file(), reason="frontend sources not present")
 
@@ -86,8 +85,7 @@ def test_wizard_system_branch_saves_through_maintenance_route_only() -> None:
 def test_async_editor_races_are_generation_guarded() -> None:
     """Host review 1: a late generic KB-catalog response must not replace the pinned
     preset catalog, and a stale table-EDIT preset read must not reset a newer draft.
-    The behaviour itself is exercised with held responses by the mock browser
-    scenario (`race_scenario`); this pins the guards' presence in both writers."""
+    This pins the guards' presence in both writers."""
     wizard = _src(WIZARD)
     generic = wizard[wizard.index('fetch("/api/knowledge-bases")') :]
     generic = generic[: generic.index(".catch(")]
@@ -100,9 +98,6 @@ def test_async_editor_races_are_generation_guarded() -> None:
     assert "nextEditorIntent()" in opener and "editorGen.current === intent" in opener
     # every newer intent invalidates a pending open
     assert wizard.count("nextEditorIntent()") >= 5  # opener, resetForm, startEdit, details, new
-    mock = _src(MOCK)
-    assert "def race_scenario" in mock and "release_kb(foreign)" in mock
-    assert "release_status()" in mock and "UNSAVED ordinary draft" in mock
 
 
 def test_partial_edit_helper_matches_backend_contract() -> None:
@@ -154,17 +149,6 @@ def test_i18n_has_no_orphaned_card_strings() -> None:
             assert key in system["settings"], (locale, key)
 
 
-def test_mock_browser_script_targets_the_shared_page() -> None:
-    mock = _src(MOCK)
-    # the dialog is only ever asserted ABSENT, never waited for
-    assert 'get_by_test_id("preset-settings-dialog").wait_for' not in mock
-    assert 'get_by_test_id("preset-settings-dialog").count() == 0' in mock
-    assert re.search(r'data-testid="configure-step"', mock)
-    assert "launch-submit" in mock
-    # a preset redeploy is answered 403 by the fixture and asserted never to happen
-    assert "/api/agents/{AGENT_ID}/redeploy" in mock and "agent.system_managed" in mock
-
-
 def _render(template: str, **values: str) -> str:
     """The i18next interpolation the chip goes through: `{{key}}` → value, nothing else."""
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], template)
@@ -205,8 +189,3 @@ def test_protected_skill_chip_shows_the_server_owned_name_and_version() -> None:
         assert rendered == "fixture-preset-skill · v7.3.1"
         assert "skill bundle" not in rendered and "技能包" not in rendered
         assert _render(template, name="x", v="?") == "x · v?"
-    # the mock browser scenario asserts the exact chip text from its own fixture name
-    mock = _src(MOCK)
-    assert 'get_by_test_id("preset-protected-skill")' in mock
-    assert 'f"{KEY} · v1.0.0"' in mock
-    assert 'locator("a, button").count() == 0' in mock
