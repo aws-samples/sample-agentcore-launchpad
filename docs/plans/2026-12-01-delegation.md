@@ -2387,7 +2387,7 @@ Record findings in memory: a `delegation-live-facts` file, linked to
 
 ## Spike findings
 
-Settled 2026-12-01 on dev (434444145045 / us-west-2), `scripts/e2e_delegation_probe.py`:
+Settled 2026-12-01 on dev (123456789012 / us-west-2), `scripts/e2e_delegation_probe.py`:
 
 (The script has since been removed; the findings stand.)
 
