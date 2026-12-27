@@ -1112,6 +1112,11 @@ def _stream_download(
     buf = bytearray()
     content_type = ""
     try:
+        # `user:password@` moves to the auth argument, which httpx sends as it did from the
+        # URL: its log lines and errors quote the URL.
+        target = httpx.URL(url)
+        auth = httpx.BasicAuth(target.username, target.password) if target.userinfo else None
+        target = target.copy_with(userinfo=b"")
         # No keep-alive: pooled by IP, a connection could serve another host's request.
         transport = _PinnedTransport(
             httpx.HTTPTransport(limits=httpx.Limits(max_keepalive_connections=0))
@@ -1121,7 +1126,7 @@ def _stream_download(
             follow_redirects=True,
             max_redirects=_MAX_REDIRECTS,
             transport=transport,
-        ) as client, client.stream("GET", url, headers=headers) as resp:
+        ) as client, client.stream("GET", target, headers=headers, auth=auth) as resp:
             resp.raise_for_status()
             content_type = resp.headers.get("content-type", "")
             for chunk in resp.iter_bytes(_CHUNK):

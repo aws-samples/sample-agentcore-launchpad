@@ -687,6 +687,24 @@ def test_url_refuses_a_redirect_that_fails_the_check(client, world, moved, words
     assert len(world.dialed) <= si._MAX_REDIRECTS + 1
 
 
+def test_url_credentials_are_sent_but_not_repeated(client, world, caplog):
+    caplog.set_level("DEBUG")
+    world.resolve(HOST, [PUBLIC])
+    world.resolve(OTHER, [PUBLIC])
+    world.bodies[f"{HOST}/SKILL.md"] = ("text/markdown", SKILL.encode())
+    world.bodies[f"{OTHER}/SKILL.md"] = ("text/markdown", SKILL.encode())
+    world.redirects[f"{HOST}/moved"] = f"https://{OTHER}/SKILL.md"
+    basic = "Basic " + base64.b64encode(b"u:s3c/ret").decode()
+    skill = _imported(_inspect(client, f"https://u:s3c%2Fret@{HOST}/SKILL.md", "url"))
+    assert skill["source"]["url"].startswith("https://u:")  # a re-import needs them
+    _imported(_inspect(client, f"https://u:s3c%2Fret@{HOST}/moved", "url"))
+    assert [(host, auth) for host, _, auth in world.requests] == [
+        (HOST, basic), (HOST, basic), (OTHER, None)]
+    world.private = True
+    failed = _refused(_inspect(client, f"https://u:s3c%2Fret@{HOST}/o/none", "url"), "404")
+    assert "s3c" not in failed and "s3c" not in caplog.text
+
+
 def test_archive_download_is_pinned_and_keeps_the_token_on_its_host(client, world, monkeypatch):
     monkeypatch.setattr(si, "git_available", lambda refresh=False: (False, None))
     world.resolve("github.com", [PUBLIC], [PRIVATE])
