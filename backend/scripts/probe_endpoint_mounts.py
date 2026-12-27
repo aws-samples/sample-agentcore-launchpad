@@ -27,8 +27,8 @@ each command is wrapped in ``sh -c``).
     D2  no platformVersion (AWS default) + PUBLIC + EFS access point → refusal or V2?
 
 Run:  cd backend && uv run python scripts/probe_endpoint_mounts.py \\
-          --account 434444145045 --region us-west-2 \\
-          --sync-role arn:aws:iam::434444145045:role/launchpad-s3files-sync \\
+          --account 123456789012 --region us-west-2 \\
+          --sync-role arn:aws:iam::123456789012:role/launchpad-s3files-sync \\
           [--probe A1 --probe C ...] [--out /tmp/endpoint-mounts.md] [--keep]
 
 Everything it creates is named ``launchpad-probe-epm-*`` / ``probe_epm_*`` (the S3 Files

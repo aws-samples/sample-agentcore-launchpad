@@ -1170,7 +1170,7 @@ class TestHubIdentity:
             def get_caller_identity(self):
                 if calls is not None:
                     calls.append(1)
-                return {"Account": "434444145045", "Arn": arn}
+                return {"Account": "123456789012", "Arn": arn}
 
         monkeypatch.setattr(
             workspaces_router,
@@ -1185,18 +1185,18 @@ class TestHubIdentity:
         is not a legal trust-policy principal — the console must show the role."""
         self._stub_sts(
             monkeypatch,
-            "arn:aws:sts::434444145045:assumed-role/admin_role_for_workshop/i-07",
+            "arn:aws:sts::123456789012:assumed-role/admin_role_for_workshop/i-07",
         )
 
         body = admin.get("/api/workspaces/hub-identity").json()
 
-        assert body["account_id"] == "434444145045"
-        assert body["role_arn"] == "arn:aws:iam::434444145045:role/admin_role_for_workshop"
+        assert body["account_id"] == "123456789012"
+        assert body["role_arn"] == "arn:aws:iam::123456789012:role/admin_role_for_workshop"
         assert body["caller_arn"].startswith("arn:aws:sts::")
 
     def test_the_identity_is_read_once(self, admin, monkeypatch):
         calls: list[int] = []
-        self._stub_sts(monkeypatch, "arn:aws:iam::434444145045:role/hub", calls)
+        self._stub_sts(monkeypatch, "arn:aws:iam::123456789012:role/hub", calls)
 
         admin.get("/api/workspaces/hub-identity")
         admin.get("/api/workspaces/hub-identity")

@@ -276,7 +276,7 @@ class TestIamPropagationRetry:
         # of every agent failed instead of retrying.
         "ValidationException: An error occurred (ValidationException) when calling "
         "the CreateAgentRuntime operation: Role validation failed for "
-        "'arn:aws:iam::434444145045:role/launchpad-agent-x-0125b090'. Please verify "
+        "'arn:aws:iam::123456789012:role/launchpad-agent-x-0125b090'. Please verify "
         "that the role exists and its trust policy allows assumption by this service",
     ])
     def test_recognises_each_observed_wording(self, message):

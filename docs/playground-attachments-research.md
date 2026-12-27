@@ -3,8 +3,8 @@
 Status: implemented and verified. The new Claude container's cloud deployment
 is blocked by the existing base-image vulnerability gate; its generated
 attachment entrypoint was separately verified through real Bedrock SDK calls.
-Verified on 2026-09-20 against the development workspace in AWS account
-`434444145045`, `us-west-2`. Mantle model calls used `us-east-1`, matching the
+Verified on 2026-09-20 against the development workspace in the dev box's
+AWS account, `us-west-2`. Mantle model calls used `us-east-1`, matching the
 generated runtime's configured provider path. No pre-existing user agent was redeployed.
 
 ## What was actually tested

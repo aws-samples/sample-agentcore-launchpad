@@ -71,8 +71,8 @@ describe("knowledge base readiness and scores (K3/K4)", () => {
 
 describe("Lambda target helpers (G3)", () => {
   it("names the current workspace's account and region in the ARN example", () => {
-    expect(lambdaArnPlaceholder({ account_id: "434444145045", region: "us-east-1" })).toBe(
-      "arn:aws:lambda:us-east-1:434444145045:function:crm-tools",
+    expect(lambdaArnPlaceholder({ account_id: "123456789012", region: "us-east-1" })).toBe(
+      "arn:aws:lambda:us-east-1:123456789012:function:crm-tools",
     );
     expect(lambdaArnPlaceholder({ account_id: "1", region: "cn-north-1" })).toMatch(/^arn:aws-cn:lambda:cn-north-1:1:/);
     expect(lambdaArnPlaceholder({ account_id: "1", region: "us-gov-west-1" })).toMatch(/^arn:aws-us-gov:/);

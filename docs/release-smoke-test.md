@@ -29,9 +29,10 @@ regression suite (`make verify` is), and passing it does not mean nothing broke.
 | Entry | `localhost:5173` / `:8000` | https://dh5fx2s7uotew.cloudfront.net |
 | Repo | `/home/ubuntu/workspace/agentcore_launchpad` | same path |
 
-Both live in AWS account `434444145045`. They have separate bootstraps (own gateway, memory,
-registry, ledger), so same-named resources do **not** collide — but **account-level quotas
-are shared**, which matters for evaluation (see [Collisions](#collisions-check-before-you-start)).
+Both live in the same AWS account (run `aws sts get-caller-identity` on the dev box to see
+which). They have separate bootstraps (own gateway, memory, registry, ledger), so same-named
+resources do **not** collide — but **account-level quotas are shared**, which matters for
+evaluation (see [Collisions](#collisions-check-before-you-start)).
 
 This runbook targets the **prod box**. Everything below assumes you are `ssh`'d into it.
 
