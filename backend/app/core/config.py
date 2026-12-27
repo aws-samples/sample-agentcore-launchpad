@@ -395,6 +395,11 @@ class Settings(BaseSettings):
     studio_exec_cpu_seconds: int = Field(default=300, gt=0)
     studio_exec_max_processes: int = Field(default=64, gt=0)
     studio_exec_max_file_mb: int = Field(default=256, gt=0)
+    # Studio AI Fix as a whole. Off by default: turning it on is not recommended until
+    # a security fix for this feature is released. Off, its route answers 403
+    # ``studio.ai_fix.disabled`` and the console offers no button; the rest of Studio
+    # does not depend on it.
+    studio_ai_fix_enabled: bool = False
     # AI-fix coding backend (slice 3 consumes these; declared here so the whole
     # local-debug surface shares one settings block).
     codegen_backend: str = "claude"

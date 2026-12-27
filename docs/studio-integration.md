@@ -340,7 +340,8 @@ from upstream PR #31's conversation/fix subsystems; task
   `[CHAT_ERROR:<json>]` / `[CHAT_COMPLETE:<id>]`, `PUT .../code` rewrites the
   session's agent.py after an applied fix. Distinct namespace from
   `/api/chat/*` (deployed agents).
-- **AI Fix**: `POST /api/fix-code/stream` (events
+- **AI Fix** (off by default, `studio_ai_fix_enabled`; see
+  [setup.md](setup.md#code-generation-ai-fix)): `POST /api/fix-code/stream` (events
   `progress|agent_activity|validation|done|error|end`) — diagnosis
   (`code|config|environment`; environment edits are reverted), ≤2 repair
   rounds, staged validators (contract AST → ruff → import smoke in the exec
@@ -358,6 +359,6 @@ from upstream PR #31's conversation/fix subsystems; task
 技能目录与部署 zip 同源打包;`/api/conversations*` 提供内存会话、全量
 `--messages` 重放和失败轮成对剔除,与已部署 agent 的 `/api/chat/*` 完全分离。
 `/api/execute[/stream]` 仅作为后端兼容接口保留,原生画布不再提供独立运行面板。
-AI 修复(`/api/fix-code/stream`)从本地对话失败进入,由 Bedrock 上的 Claude 编码
+AI 修复(`/api/fix-code/stream`，默认关闭，由 `studio_ai_fix_enabled` 控制)从本地对话失败进入,由 Bedrock 上的 Claude 编码
 代理诊断并修复;环境类问题不改代码、校验不过则回滚原码。修复后的代码可继续
 对话或直接发布,"从画布重新生成"随时丢弃修复。

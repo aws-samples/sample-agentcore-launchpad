@@ -59,7 +59,7 @@ export interface CodegenStatus {
   reason?: string | null;
   backend?: string | null;
   model?: string;
-  /** AI fix is turned off on this console (`claude_only_features_enabled`): hide it */
+  /** AI fix is turned off on this console (`studio_ai_fix_enabled`, `claude_only_features_enabled`): hide it */
   disabled?: boolean;
 }
 
