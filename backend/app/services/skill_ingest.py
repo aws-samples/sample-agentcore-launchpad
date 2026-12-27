@@ -403,6 +403,14 @@ def _bundle_from_dir(
 # `open_bundle_file`, which holds even if an entry is replaced after the check.
 
 _REFUSED_SHOWN = 5
+_BAD_NAME = "not a valid UTF-8 name"
+_ZIP_BAD_NAME = "a zip entry has a name that is not valid UTF-8 — refused"
+
+
+def _printable(name: str) -> str:
+    """``name``, with the bytes of a file name that are not UTF-8 written as escapes: no JSON
+    can carry them as they are."""
+    return name.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _not_plain(info: os.stat_result, hard_links: bool) -> str | None:
@@ -429,10 +437,13 @@ def _plain_files(root: Path, *, hard_links: bool) -> tuple[list[str], list[str]]
                 continue
             rel = path.relative_to(root).as_posix()
             problem = _not_plain(info, hard_links)
+            shown = _printable(rel)
+            if problem is None and shown != rel:
+                problem = _BAD_NAME
             if problem is None:
                 files.append(rel)
             else:
-                refused.append(f"'{rel}' is {problem} — refused")
+                refused.append(f"'{shown}' is {problem} — refused")
     refused.sort()
     if len(refused) > _REFUSED_SHOWN:
         more = len(refused) - _REFUSED_SHOWN
@@ -516,6 +527,8 @@ def _extract_zip_safely(
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise SkillValidationError("uploaded file is not a valid zip archive") from exc
+    except UnicodeDecodeError as exc:
+        raise SkillValidationError(_ZIP_BAD_NAME) from exc
 
     total = 0
     count = 0
@@ -534,7 +547,11 @@ def _extract_zip_safely(
             if count > max_files:
                 raise SkillValidationError(f"zip has more than {max_files} files")
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(target, "wb") as out:
+            try:
+                entry = zf.open(info)
+            except UnicodeDecodeError as exc:  # the name is stored a second time here
+                raise SkillValidationError(_ZIP_BAD_NAME) from exc
+            with entry as src, open(target, "wb") as out:
                 while True:
                     chunk = src.read(_CHUNK)
                     if not chunk:
@@ -1000,14 +1017,18 @@ def _scan_git_bundles(
     for i, md_path in enumerate(hits):
         root = md_path.parent
         rel = root.relative_to(base_root).as_posix()
+        shown = _printable(rel)
         source = SkillSource(
             kind="git",
             url=redacted_url,
             ref=ref,
-            subdir=None if rel == "." else rel,
+            subdir=None if rel == "." else shown,
             commit=commit,
         )
-        bundles.append(_bundle_from_dir(root, source, tmp if i == 0 else None))
+        bundle = _bundle_from_dir(root, source, tmp if i == 0 else None)
+        if shown != rel:
+            bundle.refused.insert(0, f"'{shown}' is {_BAD_NAME} — refused")
+        bundles.append(bundle)
     return bundles
 
 

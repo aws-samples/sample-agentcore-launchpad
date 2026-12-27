@@ -10,6 +10,7 @@ for httpx, `create_connection` maps a public address to the loopback server.
 """
 
 import base64
+import contextlib
 import datetime
 import http.server
 import io
@@ -913,9 +914,29 @@ def test_the_subdirectory_stays_in_the_repository(
         _refused(response, "not found in the repository")
 
 
+@pytest.fixture
+def release_readers():
+    """release_readers(fifo): whoever blocks on opening it gets an end of file after 5 s, so
+    that code that would wait for a writer forever fails its test instead of hanging it."""
+    done, threads = threading.Event(), []
+
+    def watch(fifo):
+        def run():
+            while not done.wait(5):
+                with contextlib.suppress(OSError):  # nobody reads it, or it is gone
+                    os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        threads.append(threading.Thread(target=run, daemon=True))
+        threads[-1].start()
+
+    yield watch
+    done.set()
+    for thread in threads:
+        thread.join()
+
+
 @pytest.mark.parametrize("swap", ["link", "folder", "hard link", "fifo"])
 def test_an_entry_replaced_after_the_check_is_not_read(
-    client, publish, outside, bucket, staging, tmp_path, swap
+    client, publish, outside, bucket, staging, tmp_path, release_readers, swap
 ):
     response = _inspect(client, publish({"SKILL.md": SKILL, "docs/secret.txt": "harmless"}))
     [bundle] = registry_router._staging[response.json()["staging_id"]]["bundles"]
@@ -931,6 +952,7 @@ def test_an_entry_replaced_after_the_check_is_not_read(
             os.link(outside / "secret.txt", docs / "secret.txt")
         else:
             os.mkfifo(docs / "secret.txt")
+            release_readers(docs / "secret.txt")
     [skill] = _attach(client, response, 0).json()["skills"]
     assert not skill["ok"] and "refused" in skill["error"]
     with pytest.raises(si.SkillValidationError):
@@ -1001,6 +1023,43 @@ def test_every_zip_path_refuses_a_link(client, world, outside, staging, monkeypa
     world.bodies[f"github.com/o/r/archive/{SHA}.zip"] = (
         "application/zip", _zip_with_link(outside / "secret.txt", f"r-{SHA}/"))
     _refused(_inspect(client, "https://github.com/o/r", ref=SHA), "symlink")
+    assert list(staging.iterdir()) == []
+
+
+@pytest.mark.parametrize("name,shown", [
+    (b"a\xff.txt", "a\\udcff.txt"), (b"d\xff/a.txt", "d\\udcff/a.txt"), (b"s\xff/SKILL.md", None),
+])
+def test_a_file_name_that_is_not_utf8_is_refused(client, publish, repos, staging, name, shown):
+    """Git carries any bytes; a response could not name such a file."""
+    url = publish({"good/SKILL.md": SKILL, **({"SKILL.md": SKILL} if shown else {})})
+    repo = repos / "o" / url.rsplit("/", 1)[1]
+    path = os.path.join(os.fsencode(repo), name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as file:
+        file.write(SKILL)
+    _sh("git", "add", "-A", cwd=repo)
+    _sh("git", "commit", "-qm", "name", cwd=repo)
+    response = _inspect(client, url)
+    assert response.status_code == 200, response.text  # the other skill still imports
+    [bad] = [s for s in response.json()["skills"] if not s["valid"]]
+    where = shown or "s\\udcff"
+    assert bad["errors"] == [f"'{where}' is not a valid UTF-8 name — refused"]
+    shutil.rmtree(repo / "good")
+    _sh("git", "add", "-A", cwd=repo)
+    _sh("git", "commit", "-qm", "alone", cwd=repo)
+    _refused(_inspect(client, url), "not a valid UTF-8 name")
+
+
+@pytest.mark.parametrize("copies", [1, 2])
+def test_a_zip_entry_name_that_is_not_utf8_is_refused(client, staging, copies):
+    """A zip stores each name twice: before the data, and in the list at its end."""
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("SKILL.md", SKILL)
+        archive.writestr("é.txt", "x")
+    data = packed.getvalue().replace("é".encode(), b"\xff\xfe", copies)
+    _refused(client.post("/api/registry/skills/inspect", files={
+        "file": ("s.zip", data, "application/zip")}), "not valid UTF-8")
     assert list(staging.iterdir()) == []
 
 
