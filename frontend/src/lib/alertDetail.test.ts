@@ -39,6 +39,21 @@ describe("alertDetailText", () => {
     expect(alertDetailText(tZh, "p95 over 171 traces · webhook HTTP 200")).toBe("171 条链路的 P95 · Webhook HTTP 200");
   });
 
+  it("says in the console's language why a webhook was not delivered", () => {
+    expect(alertDetailText(tZh, "3/40 traces failed · webhook refused (the webhook host resolves to a non-public address)"))
+      .toBe("40 条链路中 3 条失败 · Webhook 已拒绝（主机名解析到了非公网地址）");
+    expect(alertDetailText(tZh, "3/40 traces failed · webhook redirect refused (HTTP 302)"))
+      .toBe("40 条链路中 3 条失败 · Webhook 拒绝重定向（HTTP 302）");
+    // the outcomes of `app/services/webhook_safety.py`: every one has a translation
+    for (const outcome of ["a webhook URL must be https://", "a webhook URL needs a host", "the webhook URL is not a valid URL",
+      "a webhook URL must not carry credentials (user:password@)", "the webhook host does not resolve",
+      "the webhook host resolves to a non-public address"].map((reason) => `refused (${reason})`)) {
+      const line = `3/40 traces failed · webhook ${outcome}`;
+      expect(alertDetailText(tEn, line)).toBe(line);
+      expect(alertDetailText(tZh, line)).not.toContain("refused");
+    }
+  });
+
   it("is the backend line itself in English", () => {
     for (const line of ["p95 over 171 traces", "3/40 traces failed", "no online evaluation scores in the last 24 h",
       "month-to-date billed cost (Cost Explorer, launchpad:project)", "unknown kind 'x'"]) {

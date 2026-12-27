@@ -19452,6 +19452,13 @@
     "billedParts": "本月至今账单花费（Cost Explorer，launchpad:project）（{{parts}}）",
     "unknownKind": "未知类型“{{kind}}”",
     "webhook": "Webhook {{outcome}}",
+    "webhookRedirect": "拒绝重定向（HTTP {{status}}）",
+    "webhookNotHttps": "已拒绝（地址必须以 https:// 开头）",
+    "webhookNoHost": "已拒绝（地址缺少主机名）",
+    "webhookInvalid": "已拒绝（地址无效）",
+    "webhookCredentials": "已拒绝（地址中不能包含用户名或密码）",
+    "webhookUnresolvable": "已拒绝（无法解析主机名）",
+    "webhookNonPublic": "已拒绝（主机名解析到了非公网地址）",
     "watchRun": "运行 {{id}}",
     "projectArchived": "项目已归档",
     "overCeiling": "估算 ${{estimate}} 超过设定的上限 ${{ceiling}}"

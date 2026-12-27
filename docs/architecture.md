@@ -5576,27 +5576,35 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
 - **An unreadable value is `unknown`, never `ok`.** No traffic in the window, or a failed
   query, records `unknown` with the reason.
 - **A transition notifies, not a state.** `state` lives on the row, so a rule that stays
-  firing does not re-notify: one notification per firing episode, which starts at
-  `last_fired_at`. A manual re-check that sees the transition first records it without
-  posting, and the next background pass still delivers it (`last_notified_at` older than
-  `last_fired_at` = owed), so clicking "Re-check now" during an incident cannot silence the
-  webhook. A failed delivery is recorded in `last_detail` and never hides the breach.
+  firing does not re-notify: one delivery attempt per transition into `firing`, and a failed
+  one is not retried. A manual re-check that sees the transition first records it without
+  posting, and the background pass then finds the rule already firing, so that episode's
+  notification is not sent. A failed delivery is recorded in `last_detail` (until the next
+  pass rewrites that line) and never hides the breach.
 - **Delivery is one generic https JSON webhook**, which a Slack or Feishu incoming hook
   already is, so the platform stores no channel credentials. `services/webhook_safety.py`
   checks the URL on save and again on every send (https only, no credentials in the URL,
   every resolved address public — IPv4-mapped IPv6 judged as its IPv4 address), connects
-  to the address it checked, refuses redirects, times out after 5 s and never reads the
-  response body.
-- **Only the background check notifies.** `POST /api/alerts/evaluate` (the console's
-  "Re-check now") records state but never posts, so opening the page cannot page anyone.
-  The background check is the DLC scheduler's 60-second tick (`app/dlc/scheduler.py`,
+  to the address it checked, never through an environment proxy, refuses redirects, times
+  out after 5 s per network step and 15 s in all, and never reads the response body. A URL
+  refused on send is not called: it is recorded as a failed delivery, `webhook refused (…)`,
+  and the other rules go on. Rules saved with a URL that no longer passes keep it — the
+  platform neither clears nor rewrites it — until an administrator replaces it.
+- **The console's re-check does not notify.** "Re-check now" calls
+  `POST /api/alerts/evaluate?notify=false`, which records state but never posts, so opening
+  the page cannot page anyone; an API caller that leaves `notify` at its default (`true`)
+  does post. The background check is the DLC scheduler's 60-second tick (`app/dlc/scheduler.py`,
   `evaluate_alerts`, every 5 minutes): it evaluates every workspace's rules with
   notification on, and its `scheduler_claims` row keeps a second backend process on the
   same ledger from running the same pass.
 
-Every route is **admin**: the per-person breakdown names who spent what, and an
-online-quality value is an aggregate over all agents, which a member in an isolated
-workspace must not see. The V2 page is `/v2/costs` (`?view=costs|alerts`).
+The spend routes are **admin**: the per-person breakdown names who spent what. So is
+everything that changes or evaluates a rule (`POST`, `PATCH`, `DELETE`,
+`POST /api/alerts/evaluate`). `GET /api/alerts` is **member**: what is watched, its state
+and its last value are readable by anyone in the project — the workspace-level rules plus
+that project's own — and a rule says only whether it has a webhook, never its URL.
+
+The V2 page is `/v2/costs` (`?view=costs|alerts`).
 
 ## Workspaces — multi-account/multi-region environments
 
@@ -5881,6 +5889,7 @@ new telemetry path. Four properties are deliberate:
 - **Delivery is one generic https JSON webhook** — a Slack or Feishu incoming hook already
   is one, so a single mechanism covers both and the platform stores no channel
   credentials. Plain `http` is refused: the alert text names the workspace and the breach.
+  So is any host that is not public (`services/webhook_safety.py`, on save and on every send).
 
 Evaluation is explicit (`POST /api/alerts/evaluate`, ADMIN) because each read is billed or
 cached; the console calls it with `notify=false` so opening the page can never page
