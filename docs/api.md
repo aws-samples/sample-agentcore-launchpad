@@ -1014,8 +1014,9 @@ A member gets `403 auth.forbidden` on the three admin routes.
 
 ## Console Costs and Alerts API
 
-Estimated spend and threshold alert rules (the V2 page `/v2/costs`). Every route is
-**admin**; a member gets `403 auth.forbidden`. Workspace-scoped: spend is read from the
+Estimated spend and threshold alert rules (the V2 page `/v2/costs`). Every route
+is **admin** (a member gets `403 auth.forbidden`) except `GET /api/alerts`, which any member
+can read. Workspace-scoped: spend is read from the
 workspace's account and region, and rules live in the ledger's `alert_rules` table.
 
 Spend is span tokens × the price map (`model_prices`, see [setup.md](setup.md#choosing-models)),
@@ -1031,7 +1032,7 @@ for 60 s per workspace and range; `force=true` bypasses the cache.
 |---|---|---|
 | `GET` | `/api/costs` | `?range=1h\|6h\|24h\|7d\|30d\|today\|this_week\|last_week\|this_month\|last_month\|custom` (default `24h`; the calendar periods are UTC like the AWS bill, weeks start on Monday; `custom` takes `&start=&end=` as `YYYY-MM-DD`, inclusive, 1–92 days, else `422 costs.bad_period`) `&force=` → `{range, hours, period{start, end}, generated_at, total_est_cost_usd, by_agent[{service, agent_id, agent_name, display_name, known, tokens, llm_calls, sessions, est_cost_usd}], by_actor[{actor, attributed, sessions, tokens, est_cost_usd}], by_model[{model, agents, llm_calls, tokens_in, tokens_out, cache_tokens, tokens, est_cost_usd}] (each call priced at its own model's rate; an agent's dollars are the sum of its models'), unpriced_models[], estimate, cache}`. Another range → `422 costs.bad_range`; a Logs Insights failure or timeout → `502 observability.query_failed` |
 | `GET` | `/api/costs/month-to-date` | `?force=` → `{workspace_id, est_cost_usd, hours, unpriced_models[], estimate: true}` — spend since 00:00 UTC on the 1st, over at most 720 h |
-| `GET` | `/api/alerts` | Ledger read, no AWS call → `{rules[], firing, kinds[]}` |
+| `GET` | `/api/alerts` | **Member.** Ledger read, no AWS call; the workspace-level rules and the current project's → `{rules[], firing, kinds[]}` |
 | `POST` | `/api/alerts` | body `{kind, threshold, name?, comparison?, window?, enabled?, webhook_url?}` → `201` rule. `comparison` defaults to the kind's natural direction |
 | `PATCH` | `/api/alerts/{id}` | body: any of `{name, threshold, window, enabled, webhook_url}`; only the fields sent change, and `webhook_url: null` or `""` removes the webhook. `kind` and `comparison` are fixed. Unknown id or another workspace's rule → `404 alert.not_found` |
 | `DELETE` | `/api/alerts/{id}` | `{deleted: id}`; `404 alert.not_found` |

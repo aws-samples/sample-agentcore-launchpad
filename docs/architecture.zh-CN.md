@@ -2813,8 +2813,12 @@ us-east-1 上 30 天范围耗时 34 秒，查询截止时间为 55 秒）。
   每个 Workspace 的规则，并通过 `scheduler_claims` 行保证同一台账上的第二个后端进程不会
   重复执行同一次检查。
 
-所有路由都是 **admin**：按人拆分会暴露谁花了多少钱，而在线质量值是所有 Agent 的汇总，隔离模式
-Workspace 中的成员不应看到。V2 页面为 `/v2/costs`（`?view=costs|alerts`）。
+花费路由都是 **admin**：按人拆分会暴露谁花了多少钱。修改或评估规则的路由（`POST`、`PATCH`、
+`DELETE`、`POST /api/alerts/evaluate`）同样是 **admin**。`GET /api/alerts` 是 **member**：项目中的
+任何人都可以读取在监控什么、当前状态和最近一次的值——范围是 Workspace 级规则加本项目的规则——规则只
+说明是否配置了 webhook，从不返回其 URL。
+
+V2 页面为 `/v2/costs`（`?view=costs|alerts`）。
 
 ## Workspaces —— 多账号/多区域环境
 

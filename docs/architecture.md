@@ -5598,9 +5598,13 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
   notification on, and its `scheduler_claims` row keeps a second backend process on the
   same ledger from running the same pass.
 
-Every route is **admin**: the per-person breakdown names who spent what, and an
-online-quality value is an aggregate over all agents, which a member in an isolated
-workspace must not see. The V2 page is `/v2/costs` (`?view=costs|alerts`).
+The spend routes are **admin**: the per-person breakdown names who spent what. So is
+everything that changes or evaluates a rule (`POST`, `PATCH`, `DELETE`,
+`POST /api/alerts/evaluate`). `GET /api/alerts` is **member**: what is watched, its state
+and its last value are readable by anyone in the project — the workspace-level rules plus
+that project's own — and a rule says only whether it has a webhook, never its URL.
+
+The V2 page is `/v2/costs` (`?view=costs|alerts`).
 
 ## Workspaces — multi-account/multi-region environments
 

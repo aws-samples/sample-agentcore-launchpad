@@ -593,8 +593,8 @@ workspace 划分；覆盖设置保存在本部署的账本（`platform_settings`
 
 ## 控制台成本与告警 API / Console Costs and Alerts API
 
-估算花费与阈值告警规则（V2 页面 `/v2/costs`）。所有路由均为 **admin**；成员调用返回
-`403 auth.forbidden`。按 Workspace 隔离：花费读取该 Workspace 的账号与区域，规则保存在台账的
+估算花费与阈值告警规则（V2 页面 `/v2/costs`）。除 `GET /api/alerts` 任何成员都可读取外，
+其余路由均为 **admin**，成员调用返回 `403 auth.forbidden`。按 Workspace 隔离：花费读取该 Workspace 的账号与区域，规则保存在台账的
 `alert_rules` 表中。
 
 花费 = span token × 价格表（`model_prices`，见 [setup.zh-CN.md](setup.zh-CN.md#选择模型)），
@@ -608,7 +608,7 @@ workspace 划分；覆盖设置保存在本部署的账本（`platform_settings`
 |---|---|---|
 | `GET` | `/api/costs` | `?range=1h\|6h\|24h\|7d\|30d\|today\|this_week\|last_week\|this_month\|last_month\|custom`（默认 `24h`；日历区间按 UTC 计算，与 AWS 账单一致，一周从周一开始；`custom` 需要 `&start=&end=`，格式 `YYYY-MM-DD`，包含两端，1–92 天，否则 `422 costs.bad_period`）`&force=` → `{range, hours, period{start, end}, generated_at, total_est_cost_usd, by_agent[{service, agent_id, agent_name, display_name, known, tokens, llm_calls, sessions, est_cost_usd}], by_actor[{actor, attributed, sessions, tokens, est_cost_usd}], by_model[{model, agents, llm_calls, tokens_in, tokens_out, cache_tokens, tokens, est_cost_usd}]（每次调用按它自己的模型价格计价；Agent 的金额是它各模型之和）, unpriced_models[], estimate, cache}`。其他范围 → `422 costs.bad_range`；Logs Insights 失败或超时 → `502 observability.query_failed` |
 | `GET` | `/api/costs/month-to-date` | `?force=` → `{workspace_id, est_cost_usd, hours, unpriced_models[], estimate: true}`——自当月 1 日 00:00 UTC 起的花费，最多 720 小时 |
-| `GET` | `/api/alerts` | 只读台账，不调用 AWS → `{rules[], firing, kinds[]}` |
+| `GET` | `/api/alerts` | **成员可读。** 只读台账，不调用 AWS；返回 Workspace 级规则与当前项目的规则 → `{rules[], firing, kinds[]}` |
 | `POST` | `/api/alerts` | body `{kind, threshold, name?, comparison?, window?, enabled?, webhook_url?}` → `201` 规则。`comparison` 默认取该类型的自然方向 |
 | `PATCH` | `/api/alerts/{id}` | body 为 `{name, threshold, window, enabled, webhook_url}` 中任意字段；只修改传入的字段，`webhook_url: null` 或 `""` 删除 webhook。`kind` 与 `comparison` 不可改。未知 id 或其他 Workspace 的规则 → `404 alert.not_found` |
 | `DELETE` | `/api/alerts/{id}` | `{deleted: id}`；`404 alert.not_found` |
