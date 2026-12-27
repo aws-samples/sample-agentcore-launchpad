@@ -10,6 +10,9 @@ keeping only the AI-fix half:
 The generate-from-prompt endpoints (``/generate-code/stream``,
 ``/generate-code/cache``) were dropped with the generate pipeline. Namespace is
 separate from the platform Chat (``/api/chat/*`` = deployed AgentCore runtimes).
+
+The feature is off unless ``studio_ai_fix_enabled`` is set: the stream then refuses
+before anything is written or started, and the status does not probe the backend.
 """
 
 import logging
@@ -20,6 +23,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.codegen.service import fix_code_events, get_status
+from app.core.config import get_settings
+from app.core.errors import AppError
 from app.services import claude_features
 from app.utils.sse_formatter import SSEFormatter
 
@@ -27,6 +32,8 @@ logger = logging.getLogger("launchpad.codegen")
 
 # Single router hosting the AI-fix stream + backend-availability status.
 router = APIRouter(prefix="/api", tags=["studio-local-debug"])
+
+_DISABLED_MESSAGE = "AI fix is turned off on this console (studio_ai_fix_enabled)"
 
 
 class FlowDataModel(BaseModel):
@@ -76,6 +83,8 @@ def _sse_response(event_iterator) -> StreamingResponse:
 async def fix_code_stream(request: FixCodeRequest) -> StreamingResponse:
     """Diagnose and fix a failed local execution via the coding agent (SSE)."""
     claude_features.require("ai_fix")
+    if not get_settings().studio_ai_fix_enabled:
+        raise AppError("studio.ai_fix.disabled", _DISABLED_MESSAGE, status_code=403)
     logger.info(
         "AI fix request: %d nodes, %d edges, graph_mode=%s, error_len=%d",
         len(request.flow_data.nodes),
@@ -100,4 +109,7 @@ async def codegen_status() -> dict[str, Any]:
     if not claude_features.enabled():
         return {"backend": None, "available": False, "disabled": True,
                 "reason": "AI fix is turned off on this console (claude_only_features_enabled)"}
+    if not get_settings().studio_ai_fix_enabled:
+        return {"backend": None, "available": False, "disabled": True,
+                "reason": _DISABLED_MESSAGE}
     return await get_status()

@@ -413,7 +413,8 @@ immutable, not trustworthy.
 The Studio local-debug endpoints (`/api/execute`, `/api/execute/stream`, and the
 `/api/conversations` multi-turn surface) run **caller-supplied Python on the
 server**. They are therefore **disabled in prod run mode**, and Studio local
-debug plus AI Fix stop working there. Set
+debug stops working there. ([AI Fix](#code-generation-ai-fix) has its own switch and
+is off in every run mode.) Set
 `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` to accept the risk.
 
 In development the subprocess gets a scrubbed environment (an allowlist, so the
@@ -521,10 +522,21 @@ the docker backend is the recommended middle tier.
 
 Studio's **AI Fix** hands the failing flow's generated code, its traceback and
 the validation errors to a coding agent, which rewrites `generated_agent.py` in
-a scratch workspace and hands it back over SSE. Four settings control that:
+a scratch workspace and hands it back over SSE.
+
+**It is off by default**, and turning it on is not recommended until a security fix
+for this feature is released. While it is off, Studio's local chat offers no AI Fix
+button and says so after a failed reply, `POST /api/fix-code/stream` answers
+`403 studio.ai_fix.disabled` before anything starts, and
+`GET /api/generate-code/status` answers `{"available": false, "disabled": true}`.
+The rest of Studio (editing, local chat, publishing) is unaffected. Set
+`studio_ai_fix_enabled: true` in `config/launchpad.yaml`, or
+`LAUNCHPAD_STUDIO_AI_FIX_ENABLED=true` in the backend's environment, and restart the
+backend to turn it on.
 
 | Setting | Default | Effect |
 |---|---|---|
+| `studio_ai_fix_enabled` | `false` | Whether AI Fix is offered at all. See above before you turn it on. |
 | `codegen_backend` | `claude` | Which coding agent performs the fix. `claude` (the Claude Agent SDK) is the only registered backend today; an unregistered name fails the request with the list of registered names rather than silently falling back. |
 | `codegen_model` | `global.anthropic.claude-sonnet-5-5` | Model that coding agent runs on. A stronger model repairs more per attempt and costs more per attempt. |
 | `codegen_timeout_s` | `180.0` | End-to-end budget for one AI-fix request, repair rounds included. Raise it if fixes are being cut off before the agent finishes writing the file. |

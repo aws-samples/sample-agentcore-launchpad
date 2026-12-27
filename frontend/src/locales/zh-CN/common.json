@@ -2451,6 +2451,7 @@
     "auth.forbidden": "该操作需要管理员权限。",
     "auth.open_console_refused": "该控制台未配置认证，因此拒绝非本机请求。设置操作员密码以启用登录门禁。",
     "studio.exec.disabled": "本部署已禁用本地代码执行。",
+    "studio.ai_fix.disabled": "本控制台已关闭 Studio 的 AI 修复。",
     "auth.route_unclassified": "该路由没有授权登记项——在补上之前一律拒绝。",
     "http.404": "资源不存在",
     "http.500": "服务器内部错误",
@@ -5151,8 +5152,8 @@
     },
     "fix": {
       "button": "AI 修复",
+      "disabled": "本控制台已关闭 AI 修复。",
       "unavailable": "AI 修复不可用",
-      "checking": "正在检查 AI 修复可用性…",
       "needsChatFailure": "本地对话响应失败后可使用 AI 修复。",
       "fixing": "AI 修复中…",
       "failed": "AI 修复失败",

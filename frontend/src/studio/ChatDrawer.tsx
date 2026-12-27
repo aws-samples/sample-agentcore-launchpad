@@ -249,13 +249,11 @@ export function ChatDrawer({
   const stale = !!session && sessionCodeRef.current !== code;
   const fixEnabled = codegen?.available && !!lastChatError && !aiFix.isFixing;
   const fixTitle =
-    codegen === null
-      ? t("studio.fix.checking")
-      : !codegen.available
-        ? (codegen.reason ?? t("studio.fix.unavailable"))
-        : !lastChatError
-          ? t("studio.fix.needsChatFailure")
-          : undefined;
+    !codegen?.available
+      ? (codegen?.reason ?? t("studio.fix.unavailable"))
+      : !lastChatError
+        ? t("studio.fix.needsChatFailure")
+        : undefined;
   const showFixPanel =
     aiFix.isFixing ||
     aiFix.fixError !== null ||
@@ -279,15 +277,15 @@ export function ChatDrawer({
           </Chip>
         )}
         <div className="studio-chat-actions">
-          {/* turned off on this console (a Claude-only feature): no button at all */}
-          {!codegen?.disabled && (
+          {/* turned off on this console, or not known yet: no button at all */}
+          {codegen && !codegen.disabled && (
             <Btn onClick={handleAiFix} disabled={!fixEnabled} title={fixTitle}>
               {aiFix.isFixing ? (
                 <Loader size={12} className="studio-spin" />
               ) : (
                 <Sparkles size={12} />
               )}{" "}
-              {codegen && !codegen.available
+              {!codegen.available
                 ? t("studio.fix.unavailable")
                 : t("studio.fix.button")}
             </Btn>
@@ -307,6 +305,10 @@ export function ChatDrawer({
         <div className="studio-chat-notice">
           <Sparkles size={12} style={{ color: "var(--good)" }} /> {fixNotice}
         </div>
+      )}
+
+      {codegen?.disabled && lastChatError && (
+        <div className="studio-chat-notice">{t("studio.fix.disabled")}</div>
       )}
 
       <div className="studio-chat-thread" ref={thread.ref}>

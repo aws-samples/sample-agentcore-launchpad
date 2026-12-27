@@ -3019,8 +3019,8 @@ refused in prod unless explicitly enabled; that guard is the real boundary.
 |---|---|---|---|---|
 | `POST` | `/api/execute` | `perm:project.use` | project | Body `{code, input_data?, openai_api_key?, bedrock_api_key?}` → `{success, output \| error, execution_time_ms}` |
 | `POST` | `/api/execute/stream` | `perm:project.use` | project | Same body → SSE of the subprocess stdout, ending with `[STREAM_COMPLETE:<seconds>]` |
-| `POST` | `/api/fix-code/stream` | `perm:project.use` | project | Body `{code, error, flow_data, graph_mode, input_data?}` → SSE from the coding agent's diagnosis and fix |
-| `GET` | `/api/generate-code/status` | member | ws | Coding-agent backend availability (drives the Fix button) |
+| `POST` | `/api/fix-code/stream` | `perm:project.use` | project | Body `{code, error, flow_data, graph_mode, input_data?}` → SSE from the coding agent's diagnosis and fix. `403 studio.ai_fix.disabled` unless `studio_ai_fix_enabled` is on (off by default) |
+| `GET` | `/api/generate-code/status` | member | ws | Coding-agent backend availability (drives the Fix button); `disabled: true` while AI Fix is turned off |
 | `GET` | `/api/conversations` | member | project | The studio conversation sessions |
 | `POST` | `/api/conversations` | `perm:project.use` | project | Body `{generated_code, flow_data, project_id?, version?, openai_api_key?, bedrock_api_key?}` → session. `project_id` is the studio flow's id, not a Launchpad project |
 | `GET` | `/api/conversations/{session_id}` | member | project | The session history |

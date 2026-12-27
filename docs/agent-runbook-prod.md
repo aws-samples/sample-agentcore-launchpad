@@ -360,7 +360,7 @@ Selecting the docker backend **is** the prod opt-in (no
 `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED` needed; an explicit `false` still
 disables). The hardened posture (`--harden-net` network + `DOCKER-USER` IMDS
 rule) is mandatory wherever the instance role is powerful: with IMDS hop limit
-2, an unhardened container can use that role. Consequence: local-debug / AI-Fix
+2, an unhardened container can use that role. Consequence: local-debug
 requests need an explicit `bedrock_api_key` / `openai_api_key`.
 
 Provisioning from scratch on a new prod box:

@@ -386,6 +386,7 @@ unit environment. Added since a7f550d (`backend/app/core/config.py`):
 | `assistant_digest_model_id` | `""` | Model of the architect assistant's digest of confirmed items; empty = the workspace's default model. |
 | `assistant_context_window_tokens`, `assistant_replay_max_tokens`, `assistant_replay_max_turns` | `0`, `200000`, `12` | The architect assistant's replay budget. |
 | `model_context_windows` | `{}` | Input context windows by model-id substring, for models without one in the price table. |
+| `studio_ai_fix_enabled` | `false` | Studio **AI Fix**, which was on before and is **off after the upgrade**. Turning it on is not recommended until a security fix for this feature is released; see [setup.md](setup.md#code-generation-ai-fix). |
 
 Environment only: `LAUNCHPAD_SSO_SECRET_KEY` (a Fernet key for SSO client secrets;
 without it a key file `data/sso-secret.key` is created) and

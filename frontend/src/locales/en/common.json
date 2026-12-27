@@ -2451,6 +2451,7 @@
     "auth.forbidden": "Administrator access is required for this action.",
     "auth.open_console_refused": "This console has no authentication configured and refuses non-local requests. Set an operator password to enable the sign-in gate.",
     "studio.exec.disabled": "Local code execution is disabled in this deployment.",
+    "studio.ai_fix.disabled": "Studio AI Fix is turned off on this console.",
     "auth.route_unclassified": "This route has no authorization entry — it is refused until one is added.",
     "http.404": "Resource not found",
     "http.500": "Internal server error",
@@ -5151,8 +5152,8 @@
     },
     "fix": {
       "button": "AI Fix",
+      "disabled": "AI Fix is turned off on this console.",
       "unavailable": "AI Fix unavailable",
-      "checking": "Checking AI Fix availability…",
       "needsChatFailure": "AI Fix activates after a local chat response fails.",
       "fixing": "AI fixing…",
       "failed": "AI fix failed",

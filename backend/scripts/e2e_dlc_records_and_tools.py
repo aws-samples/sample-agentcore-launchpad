@@ -259,6 +259,9 @@ def codegen(admin: httpx.Client) -> None:
     check("codegen.status", res.status_code == 200 and "available" in status,
           f"{code(res)} backend={status.get('backend')} available={available} "
           f"reason={str(status.get('reason'))[:60]!r}")
+    if status.get("disabled"):
+        skip("fix_code.stream", "AI fix is turned off in this deployment")
+        return
 
     # a minimal single-node canvas + a deliberately broken snippet (one model call).
     # the fix-code stream frames a backend outage as an `error` event and still closes

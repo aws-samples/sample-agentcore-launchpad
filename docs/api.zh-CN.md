@@ -2174,8 +2174,8 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 |---|---|---|---|---|
 | `POST` | `/api/execute` | `perm:project.use` | project | 请求体 `{code, input_data?, openai_api_key?, bedrock_api_key?}` → `{success, output \| error, execution_time_ms}` |
 | `POST` | `/api/execute/stream` | `perm:project.use` | project | 同样的请求体 → 子进程 stdout 的 SSE，以 `[STREAM_COMPLETE:<seconds>]` 结尾 |
-| `POST` | `/api/fix-code/stream` | `perm:project.use` | project | 请求体 `{code, error, flow_data, graph_mode, input_data?}` → 编码 Agent 诊断与修复的 SSE |
-| `GET` | `/api/generate-code/status` | member | ws | 编码 Agent 后端是否可用（决定修复按钮是否可用） |
+| `POST` | `/api/fix-code/stream` | `perm:project.use` | project | 请求体 `{code, error, flow_data, graph_mode, input_data?}` → 编码 Agent 诊断与修复的 SSE。`studio_ai_fix_enabled` 未打开（默认关闭）时返回 `403 studio.ai_fix.disabled` |
+| `GET` | `/api/generate-code/status` | member | ws | 编码 Agent 后端是否可用（决定修复按钮是否可用）；AI 修复关闭时带 `disabled: true` |
 | `GET` | `/api/conversations` | member | project | Studio 对话会话 |
 | `POST` | `/api/conversations` | `perm:project.use` | project | 请求体 `{generated_code, flow_data, project_id?, version?, openai_api_key?, bedrock_api_key?}` → 会话。`project_id` 是 Studio 流程的 id，不是 Launchpad 项目 |
 | `GET` | `/api/conversations/{session_id}` | member | project | 会话历史 |

@@ -322,7 +322,8 @@ cd backend && uv run python scripts/migrate_pin_requirements.py --apply
 
 Studio 本地调试端点(`/api/execute`、`/api/execute/stream`,以及
 `/api/conversations` 多轮对话面)会在**服务器上运行调用方提供的 Python**。因此它们
-在**生产模式下默认禁用**,Studio 本地调试与 AI Fix 在生产环境不可用。设置
+在**生产模式下默认禁用**,Studio 本地调试在生产环境不可用。
+（[AI Fix](#代码生成ai-fix) 有单独的开关，在所有运行模式下默认关闭。）设置
 `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` 表示接受该风险。
 
 开发模式下子进程会拿到一份清洗过的环境(白名单,因此账本 URL、`LAUNCHPAD_*` 配置
@@ -414,11 +415,18 @@ Mantle 权衡同上)。如果配置了无凭证姿态却没有配置该网络,�
 #### 代码生成（AI Fix）
 
 Studio 的 **AI Fix** 会把执行失败的流程的生成代码、traceback 与校验错误交给一个编码
-agent，由它在临时工作目录里重写 `generated_agent.py`，再通过 SSE 回传。控制它的有四个
-配置项：
+agent，由它在临时工作目录里重写 `generated_agent.py`，再通过 SSE 回传。
+
+**该功能默认关闭**，在它的安全修复发布之前不建议打开。关闭时，Studio 的本地对话不显示
+AI 修复按钮，并在回复失败后说明已关闭；`POST /api/fix-code/stream` 在启动任何东西之前返回
+`403 studio.ai_fix.disabled`；`GET /api/generate-code/status` 返回
+`{"available": false, "disabled": true}`。Studio 的其他功能（编辑、本地对话、发布）不受影响。
+要打开它，在 `config/launchpad.yaml` 里写 `studio_ai_fix_enabled: true`，或在后端环境变量里设
+`LAUNCHPAD_STUDIO_AI_FIX_ENABLED=true`，然后重启后端。
 
 | 配置项 | 默认值 | 作用 |
 |---|---|---|
+| `studio_ai_fix_enabled` | `false` | 是否提供 AI Fix。打开之前请先看上面的说明。 |
 | `codegen_backend` | `claude` | 由哪个编码 agent 执行修复。目前只注册了 `claude`（Claude Agent SDK）；填入未注册的名字会让请求直接失败并列出已注册的名字，而不是静默回退。 |
 | `codegen_model` | `global.anthropic.claude-sonnet-5-5` | 该编码 agent 使用的模型。更强的模型单次修得更多，单次也更贵。 |
 | `codegen_timeout_s` | `180.0` | 一次 AI Fix 请求的端到端预算，含全部修复轮次。如果修复总在 agent 写完文件之前被打断，就调大它。 |
