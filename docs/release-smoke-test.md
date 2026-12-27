@@ -23,10 +23,10 @@ regression suite (`make verify` is), and passing it does not mean nothing broke.
 
 | | dev box | **prod box** |
 |---|---|---|
-| Instance | `i-0785d8d0b8b950448` | `i-040893f6e82e60bc7` (`agentops_launchpad`) |
+| Instance | `i-0785d8d0b8b950448` | `<prod-instance-id>` (`agentops_launchpad`) |
 | Region | us-west-2 | **us-east-1** |
 | Mode | `make dev`, login gate off | systemd, `LAUNCHPAD_RUN_MODE=prod` |
-| Entry | `localhost:5173` / `:8000` | https://dh5fx2s7uotew.cloudfront.net |
+| Entry | `localhost:5173` / `:8000` | `<prod-console-url>` |
 | Repo | `/home/ubuntu/workspace/agentcore_launchpad` | same path |
 
 Both live in the same AWS account (run `aws sts get-caller-identity` on the dev box to see
@@ -36,10 +36,14 @@ evaluation (see [Collisions](#collisions-check-before-you-start)).
 
 This runbook targets the **prod box**. Everything below assumes you are `ssh`'d into it.
 
+`<prod-host>`, `<prod-instance-id>`, `<key-file>` and `<prod-console-url>` are placeholders:
+ask the deployment owner for the actual values and substitute them in the commands below
+(`<prod-console-url>` includes the `https://` and has no trailing slash).
+
 ## Reaching the box
 
 ```bash
-ssh -i ~/workspace/4344-us-east-1.pem ubuntu@54.221.233.74
+ssh -i ~/workspace/<key-file> ubuntu@<prod-host>
 ```
 
 Four traps, all previously paid for:
@@ -94,8 +98,8 @@ A ledger-schema drift shows up as a startup `RuntimeError` in that journal — r
 every restart. Also confirm the console itself answers:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://dh5fx2s7uotew.cloudfront.net/   # 200
-curl -s https://dh5fx2s7uotew.cloudfront.net/api/overview                        # auth.required
+curl -s -o /dev/null -w '%{http_code}\n' "<prod-console-url>/"   # 200
+curl -s "<prod-console-url>/api/overview"                        # auth.required
 ```
 
 `auth.required` on a bare call is **correct** in prod mode — it is the auth gate working.

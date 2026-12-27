@@ -159,7 +159,7 @@ independent prod deployment; the bootstrap's validate-access stage refuses
 regions with foreign Launchpad resources, so it fails fast, but don't try.
 
 **Demo workspaces kept on this box** (beyond `default`): `lab-use2`
-(same-account us-east-2) and `spoke-use1` (cross-account 936038267572 through
+(same-account us-east-2) and `spoke-use1` (cross-account, shown here as 111122223333, through
 `LaunchpadWorkspaceRole`; deleting that account's `launchpad-workspace-role`
 CFN stack revokes hub access entirely). A workspace with ANY rows (even one
 failed job) cannot be detached; a `registered`/`failed`, agent-free one can be
