@@ -5591,6 +5591,8 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
     five minutes for one trigger; it counts as given up on, so saving the webhook sends it
     once more. The outcome stays in `last_detail` until it is delivered or the trigger is
     over, and never hides the breach.
+  - *A host that is down* is tried once per workspace and pass, as a try can hold the only
+    scheduler thread for 15 s. The other rules on it wait, without using an attempt.
   - *What is dropped.* A trigger that is over, once it was given up on, is over 24 h old
     (`LATE_NOTICE_MAX_AGE`: the rule was disabled or the server down), or has no webhook.
   - *The one possible repeat.* A send whose outcome was not recorded: the process died before

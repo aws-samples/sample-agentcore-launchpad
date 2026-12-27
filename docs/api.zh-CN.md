@@ -644,6 +644,7 @@ fired_at, state}`：`fired_at` 是这次触发的开始时间，与 `rule_id` �
 
 - 发送失败或被拒绝时，每次开启通知的评估都会重试，最多 12 次（约一小时的后台检查）。送达之前，
   `last_detail` 以 `webhook <结果>` 结尾。重新保存 `webhook_url` 会重新计数，并把待发通知发到新的 URL。
+- 某个主机连不上时，指向它的其他规则留到下一次评估再发，不计入尝试次数。
 - 请求已发出但没有收到响应（`ReadTimeout`、`ReadError`、`RemoteProtocolError`）时不会自动重发：接收端
   可能已经处理。规则触发期间，`last_detail` 会一直显示这个结果。如果确实没有收到，在触发期间重新保存
   webhook（URL 不变也可以），会再发送一次。

@@ -318,15 +318,23 @@ def _next_owed(rule: AlertRule) -> dict[str, Any] | None:
                  if notice["attempts"] < MAX_SEND_ATTEMPTS), None)
 
 
-def _deliver_owed(db: Session, rule: AlertRule, workspace_id: str) -> AlertRule | None:
+def _deliver_owed(
+    db: Session, rule: AlertRule, workspace_id: str, down: set[str]
+) -> AlertRule | None:
     """Send what the rule owes, oldest first, until one does not get through. Returns the
     rule as it then is, or None when it was deleted meanwhile.
+
+    `down` collects the hosts this pass could not reach. A try can take 15 s of the
+    scheduler's only thread, so the other rules on such a host wait for the next pass,
+    without using an attempt.
 
     The claim is committed before the send and the result after it. A process that dies
     in between, or a ledger that cannot be written for `SETTLE_RETRY_SECONDS`, therefore
     sends that notice again — preferred over losing it."""
     rule_id = rule.id
     while _next_owed(rule) is not None:
+        if webhook_safety.host_of(rule.webhook_url) in down:
+            return rule
         now = datetime.now(UTC)
         claimed = _lock_rule(
             db, rule_id,
@@ -343,6 +351,8 @@ def _deliver_owed(db: Session, rule: AlertRule, workspace_id: str) -> AlertRule 
             return rule
         db.commit()
         delivered, outcome = notify(rule, notice, workspace_id)
+        if outcome in webhook_safety.HOST_DOWN:
+            down.add(webhook_safety.host_of(rule.webhook_url))
         give_up = time.monotonic() + SETTLE_RETRY_SECONDS
         while True:
             try:
@@ -424,10 +434,11 @@ def evaluate_rules(
     evaluated: list[dict[str, Any]] = []
     inactive = _inactive_projects(db, {project_id for _, project_id in listed if project_id})
     failed = 0
+    down: set[str] | None = set() if notify_transitions else None
     for rule_id, project_id in listed:
         try:
             row = _evaluate_rule(db, workspace, rule_id, archived=project_id in inactive,
-                                 deliver=notify_transitions)
+                                 down=down)
         except SQLAlchemyError:
             # a ledger busy for too long, say: this rule waits for the next pass
             db.rollback()
@@ -455,9 +466,15 @@ def evaluate_rules(
 
 
 def _evaluate_rule(
-    db: Session, workspace: WorkspaceContext, rule_id: str, *, archived: bool, deliver: bool
+    db: Session,
+    workspace: WorkspaceContext,
+    rule_id: str,
+    *,
+    archived: bool,
+    down: set[str] | None,
 ) -> dict[str, Any] | None:
-    """One rule's part of a pass: its row, or None when it was deleted meanwhile."""
+    """One rule's part of a pass: its row, or None when it was deleted meanwhile. `down`
+    is `_deliver_owed`'s, or None for a pass that does not notify."""
     rule = _reload(db, rule_id)
     if rule is None:
         return None  # deleted since the list was read
@@ -477,8 +494,8 @@ def _evaluate_rule(
     if not rule.enabled:
         return rule_out(rule, skipped="disabled")
     rule = _record(db, rule, value, detail, last_checked_at)
-    if rule is not None and deliver:
-        rule = _deliver_owed(db, rule, workspace.id)
+    if rule is not None and down is not None:
+        rule = _deliver_owed(db, rule, workspace.id, down)
     return rule_out(rule) if rule is not None else None
 
 

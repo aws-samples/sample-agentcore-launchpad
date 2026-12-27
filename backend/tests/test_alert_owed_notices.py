@@ -595,3 +595,62 @@ def test_a_rule_reset_during_the_check_is_judged_again(client, world, rule_id, m
     background()
     background()
     assert len(world.posts) == 2
+
+
+# ── a host that is down ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("failure", ["refused", "no-dns", "hangs"])
+def test_a_host_that_is_down_is_tried_once_per_pass(client, world, monkeypatch, failure):
+    """Each try can hold the scheduler's only thread for 15 s. The other rules on that
+    host wait for the next pass, and a rule on another host is not held up."""
+    world.dns["dead.example"] = PUBLIC
+    dead = [second_rule(client, name=f"dead{i}", webhook_url=f"https://dead.example/{i}")
+            for i in range(4)]
+    alive = second_rule(client, name="alive", webhook_url=HOOK)
+    tries, hang, ok = [], threading.Event(), world.answer
+
+    def lookup(host, port, *args, **kwargs):
+        if host == "dead.example":
+            tries.append(host)
+            if failure == "no-dns":
+                raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+            if failure == "hangs":
+                hang.wait(10)
+        return world.getaddrinfo(host, port)
+
+    def answer(request):
+        if failure == "refused" and request.headers["host"] == "dead.example":
+            raise httpx.ConnectError("refused")
+        return ok(request)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(socket, "getaddrinfo", lookup)
+        patch.setattr(alert_service.webhook_safety, "DEADLINE_SECONDS", 0.3)
+        world.value, world.answer = 0.9, answer
+        for done in (1, 2):
+            background()
+            assert len(tries) == done
+        assert [body["rule_id"] for host, body in world.posts if host != "dead.example"] == [
+            alive]
+        # waiting costs no attempt
+        assert [stored(rule).owed_notices[0]["attempts"] for rule in dead] == [2, 0, 0, 0]
+    hang.set()
+    for thread in threading.enumerate():
+        if thread.name == "webhook-delivery":  # called off by httpcore's trace, not by a stub
+            thread.join(10)
+
+    world.answer = ok
+    world.posts.clear()
+    background()
+    background()
+    assert [body["rule_id"] for _, body in world.posts] == dead
+
+
+def test_one_bad_webhook_does_not_hold_up_others_on_its_host(client, world, rule_id):
+    """Every Slack hook is on one host: that one was deleted says nothing of the rest."""
+    other = second_rule(client, webhook_url="https://hook.example/other")
+    world.value, world.answer = 0.9, lambda request: httpx.Response(
+        404 if request.url.path == "/x" else 200)
+    background()
+    assert [body["rule_id"] for _, body in world.posts] == [rule_id, other]

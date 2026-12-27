@@ -1073,6 +1073,8 @@ delivers it:
 - A failed or refused delivery is tried again on each notifying evaluation, 12 times (about
   an hour of background checks). `last_detail` ends with `webhook <outcome>` until it is
   delivered. Saving `webhook_url` starts the count over and sends what is owed to the new URL.
+- When a host cannot be reached, the other rules on it wait for the next evaluation. That does
+  not use up an attempt.
 - A request that went out and got no answer (`ReadTimeout`, `ReadError`,
   `RemoteProtocolError`) is not repeated by itself: the endpoint may have acted on it.
   `last_detail` shows it for as long as the rule fires. If nothing arrived, save the webhook

@@ -67,6 +67,11 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     ),
 }
 
+# The host could not be reached: whatever is sent there next would only wait again.
+HOST_DOWN = frozenset({
+    "ConnectError", "ConnectTimeout", "TimeoutError", f"refused ({_REFUSALS['unresolvable'][1]})",
+})
+
 
 class WebhookRefused(Exception):
     """A URL the guard refuses, by `_REFUSALS` reason."""
@@ -103,6 +108,14 @@ def _validate(url: str) -> tuple[SplitResult, str, int, list[str]]:
     except PublicFetchError as exc:
         raise WebhookRefused(exc.reason) from exc
     return parts, host, port, addresses
+
+
+def host_of(url: str) -> str:
+    """`host[:port]` of a stored URL, "" when it has none."""
+    try:
+        return urlsplit(url).netloc.lower()
+    except ValueError:
+        return ""
 
 
 def check_webhook_url(url: str) -> str:
