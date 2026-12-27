@@ -22,8 +22,8 @@ infrastructure (CDK). It delivers:
 
 - **Four creation methods, one deploy pipeline.** Users create agents via
   **方式B — Managed Harness** (declarative `CreateHarness` — model, prompt,
-  tools, skills, memory; no code, no build), **方式C — Strands Studio**
-  (visual drag-and-drop canvas that generates Strands code),
+  tools, skills, memory; no code, no build), **方式C — Strands**
+  (the platform generates the Strands code from a form),
   **方式A — Other Agent SDK** (bring your own agent SDK — the Claude Agent SDK
   today — packaged into an ARM64 container image), or **BYOC — Bring Your Own
   Code** (upload a zip of your own agent code, or a Dockerfile build context,
@@ -182,8 +182,7 @@ Full API reference (sync + SSE streaming, Python): [docs/api.md](docs/api.md).
 ## Start and stop
 
 The root lifecycle scripts manage the platform backend and frontend as one
-local stack. The Strands Studio canvas is built into the platform console at
-`/create/studio`.
+local stack.
 
 ### Background development mode
 
@@ -265,14 +264,14 @@ For terminal-attached development, use `make dev` and stop it with `Ctrl+C`.
 |---|---|
 | `backend/` | FastAPI backend — deploy pipeline, invoke chain, evaluation & optimization, SQLite ledger |
 | `backend/app/routers/` | Console `/api` + public `/v1` endpoints |
-| `backend/app/deployer/` | Unified pipeline + per-method stages (harness, zip_runtime, container, studio, byoc) |
+| `backend/app/deployer/` | Unified pipeline + per-method stages (harness, zip_runtime, container, byoc; studio for existing agents) |
 | `frontend/` | React console (Vite) — Overview, Create Agent, Registry, Chat, Observability, Evaluation, Standards (Agent-DLC), Skill Lab, Governance |
 | `infra/` | AWS CDK app — the `launchpad-base` shared stack |
 | `vendor/skillopt/` | Vendored SkillOpt subset (skill evaluation & training engine; pin + patches in `LAUNCHPAD_DEVIATIONS.md`) |
 | `start.py`, `stop.sh` | Background local-stack lifecycle, health checks, PID ownership and logs |
 | `scripts/` | `bootstrap.py`, `teardown.py`, `dev.sh`, `verify.sh`, `i18n_check.py`, `i18n_zh_punct.py` |
 | `config/` | `launchpad.example.yaml` (committed); `launchpad.yaml` (generated, gitignored) |
-| `docs/` | Setup, API, architecture, troubleshooting, teardown, Studio integration |
+| `docs/` | Setup, API, architecture, troubleshooting, teardown |
 
 ## Docs
 
@@ -289,7 +288,7 @@ For terminal-attached development, use `make dev` and stop it with `Ctrl+C`.
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Verified gotchas and timings ([中文](docs/troubleshooting.zh-CN.md)) |
 | [docs/teardown.md](docs/teardown.md) | Demo resources vs shared infra cleanup ([中文](docs/teardown.zh-CN.md)) |
 | [docs/cross-account-workspaces.md](docs/cross-account-workspaces.md) | Managing a workspace in another AWS account: the spoke role template, StackSets, the trust boundary |
-| [docs/studio-integration.md](docs/studio-integration.md) | Strands Studio (方式C) integration |
+| [docs/studio-integration.md](docs/studio-integration.md) | Strands Studio agents after the canvas's retirement |
 | [docs/agent-runbook-dev.md](docs/agent-runbook-dev.md) | Agent-operable runbook: start/verify the stack in local dev mode |
 | [docs/agent-runbook-prod.md](docs/agent-runbook-prod.md) | Agent-operable runbook: prod-mode startup (launcher + systemd), update recipe, sandbox posture |
 

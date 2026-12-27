@@ -1,5 +1,7 @@
 # Playground attachment compatibility and proposed design
 
+> The Strands Studio canvas mentioned below has since been retired ([studio-integration.md](studio-integration.md)); this record is unchanged.
+
 Status: implemented and verified. The new Claude container's cloud deployment
 is blocked by the existing base-image vulnerability gate; its generated
 attachment entrypoint was separately verified through real Bedrock SDK calls.

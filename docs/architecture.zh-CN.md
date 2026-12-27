@@ -13,8 +13,8 @@ English: [architecture.md](architecture.md)
  Browser
  ┌─────────────────────────────┐
  │ Platform console  :5173     │
- │  Overview · Create (incl.   │
- │  Studio canvas) · Chat ·    │
+ │  Overview · Create ·        │
+ │  Agents · Chat ·            │
  │  Registry · Governance ·    │
  │  Evaluation                 │
  └──────────────┬──────────────┘
@@ -90,9 +90,9 @@ generate → package → provision → deploy → register
 流程中重启前的检查步骤。一个防漂移测试会解析 `create_app` 与 `starters` 字典，新增启动钩子
 或可恢复任务类型在清单完成分类之前都会让测试失败。
 
-| 阶段 | 方式B — harness | zip_runtime / 方式C — studio | 方式A — container | byoc — 自带代码 |
+| 阶段 | 方式B — harness | 方式C — zip_runtime（以及已有的 studio Agent） | 方式A — container | byoc — 自带代码 |
 |---|---|---|---|---|
-| **generate** | 从 AgentSpec 构建 `CreateHarness` 请求 | 渲染 Strands 模板(studio:原样适配用户代码) | 组装 ARM64 构建上下文(Dockerfile + `main.py` + `.claude` 脚手架) | *不生成代码。* 校验已暂存的上传(或 ECR 镜像),并把服务端核验的溯源信息(sha256、上传者、时间)写入 spec |
+| **generate** | 从 AgentSpec 构建 `CreateHarness` 请求 | 渲染 Strands 模板(studio:原样适配已保存的画布代码) | 组装 ARM64 构建上下文(Dockerfile + `main.py` + `.claude` 脚手架) | *不生成代码。* 校验已暂存的上传(或 ECR 镜像),并把服务端核验的溯源信息(sha256、上传者、时间)写入 spec |
 | **package** | *跳过*(无产物) | 解析 → 带 hash 的 lock → `--require-hashes` 安装 ARM64 wheels → zip → S3 | zip 上下文 → S3 → CodeBuild(docker build+push)→ ECR → 解析 digest → 扫描闸门 | `code_zip`:下载 → 安全解压 → 校验入口文件 → 为 linux/aarch64 解析 zip 内的 `requirements.txt`(带 hash 锁定)→ zip → S3;`container_source`:校验 Dockerfile → 与方式A 相同的 CodeBuild → ECR → digest → 扫描闸门;`container_image`:*跳过* |
 | **provision** | 复用共享执行角色 | 复用共享执行角色 | 复用共享执行角色 | 按 Agent 的最小权限角色(同一套机制) |
 | **deploy** | `CreateHarness` + 轮询 READY | `CreateAgentRuntime` + 轮询 READY | `CreateAgentRuntime(containerConfiguration)` + 轮询 READY | `CreateAgentRuntime`——`codeConfiguration`(用户选择的 Python 版本与入口;仅当部署包内含 ADOT 启动器时才使用它)或 `containerConfiguration`——+ 轮询 READY |
@@ -227,7 +227,7 @@ agent 全部卡死。而读不到的扫描——未启用扫描、API 报错、�
 | `/agents/new` | 三步向导;第一步是下文四张方法卡、一个通往导入页的按钮,以及系统预设卡片(安装 / 配置方式不变,位于方法卡下方) |
 | `/agents/import` | 发现现有 Runtime / Harness 资源 |
 | `/agents/:id` | Agent 详情(向导第三步视图:启动序列、版本、BYOC 来源、转换说明;部署中实时轮询;打开对话 / 可观测性 / 编辑链接)。在 `/agents/new` 发起的部署转为 active 后自动跳到这里 |
-| `/agents/:id/edit` | 预载该 Agent 的向导用于重新发布(系统预设打开共享编辑器,Studio Agent 转到 `/create/studio?agent=`) |
+| `/agents/:id/edit` | 预载该 Agent 的向导用于重新发布(系统预设打开共享编辑器,Studio Agent 打开设置页,见[下文](#strands-studio-agent画布已下线)) |
 
 ### 创建入口
 
@@ -236,7 +236,7 @@ agent 全部卡死。而读不到的扫描——未启用扫描、API 报错、�
 | # | 卡片 | `AgentSpec.method` | 说明 |
 |---|---|---|---|
 | 1 | **托管 Harness** | `harness` | 方式B —— 声明式,无构建产物 |
-| 2 | **Strands Studio** | `zip_runtime` | 方式C —— Strands 模板走 zip 快速通道;卡片内嵌链接进入 `/create/studio` 画布,画布以 `studio` 方式部署 |
+| 2 | **Strands** | `zip_runtime` | 方式C —— Strands 模板走 zip 快速通道 |
 | 3 | **其他 Agent SDK** | `container` | 方式A —— 自带 Agent SDK,经 CodeBuild 打包为 ARM64 容器 |
 | 4 | **自带代码** | `byoc` | 开发者自己编写的 Agent 代码——上传 zip(直连代码运行时或 Dockerfile → CodeBuild),或引用本账户私有 ECR 中的现有镜像——见下文 BYOC 小节 |
 
@@ -249,6 +249,18 @@ Agent 打包的是哪个 SDK,向导把它作为配置步骤上的二级选项。
 spec 也能被无歧义地读回,将来新增第二个 SDK 无需迁移已存 spec。目前**故意不对
 该字段做分派**:在类别出现第二个成员之前,`app/deployer/container.py` 与
 `app/templates/claude_sdk_agent/` 保持无条件实现。
+
+### Strands Studio Agent（画布已下线）
+
+Strands Studio 画布（`studio` 方式）已下线：`POST /api/agents` 会以 422 `agent.studio_retired`
+拒绝这个方式，画布页面、本地执行、本地对话与 AI 修复都已移除。用它创建的 Agent 仍是普通的 Runtime
+Agent：生成的代码（`spec.code`）与 Flow（`spec.studio_flow`）保留在台账中，列表、详情、对话、`/v1`、
+评估、金丝雀、门控发布、晋级、版本、可观测、重新部署、回滚与删除都和以前一样。
+
+「编辑」打开 `?view=edit`（`v2/pages/agents/StudioAgentSettings.tsx`）：下线说明、已保存的代码（可复制、
+下载），以及不改代码的重新部署。重新部署会原样提交已保存的 spec，只更改所选的网络或新填写的模型服务密钥。
+旧网址 `/create/studio` 打开创建页并显示说明，`/create/studio?agent=<id>` 打开该 Agent 的设置页。已保存的
+代码如何打包、如何改用代码方式继续开发，见 [studio-integration.md](studio-integration.md)。
 
 ### 文件系统（`AgentSpec.filesystem`）
 
@@ -540,8 +552,7 @@ Agent 下次重新发布时会挂上 `/mnt/workspace`，除非用户将其关闭
 
 **控制台。** V2 向导的网络步骤（`NetworkSection`）覆盖每种方式，包括 Harness 快速创建的高级选项。
 `GET /api/network-profiles` 标记了可选的 `is_default` 配置时，新 Agent 默认使用项目的默认配置档；审阅步骤
-对每种方式都显示网络（「公网」或配置档）。Studio 发布对话框提供同样的选择，重新发布时带上已存储的网络
-（spec 会被整体替换）。
+对每种方式都显示网络（「公网」或配置档）。Studio Agent 的设置页在重新部署时提供同样的选择。
 
 ### BYOC —— 自带代码
 
@@ -1523,7 +1534,7 @@ Agent 会部署成功并进入 ACTIVE,但首次调用报 `401 access_denied`;该
 此字段出现之前写入的 spec。控制台表单的各方式同样默认 `bedrock`,默认模型为
 Kimi K3（`global.moonshotai.kimi-k3`，全球推理配置文件；2026-11-04 之前是 GLM-5.3），`AgentSpec` 的默认值也是它；harness 与 zip 仍可切换到 Mantle
 (`frontend/src/lib/agent-spec.ts` 中的 `MODEL_SOURCE_BY_METHOD`)。Claude Agent SDK
-方式则默认取清单中第一个 Claude 模型，后端也会为未指定模型的 container spec 使用 `global.anthropic.claude-sonnet-5-5`（`CLAUDE_SDK_DEFAULT_MODEL_ID`）。意图归类与回答建议使用各自的平台模型；Strands Studio 画布对未指定模型的节点保留 Claude 兜底（改动会改变已有流程），新拖入的节点默认使用配置的 Agent 默认模型（Kimi K3）。控制台提供的模型清单位于
+方式则默认取清单中第一个 Claude 模型，后端也会为未指定模型的 container spec 使用 `global.anthropic.claude-sonnet-5-5`（`CLAUDE_SDK_DEFAULT_MODEL_ID`）。意图归类与回答建议使用各自的平台模型。控制台提供的模型清单位于
 `frontend/src/lib/models.ts`,清单第一项即默认模型。
 
 **Harness(方式B)** —— 两种来源使用 `HarnessModelConfiguration` 联合类型中
@@ -1538,7 +1549,7 @@ Bedrock 上使用 GPT-6,要用 `global.`/`us.` 前缀的 profile id 配合 `conv
 有意不使用 —— 它们都需要一个 Launchpad 从未创建的 AgentCore Identity API Key
 凭证提供方 ARN。
 
-**Zip / Strands Studio(方式C)** —— 模型是作为参数传给 `Agent(model=...)` 的,
+**Zip(方式C)** —— 模型是作为参数传给 `Agent(model=...)` 的,
 因此来源会改变**生成的代码**。裸字符串 ID 会被解析为 Converse 调用,所以
 `mantle` 会改为渲染一个显式的模型对象
 (`app/templates/strands_agent/main.py.tmpl::build_model`):
@@ -1559,27 +1570,12 @@ OpenAIResponsesModel(bedrock_mantle_config={"region": MANTLE_REGION}, model_id=M
 - Mantle 模型托管在 **`us-east-1`**,而不是 Runtime 所在的 Region。可用
   `LAUNCHPAD_MANTLE_REGION` 覆盖;默认值是 `us-east-1`,绝不使用 `AWS_REGION`。
 
-`/create/studio` 画布对每个节点同样输出这两种形式:节点未填 `apiKey` ⇒
-`bedrock_mantle_config`;显式填写 Key ⇒ 沿用今天的
-`client_args={"api_key": …, "base_url": …}` 覆盖形式,因此已带 Key 发布的
-Flow 生成的代码与之前逐字节一致。SDK 禁止两者同时出现,而三个画布代码生成器
-共用同一个输出函数(`frontend/src/studio/lib/models.ts` 中的
-`mantleModelArgs`)。
-
-画布上新拖入的 Agent 节点默认使用原生 Bedrock 上的 GPT-6 Sol(`DEFAULT_NEW_AGENT_MODEL`,
-即 `BEDROCK_MODELS` 的第一项),与新建 Agent 向导一致;切换 provider 即可改用 Mantle。
-在 Bedrock provider 下,OpenAI GPT id(`isBedrockOpenAiGpt`)由 `gptBedrockModelConfig`
-生成代码。推理强度放在 `additional_request_fields` 的
-`{"reasoning": {"effort": low|medium|high}}` 中(Claude 专有的档位会降为 high),与
-harness 发送的 Converse 结构相同。GPT 节点不会生成 Claude 的自适应思考块和缓存参数。
-Claude 与 Mantle 节点生成的代码保持不变。
-
-**Studio 执行角色按 Flow 授权。** 画布发布时不传 `model_id`,因此 `spec.model_id`
-始终是 `AgentSpec` 的默认值。对 `method == "studio"`,`app/services/agent_iam.py`
-中的 `allowed_model_resources` 会授权 Flow 中 agent、orchestrator、swarm 节点用到的
-每个原生 Bedrock 模型。未填 id 的节点按代码生成的回退值(`DEFAULT_MODEL_ID`)授权。
-只要有节点使用 Mantle provider,就会加上 Mantle 相关语句(`uses_mantle`)。在此之前,
-使用非默认模型的 Flow 能正常部署,但会在首次调用时被拒绝。
+**Studio Agent 的执行角色按已保存的 Flow 授权。** 它的 spec 不带模型，因此 `spec.model_id`
+始终是 `AgentSpec` 的默认值。对 `method == "studio"`，`app/services/agent_iam.py` 中的
+`allowed_model_resources` 会授权 Flow 中 agent、orchestrator、swarm 节点用到的每个原生
+Bedrock 模型。未填 id 的节点当时按画布的回退模型 `studio_fallback_model_id` 生成；重新部署时
+角色按这个设置授权，所以请保持创建这些 Agent 时的取值。只要有节点使用 Mantle provider，就会
+加上 Mantle 相关语句（`uses_mantle`）。
 
 A2A zip Agent 使用另一个没有 Mantle 分支的模板,因此向导会将其固定为
 `bedrock` 并隐藏该选择器。其他 Agent SDK(container)入口同样固定为
@@ -2162,7 +2158,7 @@ span 仍为 `ALLOW`（请求已授权），子 Policy span 为 `DENY`，因此�
 
 **页面按需加载。** 除首页(index)路由之外，同一张表里的每个模块都是一个 `React.lazy`
 边界:入口 chunk 只带外壳——React、路由、i18n、共享组件与 `lib/api` 层——某个路由的代码
-只在真正导航到它时才下载。于是 Studio 画布（`@xyflow/react` 加 monaco loader）、
+只在真正导航到它时才下载。于是 Agent IDE 的 monaco loader、上下文关系图的 `@xyflow/react`、
 markdown/highlight 栈以及另外十二个页面都不再出现在首次访问里:入口 chunk 从 1,936 kB
 降到约 600 kB（压缩前的 minified 体积），旁边是每个页面各自的 chunk，以及供 Chat 与可观测
 会话详情共用的一个 `Markdown` chunk。`Overview` 与 `NotFound` 仍然是静态导入:给首页路由
@@ -2190,7 +2186,7 @@ DCV live-view chunk（它本来就是懒加载的，见 `pages/governance/ToolsV
 - **进入控制台前的页面。** 登录／注册（`auth/AuthGate.tsx`）、会话与 Workspace 加载动画以及「未分配 Workspace」提示页（`workspace/WorkspaceProvider.tsx`）使用所选控制台的外观：选择 V3 后使用 V3（`v3/AuthFrame.tsx` + `v3/auth.css`，深色「指挥中心」底色），默认以及选择经典版时使用 V2（`v2/AuthFrame.tsx` + `v2/auth.css`）。登录与注册表单共用一套，类名带上对应控制台的前缀。「未分配 Workspace」提示页在 V3 下有原生页面（`v3/NoWorkspace.tsx`：等待授权状态、退出登录和公开公告列表，均为 V3 面板）；V2 和经典版仍使用内嵌经典公告组件的 V2 页面。
 - **V2 中的经典模块。** 经典路由组通过 `App.tsx` 中的 `ConsoleShell` 渲染：默认是经典 `<Shell />`，选择 V2 后改为 `<V2Shell classic />`。因此 `/chat`、`/agents/…`、`/registry` 在两套控制台中 URL 不变，模块间链接无需改动，切换时停留在当前页面（只有没有经典对应页的原生 `/v2` 页面会回到 `/`）。经典页面的样式完全基于 `theme/tokens.css` 中的变量（原先写死的底色与叠加色也改为变量：`--field`、`--code-bg`、`--on-amber`、`--amber-rgb`、`--tint-rgb`、`--bg-rgb` 等）；`v2/v2-classic.css` 在 `body.v2-body` 上把这些变量改指向 V2 配色（使挂载到 body 的提示与弹窗同样生效），并在经典页面的内容容器 `.v2-classic` 下做形状微调。
 - **样式隔离。** `v2/v2.css` 的所有规则都限定在 `.v2`（外壳根节点）或 `body.v2-body` 下；后者仅在 V2 外壳挂载期间加到 `<body>` 上，用于屏蔽经典版的深色背景与噪点。经典主题不受影响；V2 使用自己的组件库（`v2/ui.tsx`：按钮、标签、筛选下拉、搜索、表格与分页、卡片、向导步骤、弹窗、抽屉、描述列表、KPI、提示），不复用经典组件。
-- **Agent 管理（原生）。** `/v2/agents`（`v2/pages/Agents.tsx`）列出工作区内的 Agent，每行按经典版的权限规则显示操作；`?view=detail&id=` 展示基本信息、五阶段部署流水线与任务日志（部署中自动轮询）、AWS 版本与端点、BYOC 制品、转换来源和知识库；`?view=new` 是创建向导（`v2/pages/agents/AgentWizard.tsx`）。向导完整配置**托管 Harness**，提交的 `AgentSpecInput` 与经典向导为该方式构建的完全一致（目录数据来自 `registryAttachables()`、托管知识库列表与记忆资源）；Strands、其他 Agent SDK 与自带代码转到经典向导 `/agents/new?method=…`，经典向导据此直接打开已预选该方式的配置步骤。编辑、导入、系统预置与 Studio 画布仍使用经典页面。选择 V2 后，经典的 `/agents` 与 `/agents/:id` 会重定向到原生页面（`App.tsx` 中的 `AgentsRoute`），因此其他模块的链接以及经典向导部署后的跳转都会落到原生页面。
+- **Agent 管理（原生）。** `/v2/agents`（`v2/pages/Agents.tsx`）列出工作区内的 Agent，每行按经典版的权限规则显示操作；`?view=detail&id=` 展示基本信息、五阶段部署流水线与任务日志（部署中自动轮询）、AWS 版本与端点、BYOC 制品、转换来源和知识库；`?view=new` 是创建向导（`v2/pages/agents/AgentWizard.tsx`）。向导完整配置**托管 Harness**，提交的 `AgentSpecInput` 与经典向导为该方式构建的完全一致（目录数据来自 `registryAttachables()`、托管知识库列表与记忆资源）；Strands、其他 Agent SDK 与自带代码转到经典向导 `/agents/new?method=…`，经典向导据此直接打开已预选该方式的配置步骤。编辑、导入与系统预置仍使用经典页面。选择 V2 后，经典的 `/agents` 与 `/agents/:id` 会重定向到原生页面（`App.tsx` 中的 `AgentsRoute`），因此其他模块的链接以及经典向导部署后的跳转都会落到原生页面。
 - **在线评估与实验（原生）。** 在线评估配置是评估任务的“持续评估”标签（`/v2/eval/tasks?tab=online`，`v2/pages/online/`，共享规则在 `v2/online.ts`；不再有单独的“在线评估”菜单）。该标签管理全部在线评估配置，包括归属于 Agent、归属于实验（只读）与外部创建的配置，覆盖现有评估配置和历史报告配置。归属于实验的配置按 API 的 `parent` 说明归属：标签显示“A/B 实验”或“金丝雀”，Agent 列回退为该记录的 Agent；详情页写明是哪条记录、给哪部分流量打分（A/B 实验的两组，金丝雀的对照或候选版本），并直接链接到该记录（`parentLink`；记录已不存在时链接到其列表标签），记录已清理或已不存在时另有一行说明这是清理遗留的配置。该标签包括：列表支持按模式、归属、执行状态筛选，默认只显示归属于 Agent 的配置，配置处于 CREATING/UPDATING/DELETING 时自动轮询；详情页（`?view=detail&kind=online&id=`）在评分模式下展示服务端按评估器聚合的结果、趋势与评判记录，在洞察模式下展示定时与按需生成的洞察报告（抽屉查看详情）；新建与编辑表单（`?view=new&strategy=continuous`，复制用 `from=online:<id>`，编辑为 `?view=edit&kind=online&id=`）支持过滤条件，保存时只提交变更的字段（`api.v2UpdateOnlineConfig`，PATCH）。旧的 `/v2/eval/online` 链接会跳转到对应的标签或子页面（`v2/pages/tasks/urls.ts` 中的 `onlineToTasksUrl`），⌘K 面板仍能用“在线评估”搜到该标签。`/v2/eval/experiments`（`v2/pages/Experiments.tsx`）重做了配置实验：列表、`?view=new`（选择 Agent、轨迹就绪度、基线评估）以及 `?view=detail&id=`，每个步骤一张阶段卡片（推荐 → Bundle → 网关/A-B → 流量 → 判定/发布 → 清理），提交的操作与经典页面相同。已清理或失败的实验仍以只读方式展示每个阶段的结果（推荐对比、Bundle、网关/A-B、流量、判定指标、清理记录）：这些都是账本中的产物（`Experiment.artifacts`，按阶段合并写入，清理时不会删除），不依赖读取 AWS。每个实验的推荐选项状态放在 `lib/experiments.ts`，与经典页面共用。运行时金丝雀是第一个、也是默认的标签（`mode=canary`；配置实验标签为 `mode=configuration`，其 `?view=new|detail` 子页面无需 `mode` 即可打开；`v2/pages/canary/`）：包括列表、`canary=new`（选择当前版本 Agent，编辑候选版本提示词或 Studio 代码，并接收实验发布后传来的 `champion=` / `sourceExp=`），以及 `canary=<id>` 详情页：设置阶段加上每个放量档位一张卡片（90/10 → 50/50 → 1/99：发送流量、判定、放量或全量发布，未达显著时需二次确认），另有回滚与清理。**Harness 金丝雀**（`artifacts.kind = "harness"`，`optimization/canary_harness.py`）不铸造候选版本，而是对同一个托管 Harness 的两个已有版本作 A/B：`canary=new` 选择对照版本（默认第一个）与最新版本（`DEFAULT` 已在服务它）对比。Harness ARN 不能作为 `http.agentcoreRuntime` Gateway 目标（该字段校验 `runtime/` ARN），因此 Setup 固定两个 Harness 端点（`ctl<id6>` → 对照，`trt<id6>` → 实验），各用一个 HTTP **passthrough** 目标接入（`protocolType CUSTOM`，经网关角色以 SigV4 `bedrock-agentcore` 签名，端点为 `https://bedrock-agentcore.<region>.amazonaws.com/harnesses/invoke`，`harnessArn` 与 `qualifier` 作为静态查询参数），为专属网关开启追踪投递，并用该端点遥测上的在线评估为每个变体打分（`service.name = harness_<harnessName>.<endpoint>`，日志组 `/aws/bedrock-agentcore/runtimes/<backingRuntimeId>-<endpoint>`，会预先创建，因为 CreateOnlineEvaluationConfig 不接受不存在的日志组）。2026-09-30 实测：客户端把 InvokeHarness 的 JSON 请求体 POST 到 `<gatewayUrl>/<target>/`（加 `/invocations` 会 404；末尾的斜杠不可省略：裸的 `/<target>` 虽然也返回 200，但会绕过 A/B 测试的 `gatewayFilter` `/<target>/*`，所有会话都不会被归属和打分）；网关角色以 harness ARN 上的 `InvokeAgentRuntime` 鉴权（CDK 在 `harness/*` 上授予它和 `InvokeHarness`）；Harness 的 span 带有网关的 `routing_experiment_variant_name`，因此 `GetABTest` 能给出分变体结果。向**两类**金丝雀回放数据集时都改为**成对**进行（`canary_harness.PAIRED_MODE`，`canary_service._paired_traffic`）：每道题同时发给两个端点——Harness 用带 `qualifier` 的 InvokeHarness；Runtime 金丝雀用 InvokeAgentRuntime，`qualifier` 为其 stable（当前版本）或 treatment（候选版本）命名端点，调用因此落在该端点自己的日志组中，由按端点配置的在线评估打分。每侧一个新会话，带金丝雀流量的 runtime user id 和按 Agent 隔离的合成记忆 actor（`scoped_actor(agent, "canary-traffic")`）；同时在途的调用不超过 `TRAFFIC_MAX_CONCURRENCY`，偶发错误重试一次，预算终止时整对跳过，失败的一侧记在该题上。网关的随机分流因此不会再让两个版本拿到不同的题目组合（issue #298：在 90/10 下按权重回放 50 条 prompt，Runtime 候选版本只拿到 2 个会话），也不需要重复回放同一份数据集。只有真实平台流量仍经网关按当前档位的权重分流，因此放量仍能限制真实流量进入候选版本的比例。Runtime 一侧的调用逐次计费：运行时报告用量时按实际 token 计，否则按该 Agent 的单轮估算记一条 `job_estimate`。成对回放上线前记录的 Runtime 轮次（按权重发送、没有 `mode` 的流量记录）仍按 `GetABTest` 判定；在这样的轮次中追加流量会新增一条成对记录，此后判定只读取成对记录。判定按会话 id 从两个变体的在线评估结果中读取分数（每个端点 100% 采样、不按变体过滤），等到 90% 的题两侧都打完分（上限 30 分钟，评审延迟约 10 分钟），再按评估器比较：两侧均值、平均差、候选版本更好/更差/持平的题数（考虑评估器方向），以及双侧配对符号翻转检验的 p 值（非零差值不超过 16 个时精确枚举，更多时用固定种子的蒙特卡罗）；逐题明细随判定保存。两类金丝雀都在创建时选择评估器（`online_evaluators`，默认 GoalSuccessRate + Helpfulness；可选内置评估器和不依赖标准答案、使用数值评分的自定义评审，最多 10 个，不合规时在写入任何记录前返回 400），并可指定一个 `primary_evaluator`，由它单独决定判定的胜负、显著性和样本量——V2 的创建流程总会带上它（默认取第一个选中的自定义评审，否则取 GoalSuccessRate），其余评估器在页面上作为参考。成对分数按评估器 ARN 末尾的 id 归属（自定义评审的评估名称不等于其 id），90% 的等待覆盖所配置的全部评估器，到上限仍无分数的评估器会标为未评分（主判定评估器未评分时判定为 `insufficient-data`）。不指定主判定评估器时，由全部评估器的聚合结果判定（`compute_verdict`）。两种方式下，只有**每一侧**都至少有 `min_n`（3）个样本时才能判出胜负或平局——主判定评估器看它自己的样本数，聚合判定看各评估器中每一侧的最大样本数（它们评的是同一批会话，相加会把 2 个会话 × 2 个评估器算成 4 个）——判定在合计的 `n` 旁同时给出 `n_control` / `n_treatment`；否则为 `insufficient-n`。该门槛与配置捆绑实验共用；此前按合计 `2 × min_n` 判断，对照 47 个、实验 2 个会话也能通过，由 2 个会话的正负决定胜负。成对判定两侧样本数相同，因此需要 3 对。要更多证据，应增加数据集里的题目，而不是增加回放次数。全量发布只改台账（实验版本已是 `DEFAULT`），并且可以在 **50/50** 由成对回放得出 `treatment-wins` 或 `tie` 后直接执行——Harness 金丝雀不论判定来自哪种回放都可以，Runtime 金丝雀在 50/50 由旧的按权重路径得出的判定则不行（`canary_service.early_complete_allowed`，并作为 `early_complete_allowed` 出现在金丝雀 API 输出中，控制台直接读取该规则而不自行推导；平局或不显著的胜出仍需二次确认，对照胜出和证据不足仍被阻止）：成对回放已让两个版本回答了每一道题，1/99 只会把同一批题再回放给同样两个端点，并不增加对比证据。90/10 一档对两类金丝雀同样可选：创建请求带 `start_stage: 1`（`canary=new` 和架构助手第 4 步中的“放量计划”复选框；`canary=new` 默认勾选即先跑 90/10，架构助手第 4 步默认不勾选、直接从 50/50 开始）时，A/B 测试直接以 50/50 开启；`start_stage` 大于 1 返回 422。对 Harness，实验版本已是 `DEFAULT`，90/10 并不限制影响范围，只会让实验组样本很少。对 Runtime 金丝雀，这是有实际代价的可选项，取消勾选时页面会给出警告：A/B 测试一建立，网关路由就会把该 Agent 一半的平台调用送进从未服务过生产的候选版本；在成对回放下，先跑 90/10 只多一轮，不会减少样本。Runtime 金丝雀把该选择存为 `artifacts.start_stage`（仅在大于 0 时写入），Harness 存在 `artifacts.harness` 下。`setup.start_stage` 与 `complete.completed_at_stage` 记录从哪一档开始、从哪一档完成，详情页把范围之外的档位标为已跳过。Harness 金丝雀回滚会重新发布对照版本的行为（按该版本 GetHarness → UpdateHarness，生成新版本），清理还会删除两个 Harness 端点和追踪投递。Harness 金丝雀运行期间，平台对该 Agent 的非流式调用经由其网关（失败时回退到对照端点）。架构助手的“下一步”面板（`v2/pages/assistant/NextSteps.tsx`）把它作为第 3 步（基于该 Agent 在任意数据集上的一次无错误运行生成 AI 优化建议——AgentCore 或 `gepa_lite`，默认最新一次；其他运行生成的建议——包括已接受的——列在下方；接受时先在可编辑的对话框里审阅提示词，再用审阅后的文本以新版本重新发布 Harness）和第 4 步中的“金丝雀实验”（`HarnessCanary.tsx`）。选择 V2 后，经典的 `/evaluation?view=online|experiment` 会映射到这两个页面（`App.tsx` 中的 `EvaluationRoute`：`oe=<id>` 转为“持续评估”的 `view=detail&kind=online&id=`，`oe=new` 转为持续评估的新建表单，`exp=` 转为 `view=detail&id=`）；V2 侧边栏不再进入经典评估页及其分区导航。
 - **原生 V2 页面。** 工作台（`/v2`）、Agent 管理（见上）与 Agent 评估模块：数据中心 `/v2/eval/data`（Agent 轨迹 = 可观测轨迹及轨迹 / 会话详情、数据集及记录编辑，以及“复制所选到新数据集”——按原样复制所选记录，含断言、每一轮与期望工具轨迹，并写入 `metadata.copied_from`——数据处理 Pipeline）、评估任务 `/v2/eval/tasks`（一次性运行，以及“持续评估”标签中的在线评估配置）、评估总览 `/v2/eval/insights`、评估器 `/v2/eval/evaluators`。子页面遵循控制台约定，用同一路由的 `?view=` 状态表示（`view=new|detail|edit|trace|dataset|pipeline…`）。侧边栏其余入口（Agent 开发、运行、实验、系统管理）是在 V2 外壳中渲染的经典模块，直到完成原生重做。
 - **评估任务按运行方式涵盖两类资源。** 批量评估运行是一次性任务（时间窗口、手选会话或数据集回放，一次性评估；`name` / `description` 存在运行行上），列在“一次性评估”标签（`TaskList`，只含运行；旧在线配置已生成的按需洞察报告也是一条运行，`dataset_name` 为 `online:<configId>`，它只出现在该配置的“报告”面板里）；在线评估配置是持续任务（采样比例、会话超时），列在“持续评估”标签（见上）。新建入口只有一个：顶部的策略切换（`pages/tasks/StrategySwitch.tsx`）在运行向导（`TaskWizard`）与在线评估配置表单（`OnlineEditor`）之间切换，并带上所选 Agent。首页（及其上手清单）与评估总览仍把两者读成同一个 `V2Task` 列表（`v2/tasks.ts`：运行加上 Agent 所属的配置——评估总览只取 scores 模式的配置——其 description 作为任务名），状态统一映射为排队中 / 运行中 / 已完成 / 失败 / 已停止 / 已暂停，并各自打开自己的详情页。一次性任务可选择失败分析和其他评估器；任务详情并列显示失败快照与评分。历史洞察任务仍可查看。运行列表把评估类型放在评估器下方（并提供筛选）；为保持在八列以内，更新时间放在创建时间下方，操作列固定在右侧。
@@ -2211,7 +2207,7 @@ DCV live-view chunk（它本来就是懒加载的，见 `pages/governance/ToolsV
 - **已重做的模块（第三、四批：评估、学习、管理）。** `/v3/insights`、`/v3/intents`、`/v3/data`（链路、数据集、流水线；链路与数据集视图）、`/v3/evaluators`（列表、详情与 LLM 评审/派生/代码评估器编辑器）、`/v3/tasks`（失败优先的运行列表、运行详情，以及与 V2 相同处理 pass^k 和 `confirm_cost` 的新建向导）、`/v3/online`（列表、详情、编辑器）、`/v3/experiments`（实验与灰度看板）、`/v3/standards`（Agent-DLC 全部九个视图；放行门本身链接到 `/v3/gate`）、`/v3/skill-lab`（首页与评估运行）、`/v3/users`、`/v3/workspaces`（列表，以及含初始化、级别、授权、清除的详情）、`/v3/identity`（管理员的连接页与 Gateway 目标）、`/v3/fleet`、`/v3/announcements`、`/v3/videos` 和 `/v3/video-management`。`v3TwinOf` 通过 `v3/nav.ts` 中的 `MODULES` 表映射这些页面，表中按 V2 路径列出 V3 页面已重做的 `view=`。对于状态机庞大、又没有数据可以验证重写的流程（实验/灰度的详情与启动、技能实验室的编辑器与向导、少数结果表与选择器），V3 页面把 V2 组件嵌入 `.v2.v3-host` 容器中使用，从而沿用 V2 自身的检查。仍完全承载的有：智能体向导及智能体详情/编辑/身份、注册中心的注册/编辑/消费者视图、新建知识库、架构助手的对话工作台、记忆资源与数据集/流水线编辑器、Cedar 策略与限流编辑器、Gateway 详情，以及注册工作区。
 - **新手引导（`v3/onboarding/`）。** 指挥中心上的「启动序列」：工作区就绪 → 首个智能体上线 → 第一次对话 → 第一次评估 → 设置放行门，每一步都根据实际存在的数据判断是否完成（`launchSteps`，有单元测试），而不是靠点击打勾；关闭后按工作区隐藏，全部完成后折叠为一行。首次进入时的「导览」依次高亮一个区域（⌘K、启动序列、需要你处理的队列、信号颜色、功能模块侧栏、帮助），可用键盘操作、可跳过，只自动出现一次（`launchpad_v3_tour_done`）。「术语解释」复用 V2 的 `glossary.*` 文案：行内 `Term` 提示、术语表对话框，以及 ⌘K 中每个术语一条入口。侧栏沿用 V2 的业务 / 专家模式（`lib/nav-mode.ts`），只是显示筛选，⌘K 和 URL 仍可到达每个页面。顶栏的「?」菜单可重新打开导览、启动序列和术语表。
 - **菜单设置（`/v3/menu-settings`，`services/nav_settings.py`）。** 管理员可以把菜单项从**所有人**（包括管理员）的侧栏和 ⌘K 里隐藏。列表存在一条工作区无关的 `platform_settings` 行（`nav_hidden_modules`）里，有三类键：模块菜单项映射到 V3 页面之前的路径（`/v2/skill-lab`、`/v3/costs?view=project`，即 `V3NavItem.railKey`）；固定入口指挥中心 `/v3` 和放行门 `/v3/gate`（`PINNED_HIDEABLE`；智能体和对话不能隐藏）；指挥中心区块启动序列 `/v3?section=launch` 和轮到你 `/v3?section=turn`（`HOME_SECTIONS`）。`GET /api/nav/hidden-modules` 所有账号可读：除组织管理员外，外壳为每个账号读取它，先套 `withoutHidden()` / `withoutHiddenPinned()`，再做业务 / 专家筛选，并通过 `HiddenNavContext`（`v3/hiddenNav.ts`）把集合交给页面，`V3Home` 据此省略被隐藏的区块（导览会跳过它们的停靠点；启动序列被隐藏时，“?”菜单也不再显示它）。`PUT` 只有管理员可写（`ADMIN_DATA`，组织管理员不行），并记审计 `console.nav_hidden`。只给管理员的菜单项既不在可选范围内，也永远不会被过滤，所以管理员始终能通过菜单设置撤销选择。隐藏指挥中心只去掉它在侧栏和 ⌘K 里的入口，`/v3` 和品牌链接仍能打开它。页面的“快速设置”有两个精确预设，只填充草稿，保存后才生效：**Normal** = `NORMAL_HIDDEN`（`/v2/environments`、`/v2/issues`、`/v2/promotions`、`/v2/eval/standards`、`/v3/gate` 和两个区块），**Full** = 不隐藏任何项；`menuMode()` 只按页面提供的键判断，显示 Normal / Full / 自定义。**默认就是 Normal**：这一行从未保存过（`updated_at` 为空）时，控制台按 `NORMAL_HIDDEN` 显示（`effectiveHidden()`）；保存过之后严格按保存的列表（空列表即 Full）。放行门被隐藏时，指挥中心进入**无放行门模式**：不读取发布状态，去掉放行门相关的文案、发布状态覆盖提示、队列里的放行条目和“发布”列。它和业务 / 专家模式一样只是显示筛选，不是权限：不关闭任何路由，读取失败时什么都不隐藏。V2 外壳的侧栏和 ⌘K 套用同一份列表（以及同样的 Normal 默认值；`navGroupsFor` / `palettePages` 经 `isHiddenEntry` 按菜单项的 `/v2` 路径过滤），所以切回 V2 后被隐藏的菜单项不会再出现。
-- **故事线（`v3/story/`，storyline-ux）。** 控制台按 workshop 的故事线组织（定义 → 构建 → 评估 → 发布 → 观测 → 反馈）。步骤是代码常量（`stories.ts` 中的 `AGENT_STORY`）；每一步从唯一的动作表 `NEXT_ACTIONS`（`actions.ts`）引用页面动作，注明由哪个角色完成，并用 `done` 谓词判断 `GET /api/agents/{id}/story` 返回的事实（缓存 30 秒）。当前步是第一个未完成且非可选的步骤；后面的步骤变淡但仍可进入。在此之上：关键操作（判据表发布 / 签署、封存黄金集、评估完成、部署出候选版本、放行报告、签署放行、关闭 Issue）成功后，用停留的**下一步提示卡**取代成功 toast，直到用户关闭；智能体详情页显示**旅程条**（每章一段，显示「继续」或「等待 {角色}」）；带 `?agent=` 进入故事线上的页面时，页头显示**位置提示**（`StoryHeader`）；首页按 `GET /api/me/next-steps` 列出**轮到你 / 等待别人**；空状态列出缺少的步骤（`Prereqs`，由 `AGENT_STORY` 推出）；错误信封带 `next` / `needs`，由 `ErrorCallout` 显示为要去的那一步；Agent-DLC 术语卡片（`terms.ts`）链接到用到该术语的步骤。`/v3/create` 默认打开**选型助手**（三个问题 → 推荐的方式，附原因 / 代价 / 备选，表驱动，见 `pages/create/chooser.ts`）。MCP 服务器与系统预置不在故事线上。启动页的「其他构建方式」面板（`pages/create/OtherWays.tsx`）列出其余的 Strands / SDK / 自带代码 / MCP 路径、助手、Agent IDE 与导入；它不再链接 Strands Studio 画布和系统预置；选型助手的「从现成的开始」面板（`pages/create/NewAgentChooser.tsx`）也去掉了系统预置卡片，只保留模板市场。二者仍可通过 `/create/studio` 与 `/agents/new` 访问。
+- **故事线（`v3/story/`，storyline-ux）。** 控制台按 workshop 的故事线组织（定义 → 构建 → 评估 → 发布 → 观测 → 反馈）。步骤是代码常量（`stories.ts` 中的 `AGENT_STORY`）；每一步从唯一的动作表 `NEXT_ACTIONS`（`actions.ts`）引用页面动作，注明由哪个角色完成，并用 `done` 谓词判断 `GET /api/agents/{id}/story` 返回的事实（缓存 30 秒）。当前步是第一个未完成且非可选的步骤；后面的步骤变淡但仍可进入。在此之上：关键操作（判据表发布 / 签署、封存黄金集、评估完成、部署出候选版本、放行报告、签署放行、关闭 Issue）成功后，用停留的**下一步提示卡**取代成功 toast，直到用户关闭；智能体详情页显示**旅程条**（每章一段，显示「继续」或「等待 {角色}」）；带 `?agent=` 进入故事线上的页面时，页头显示**位置提示**（`StoryHeader`）；首页按 `GET /api/me/next-steps` 列出**轮到你 / 等待别人**；空状态列出缺少的步骤（`Prereqs`，由 `AGENT_STORY` 推出）；错误信封带 `next` / `needs`，由 `ErrorCallout` 显示为要去的那一步；Agent-DLC 术语卡片（`terms.ts`）链接到用到该术语的步骤。`/v3/create` 默认打开**选型助手**（三个问题 → 推荐的方式，附原因 / 代价 / 备选，表驱动，见 `pages/create/chooser.ts`）。MCP 服务器与系统预置不在故事线上。启动页的「其他构建方式」面板（`pages/create/OtherWays.tsx`）列出其余的 Strands / SDK / 自带代码 / MCP 路径、助手、Agent IDE 与导入。多智能体流程推荐用 Strands Agent 调用其他 Agent（Agent 工具或委派），备选是上传自己写的 Graph 或 Swarm 代码（BYOC）。面板不链接系统预置；选型助手的「从现成的开始」面板（`pages/create/NewAgentChooser.tsx`）只保留模板市场，系统预置仍可通过 `/agents/new` 访问。
 - **在你的后端调用（调用接入）。** 智能体的「访问与集成」页签有一张卡片，给出后端直接在 AgentCore 上调用该智能体所需的一切（`GET /api/agents/{id}/invoke-access`）：每个端点（`DEFAULT`，门控智能体另有 `live` / `candidate`）的 Runtime 或 Harness ARN，最小权限 IAM 策略（对 runtime 与端点 ARN 的 `InvokeAgentRuntime`，或 `InvokeHarness`；可选会话停止与读取记忆），JWT 入站的智能体改为给出 JWT 授权器的要求，以及填好所有取值的 CLI / Python / TypeScript 示例。项目设置 → 集成列出项目的全部智能体，附一份合并策略，可导出 CSV / JSON（`GET /api/projects/{id}/invoke-access`）。策略由后端按账本生成，浏览器从不自行拼 ARN。
 - **浮层。** `.v3-reveal` 子元素的动画使用 `fill-mode: backwards` 而非 `forwards`：填充状态的 transform 动画会让每个块成为 `position: fixed` 的包含块，把对话框困在面板里（填充的 opacity 也会覆盖浮层自身的淡入）。`Confirm` / `Dialog` 无论焦点在哪里都可按 Esc 关闭。
 - **其余页面在 V3 中承载，而不是跳回 V2。** 选择 V3 后，`/v2/*` 路由经由 `V2Frame`（`App.tsx`）在 `<V3Shell hosted="v2" />` 内渲染，classic 路由在 `<V3Shell hosted="classic" />` 内渲染——URL 和页面模块不变，外壳换成 V3。因此 V2 页面发出的任何链接都留在 V3 内；在承载页上点「返回 V2」只是用 V2 外壳重新渲染同一 URL。V3 已重做的两个 V2 页面会交给对应的 V3 页面（`/v2` → `/v3`，`/v2/chat` → `/v3/chat`；`/v2/chat?full=1` 保留完整的 V2 对话，V3 对话页在需要授权卡片时链接到它）。侧栏在「功能模块」下按 V2 自己的分组（可折叠）列出这些承载页，列表由 `v2/nav.ts` 派生（`v3/nav.ts` 的 `hostedGroups`，由 `v3/nav.test.ts` 保证完整）；⌘K 命令面板（也可按 `/`）可到达所有页面以及每个智能体的对话与放行门，在 zh-CN 下也能匹配英文名称和路由。
@@ -2295,7 +2291,7 @@ localhost"更窄:uvicorn 的 proxy-header 中间件(默认 `forwarded_allow_ips=
 管理员可以把 workspace 切换为 `isolated`，此后每个成员只能看到覆盖种类中自己的、创建者未知的
 以及管理员创建的资源（见「Workspaces —— 成员资源可见性」），其中包括 Agent 及其 A2A 注册表记录
 与 `/v1` API 密钥；MCP / 技能注册表记录与 Gateway 在两种模式下都保持共享。
-仅管理员可用的模块(`/users`、`/agents`、Studio 画布、注册表的注册/编辑)会渲染"需要
+仅管理员可用的模块(`/users`、`/agents`、注册表的注册/编辑)会渲染"需要
 管理员权限"面板而不是发出请求;`auth.forbidden` 也映射进了 `apiErrors` i18n 块,因此
 任何漏加门禁的界面仍会显示本地化的原因。
 
@@ -2393,8 +2389,8 @@ ingestion 失败时才暴露。
 
 **两条挂载通道，按创建方式选择。** `AgentSpec.knowledge_bases` 最多容纳 10 个
 `KnowledgeBaseRef`（`kb_id` 加上反规范化的名称/描述，这样提示词与详情视图都不必再
-回访 Bedrock）；spec 校验器允许 `harness`、`zip_runtime` 与 `container`，拒绝 Studio
-画布与 `protocol="a2a"`。
+回访 Bedrock）；spec 校验器允许 `harness`、`zip_runtime` 与 `container`，拒绝 `studio`
+与 `protocol="a2a"`。
 
 - **网关通道——方式B（harness）。** `services/kb_gateway.py` 拥有一个共享的 MCP
   网关 `launchpad-kb-gw`（入站 Cognito-JWT 鉴权，出站 `GATEWAY_IAM_ROLE`，连接器为
@@ -3489,7 +3485,7 @@ id 供提示使用,并通过 `setSearchParams(..., { replace: true })` 一次性
 改变按钮*何时*被禁用,只改变控制台对此说了什么。所有原因都是 i18n 键(en + zh-CN)。
 目前接入的表单:注册表登记(`▲ REGISTER` — 名称规则 / MCP URL / SKILL.md)、注册表编辑
 (`▲ SAVE` — 无更改 / bundle 无效)、知识库创建(`▲ CREATE` — 名称规则 / 无文件 / 无存储桶)、
-Strands Studio(`▲ Publish` — 无节点;发布对话框中的名称规则)、在线评估创建
+在线评估创建
 (`▸ CREATE` — 未选智能体 / 未选评估器 / 未选洞察)以及工作区详情的 `RUN BOOTSTRAP`
 (hub 工作区 / 正在运行 / 已为 READY)。忙碌态(`saving`、`busy`)刻意不带原因:按钮文字
 本身已经说明正在发生什么。
@@ -3509,7 +3505,3 @@ Strands Studio(`▲ Publish` — 无节点;发布对话框中的名称规则)、
 生命周期脚本会在配置端口已被占用时立即失败。开发模式默认仅绑定 loopback;
 生产模式把 UI 与 API 服务都绑定到 `0.0.0.0`。可通过 `LAUNCHPAD_HOST` 和
 `LAUNCHPAD_API_HOST` 覆盖绑定地址。
-
-Strands Studio 画布内置在平台控制台的 `/create/studio`。原先 vendored 的独立应用
-（`apps/studio/`）已删除，因为其后端会在未鉴权的情况下执行调用方提交的代码。见
-[studio-integration.md](studio-integration.md)。

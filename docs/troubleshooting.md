@@ -29,7 +29,7 @@ entry below was observed during implementation — none is speculative.
   once), or on the host `scripts/switch_models.py` probes the account and
   writes working substitutes to `/etc/launchpad-models.env`
   ([setup.md → Choosing models](setup.md#choosing-models--切换模型)). Claude
-  Agent SDK, Studio AI Fix and the Skill Lab claude / codex paths cannot move
+  Agent SDK and the Skill Lab claude / codex paths cannot move
   to another family. A new judge changes evaluation scores.
 - **`make bootstrap` stops at `UpdateTraceSegmentDestination` with
   `AccessDeniedException: XRay does not have permission to call PutLogEvents on
@@ -207,8 +207,12 @@ entry below was observed during implementation — none is speculative.
   pin it. The backend stays on `8000`. This applies to `make dev`;
   `start.py` uses strict ports and fails before starting if any configured
   port is occupied.
-- **Studio is part of the console.** The Strands Studio canvas is served at
-  `/create/studio`; there is no separate Studio process or port.
+- **`422 agent.studio_retired`, or `/create/studio` opens the create page.** The Strands
+  Studio canvas is retired. Existing Studio agents keep running; new ones are built with
+  Strands (`zip_runtime`), your own code (`byoc`) or the managed Harness. See
+  [upgrade.md](upgrade.md#the-strands-studio-canvas-is-retired).
+- **`Ignoring settings of removed features: …` at startup.** Harmless: the named lines in
+  `config/launchpad.yaml` or the environment belong to removed features. Delete them.
 
 ## Governance
 

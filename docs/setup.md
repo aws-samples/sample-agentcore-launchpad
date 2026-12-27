@@ -162,11 +162,10 @@ There are two roles, and since 2026-08-11 they differ in exactly one place:
 **user management** (`/users`) is administrator-only; **everything else in the
 console is open to members** — registry register/edit/import, knowledge-base
 mutations, evaluation datasets/evaluators/runs, AB experiments and canaries,
-Cedar policy writes, API keys, the Studio canvas, and the browser /
+Cedar policy writes, API keys, and the browser /
 code-interpreter demos. The authoritative list is the table in
 `backend/app/core/route_policy.py`; a route missing from it is refused rather
-than served. (Local code execution additionally stays disabled in prod run mode
-for every role unless `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED` opts in.)
+than served.
 
 A small set of capabilities remains **revocable per user** in the User
 Management console: the agent lifecycle (deploy, import, delete, convert) and
@@ -295,8 +294,6 @@ the unverified AWS assumptions.**
 | Variable | Effect |
 |---|---|
 | `LAUNCHPAD_ALLOW_OPEN_CONSOLE=true` | Serve an unauthenticated console on a reachable interface. Restores the pre-hardening behavior; use only on a trusted network. |
-| `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` | Re-enable local code execution in prod run mode (see below). |
-| `LAUNCHPAD_STUDIO_EXEC_BACKEND=docker` | Run local-debug code in one-shot Docker containers instead of host subprocesses — also serves the endpoints in prod run mode (see below). |
 | `LAUNCHPAD_AUTH_COOKIE_SECURE=false` | Drop `Secure` when TLS is not actually terminated in front of the console. |
 
 There is no switch that disables role authorization: a flag that turns
@@ -408,140 +405,6 @@ Not implemented: SBOM generation, build provenance/attestation, image signing,
 approved-mirror enforcement, and skill *content* review. Pinning makes a source
 immutable, not trustworthy.
 
-### Local code execution / 本地代码执行
-
-The Studio local-debug endpoints (`/api/execute`, `/api/execute/stream`, and the
-`/api/conversations` multi-turn surface) run **caller-supplied Python on the
-server**. They are therefore **disabled in prod run mode**, and Studio local
-debug stops working there. ([AI Fix](#code-generation-ai-fix) has its own switch and
-is off in every run mode.) Set
-`LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` to accept the risk.
-
-In development the subprocess gets a scrubbed environment (an allowlist, so the
-ledger URL, `LAUNCHPAD_*` settings and your shell's secrets do not reach it) plus
-memory/CPU/process/file-size ceilings.
-
-It still runs as the backend user by default, and **still reaches your AWS
-credentials**. Setting `studio_exec_forward_aws_credentials: false` keeps them
-out of the child's environment and sets `AWS_EC2_METADATA_DISABLED=true`, which
-is enough to stop the AWS SDKs and CLI from picking up the instance role — but
-that variable is an SDK convention, not a boundary. On EC2 credentials arrive
-over the network, so code that talks to `169.254.169.254` itself still gets them.
-Measured on an EC2 host: with the environment scrubbed, ~20 lines of `urllib`
-still returned live instance-role keys. To close that:
-
-```bash
-sudo scripts/setup_exec_env.sh --hardened   # Linux only
-```
-
-That creates a dedicated unprivileged account and a firewall rule denying **that
-uid** egress to the metadata endpoint, then prints the two settings to add. The
-same probe under it times out.
-
-**Precondition:** switching the subprocess to another account needs privilege, so
-`studio_exec_user` only works when **the backend itself runs as root**. `make dev`
-and `start.py` run it as your own account, where the drop would fail — the
-execution endpoints therefore refuse with `studio.exec.user_unavailable` (503)
-rather than failing mid-run, and you must either run the backend as root or leave
-`studio_exec_user` empty (tier 1: limits and environment scrubbing only).
-
-Note the trade-off the script describes: the Bedrock Mantle path mints
-its bearer token from the ambient credentials, so a credential-less subprocess
-requires an explicit `bedrock_api_key` / `openai_api_key` with each local-debug
-request.
-
-#### Docker sandbox backend
-
-Alternatively, run the generated code in a **one-shot Docker container** instead
-of a host subprocess:
-
-```bash
-scripts/setup_exec_docker.sh          # builds launchpad-studio-exec:latest
-export LAUNCHPAD_STUDIO_EXEC_BACKEND=docker   # or studio_exec_backend: docker in launchpad.yaml
-```
-
-Each run gets a fresh container with `--cap-drop ALL`, `no-new-privileges`, a
-read-only rootfs (tmpfs `/tmp`), the same environment allowlist, and the
-memory/CPU/pids/file-size ceilings mapped onto docker flags. Timeouts kill the
-container itself, and a startup janitor sweeps any `strands-exec-*` containers a
-backend crash left behind. Per-run overhead is ~0.3 s.
-
-Those ceilings, and the image the container comes from, are settings:
-
-| Setting | Default | Docker flag |
-|---|---|---|
-| `studio_exec_memory_mb` | `2048` | `--memory` and `--memory-swap`, pinned to the same value so the container cannot page around the limit |
-| `studio_exec_cpu_seconds` | `300` | `--ulimit cpu=<n>:<n>` — CPU **seconds** burned, not wall clock; wall clock is `execute_timeout_s` |
-| `studio_exec_max_processes` | `64` | `--pids-limit` |
-| `studio_exec_max_file_mb` | `256` | `--ulimit fsize=<bytes>` — the largest file the generated code may write |
-| `studio_exec_docker_image` | `launchpad-studio-exec:latest` | the image `docker run` starts; change it only if you build the sandbox image under another name |
-
-The same four ceilings apply to the **subprocess** backend, where they become
-`resource.RLIMIT_*` values lowered in the forked child instead of docker flags
-(`backend/app/services/local_exec.py`: `_docker_run_argv` assembles the flags
-from line 380, the rlimit list is built around line 557). One asymmetry:
-`studio_exec_max_processes` maps to `RLIMIT_NPROC`, which counts processes and
-threads **per uid**, so the subprocess backend applies it only when
-`studio_exec_user` is set — against the backend's own uid it would count your
-whole login session and every thread the child tried to start would fail.
-
-Because the code no longer runs on the control-plane host, **selecting the
-docker backend is itself the production opt-in**: `run_mode=prod` +
-`studio_exec_backend=docker` serves the local-debug endpoints without
-`LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` (an explicit `false` still disables
-them). Requirements: a docker daemon the backend user may talk to (`docker`
-group), and the image built by the script above.
-
-No Docker? Every container call (this backend, `setup_exec_docker.sh`,
-`local_container_smoke.sh`, `e2e_docker_exec.py`) uses `docker` if it is on
-PATH, else `finch`; set `LAUNCHPAD_CONTAINER_CLI` (or `container_cli:` in
-launchpad.yaml) to pin one. finch's VM shares only `$HOME`, so keep the checkout
-under it (or add its `data/` to `additional_directories` in `~/.finch/finch.yaml`);
-`--harden-net` stays docker-only.
-
-One boundary does **not** come free: on EC2 with an IMDS hop limit ≥ 2 (the
-default on these boxes), a container on the default bridge can still reach the
-instance metadata service — which is exactly what keeps the ambient-credential Bedrock paths
-working with no API keys. For a genuinely credential-less sandbox:
-
-```bash
-sudo scripts/setup_exec_docker.sh --harden-net   # Linux only
-```
-
-creates a dedicated `launchpad-exec` bridge network plus a `DOCKER-USER`
-iptables rule denying that subnet egress to `169.254.169.254`, then prints the
-settings to add (`studio_exec_docker_network`, and
-`studio_exec_forward_aws_credentials: false` with the same Mantle trade-off as
-above). The backend refuses the hardened-credentials configuration without the
-network set, rather than pretending.
-
-A deeper sandbox (AgentCore Code Interpreter re-host) remains unimplemented;
-the docker backend is the recommended middle tier.
-
-#### Code generation (AI Fix)
-
-Studio's **AI Fix** hands the failing flow's generated code, its traceback and
-the validation errors to a coding agent, which rewrites `generated_agent.py` in
-a scratch workspace and hands it back over SSE.
-
-**It is off by default**, and turning it on is not recommended until a security fix
-for this feature is released. While it is off, Studio's local chat offers no AI Fix
-button and says so after a failed reply, `POST /api/fix-code/stream` answers
-`403 studio.ai_fix.disabled` before anything starts, and
-`GET /api/generate-code/status` answers `{"available": false, "disabled": true}`.
-The rest of Studio (editing, local chat, publishing) is unaffected. Set
-`studio_ai_fix_enabled: true` in `config/launchpad.yaml`, or
-`LAUNCHPAD_STUDIO_AI_FIX_ENABLED=true` in the backend's environment, and restart the
-backend to turn it on.
-
-| Setting | Default | Effect |
-|---|---|---|
-| `studio_ai_fix_enabled` | `false` | Whether AI Fix is offered at all. See above before you turn it on. |
-| `codegen_backend` | `claude` | Which coding agent performs the fix. `claude` (the Claude Agent SDK) is the only registered backend today; an unregistered name fails the request with the list of registered names rather than silently falling back. |
-| `codegen_model` | `global.anthropic.claude-sonnet-5-5` | Model that coding agent runs on. A stronger model repairs more per attempt and costs more per attempt. |
-| `codegen_timeout_s` | `180.0` | End-to-end budget for one AI-fix request, repair rounds included. Raise it if fixes are being cut off before the agent finishes writing the file. |
-| `codegen_max_repair_rounds` | `2` | How many times a rewrite may be re-validated and re-attempted before the request gives up. Each extra round is another model call on a flow whose first fix did not import cleanly. |
-
 ### Skill Lab
 
 Skill Lab evaluates and trains Registry skill records: the vendored SkillOpt
@@ -605,8 +468,7 @@ they were created with — a role only decides what *new* ones get.
 | `assistant_model_id` | `global.openai.gpt-6.1-sol` | The model the architect assistant proposes for a new agent. |
 | `architect_model_id` | `global.openai.gpt-6-astra` | The system architect preset's model when an admin installs or repairs it. |
 | `actor_model_id` | `global.openai.gpt-6-luna` | The simulated user of a persona evaluation run. Must accept Converse forced tool choice. |
-| `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | What a Studio canvas node without a model generates. The backend scopes that agent's execution role to the same value and the canvas reads it from the server, so the two always agree. Deliberately separate from the agent default: moving it moves every existing flow's model-less nodes. |
-| `codegen_model` | `global.anthropic.claude-sonnet-5-5` | The coding agent behind Studio AI Fix. Claude only. |
+| `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | Existing Strands Studio agents only (the canvas is retired): the model their canvas generated for a node that named none. A redeploy scopes the agent's execution role to it, so keep the value the agents were built with. |
 | `greenlight_steward_model_id` | `global.openai.gpt-6.1-sol` | The AWS Greenlight steward preset's model when an admin installs or repairs it (runs tools). `model_id` in the `greenlight_steward` setting wins when set ([greenlight.md](greenlight.md)). |
 | `prompt_opt_default_model_id` | `global.anthropic.claude-opus-5-5` | See [Prompt optimization](#prompt-optimization). |
 | `skill_lab_judge_model_id`, `skill_lab_target_model_id`, `skill_lab_codex_target_model_id` | see [Skill Lab](#skill-lab) | The judge is OpenAI or Claude; the Claude-CLI target Claude only; the codex target OpenAI or Kimi. |
@@ -631,7 +493,7 @@ admin can:
   latency, or the AWS error. The probe creates nothing in the account.
 
 Console pickers (the V2 agent wizard, the evaluator editor, the evaluation task
-wizard's actor, the assistant proposal editor, the Studio codegen fallback) take
+wizard's actor, the assistant proposal editor) take
 their pre-selection from `GET /api/model-defaults`, so a change needs no frontend
 rebuild; if that read fails they fall back to the built-in defaults.
 
@@ -811,7 +673,7 @@ credentials and a bootstrapped workspace).
 
 Besides the models of the agents you build, the platform calls models of its own:
 it names intents, writes suggested questions, judges evaluations, plays the
-simulated user, proposes agents, fixes Studio code. The built-in defaults assume
+simulated user, proposes agents. The built-in defaults assume
 the account can invoke OpenAI and Anthropic models on Bedrock. Some accounts
 cannot; every one of these models is a setting you can switch, on the console or
 on the host.
@@ -825,12 +687,11 @@ on the host.
 | `LAUNCHPAD_ASSISTANT_MODEL_ID` | `global.openai.gpt-6.1-sol` | Default model of the agents the architect assistant proposes (managed Harness). |
 | `LAUNCHPAD_ARCHITECT_MODEL_ID` | `global.openai.gpt-6-astra` | Model of the system architect agent when it is installed. `reasoning_effort` is preset only for an OpenAI model, the only family that takes it. |
 | `LAUNCHPAD_ACTOR_MODEL_ID` | `global.openai.gpt-6-luna` | Simulated-user (actor) model the console pre-selects for persona scenarios. It must accept Converse forced tool choice. |
-| `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Model of a Strands Studio canvas node that names none. |
+| `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Existing Strands Studio agents: the model of their nodes that name none (see [Choosing models](#choosing-models)). |
 | `LAUNCHPAD_PROMPT_OPT_DEFAULT_MODEL_ID` | `global.anthropic.claude-opus-5-5` | Reflection model of the experiment RECOMMEND stage when a request names none (see [Prompt optimization](#prompt-optimization)). |
 | `LAUNCHPAD_PROMPT_OPT_MODELS` | the four ids in [Prompt optimization](#prompt-optimization) | The reflection models the console offers, as a JSON list (`'["global.zai.glm-5.3","deepseek.v3.2"]'`). Env / `launchpad.yaml` only; the Models page does not edit the list. |
 | `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID` | `global.openai.gpt-6.1-sol` | Model of the AWS Greenlight steward preset when it is installed or repaired; `model_id` in `LAUNCHPAD_GREENLIGHT_STEWARD` wins when set. |
 | `LAUNCHPAD_CLAUDE_SDK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Default of the Claude Agent SDK (container) method. **Claude only.** |
-| `LAUNCHPAD_CODEGEN_MODEL` | `global.anthropic.claude-sonnet-5-5` | Studio AI Fix, which runs on the Claude Agent SDK (see [Code generation](#code-generation-ai-fix)). **Claude only.** |
 | `LAUNCHPAD_SKILL_LAB_JUDGE_MODEL_ID` | `global.openai.gpt-6.1-sol` | Skill Lab judge. An OpenAI id runs on the host `codex` CLI, a Claude id on the host `claude` CLI. **OpenAI or Claude only.** |
 | `LAUNCHPAD_SKILL_LAB_TARGET_MODEL_ID` | `global.anthropic.claude-opus-5-5` | Skill Lab `claude_code_exec` target. **Claude only.** |
 | `LAUNCHPAD_SKILL_LAB_CODEX_TARGET_MODEL_ID` | `global.openai.gpt-6.1-sol` | Skill Lab `codex_exec` target. **OpenAI or Kimi only.** |
@@ -842,10 +703,10 @@ keeps the judge it was created with (the script below can move those).
 
 ### Accounts without Claude: turning off the Claude-only features
 
-Three features run on Anthropic Claude models and nothing else: the Claude Agent
-SDK creation method (`container`, the wizard's *Other Agent SDK*), Strands Studio
-**AI fix**, and **Skill Lab**. Switching their model rows cannot help an account
-that cannot invoke Claude, so one setting turns all three off:
+Two features run on Anthropic Claude models and nothing else: the Claude Agent
+SDK creation method (`container`, the wizard's *Other Agent SDK*) and
+**Skill Lab**. Switching their model rows cannot help an account
+that cannot invoke Claude, so one setting turns both off:
 
 ```
 LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false   # launchpad.yaml: claude_only_features_enabled: false
@@ -856,9 +717,6 @@ With it off (the default is `true`):
 - the agent wizard (V2), the V3 launch page and the V3 new-agent chooser no longer
   offer the Claude Agent SDK; `POST /api/agents` with `method: container` answers
   `409 features.claude_only_disabled` before any job starts;
-- Studio's chat drawer shows no AI fix button; `GET /api/generate-code/status`
-  answers `{"available": false, "disabled": true}` and `POST /api/fix-code/stream`
-  answers 409;
 - Skill Lab leaves the V2 sidebar, the V3 rail and both ⌘K palettes; every
   `/api/skill-lab/*` route answers 409 and the page says why when opened by URL.
 
@@ -938,7 +796,7 @@ chose `global.zai.glm-5.3` for the platform, judge, assistant, architect,
 actor, Studio fallback and prompt-optimization defaults,
 `deepseek.v3.2` as judge fallback, the reflection list
 `global.zai.glm-5.3`, `deepseek.v3.2`, `global.moonshotai.kimi-k3`,
-`moonshotai.kimi-k2.5`, and reported Claude Agent SDK, codegen and the three Skill Lab
+`moonshotai.kimi-k2.5`, and reported Claude Agent SDK and the three Skill Lab
 settings `UNAVAILABLE`.
 
 ### Tested alternatives: DeepSeek and Kimi
@@ -1017,7 +875,7 @@ restart. `make bootstrap` merges into that file, so they survive a re-bootstrap.
 
 Some features are bound to one model family by the SDK or CLI they run on. In
 an account without Anthropic access they stay unavailable whatever you set: the
-**Claude Agent SDK** deploy method, **Studio AI Fix** (codegen), and the Skill
+**Claude Agent SDK** deploy method and the Skill
 Lab `claude_code_exec` target and claude-CLI judge path. Without OpenAI access
 the codex judge path is unavailable, and the Skill Lab `codex_exec` target then
 needs Kimi (`global.moonshotai.kimi-k3`). The Skill Lab judge needs one of the

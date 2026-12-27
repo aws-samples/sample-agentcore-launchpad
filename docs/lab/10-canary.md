@@ -4,7 +4,7 @@
 > **候选运行时版本**，用专属金丝雀网关把**真实生产流量**按 90/10 → 50/50 → 1/99 分档切过去，
 > 每一档都要人工过证据门禁，最后推广或回滚。
 >
-> **前置条件**：第 09 章的实验已 `CLEANUP`。对象必须是 `zip_runtime` / `studio` 方式的
+> **前置条件**：第 09 章的实验已 `CLEANUP`。对象必须是 `zip_runtime`（或已有的 `studio`）方式的
 > active Agent（见 10.0）。
 >
 > **本章将创建的 AWS 资源**：1 个候选 Runtime 版本（v2）、1 个稳定端点、1 个**专属**金丝雀
@@ -22,14 +22,13 @@
 | 档位 | 单一 50/50 | 90/10 → 50/50 → 1/99，逐档放量 |
 | 门禁 | 一次判定 | **每档一次判定 + 手动放量门禁** |
 | 推广影响 | 替换生产配置 | **切换生产所服务的版本** |
-| 支持方式 | 仅 `zip_runtime` | `zip_runtime` / `studio` |
+| 支持方式 | 仅 `zip_runtime` | `zip_runtime`，以及已有的 `studio` Agent（画布已下线） |
 
 打开 `08 评估` → `⚗ 实验` → 右上角切到 **`基于目标的 A/B`** 标签，点 `+ 新建金丝雀`。
 Agent 下拉同样把不合格原因直接写出来：
 
 ```
 lab-fund-assistant · zip_runtime        ← 可选
-<STUDIO_AGENT> · studio                 ← 可选
 lab-fund-packager · container — 容器 Agent 的候选版本铸造需通过 CodeBuild，属于后续工作。
 lab-fund-advisor · harness   — 基于目标的金丝雀需要 AgentCore Runtime Agent。
 <A2A_AGENT> · zip_runtime     — A2A Agent 不兼容 HTTP target-canary 流量。
@@ -212,7 +211,7 @@ deleted  gateway:<CANARY_GATEWAY_ID>
 | 想直接跳到 50/50 | 门禁要求上一档有判定且允许 | 先把上一档的证据攒够 |
 | 回滚后版本号变大了 | 回滚是"再发布一个恢复版本"，不是删版本 | 属预期，检查提示词是否已恢复 |
 | 清理报网关删不掉 | 仍有 target 或 A/B 引用 | 重跑清理（幂等，已删项显示 `skipped`） |
-| 容器 Agent 选不了 | 候选版本铸造需 CodeBuild，属后续能力 | 用 zip_runtime / studio 方式的 Agent |
+| 容器 Agent 选不了 | 候选版本铸造需 CodeBuild，属后续能力 | 用 zip_runtime 方式的 Agent |
 
 ---
 

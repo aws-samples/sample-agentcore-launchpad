@@ -56,7 +56,6 @@ native V2 surface before V1 goes:
 |---|---|---|
 | Agents list "Import", wizard "Import" | `/agents/import` | none yet |
 | Wizard "System presets", Assistant page | `/agents/new` (preset panel) | none yet |
-| Wizard "Open Strands Studio canvas" | `/create/studio` | none yet (vendored Studio canvas) |
 
 ## 3. Phases and dependency DAG
 

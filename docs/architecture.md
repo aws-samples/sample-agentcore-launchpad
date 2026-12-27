@@ -13,8 +13,8 @@ unified create → deploy → invoke → observe experience, not to reimplement 
  Browser
  ┌─────────────────────────────┐
  │ Platform console  :5173     │
- │  Overview · Create (incl.   │
- │  Studio canvas) · Chat ·    │
+ │  Overview · Create ·        │
+ │  Agents · Chat ·            │
  │  Registry · Governance ·    │
  │  Evaluation                 │
  └──────────────┬──────────────┘
@@ -137,9 +137,9 @@ stranded) is the pre-restart step of the prod update recipe. A drift-guard test
 parses `create_app` and the `starters` dict, so a new startup hook or resumable job
 type fails the suite until the inventory classifies it.
 
-| Stage | 方式B — harness | zip_runtime / 方式C — studio | 方式A — container | byoc — bring your own code |
+| Stage | 方式B — harness | 方式C — zip_runtime (and existing studio agents) | 方式A — container | byoc — bring your own code |
 |---|---|---|---|---|
-| **generate** | Build `CreateHarness` request from the AgentSpec | Render the Strands template (studio: adapt user code verbatim) | Assemble ARM64 build context (Dockerfile + `main.py` + `.claude` scaffold) | *No code generated.* Verify the staged upload (or the ECR image) and stamp server-verified provenance (sha256, uploader, timestamp) onto the spec |
+| **generate** | Build `CreateHarness` request from the AgentSpec | Render the Strands template (studio: adapt the stored canvas code verbatim) | Assemble ARM64 build context (Dockerfile + `main.py` + `.claude` scaffold) | *No code generated.* Verify the staged upload (or the ECR image) and stamp server-verified provenance (sha256, uploader, timestamp) onto the spec |
 | **package** | *skipped* (no artifact) | resolve → hashed lock → `--require-hashes` install of ARM64 wheels → zip → S3 | zip context → S3 → CodeBuild (docker build+push) → ECR → resolve digest → scan gate | `code_zip`: download → safe-extract → verify entrypoint → resolve the zip's `requirements.txt` for linux/aarch64, or linux/x86_64 for an X86_64 agent (hashed lock) → zip → S3. `container_source`: verify Dockerfile → same CodeBuild → ECR → digest → scan gate as 方式A. `container_image`: *skipped* |
 | **provision** | Reuse the shared execution role | Reuse the shared execution role | Reuse the shared execution role | Per-agent least-privilege role (same machinery) |
 | **deploy** | `CreateHarness` + poll READY | `CreateAgentRuntime` + poll READY | `CreateAgentRuntime(containerConfiguration)` + poll READY | `CreateAgentRuntime` — `codeConfiguration` (user's Python version + entrypoint; ADOT launcher only when the bundle ships it) or `containerConfiguration` — + poll READY |
@@ -241,9 +241,9 @@ deploys green and fails at its first tool call. `tests/test_template_sdk_pins.py
 the cap in place while any template still imports that transport. AgentCore SDK 1.30
 is also what an IAM-for-Agents runtime needs (credentials decorated with the workload
 identity). `strands-agents-tools` stays at 0.8.3 everywhere it is installed — the
-curated builder tools, the Studio canvas extra (pinned since 0.9.0, released
+curated builder tools, the extra of existing Studio agents (pinned since 0.9.0, released
 2026-11-04, removed `current_time`, which every Studio agent imports, so an open
-requirement broke fresh Studio builds at import), and the backend's dev group, which
+requirement broke Studio rebuilds at import), and the backend's dev group, which
 runs the curated tools in-process; 0.9.x also removed `think` and `journal`.
 Already-deployed agents keep the lock they were built with until they are
 re-published.
@@ -330,7 +330,7 @@ still lands on the wizard):
 | `/agents/new` | the 3-step wizard; step 1 is the four method cards below, a button to the import page, and the system-preset cards (install / configure stay where they were, under the cards) |
 | `/agents/import` | discovery of existing Runtime / Harness resources |
 | `/agents/:id` | the agent's detail (the wizard's step-3 view: launch sequence, versions, BYOC provenance, conversion notes; live polling while deploying; OPEN CHAT / OBSERVABILITY / EDIT links). A deploy started on `/agents/new` navigates here when it goes active |
-| `/agents/:id/edit` | the wizard preloaded for a re-publish (system presets open the shared editor, Studio agents go to `/create/studio?agent=`) |
+| `/agents/:id/edit` | the wizard preloaded for a re-publish (system presets open the shared editor, Studio agents their settings page, [below](#strands-studio-agents-retired-canvas)) |
 
 ### Creation entrances
 
@@ -339,7 +339,7 @@ The `/agents/new` picker shows four cards, in this order:
 | # | Card | `AgentSpec.method` | What it is |
 |---|---|---|---|
 | 1 | **Managed Harness** | `harness` | 方式B — declarative, no build artifact |
-| 2 | **Strands Studio** | `zip_runtime` | 方式C — Strands template on the zip fast path; the card's nested link opens the `/create/studio` canvas, which deploys as method `studio` |
+| 2 | **Strands** | `zip_runtime` | 方式C — Strands template on the zip fast path |
 | 3 | **Other Agent SDK** | `container` | 方式A — bring your own agent SDK, packaged as an ARM64 container via CodeBuild |
 | 4 | **Bring Your Own Code** | `byoc` | user-written agent code uploaded as a zip (direct-code runtime or Dockerfile → CodeBuild) or referenced as an existing private-ECR image — see [BYOC](#byoc--bring-your-own-code) |
 
@@ -361,6 +361,22 @@ no stored-spec migration. There is deliberately **no dispatch** on the field yet
 `app/deployer/container.py` and `app/templates/claude_sdk_agent/` stay
 unconditional until the category has a second member.
 
+### Strands Studio agents (retired canvas)
+
+The Strands Studio canvas (method `studio`) is retired: `POST /api/agents` refuses the
+method with 422 `agent.studio_retired`, and its page, local execution, local chat and AI
+fix are gone. An agent built with it is still an ordinary Runtime agent. Its generated
+code (`spec.code`) and flow (`spec.studio_flow`) stay in the ledger, and list, detail,
+chat, `/v1`, evaluation, canary, gated release, promotion, versions, observability,
+redeploy, rollback and delete treat it as before.
+
+"Edit" opens `?view=edit` (`v2/pages/agents/StudioAgentSettings.tsx`): a notice, the
+stored code (copy / download), and a redeploy of that code unchanged. The redeploy posts
+the stored spec back and changes only the network or a provider key that was typed in.
+An old `/create/studio` link opens the create page with a notice, and
+`/create/studio?agent=<id>` that agent's settings. How the stored code is packaged, and
+how to go on in code: [studio-integration.md](studio-integration.md).
+
 ### Runtime platform and billing (`AgentSpec.runtime_config`)
 
 Runtime-backed agents (`zip_runtime`, `studio`, `container`, `byoc`, including
@@ -372,10 +388,10 @@ fields and explicit Runtime settings on Harness are rejected.
 
 The full V2 creation/edit wizard offers these choices and shows them in review.
 New Runtime agents default to **V2 / consumption** at deployment creation,
-before the existing spec snapshot is recorded; this includes Studio, IDE handoff
+before the existing spec snapshot is recorded; this includes IDE handoff
 and converted twins. This is not a schema default: legacy specs keep the field
-absent, old jobs and platform workers keep their existing behavior. Classic and
-canvas edits preserve settings even though they do not expose separate controls.
+absent, old jobs and platform workers keep their existing behavior. Classic edits
+and a Studio redeploy preserve settings even though they expose no separate controls.
 
 **Platform V1 is being retired.** No new agent may choose it:
 `deployer/runtime_config.platform_version_gate` refuses a create naming V1 with 422
@@ -904,8 +920,7 @@ security groups shares them; an older spoke role without the read reports
 including the harness quick setup's advanced options. A new agent starts in the
 project's default profile when `GET /api/network-profiles` marks a choosable one
 `is_default`, and the review step shows the network for every method (`Public`, or the
-profile). The Studio publish dialog offers the same choice and carries the stored
-network on a re-publish (the spec is replaced as a whole).
+profile). The settings page of a Studio agent offers the same choice for its redeploy.
 
 ### BYOC — bring your own code
 
@@ -2967,9 +2982,7 @@ selectable for harness and zip (`MODEL_SOURCE_BY_METHOD` in
 `frontend/src/lib/agent-spec.ts`). The Claude Agent SDK method defaults to the
 first Claude entry instead, and the backend gives a container spec that names no model
 `global.anthropic.claude-sonnet-5-5` (`CLAUDE_SDK_DEFAULT_MODEL_ID`). Intent clustering and
-answer suggestions keep their own platform model, and the Strands Studio canvas keeps its
-Claude fallback for nodes without a model (changing it would change existing flows); new
-canvas nodes start on the configured agent default (Kimi K3). The console's model catalog lives in
+answer suggestions keep their own platform model. The console's model catalog lives in
 `frontend/src/lib/models.ts`, where the catalog's first entry is the default.
 
 **Harness (方式B)** — both sources ride the **same** `bedrockModelConfig` branch
@@ -2986,7 +2999,7 @@ means a `global.`/`us.` profile id on `converse_stream`. The keyed union branche
 requires an AgentCore Identity API-key credential provider ARN that Launchpad
 never provisions.
 
-**Zip / Strands Studio (方式C)** — the model reaches Strands as an argument to
+**Zip (方式C)** — the model reaches Strands as an argument to
 `Agent(model=...)`, so the source changes the *generated code*. A bare id string
 resolves to a Converse call, so `mantle` renders an explicit model object
 instead (`app/templates/strands_agent/main.py.tmpl::build_model`):
@@ -3010,30 +3023,13 @@ knowing:
   in. `LAUNCHPAD_MANTLE_REGION` overrides it; the default is `us-east-1`, never
   `AWS_REGION`.
 
-The `/create/studio` canvas emits the same two forms per node: no node `apiKey`
-⇒ `bedrock_mantle_config`; an explicit key ⇒ today's
-`client_args={"api_key": …, "base_url": …}` override, so flows published with a
-key keep generating byte-identical code. The SDK rejects combining the two, and
-one shared emitter (`mantleModelArgs` in `frontend/src/studio/lib/models.ts`)
-serves all three canvas code generators.
-
-A newly dropped canvas agent node starts on native Bedrock with GPT-6 Sol
-(`DEFAULT_NEW_AGENT_MODEL`, the first `BEDROCK_MODELS` entry), matching the
-Create Agent wizard; Mantle stays one provider switch away. On the Bedrock
-provider an OpenAI GPT id (`isBedrockOpenAiGpt`) is emitted by
-`gptBedrockModelConfig`. Its effort rides `additional_request_fields` as
-`{"reasoning": {"effort": low|medium|high}}` (Claude-only tiers clamp to high),
-the same Converse shape the harness sends. Claude's adaptive-thinking block and
-cache kwargs are never emitted for GPT. Claude and Mantle output is unchanged.
-
-**Studio execution roles follow the flow.** A canvas publish sends no
-`model_id`, so `spec.model_id` is always `AgentSpec`'s default. For
-`method == "studio"`, `allowed_model_resources` in `app/services/agent_iam.py`
-therefore authorizes every native-Bedrock model on the flow's agent,
-orchestrator and swarm nodes. A node without an id gets the codegen fallback
-(`DEFAULT_MODEL_ID`). Any Mantle-provider node adds the Mantle statements
-(`uses_mantle`). Before this, a flow on any model other than the default
-deployed cleanly and was refused at invoke.
+**The execution role of a Studio agent follows its stored flow.** Its spec names no
+model, so `spec.model_id` is always `AgentSpec`'s default. For `method == "studio"`,
+`allowed_model_resources` in `app/services/agent_iam.py` therefore authorizes every
+native-Bedrock model on the flow's agent, orchestrator and swarm nodes. A node without an
+id was generated with the canvas fallback, `studio_fallback_model_id`; keep that setting
+at the value the agents were built with, since a redeploy scopes the role to it. Any
+Mantle-provider node adds the Mantle statements (`uses_mantle`).
 
 A2A zip agents render from a different template with no Mantle branch, so the
 wizard pins them to `bedrock` and hides the selector. The Other Agent SDK
@@ -3983,8 +3979,8 @@ route means adding it to both the `<Route>` table and `ROUTE_PATHS`.
 **Pages load on demand.** Every module but the index route is a `React.lazy`
 boundary in that same table: the entry chunk carries only the shell — React,
 the router, i18n, the shared component and `lib/api` layers — and a route's code
-arrives on the navigation that needs it. That keeps the Studio canvas
-(`@xyflow/react` plus the monaco loader), the markdown/highlight stack and the
+arrives on the navigation that needs it. That keeps Agent IDE's monaco loader, the
+context graph's `@xyflow/react`, the markdown/highlight stack and the
 other twelve pages out of a first visit; the entry chunk is ~600 kB minified
 instead of 1,936 kB, next to one chunk per page and a shared `Markdown` chunk for
 Chat and the observability session detail. `Overview` and `NotFound` stay eager:
@@ -4065,7 +4061,7 @@ through the same backend routes and permission checks as the classic pages.
   `AgentSpecInput` the classic wizard builds for it (catalogs: `registryAttachables()`,
   the managed-KB list, memory resources); Strands, other Agent SDK and BYOC hand off to
   the classic wizard at `/agents/new?method=…`, which opens its configure step with
-  that method preselected. Editing, importing, system presets and the Studio canvas
+  that method preselected. Editing, importing and system presets
   stay classic. In V2 the classic `/agents` and `/agents/:id` URLs redirect to the
   native pages (`AgentsRoute` in `App.tsx`), so cross-module links and the classic
   wizard's post-deploy hand-over land there.
@@ -4568,10 +4564,11 @@ backend surface.
   why / trade-off / alternative, table-driven in `pages/create/chooser.ts`). MCP
   servers and system presets are not on the storyline. The launch page's "Other ways to
   build" panel (`pages/create/OtherWays.tsx`) lists the other Strands / SDK / bring-your-own-code
-  / MCP routes, the assistant, Agent IDE and import; it no longer links the Strands Studio
-  canvas or the system presets, and the chooser's "Start from something ready" panel
-  (`pages/create/NewAgentChooser.tsx`) keeps only the template marketplace card, without the
-  system presets card. Both stay reachable at `/create/studio` and `/agents/new`.
+  / MCP routes, the assistant, Agent IDE and import. A multi-agent flow is recommended as a
+  Strands agent that calls the others (agent tools or Delegation), with your own Graph or
+  Swarm code (BYOC) as the alternative. The panel does not link the system presets, and the
+  chooser's "Start from something ready" panel (`pages/create/NewAgentChooser.tsx`) keeps
+  only the template marketplace card; the presets stay reachable at `/agents/new`.
 - **Call it from your backend (invoke access).** The agent's "Access & integration"
   tab has a card with what a backend needs to call the agent on AgentCore directly
   (`GET /api/agents/{id}/invoke-access`): the Runtime or Harness ARN per endpoint
@@ -4705,25 +4702,9 @@ by a single app-level dependency:
 The classification principle (as amended 2026-08-11): **admin is user management
 only** (`/api/users*`); **every other console surface is member-reachable** —
 registry writes, knowledge bases, governance, evaluation datasets/evaluators,
-experiments, canaries, API keys, tools/demos and the studio local-exec scaffolding
-included. Invoking an agent (`/api/agents/{id}/invoke`, `/api/registry/a2a-demo`)
+experiments, canaries, API keys and tools/demos included. Invoking an agent (`/api/agents/{id}/invoke`, `/api/registry/a2a-demo`)
 was member-reachable from the start — it is the same capability Chat already gives
-every member. The studio local-exec routes remain safe in prod run mode through their
-own handler guard (refused outright in prod unless an operator opts in), which —
-not the route table — is the real boundary there.
-
-**Studio local debug runs on one of two execution backends**
-(`studio_exec_backend`, resolved in `app/services/local_exec.py` and consumed by
-all three spawn sites — one-shot/streaming `/api/execute*` and the
-`/api/conversations` per-turn replays — through the shared
-`build_exec_invocation()`):
-
-| | `subprocess` (default) | `docker` |
-|---|---|---|
-| Runs where | Host subprocess on the dedicated `data/exec-venv` interpreter (`scripts/setup_exec_env.sh`) | One-shot container from `launchpad-studio-exec:latest` (`scripts/setup_exec_docker.sh`) |
-| Isolation | env allowlist + rlimits; optional uid drop + IMDS firewall (`--hardened`, needs a root backend) | env allowlist + `--cap-drop ALL`, `no-new-privileges`, read-only rootfs, memory/cpu/pids/fsize flags; optional `--harden-net` network for IMDS denial |
-| Prod posture | Refused unless `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` | Served — selecting the backend is the opt-in; explicit `false` still disables |
-| Termination | process-group kill | `docker kill` by container name (the CLI client's death does not stop the container), plus a startup janitor for crash leftovers |
+every member.
 
 Earlier amendments introduced per-user revocation, which survives the opening:
 2026-08-07, the **agent-lifecycle routes are member-grantable** via `perm:agents.*`
@@ -4895,8 +4876,8 @@ because the tool no longer routes to the dead KB.
 **Two attach channels, picked by method.** `AgentSpec.knowledge_bases` holds up
 to 10 `KnowledgeBaseRef`s (`kb_id` plus a denormalized name/description, so the
 prompt and the detail views need no Bedrock round-trip); the spec validator
-allows them on `harness`, `zip_runtime` and `container` and rejects the Studio
-canvas and `protocol="a2a"`.
+allows them on `harness`, `zip_runtime` and `container` and rejects `studio`
+and `protocol="a2a"`.
 
 - **Gateway channel — 方式B (harness).** `services/kb_gateway.py` owns one shared
   MCP gateway, `launchpad-kb-gw` (Cognito-JWT inbound auth, `GATEWAY_IAM_ROLE`
@@ -7702,8 +7683,7 @@ element exists. The reason is derived from the *same* predicates that compute
 an i18n key (en + zh-CN). Forms wired today: Registry Register (`▲ REGISTER` —
 name rule / MCP URL / SKILL.md), Registry Edit (`▲ SAVE` — no changes / invalid
 bundle), Knowledge Base Create (`▲ CREATE` — name rule / no files / no bucket),
-Strands Studio (`▲ Publish` — no nodes; the publish dialog's name rule), Online
-Evaluation Create (`▸ CREATE` — no agent / no evaluator / no insight) and the
+Online Evaluation Create (`▸ CREATE` — no agent / no evaluator / no insight) and the
 Workspace detail `RUN BOOTSTRAP` (hub workspace / already running / already
 READY). Busy states (`saving`, `busy`) deliberately carry no reason: the label
 already says what is happening.
@@ -7726,8 +7706,3 @@ The lifecycle script fails fast when a configured port is occupied. Development
 mode binds both services to loopback by default; production mode binds both
 services to `0.0.0.0`. `LAUNCHPAD_HOST` and `LAUNCHPAD_API_HOST` override those
 bindings.
-
-The Strands Studio canvas is part of the platform console at `/create/studio`;
-the former vendored standalone app (`apps/studio/`) was removed because its
-backend executed caller-supplied code without authentication. See
-[studio-integration.md](studio-integration.md).

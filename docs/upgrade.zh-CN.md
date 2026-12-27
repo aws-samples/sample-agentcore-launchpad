@@ -231,6 +231,41 @@ sudo systemctl start launchpad-backend
 
 每个部署（例如每个区域一个）都是独立的控制台，有自己的检出目录、台账和工作区，彼此不共享任何东西。请逐个升级：先对第一个完成备份、演练、升级和验证，让它运行一段时间，再升级下一个。每台主机演练一次的成本很低（在 workshop 台账上 `init_db` 远不到一秒），而且能发现只有那份台账才有的数据问题。
 
+## Strands Studio 画布下线
+
+这个版本移除了 Strands Studio 画布（方式C，`studio`）：`/create/studio` 页面、部署前的试运行和本地对话，以及 AI 修复。不能再用它创建智能体。**已有的 Studio 智能体照常运行，升级不会改动它们，也不会改动台账。**
+
+| 对已有的 Studio 智能体 | 以前 | 现在 |
+|---|---|---|
+| 列表、详情、对话、`/v1` API、评估、金丝雀、门控发布、晋级、版本、可观测、入站认证、回滚、删除 | 可用 | 不变 |
+| 不改代码，重新部署 | 在画布上操作 | **编辑** → **重新部署** |
+| 更改网络或模型服务的 API 密钥 | 画布的发布对话框 / 节点上 | **编辑**（`BEDROCK_API_KEY` 只在已保存过时出现） |
+| 生成的代码 | 查看、复制、下载 | 在 **编辑** 中查看、复制、下载；已部署的包在 **代码** 中查看 |
+| 更改流程、节点提示词或模型 | 在画布上操作 | 控制台不再提供。金丝雀和 `POST /api/agents/{id}/redeploy` 仍接受修改后的 `code` |
+| 新建（包括通过 `POST /api/agents`） | 可用 | 返回 `422 agent.studio_retired`。请改用 Strands（`zip_runtime`）、自带代码（`byoc`）或托管 Harness |
+
+升级前：画好但从未发布的流程只保存在当时使用的浏览器里。需要保留代码的话，请先发布。
+
+升级后：
+
+- **遗留的设置会被忽略。** `config/launchpad.yaml` 或环境变量里还有这些设置时，后端照常启动，并打印一条列出名称的警告：`studio_exec_*`、`studio_local_exec_enabled`、`studio_ai_fix_enabled`、`execute_timeout_s`、`container_cli`、`codegen_*`。方便时删除即可。**如果设置过 `studio_fallback_model_id`，请保留**：重新部署时智能体的角色按它授权。
+- **清理执行沙箱**（如果搭建过）。现在没有功能使用它，升级也不会改动主机：
+
+  ```bash
+  rm -rf data/exec-venv data/exec-runs
+  docker ps -aq --filter name=strands-exec- | xargs -r docker rm -f
+  docker image rm launchpad-studio-exec:latest
+  docker network rm launchpad-exec                       # setup_exec_docker.sh --harden-net
+  sudo iptables -D DOCKER-USER -s 172.30.100.0/24 -d 169.254.169.254 -j REJECT
+  sudo nft delete table inet launchpad_exec              # setup_exec_env.sh --hardened
+  sudo userdel launchpad-exec
+  ```
+
+  没有搭建过的部分跳过对应的行；改过网段或名称的，换成你自己的。如果安装过开机时重新添加 `iptables` 规则的单元，也请停用。请先确认主机上没有其他程序使用 Docker 或这个账户。
+- 调用 `/api/execute*`、`/api/conversations*`、`/api/fix-code/stream` 和 `/api/generate-code/status` 的客户端现在会收到 `404`。
+
+[回滚](#回滚)代码后画布会恢复，台账不需要改动。
+
 ## 新增的可选设置
 
 下面的设置都有默认值，升级时一个都不需要设置。每一项都是 `config/launchpad.yaml` 中的键，或单元环境中加 `LAUNCHPAD_` 前缀的大写名称。自 a7f550d 起新增（`backend/app/core/config.py`）：
@@ -245,7 +280,6 @@ sudo systemctl start launchpad-backend
 | `assistant_digest_model_id` | `""` | 架构助手“已确认事项”摘要使用的模型；为空时使用工作区的默认模型。 |
 | `assistant_context_window_tokens`、`assistant_replay_max_tokens`、`assistant_replay_max_turns` | `0`、`200000`、`12` | 架构助手的回放预算。 |
 | `model_context_windows` | `{}` | 按模型 ID 子串配置输入上下文窗口，用于价格表中没有该值的模型。 |
-| `studio_ai_fix_enabled` | `false` | Studio 的 **AI 修复**：以前默认打开，**升级后关闭**。在它的安全修复发布之前不建议打开，见 [setup.zh-CN.md](setup.zh-CN.md#代码生成ai-fix)。 |
 
 仅环境变量：`LAUNCHPAD_SSO_SECRET_KEY`（加密 SSO 客户端密钥的 Fernet 密钥；未设置时创建密钥文件 `data/sso-secret.key`）和 `LAUNCHPAD_PUBLIC_BASE_URL`（浏览器访问地址，单点登录需要）。单点登录、成本标签、网络配置和存储在各自的 **配置** 页面中设置，不在设置项里；见 [setup.zh-CN.md](setup.zh-CN.md) 和 [sso-identity-center.zh-CN.md](sso-identity-center.zh-CN.md)。
 

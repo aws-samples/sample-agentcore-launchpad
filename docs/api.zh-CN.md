@@ -906,6 +906,15 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 - `404 chat.message_not_found`：该 id 不存在、属于其他会话、Agent、Workspace 或项目，或缺少 `session_id`。
 - `409 chat.retry_not_allowed`（`detail.retry_of`）：该轮不是最新一轮，或已经正常回答而没有错误。
 
+## 控制台 Agent API——创建方式 / Console Agents API: creation methods
+
+`POST /api/agents`（`perm:agents.deploy`）以 `method` `harness`、`zip_runtime`、`container` 或
+`byoc` 创建 Agent → `202 {agent, job_id, deployment_id}`。`method: "studio"`（已下线的 Strands Studio
+画布）在写入任何内容之前返回 `422 agent.studio_retired`，`detail` 为
+`{method, use: ["zip_runtime", "byoc", "harness"]}`。`studio` 仍是所有响应中 `method` 的取值（含 `/v1`），
+其余 Agent 路由对已有的 Studio Agent 照常可用，`POST /api/agents/{id}/redeploy` 仍接受它们的 spec。原来的
+`/api/execute*`、`/api/conversations*`、`/api/fix-code/stream` 与 `/api/generate-code/status` 返回 `404`。
+
 ## 控制台 Agent API——BYOC 上传 / Console Agents API: BYOC uploads
 
 `byoc` 创建方式部署成员自己编写的代码。两种 zip 构件类型（`code_zip`、
@@ -2171,25 +2180,6 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `DELETE` | `/api/assistant/architect/conversations/{conversation_id}/evaluation-plan/operations/{operation_id}/assets` | `perm:agents.deploy` | project | `{operation}`：只删除该操作创建的云端产物；本地数据集保留 |
 | `GET` | `/api/assistant/architect/conversations/{conversation_id}/footprint` | member（所有者） | project | 清除（CLEAR）会移除什么：`{agents[…], canaries[…], experiments[…], operations[…], datasets[…], blockers[…], required_permissions[], can_clear, purge \| null, turns, proposals}`。只读台账 |
 | `DELETE` | `/api/assistant/architect/conversations/{conversation_id}` | `perm:project.use`（所有者）+ 每个 `required_permissions` 键 | project | 只有对话记录的会话当场删除：`200 {deleted: true, …}`；其他情况是持久的清除 Job：`202 {deleted: false, job_id, status, …}`，轮询 `GET /api/jobs/{job_id}`。按依赖顺序删除会话 Agent 上的金丝雀、实验、评估资产、本地数据集与 Agent，每一步都在 AWS 读回确认。`409 assistant.conversation_busy`、`403 auth.permission_required`；完整说明见英文版 api.md |
-
-### Studio 本地执行与代码生成
-
-这些路由在后端主机上运行生成的 Agent 代码（`local_exec`），在 prod 中除非显式开启否则拒绝；真正的边界是这个守卫。
-
-| 方法 | 路径 | 角色 | 范围 | 结果 |
-|---|---|---|---|---|
-| `POST` | `/api/execute` | `perm:project.use` | project | 请求体 `{code, input_data?, openai_api_key?, bedrock_api_key?}` → `{success, output \| error, execution_time_ms}` |
-| `POST` | `/api/execute/stream` | `perm:project.use` | project | 同样的请求体 → 子进程 stdout 的 SSE，以 `[STREAM_COMPLETE:<seconds>]` 结尾 |
-| `POST` | `/api/fix-code/stream` | `perm:project.use` | project | 请求体 `{code, error, flow_data, graph_mode, input_data?}` → 编码 Agent 诊断与修复的 SSE。`studio_ai_fix_enabled` 未打开（默认关闭）时返回 `403 studio.ai_fix.disabled` |
-| `GET` | `/api/generate-code/status` | member | ws | 编码 Agent 后端是否可用（决定修复按钮是否可用）；AI 修复关闭时带 `disabled: true` |
-| `GET` | `/api/conversations` | member | project | Studio 对话会话 |
-| `POST` | `/api/conversations` | `perm:project.use` | project | 请求体 `{generated_code, flow_data, project_id?, version?, openai_api_key?, bedrock_api_key?}` → 会话。`project_id` 是 Studio 流程的 id，不是 Launchpad 项目 |
-| `GET` | `/api/conversations/{session_id}` | member | project | 会话历史 |
-| `DELETE` | `/api/conversations/{session_id}` | `perm:project.use` | project | 删除会话 |
-| `PUT` | `/api/conversations/{session_id}/code` | `perm:project.use` | project | 请求体 `{generated_code}` → 会话：替换代码，保留消息 |
-| `GET` | `/api/conversations/{session_id}/messages` | member | project | `{messages[…]}` |
-| `POST` | `/api/conversations/{session_id}/messages` | `perm:project.use` | project | 请求体 `{message}` → 回复 |
-| `POST` | `/api/conversations/{session_id}/messages/stream` | `perm:project.use` | project | 请求体 `{message}` → SSE，以 `[CHAT_COMPLETE:<id>]` 或 `[CHAT_ERROR:<json>]` 结尾 |
 
 ### API Key、环境对比、公告与视频
 

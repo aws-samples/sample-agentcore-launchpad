@@ -209,6 +209,17 @@ denied`, `AWS is throttling this request`, `AWS resource conflict`) and `detail`
 carries only `aws_error_code` — the raw AWS text names the deployment's role ARN,
 instance id and operation, which stay on the console side of the API-key boundary.
 
+## Console Agents API — creation methods
+
+`POST /api/agents` (`perm:agents.deploy`) creates an agent with `method` `harness`,
+`zip_runtime`, `container` or `byoc` → `202 {agent, job_id, deployment_id}`.
+`method: "studio"` (the retired Strands Studio canvas) answers
+`422 agent.studio_retired` with `detail: {method, use: ["zip_runtime", "byoc", "harness"]}`
+before anything is written. `studio` stays a value of `method` in every response, `/v1`
+included, and the other agent routes work on existing Studio agents as before;
+`POST /api/agents/{id}/redeploy` still takes their spec. The former `/api/execute*`,
+`/api/conversations*`, `/api/fix-code/stream` and `/api/generate-code/status` answer `404`.
+
 ## Console Agents API — BYOC uploads
 
 The `byoc` creation method deploys member-written code. The two zip artifact
@@ -3018,26 +3029,6 @@ See *Console Architect Assistant API* above for the plan and operation shapes.
 | `POST` | `/api/assistant/architect/conversations/{conversation_id}/evaluation-plan/operations/{operation_id}/retry` | `perm:agents.deploy` | project | `{operation, started}`: resumes the persisted intents of a partial or failed operation |
 | `POST` | `/api/assistant/architect/conversations/{conversation_id}/evaluation-plan/operations/{operation_id}/lambda-revision-review` | `perm:agents.deploy` | project | Body `{plan_hash, expected_created_revision_id, expected_current_revision_id, cloudtrail_event_id, reason}` → `{operation, review, started}`: the reviewed recovery of one Lambda revision conflict. No cloud write |
 | `DELETE` | `/api/assistant/architect/conversations/{conversation_id}/evaluation-plan/operations/{operation_id}/assets` | `perm:agents.deploy` | project | `{operation}`: deletes exactly the cloud artifacts the operation created; the local dataset stays |
-
-### Studio local execution and code generation
-
-These routes run generated agent code on the backend host (`local_exec`) and are
-refused in prod unless explicitly enabled; that guard is the real boundary.
-
-| Method | Path | Role | Scope | Result |
-|---|---|---|---|---|
-| `POST` | `/api/execute` | `perm:project.use` | project | Body `{code, input_data?, openai_api_key?, bedrock_api_key?}` → `{success, output \| error, execution_time_ms}` |
-| `POST` | `/api/execute/stream` | `perm:project.use` | project | Same body → SSE of the subprocess stdout, ending with `[STREAM_COMPLETE:<seconds>]` |
-| `POST` | `/api/fix-code/stream` | `perm:project.use` | project | Body `{code, error, flow_data, graph_mode, input_data?}` → SSE from the coding agent's diagnosis and fix. `403 studio.ai_fix.disabled` unless `studio_ai_fix_enabled` is on (off by default) |
-| `GET` | `/api/generate-code/status` | member | ws | Coding-agent backend availability (drives the Fix button); `disabled: true` while AI Fix is turned off |
-| `GET` | `/api/conversations` | member | project | The studio conversation sessions |
-| `POST` | `/api/conversations` | `perm:project.use` | project | Body `{generated_code, flow_data, project_id?, version?, openai_api_key?, bedrock_api_key?}` → session. `project_id` is the studio flow's id, not a Launchpad project |
-| `GET` | `/api/conversations/{session_id}` | member | project | The session history |
-| `DELETE` | `/api/conversations/{session_id}` | `perm:project.use` | project | Deletes the session |
-| `PUT` | `/api/conversations/{session_id}/code` | `perm:project.use` | project | Body `{generated_code}` → session: replaces the code, keeps the messages |
-| `GET` | `/api/conversations/{session_id}/messages` | member | project | `{messages[…]}` |
-| `POST` | `/api/conversations/{session_id}/messages` | `perm:project.use` | project | Body `{message}` → the reply |
-| `POST` | `/api/conversations/{session_id}/messages/stream` | `perm:project.use` | project | Body `{message}` → SSE, ending with `[CHAT_COMPLETE:<id>]` or `[CHAT_ERROR:<json>]` |
 
 ### API keys, environments, announcements and videos
 
