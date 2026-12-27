@@ -1699,6 +1699,12 @@ MCP 或 REST 工具的 URL 可以带用户名和密码（`https://user:password@
 - 其余含 `***@` 的内容一律返回 `422 agent.hidden_credentials`，新建 Agent 时也一样。不会往任何文本里填入密码。
 - 画布（`studio`）Agent 只遮住，不换回：再次发布时必须提供完整的 URL。
 
+**注册中心的 MCP 记录**也这样显示，包括所有注册中心响应、创建页的可选列表（`/attachables`）和架构助手的目录。从列表里
+选用的 MCP 工具，提交时带的是遮住的 URL 和记录的 `record_id`；记录处于 APPROVED、调用者可见，且显示的 URL 与提交的
+完全一致时，后端才从记录里取完整的 URL（`registered_address`）。没有 `record_id` 时，使用与工具同名的已批准记录，
+所以升级前打开的页面仍可使用。保存的 spec 与以前相同：完整的 URL，不含 `record_id`。直接提交完整 URL 的客户端不需要
+记录。编辑记录时，规则与工具的 `url` 相同。
+
 能编辑该 Agent 的人，仍可以让它把用户名和密码发到同一台服务器的其他路径。运行中 Agent 的 REST 工具，在日志、默认
 描述和报错里只写主机。
 

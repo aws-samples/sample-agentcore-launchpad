@@ -3199,6 +3199,15 @@ them or to send them elsewhere:
 - A canvas (`studio`) agent is hidden, but not restored: it is published again only with the
   complete URL.
 
+**Registry MCP records** are shown the same way, in every registry response, in the create page's
+list (`/attachables`) and in the assistant's catalog. An MCP tool picked from that list is sent
+with the hidden URL and the record's `record_id`; the backend takes the complete URL from the
+record when it is APPROVED, visible to the caller and shown with exactly this URL
+(`registered_address`). Without a `record_id` the approved record of the tool's name is used, so a
+page that was loaded before an upgrade keeps working. The stored spec is as before: the complete
+URL and no `record_id`. A client that sends a complete URL needs no record. Editing a record
+follows the rule for a tool's `url`.
+
 Someone who may edit the agent can still send the user name and password to another path of the
 same server. The REST tools of a running agent name only the host in their log, in their default
 description and in an error.

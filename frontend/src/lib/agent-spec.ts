@@ -985,7 +985,10 @@ export const gatewayToolRefs = (form: AgentForm, cat: AgentFormCatalogs) =>
 const mcpToolRefs = (form: AgentForm, cat: AgentFormCatalogs) =>
   form.selectedMcp.flatMap((n) => {
     const server = cat.remoteMcp.find((m) => m.name === n);
-    return server ? [{ type: "mcp", name: n, config: { url: server.url } }] : [];
+    if (!server) return [];
+    // the catalog hides a user name and password in the URL; the backend takes them from the record
+    const hidden = server.url.includes("***@") ? { record_id: server.record_id } : {};
+    return [{ type: "mcp", name: n, config: { url: server.url, ...hidden } }];
   });
 
 export const byocEnv = (rows: EnvRow[]) =>

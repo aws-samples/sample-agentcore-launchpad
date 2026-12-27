@@ -291,7 +291,7 @@ def refresh_catalog(
     principal = principal_of(_caller(request))
     row = service.accessible_conversation(db, ws.id, principal, conversation_id)
     catalog = service.refresh_catalog(db, row, ws.context)
-    return {"catalog": catalog,
+    return {"catalog": service.shown_catalog(catalog),
             "conversation": service.conversation_detail(db, row, viewer=principal)}
 
 

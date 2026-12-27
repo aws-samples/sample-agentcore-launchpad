@@ -3393,6 +3393,7 @@
     "registry.a2a_demo_stream_ended": "The demo's connection ended before the agent answered. Try again.",
     "registry.bad_type": "Unknown registry record type.",
     "registry.field_conflict": "Edit SKILL.md inline or replace the whole bundle — not both.",
+    "registry.hidden_credentials": "The user name and password in this URL are hidden (***). They are kept only while the URL stays as it is or its path or query changes. Enter the complete URL.",
     "registry.field_type_mismatch": "A URL can only be set on an MCP record.",
     "registry.git_proxy_invalid": "The git proxy setting on the server has no host name. Ask an administrator to fix or remove http.proxy in the server's git configuration, or the HTTPS_PROXY / ALL_PROXY environment variable.",
     "registry.git_unavailable": "git is not installed on the server, and this host is not a known archive-download host — install git to import from it.",

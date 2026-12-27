@@ -482,7 +482,6 @@ def start_create(
     its quota and monthly budget. ``request`` carries that project (body project_id
     or X-Project) and the caller's identity. ``viewer`` decides which KB / memory
     pins the caller may use and whether a name holder's id is disclosed."""
-    spec = url_credentials.restore_spec(spec, None)  # nothing stored yet: refuses a hidden one
     # the business project the agent is filed under (body project_id or X-Project),
     # validated before anything else — it becomes the request's project from here on
     project_id = agent_project.resolve_agent_project(
@@ -492,6 +491,7 @@ def start_create(
     project_quotas.assert_capacity(db, current_project(), "max_agents")
     # a deploy spends: the filed-under project's monthly budget (core/billing_policy)
     project_quotas.assert_budget(db, project_id)
+    spec = _with_hidden_credentials(ws, viewer, spec, None)
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1147,7 +1147,7 @@ def redeploy_agent(
     # before any step that re-validates the spec: only the raw request body can say
     # whether `env` was stated
     spec = _keep_converted_env(spec, agent.spec or {})
-    spec = url_credentials.restore_spec(spec, agent.spec)
+    spec = _with_hidden_credentials(ws, viewer, spec, agent.spec)
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1158,6 +1158,17 @@ def redeploy_agent(
     return republish_agent(
         db, agent, spec, ws, actor=require_identity(request).username, viewer=viewer
     )
+
+
+def _with_hidden_credentials(
+    ws: WorkspaceScope, viewer: Viewer, spec: AgentSpec, stored: dict[str, Any] | None
+) -> AgentSpec:
+    """``spec`` with the user names and passwords the console does not show: those of the
+    agent's stored spec, and of an MCP server picked from the registry."""
+    from app.routers.registry import registered_address
+
+    return url_credentials.restore_spec(
+        spec, stored, lambda tool: registered_address(ws, viewer, tool))
 
 
 def _keep_converted_env(spec: AgentSpec, stored: dict[str, Any]) -> AgentSpec:

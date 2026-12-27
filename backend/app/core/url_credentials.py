@@ -12,7 +12,7 @@ is a plain URL of the same server with another path or query. Anything else is r
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
@@ -238,12 +238,17 @@ def restore_url(url: str, stored: str | None, others: Iterable[str] = ()) -> str
     return restored if server is not None and _server(restored) == server else None
 
 
+def is_hidden(url: Any) -> bool:
+    """Whether an address was sent as it is shown, without its user name and password."""
+    return isinstance(url, str) and _MARK in url
+
+
 def _hidden(value: Any) -> bool:
     if isinstance(value, dict):
         return any(_hidden(item) for item in value.values())
     if isinstance(value, list):
         return any(_hidden(item) for item in value)
-    return isinstance(value, str) and _MARK in value
+    return is_hidden(value)
 
 
 def _same(value: Any, stored: Any, known: list[str], where: str) -> Any:
@@ -288,9 +293,17 @@ def _restore_servers(text: str, stored: str | None, known: list[str]) -> str:
     }, ensure_ascii=False, indent=2 if "\n" in text else None)
 
 
-def restore_spec(spec: Any, stored: dict[str, Any] | None) -> Any:
+def restore_spec(
+    spec: Any,
+    stored: dict[str, Any] | None,
+    registered: Callable[[Any], str | None] = lambda tool: None,
+) -> Any:
     """The ``AgentSpec`` a client sends, with what :func:`mask_spec` hid put back from the
-    ``stored`` one, or :class:`HiddenCredentialsError`."""
+    ``stored`` one, or :class:`HiddenCredentialsError`.
+
+    ``registered``: the complete address of an MCP tool that was picked from the registry,
+    where it is shown hidden too. A tool that names its record gets the record's, since that
+    is what was picked; one that does not is looked up only when nothing stored fits."""
     stored = stored or {}
     known = spec_addresses(stored)
     update: dict[str, Any] = {}
@@ -303,8 +316,14 @@ def restore_spec(spec: Any, stored: dict[str, Any] | None) -> Any:
     for tool in spec.tools:
         own = next((old.get("config") for old in old_tools
                     if (old.get("type"), old.get("name")) == (tool.type, tool.name)), None)
-        config = _restore_fields(
-            tool.config, own if isinstance(own, dict) else {}, urls, known, f"tool '{tool.name}'")
+        own = own if isinstance(own, dict) else {}
+        config = tool.config
+        if tool.type == "mcp" and is_hidden(url := config.get("url")):
+            picked = "record_id" in config
+            config = {key: value for key, value in config.items() if key != "record_id"}
+            if picked or restore_url(url, own.get("url"), urls) is None:
+                config["url"] = registered(tool) or url
+        config = _restore_fields(config, own, urls, known, f"tool '{tool.name}'")
         tools.append(tool if config == tool.config
                      else tool.model_copy(update={"config": config}))
     if tools != spec.tools:
