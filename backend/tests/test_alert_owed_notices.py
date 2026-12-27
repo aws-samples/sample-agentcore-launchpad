@@ -20,7 +20,7 @@ from app.core.db import SessionLocal, engine
 from app.dlc import scheduler
 from app.main import create_app
 from app.models.dlc import SchedulerClaim
-from app.models.ledger import AlertRule
+from app.models.ledger import AlertRule, Workspace
 from app.services import alerts as alert_service
 
 HOOK = "https://hook.example/x"
@@ -654,3 +654,39 @@ def test_one_bad_webhook_does_not_hold_up_others_on_its_host(client, world, rule
         404 if request.url.path == "/x" else 200)
     background()
     assert [body["rule_id"] for _, body in world.posts] == [rule_id, other]
+
+
+def test_a_workspace_deleted_during_the_check_does_not_stop_the_later_ones(
+    client, world, rule_id, monkeypatch
+):
+    ids = ("w-a", "w-gone", "w-last")
+    try:
+        with SessionLocal() as db:
+            for i, name in enumerate(ids):
+                db.add(Workspace(id=name, name=name, account_id=f"11112222333{i}",
+                                 region="eu-west-1"))
+            db.add(AlertRule(workspace_id="w-last", kind="error_rate", threshold=0.1))
+            db.commit()
+        world.value = 0.9
+        recheck(client)
+        with SessionLocal() as db:  # another pass is sending: this one's claim rolls back
+            db.get(AlertRule, rule_id).notify_claimed_at = datetime.now(UTC)
+            db.commit()
+        read = []
+
+        def read_value(rule, db, ws):
+            read.append(ws.id)
+            with SessionLocal() as other:
+                other.execute(delete(Workspace).where(Workspace.id == "w-gone"))
+                other.commit()
+            return 0.9, "read 0.9"
+
+        monkeypatch.setattr(alert_service, "read_value", read_value)
+        with SessionLocal() as db:
+            out = scheduler.evaluate_alerts(db)["workspaces"]
+    finally:
+        with SessionLocal() as db:
+            db.execute(delete(Workspace).where(Workspace.id.in_(ids)))
+            db.commit()
+    assert read == ["default", "w-last"]
+    assert [row["workspace_id"] for row in out if "error" in row] == ["w-gone"]
