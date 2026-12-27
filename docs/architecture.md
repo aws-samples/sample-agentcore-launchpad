@@ -5583,7 +5583,7 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
   a failed send or a refused address delays the message but does not lose it, and a trigger
   that is already over is announced as such ("was firing at …"). The list lives on the rule,
   so it goes with it when the rule is deleted, purged or moved. The recording UPDATE is
-  conditional on the previous state and a send first claims the row (`notify_claimed_at`),
+  conditional on no newer check of the rule, and a send first claims the row (`notify_claimed_at`),
   so overlapping passes (an API caller and the scheduler) neither record nor send it twice.
   - *Failures.* Not accepted (an error status, no connection, a refused URL) is tried again on
     each notifying pass, `MAX_SEND_ATTEMPTS` = 12 times; saving the webhook starts over. No

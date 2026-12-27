@@ -467,6 +467,7 @@ def _evaluate_rule(
         # an archived project serves reads only (design §5.12): its rules keep the
         # state they last saw rather than re-reading (billed) and re-notifying
         return rule_out(rule, skipped="project_archived")
+    last_checked_at = rule.last_checked_at
     value, detail = read_value(rule, db, workspace)
     # judged as it is now: the read takes a while, and the rule may have been
     # deleted, disabled or changed meanwhile
@@ -475,19 +476,25 @@ def _evaluate_rule(
         return None
     if not rule.enabled:
         return rule_out(rule, skipped="disabled")
-    rule = _record(db, rule, value, detail)
+    rule = _record(db, rule, value, detail, last_checked_at)
     if rule is not None and deliver:
         rule = _deliver_owed(db, rule, workspace.id)
     return rule_out(rule) if rule is not None else None
 
 
 def _record(
-    db: Session, rule: AlertRule, value: float | None, detail: str
+    db: Session,
+    rule: AlertRule,
+    value: float | None,
+    detail: str,
+    last_checked_at: datetime | None,
 ) -> AlertRule | None:
     """Commit what a pass saw, and in the same commit what that makes the rule owe.
 
-    Conditional on the state not having moved, so of two passes that see the same
-    transition only one records it. Returns the rule as it then is, None when deleted."""
+    Conditional on nobody having recorded a check since `last_checked_at`, taken before
+    the value was read: of two passes that see the same transition only one records it,
+    and a slow pass does not write its older value over a newer one.
+    Returns the rule as it then is, None when deleted."""
     rule_id, now = rule.id, datetime.now(UTC)
     if value is None:
         state = STATE_UNKNOWN
@@ -496,6 +503,7 @@ def _record(
     starts = state == STATE_FIRING and rule.state != STATE_FIRING
     recorded = _lock_rule(
         db, rule_id, AlertRule.state == rule.state,
+        AlertRule.last_checked_at == last_checked_at,
         state=state, last_value=value, last_detail=detail, last_checked_at=now,
         **({"last_fired_at": now} if starts else {}),
     )

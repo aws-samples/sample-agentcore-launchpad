@@ -550,3 +550,48 @@ def test_no_answer_is_forgotten_once_the_trigger_is_over(client, world, rule_id)
     client.patch(f"/api/alerts/{rule_id}", json={"webhook_url": HOOK})
     background()
     assert len(world.posts) == 1
+
+
+def test_a_reading_older_than_the_recorded_one_is_not_a_new_trigger(
+    client, world, rule_id, monkeypatch
+):
+    """Told and still firing; a slow pass read that, and meanwhile a re-check recorded
+    the recovery."""
+    world.value = 0.9
+    background()
+    slow = []
+
+    def read(rule, db, ws):
+        if not slow:
+            slow.append(True)
+            world.value = 0.0
+            recheck(client)
+            return 0.9, "read 0.9"
+        return world.read_value(rule, db, ws)
+
+    monkeypatch.setattr(alert_service, "read_value", read)
+    background()
+    assert stored(rule_id).state == "ok"
+    background()
+    assert len(world.posts) == 1
+
+
+def test_a_rule_reset_during_the_check_is_judged_again(client, world, rule_id, monkeypatch):
+    """`sync_budget_rule` sets a retuned budget rule back to `unknown` to have it told
+    again; a pass about to record the same rule must not write over that."""
+    world.value = 0.9
+    background()
+    judge, resets = alert_service.breached, []
+
+    def breached(rule, value):
+        if not resets:
+            resets.append(True)
+            with SessionLocal() as db:
+                db.get(AlertRule, rule_id).state = "unknown"
+                db.commit()
+        return judge(rule, value)
+
+    monkeypatch.setattr(alert_service, "breached", breached)
+    background()
+    background()
+    assert len(world.posts) == 2
