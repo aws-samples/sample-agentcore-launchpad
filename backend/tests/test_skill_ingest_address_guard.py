@@ -381,17 +381,17 @@ def test_all_redirect_hops_share_one_time_limit(client, world, monkeypatch):
 
 
 @pytest.mark.parametrize("proxied", [False, True])
-@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("userinfo", ["", "u:s3cret@", "s3cret@"])
 def test_git_credentials_stay_on_the_host_they_were_given_for(
-    client, world, monkeypatch, proxied, embedded
+    client, world, monkeypatch, proxied, userinfo
 ):
     if proxied:
         monkeypatch.setenv("HTTPS_PROXY", world.proxy)
     world.resolve(HOST, [LOOPBACK])
     world.resolve(OTHER, [LOOPBACK])
     world.private = True
-    base = f"https://{'u:s3cret@' if embedded else ''}{HOST}:{world.port}"
-    given = {} if embedded else {"token": "s3cret"}
+    base = f"https://{userinfo}{HOST}:{world.port}"
+    given = {} if userinfo else {"token": "s3cret"}
     world.redirects[f"{HOST}/renamed/r"] = f"https://{HOST}:{world.port}/o/r"
     world.redirects[f"{HOST}/moved/r"] = f"https://{OTHER}:{world.port}/o/r"
 
@@ -405,9 +405,11 @@ def test_git_credentials_stay_on_the_host_they_were_given_for(
     assert [auth for host, _, auth in world.requests if host == OTHER and auth] == []
 
 
-@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("userinfo,login", [
+    ("", "x-access-token:s3c/r@t"), ("u:s3c%2Fr%40t@", "u:s3c/r@t"), ("s3c%2Fr%40t@", "s3c/r@t:"),
+], ids=["token", "user and password", "user only"])  # the id ends up in the environment
 def test_credentials_are_not_in_the_process_arguments(
-    client, world, monkeypatch, embedded
+    client, world, monkeypatch, userinfo, login
 ):
     world.resolve(HOST, [LOOPBACK])
     world.private = True
@@ -421,19 +423,22 @@ def test_credentials_are_not_in_the_process_arguments(
         return real(args, *rest, **kwargs)
 
     monkeypatch.setattr(si.subprocess, "run", record)
-    login = "x-access-token:s3c/r@t" if not embedded else "u:s3c/r@t"
-    url = f"https://{'u:s3c%2Fr%40t@' if embedded else ''}{HOST}:{world.port}/o/r"
-    _imported(_inspect(client, url, **({} if embedded else {"token": "s3c/r@t"})))
+    url = f"https://{userinfo}{HOST}:{world.port}/o/r"
+    _imported(_inspect(client, url, **({} if userinfo else {"token": "s3c/r@t"})))
     assert any("clone" in line for line in ran) and not any("s3c" in line for line in ran)
     sent = {auth for _, _, auth in world.requests if auth}
     assert [base64.b64decode(a.split()[1]).decode() for a in sent] == [login]
 
 
-def test_git_credentials_stay_on_the_port_they_were_given_for(client, world, monkeypatch):
+@pytest.mark.parametrize("userinfo", ["", "s3cret@"])
+def test_git_credentials_stay_on_the_port_they_were_given_for(
+    client, world, monkeypatch, userinfo
+):
     monkeypatch.setenv("HTTPS_PROXY", world.proxy)  # it forwards any port to the server
     world.private = True
     world.redirects[f"{HOST}/moved/r"] = f"https://{HOST}:8443/o/r"
-    _refused(_inspect(client, f"https://{HOST}/moved/r", token="s3cret"), "access token")
+    given = {} if userinfo else {"token": "s3cret"}
+    _refused(_inspect(client, f"https://{userinfo}{HOST}/moved/r", **given), "access token")
     assert f"{HOST}:8443" in world.connects
     assert [auth for _, path, auth in world.requests if path.startswith("/o/r") and auth] == []
 
@@ -468,6 +473,32 @@ def test_an_empty_password_is_sent(client, world):
     _imported(_inspect(client, f"https://tok:@{HOST}:{world.port}/o/r"))
     assert base64.b64encode(b"tok:").decode() in {
         auth.split()[1] for _, _, auth in world.requests if auth}
+
+
+@pytest.mark.parametrize("netrc,password", [
+    (None, ""),
+    (f"machine {OTHER} login tok password p\n", ""),
+    (f"machine {HOST} login other password p\n", ""),
+    (f"machine {HOST} login tok password p\n", "p"),
+    (f"machine {HOST}\n  # password old\n  login tok\n  password p#/@%\n", "p#/@%"),
+    (f'machine {HOST} login tok password "p \\" q"\n', 'p " q'),
+    (f"machine {HOST} login other password x\nmachine {HOST} login tok password p\n", "p"),
+    (f"machine {HOST} login tok password p\nmachine {HOST} login other password x\n", "p"),
+    (f"machine {HOST} password p\n", "p"),
+    (f"machine {OTHER} login tok password x\ndefault login tok password p\n", "p"),
+])
+def test_a_user_name_alone_gets_the_password_git_would_use(client, world, netrc, password):
+    """`https://<token>@host/…`: git sends the name with the .netrc password of that login on
+    that host, or with an empty one."""
+    world.resolve(HOST, [LOOPBACK])
+    world.private = True
+    if netrc:
+        world.netrc.write_text(netrc)
+        world.netrc.chmod(0o600)
+    skill = _imported(_inspect(client, f"https://tok@{HOST}:{world.port}/o/r"))
+    assert skill["source"]["url"] == f"https://{HOST}:{world.port}/o/r"
+    sent = {auth for _, _, auth in world.requests if auth}
+    assert [base64.b64decode(a.split()[1]).decode() for a in sent] == [f"tok:{password}"]
 
 
 @pytest.mark.parametrize("user", ["", "u@"])

@@ -608,6 +608,9 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
                 f"x-access-token:{quote(token, safe='')}" if token
                 else target.userinfo.decode("ascii")
             )
+            if userinfo and ":" not in userinfo:  # often a token: https://<token>@host/…
+                password = _netrc_password(target.raw_host.decode("ascii"), unquote(userinfo))
+                userinfo += f":{quote(password, safe='')}"
             for _ in range(_MAX_REDIRECTS + 1):
                 settings = _checked_git_settings(target, home)
                 location = _run_git_clone(
@@ -641,19 +644,20 @@ def _run_git_clone(
 ) -> str | None:
     """One ``git clone`` with ``settings`` as its only configuration. Returns None when
     it succeeded, or the ``Location`` it was redirected to; any other failure raises.
-    ``userinfo`` (``user:password``, URL-quoted) stays out of the process arguments."""
+    ``userinfo`` (``user:password``, URL-quoted, or empty) stays out of the process
+    arguments."""
     # A private HOME (mode 0700) rather than GIT_CONFIG_GLOBAL: every git version honours it.
     config = _git_config_text(settings)
     for name in (".git-credentials", ".netrc"):
         (home / name).unlink(missing_ok=True)
     netrc = Path.home() / ".netrc"
-    if ":" in userinfo:  # a name without a password can only be completed by .netrc
+    if userinfo:
         # What `credential.helper=store` reads; git only offers it to this host and port.
         (home / ".git-credentials").write_text(
             clone_url.replace("https://", f"https://{userinfo}@", 1) + "\n", encoding="utf-8"
         )
         config += "[credential]\n\thelper = store\n"
-    elif netrc.is_file():  # it would win over credentials the user gave
+    elif netrc.is_file():  # only without credentials of the user's own: it would win
         (home / ".netrc").symlink_to(netrc)
     (home / ".gitconfig").write_text(config, encoding="utf-8")
     trace = home / "trace"
@@ -705,6 +709,32 @@ def _run_git_clone(
             "takes; or upload the skill as a .zip. The server's git credential helper is not used."
         )
     raise SkillValidationError(f"git clone failed: {detail}")
+
+
+def _netrc_password(host: str, login: str) -> str:
+    """The password for a URL that names only a user, as git finds it: the first entry of the
+    server's ``~/.netrc`` for this host *and* this login, else empty. (The ``netrc`` module
+    keeps one login per host.)"""
+    try:
+        text = (Path.home() / ".netrc").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    text = re.sub(r"(?m)^\s*#.*$", "", text)
+    words = iter(
+        re.sub(r"\\(.)", r"\1", word[1:-1]) if word.startswith('"') else word
+        for word in re.findall(r'"(?:\\.|[^"\\])*"|\S+', text)
+    )
+    entries: list[dict[str, str]] = [{}]
+    for word in words:
+        if word == "default" or (word == "machine" and next(words, "").lower() == host):
+            entries.append({"login": login})  # an entry without a login fits any
+        elif word == "machine":
+            entries.append({})  # another host
+        elif word in ("login", "password", "account") and (value := next(words, None)):
+            if entries[-1]:
+                entries[-1][word] = value
+    return next(
+        (e["password"] for e in entries if e.get("login") == login and "password" in e), "")
 
 
 _GIT_AUTH_FAILURES = ("could not read Username", "could not read Password", "Authentication failed")
