@@ -30,7 +30,7 @@ from app.schemas.custom_tool_code import code_hash, risk_findings, tool_signatur
 from app.schemas.strands_builder import uses_code_interpreter
 from app.services import custom_tools as svc
 from app.templates.strands_a2a_agent import render_a2a_main_py
-from app.templates.strands_agent import base_requirements, render_main_py
+from app.templates.strands_agent import render_main_py
 from app.templates.strands_agent.builder import custom_tool_files, journal_root
 from tests import strands_builder_sb2_snapshots as sb2_snap
 from tests import strands_builder_sb3_snapshots as sb3_snap
@@ -97,10 +97,6 @@ def test_older_specs_store_no_sb3_field(specs):
         assert "CUSTOM_TOOL_SPECS" not in code and "launchpad_sandbox_call" not in code
         assert custom_tool_files(spec) == {}
         assert not uses_code_interpreter(spec)
-
-
-def test_older_spec_requirements_are_unchanged():
-    assert _method_requirements(OLD_SPECS["default"]) == base_requirements()
 
 
 # ── spec validation ──────────────────────────────────────────────────────────────

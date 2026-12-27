@@ -39,13 +39,6 @@ class FakeConverse:
         return {"output": {"message": {"content": [{"text": text}]}}}
 
 
-def use_model(monkeypatch, fake):
-    ctx = _ctx(SimpleNamespace(), SimpleNamespace())
-    object.__setattr__(ctx, "client", lambda service, *a, **k: fake)
-    monkeypatch.setattr(type(SessionLocal().get_bind()), "__module__", "x", raising=False)
-    return ctx
-
-
 def seed(agent_id):
     leave1 = seed_turn(agent_id, "How many leave days do I have?", "You have 12 days.")
     leave2 = seed_turn(agent_id, "how many leave days do I have", "12 days left.")
