@@ -16,7 +16,7 @@ import {
 } from "./views";
 
 const NS = "dc09046b-28af-4c7b-a03a-4fa63cda243b";
-const CONSOLE = "https://d3q37s5vts6pte.cloudfront.net";
+const CONSOLE = "https://coa-console.example.com";
 const q = (s: string) => new URLSearchParams(s);
 
 describe("view routing", () => {

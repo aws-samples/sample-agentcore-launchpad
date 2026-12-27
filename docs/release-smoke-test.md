@@ -23,7 +23,7 @@ regression suite (`make verify` is), and passing it does not mean nothing broke.
 
 | | dev box | **prod box** |
 |---|---|---|
-| Instance | `i-0785d8d0b8b950448` | `<prod-instance-id>` (`agentops_launchpad`) |
+| Instance | `<dev-instance-id>` | `<prod-instance-id>` (`agentops_launchpad`) |
 | Region | us-west-2 | **us-east-1** |
 | Mode | `make dev`, login gate off | systemd, `LAUNCHPAD_RUN_MODE=prod` |
 | Entry | `localhost:5173` / `:8000` | `<prod-console-url>` |
@@ -36,9 +36,10 @@ evaluation (see [Collisions](#collisions-check-before-you-start)).
 
 This runbook targets the **prod box**. Everything below assumes you are `ssh`'d into it.
 
-`<prod-host>`, `<prod-instance-id>`, `<key-file>` and `<prod-console-url>` are placeholders:
-ask the deployment owner for the actual values and substitute them in the commands below
-(`<prod-console-url>` includes the `https://` and has no trailing slash).
+`<dev-instance-id>`, `<prod-host>`, `<prod-instance-id>`, `<key-file>` and
+`<prod-console-url>` are placeholders: ask the deployment owner for the actual values and
+substitute them in the commands below (`<prod-console-url>` includes the `https://` and has
+no trailing slash).
 
 ## Reaching the box
 

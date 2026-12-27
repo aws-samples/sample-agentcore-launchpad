@@ -707,7 +707,7 @@ sudo "$(command -v uv)" run --no-sync python ../scripts/switch_models.py \
 
 ### 实测过的替代模型：DeepSeek 与 Kimi
 
-除了 GLM-5.3，Bedrock 上的 DeepSeek 与 Kimi 模型也可以作为平台配置项的候选。实测探测结果，账号 784675006790，2026-10-12（探测用的评估器事后已全部删除）：
+除了 GLM-5.3，Bedrock 上的 DeepSeek 与 Kimi 模型也可以作为平台配置项的候选。实测探测结果，账号 123456789012，2026-10-12（探测用的评估器事后已全部删除）：
 
 | 模型 | us-east-1 Converse（延迟） | us-west-2 Converse（延迟） | 工具调用（auto / 强制 any / 流式） | 推理块 | AgentCore 评审 | 可用于的配置项 |
 |---|---|---|---|---|---|---|

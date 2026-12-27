@@ -28,7 +28,7 @@ from . import coa_fakes as fx
 
 SIGN_OUT = (
     f"{fx.HOSTED_UI}/logout?client_id={fx.WEB_CLIENT}"
-    "&logout_uri=https%3A%2F%2Fd3q37s5vts6pte.cloudfront.net%2F"
+    "&logout_uri=https%3A%2F%2Fcoa-console.example.com%2F"
 )
 
 
