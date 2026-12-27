@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
-from urllib.parse import quote, unquote, urlparse, urlunparse
+from urllib.parse import quote, unquote, unquote_to_bytes, urlparse, urlunparse
 
 import httpx
 import yaml
@@ -250,7 +250,7 @@ def bundles_from_git(
     When the ``git`` CLI is present, shallow-clones the repo (``--depth 1``,
     optional ``--branch ref``, ``GIT_TERMINAL_PROMPT=0``, 60s timeout) under the
     address checks of :func:`_git_clone`; an optional token reaches git through a
-    private credential file and is redacted from every error/log.
+    private environment and is redacted from every error/log.
     When git is missing, falls back to downloading the host's HTTPS archive zip
     for the known hosts in :data:`GIT_ARCHIVE_HOSTS` (token via Authorization
     header); any other host raises :class:`GitUnavailableError`.
@@ -651,6 +651,9 @@ def _git_clone(url: str, ref: str | None, token: str | None, dst: Path) -> str |
             if userinfo and ":" not in userinfo:  # often a token: https://<token>@host/…
                 password = _netrc_password(target.raw_host.decode("ascii"), unquote(userinfo))
                 userinfo += f":{quote(password, safe='')}"
+            if re.search(r"[\r\n\0]", unquote(userinfo)):
+                raise SkillValidationError(
+                    "the user name, password or token has a line break or NUL character in it")
             for _ in range(_MAX_REDIRECTS + 1):
                 settings = _checked_git_settings(target, home)
                 location = _run_git_clone(
@@ -685,23 +688,24 @@ def _run_git_clone(
     """One ``git clone`` with ``settings`` as its only configuration. Returns None when
     it succeeded, or the ``Location`` it was redirected to; any other failure raises.
     ``userinfo`` (``user:password``, URL-quoted, or empty) stays out of the process
-    arguments."""
+    arguments and off the disk: git gets it from its own environment."""
     # A private HOME (mode 0700) rather than GIT_CONFIG_GLOBAL: every git version honours it.
-    config = _git_config_text(settings)
-    for name in (".git-credentials", ".netrc"):
-        (home / name).unlink(missing_ok=True)
+    config = _git_config_text("http", settings)
+    (home / ".netrc").unlink(missing_ok=True)
     netrc = Path.home() / ".netrc"
+    credentials: dict[str, str] = {}
     if userinfo:
-        # What `credential.helper=store` reads; git only offers it to this host and port.
-        (home / ".git-credentials").write_text(
-            clone_url.replace("https://", f"https://{userinfo}@", 1) + "\n", encoding="utf-8"
-        )
-        config += "[credential]\n\thelper = store\n"
+        # git asks the helper only for this host and port: not for a proxy that wants a login.
+        origin = "/".join(clone_url.split("/", 3)[:3])
+        config += _git_config_text(f'credential "{origin}"', {"helper": _GIT_CREDENTIAL_HELPER})
+        user, _, password = userinfo.partition(":")
+        credentials = {
+            "SKILL_GIT_USERNAME": os.fsdecode(unquote_to_bytes(user)),
+            "SKILL_GIT_PASSWORD": os.fsdecode(unquote_to_bytes(password)),
+        }
     elif netrc.is_file():  # only without credentials of the user's own: it would win
         (home / ".netrc").symlink_to(netrc)
     (home / ".gitconfig").write_text(config, encoding="utf-8")
-    trace = home / "trace"
-    trace.unlink(missing_ok=True)
     cmd = ["git", "clone", "--depth", "1", "--no-recurse-submodules"]
     if ref:
         cmd += ["--branch", ref]
@@ -712,7 +716,8 @@ def _run_git_clone(
     env = {
         name: value for name, value in os.environ.items()
         # GIT_CONFIG*: more configuration. NO_PROXY: `settings` already decided.
-        if not name.startswith("GIT_CONFIG") and name.upper() != "NO_PROXY"
+        # GIT_TRACE*: would change the trace read below.
+        if not name.startswith(("GIT_CONFIG", "GIT_TRACE")) and name.upper() != "NO_PROXY"
     }
     env |= {
         "HOME": str(home),
@@ -723,14 +728,16 @@ def _run_git_clone(
         "GIT_ASKPASS": "",
         "GCM_INTERACTIVE": "never",
         "LANGUAGE": "en",  # _GIT_AUTH_FAILURES are git's English messages
-        # The only place git reports where a redirect it did not follow points to.
-        "GIT_TRACE_CURL": str(trace),
+        # The only place git reports where a redirect it did not follow points to. To stderr
+        # and not to a file: it has the user name, which may be a token.
+        "GIT_TRACE_CURL": "2",
         "GIT_TRACE_CURL_NO_DATA": "1",
+        **credentials,
     }
     try:
         # URL/ref remain single argv values and '--' terminates git option parsing.
         proc = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            cmd, capture_output=True, text=True, env=env,
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
             timeout=max(deadline - time.monotonic(), 0.1),
         )
     except subprocess.TimeoutExpired:
@@ -739,10 +746,12 @@ def _run_git_clone(
         ) from None
     if proc.returncode == 0:
         return None
-    location = _refused_redirect(trace)
+    lines = proc.stderr.splitlines()
+    location = _refused_redirect([line for line in lines if _GIT_TRACE_LINE.match(line)])
     if location:
         return location
-    detail = _redact((proc.stderr or proc.stdout or "").strip(), token)
+    messages = "\n".join(line for line in lines if not _GIT_TRACE_LINE.match(line))
+    detail = _redact((messages or proc.stdout or "").strip(), token)
     if any(sign in detail for sign in _GIT_AUTH_FAILURES):
         detail += (
             "\nA private repository needs an access token, which the Registry's git import "
@@ -776,6 +785,13 @@ def _netrc_password(host: str, login: str) -> str:
     return next(
         (e["password"] for e in entries if e.get("login") == login and "password" in e), "")
 
+
+# Answers git with the credentials in git's own environment. Fixed text: it must never
+# contain a value. `printf` is built into the shell, so they are in no process arguments.
+_GIT_CREDENTIAL_HELPER = (
+    """!f() { test "$1" = get && printf 'username=%s\\npassword=%s\\n' """
+    """"$SKILL_GIT_USERNAME" "$SKILL_GIT_PASSWORD"; }; f"""
+)
 
 _GIT_AUTH_FAILURES = ("could not read Username", "could not read Password", "Authentication failed")
 
@@ -844,8 +860,8 @@ def _git_http_settings(url: str, cwd: Path) -> dict[str, str | None]:
     return settings
 
 
-def _git_config_text(settings: dict[str, str | None]) -> str:
-    lines = ["[http]"]
+def _git_config_text(section: str, settings: dict[str, str | None]) -> str:
+    lines = [f"[{section}]"]
     for key, value in settings.items():
         if value is None:
             lines.append(f"\t{key}")
@@ -908,13 +924,15 @@ def _bypasses_proxy(host: str, no_proxy: str) -> bool:
     return False
 
 
-def _refused_redirect(trace: Path) -> str | None:
-    """The ``Location`` of the last response in a ``GIT_TRACE_CURL`` log, when that
-    response was a redirect."""
-    if not trace.is_file():
-        return None
+# "16:04:31.063066 http.c:889              <= Recv header: HTTP/1.1 302 Found"
+_GIT_TRACE_LINE = re.compile(r"\d\d:\d\d:\d\d\.\d+ \S+:\d+ ")
+
+
+def _refused_redirect(trace: list[str]) -> str | None:
+    """The ``Location`` of the last response in the lines of a ``GIT_TRACE_CURL`` log, when
+    that response was a redirect."""
     redirected, location = False, None
-    for line in trace.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in trace:
         _, found, header = line.partition("<= Recv header: ")
         if not found:
             continue
@@ -1013,18 +1031,21 @@ def _scan_git_bundles(
     """Find every SKILL.md under ``base`` (after applying ``subdir``) and build a
     bundle per hit. Only the first bundle owns ``tmp`` so the shared staging dir
     is cleaned up exactly once. Zero hits → SkillValidationError."""
-    base_root = base.resolve()
-    scan_root = base_root
+    base_root = Path(os.path.realpath(base))
+    scan_root = f"{base_root}{os.sep}"
     if subdir:
-        # Resolved, so a link that stays in the repository works and one that leaves it
-        # does not. RuntimeError: a link loop; ValueError: a NUL character.
+        missing = SkillValidationError(f"subdir '{subdir}' not found in the repository")
+        # Resolved before the check, so a link that stays in the repository works and one
+        # that leaves it does not. Strict: otherwise what follows a link loop is left as it
+        # is, links included. OSError: a loop or no such path; ValueError: a NUL character.
         try:
-            scan_root = (base / subdir).resolve()
-            found = _is_within(scan_root, base_root) and scan_root.is_dir()
-        except (OSError, RuntimeError, ValueError):
-            found = False
-        if not found:
-            raise SkillValidationError(f"subdir '{subdir}' not found in the repository")
+            scan_root = os.path.realpath(os.path.join(base_root, subdir), strict=True) + os.sep
+        except (OSError, ValueError) as exc:
+            raise missing from exc
+        if not scan_root.startswith(f"{base_root}{os.sep}"):
+            raise missing
+        if not os.path.isdir(scan_root):
+            raise missing
 
     # A SKILL.md that is a link counts as a hit, so that its bundle can say why it is refused.
     hits = sorted(

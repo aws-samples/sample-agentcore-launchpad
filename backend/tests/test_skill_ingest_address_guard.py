@@ -25,6 +25,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from cryptography import x509
@@ -115,6 +116,8 @@ class World:
         self.bodies: dict[str, tuple[str, bytes]] = {}  # "host/path" → type, body
         self.private = False  # git asks for credentials
         self.connects: list[str] = []  # what the proxy was asked for
+        self.proxy_login = False  # the proxy asks for credentials
+        self.proxy_auth: list[str] = []  # and what it got
         self.dns: dict[str, list[list[str]]] = {}
         self.dialed: list[tuple[str, int]] = []  # by httpx
 
@@ -197,6 +200,13 @@ def world(tls, repos, tmp_path, monkeypatch):
     class Proxy(http.server.BaseHTTPRequestHandler):
         def do_CONNECT(self):
             seen.connects.append(self.path)
+            if given := self.headers.get("Proxy-Authorization"):
+                seen.proxy_auth.append(given)
+            if seen.proxy_login:
+                self.send_response(407)
+                self.send_header("Proxy-Authenticate", 'Basic realm="p"')
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             upstream = real_connect(server.server_address[:2])
             self.send_response(200)
             self.end_headers()
@@ -409,24 +419,32 @@ def test_git_credentials_stay_on_the_host_they_were_given_for(
 @pytest.mark.parametrize("userinfo,login", [
     ("", "x-access-token:s3c/r@t"), ("u:s3c%2Fr%40t@", "u:s3c/r@t"), ("s3c%2Fr%40t@", "s3c/r@t:"),
 ], ids=["token", "user and password", "user only"])  # the id ends up in the environment
-def test_credentials_are_not_in_the_process_arguments(
+def test_credentials_reach_only_the_clone_and_only_through_its_environment(
     client, world, monkeypatch, userinfo, login
 ):
     world.resolve(HOST, [LOOPBACK])
     world.private = True
     world.netrc.write_text(f"machine {HOST} login other password other\n")  # the given ones win
     world.netrc.chmod(0o600)
-    ran, real = [], subprocess.run
+    ran, on_disk, real = [], [], subprocess.run
 
     def record(args, *rest, **kwargs):
-        env = kwargs.get("env") or {}
-        ran.append(" ".join(map(str, args)) + " ".join(env.values()))
-        return real(args, *rest, **kwargs)
+        env = kwargs.get("env") or os.environ
+        ran.append((" ".join(map(str, args)), any("s3c" in value for value in env.values())))
+        done = real(args, *rest, **kwargs)
+        if args[:2] == ["git", "clone"]:
+            on_disk.extend(p.read_bytes() for p in Path(env["HOME"]).rglob("*") if p.is_file())
+        return done
 
     monkeypatch.setattr(si.subprocess, "run", record)
     url = f"https://{userinfo}{HOST}:{world.port}/o/r"
     _imported(_inspect(client, url, **({} if userinfo else {"token": "s3c/r@t"})))
-    assert any("clone" in line for line in ran) and not any("s3c" in line for line in ran)
+    assert {line.split()[1] for line, given in ran if given} == {"clone"}
+    assert not any("s3c" in line for line, _ in ran)
+    assert on_disk and not any(b"s3c" in content for content in on_disk)
+    refused = _refused(_inspect(client, url.replace("/o/r", "/o/none"), **(
+        {} if userinfo else {"token": "s3c/r@t"})), "git clone failed")
+    assert "s3c" not in refused and "http.c" not in refused  # none of git's trace either
     sent = {auth for _, _, auth in world.requests if auth}
     assert [base64.b64decode(a.split()[1]).decode() for a in sent] == [login]
 
@@ -466,6 +484,46 @@ def test_a_private_repository_needs_a_token_not_the_servers_helper(client, world
     _refused(_inspect(client, f"https://{HOST}:{world.port}/o/r"),
              "access token", "credential helper is not used")
     assert not used.exists()
+
+
+@pytest.mark.parametrize("secret", [
+    """a'b"c`d$HOME$(id)""", "%s%n%%41\\n\\", " a  b\t", "-n", "p#/@:?&=;|<>*!", "\u5bc6\u7801",
+], ids=range(6))
+@pytest.mark.parametrize("how", ["token", "url"])
+def test_special_characters_reach_the_server_as_they_are(client, world, secret, how):
+    world.resolve(HOST, [LOOPBACK])
+    world.private = True
+    if how == "token":
+        login, sent = "x-access-token", _inspect(
+            client, f"https://{HOST}:{world.port}/o/r", token=secret)
+    else:
+        login, sent = secret, _inspect(
+            client, f"https://{quote(secret, safe='')}:{quote(secret, safe='')}"
+            f"@{HOST}:{world.port}/o/r")
+    _imported(sent)
+    got = {base64.b64decode(auth.split()[1]).decode() for _, _, auth in world.requests if auth}
+    assert got == {f"{login}:{secret}"}
+
+
+@pytest.mark.parametrize("userinfo,token", [
+    ("", "s3c\nhost=x"), ("", "s3c\r"), ("", "s3c\0"), ("u:s3c%0Ahost%3Dx@", None),
+    ("s3c%0Dx:p@", None), ("s3c%00@", None),
+], ids=range(6))
+def test_a_line_break_in_the_credentials_is_refused(client, world, userinfo, token):
+    """It would end the value in what git reads from its helper."""
+    world.resolve(HOST, [LOOPBACK])
+    message = _refused(
+        _inspect(client, f"https://{userinfo}{HOST}:{world.port}/o/r", token=token), "line break")
+    assert "s3c" not in message and world.requests == []
+
+
+def test_a_proxy_that_wants_a_login_does_not_get_the_credentials(client, world, monkeypatch):
+    world.proxy_login = True
+    monkeypatch.setenv("HTTPS_PROXY", world.proxy.replace("http://", "http://proxy-user@"))
+    refused = _refused(_inspect(client, f"https://{HOST}/o/r", token="s3cret"))
+    assert "could not read Password for 'http://***@" in refused  # it asked, and got none
+    assert "s3cret" not in refused
+    assert not any("s3cret" in base64.b64decode(a.split()[1]).decode() for a in world.proxy_auth)
 
 
 def test_an_empty_password_is_sent(client, world):
@@ -991,19 +1049,22 @@ def test_a_link_stops_only_the_skill_it_is_in(client, publish, outside, bucket, 
 @pytest.mark.parametrize("subdir,ok", [
     ("skills/good", True), ("alias", True), ("loop", False), ("out", False),
     ("skills/good/out", False), ("alias/../../..", False), (".git", False), ("a\0b", False),
+    ("loop/../out", False), ("loop/../up/server", False), ("up/server", False),
+    ("skills/good/SKILL.md", False), ("/etc", False),
+    ("./skills//good/", True), ("skills/good/../good", True),
 ])
 def test_the_subdirectory_stays_in_the_repository(
     client, publish, outside, staging, subdir, ok
 ):
     url = publish({
         "skills/good/SKILL.md": SKILL, "alias": Path("skills/good"), "loop": Path("loop"),
-        "out": outside, "skills/other/SKILL.md": MD.format("other-skill"),
+        "out": outside, "up": outside.parent, "skills/other/SKILL.md": MD.format("other-skill"),
     })
     response = _inspect(client, url, subdir=subdir)
+    assert SECRET not in response.text
     if ok:
         assert _imported(response)["source"]["subdir"] == "skills/good"
     else:
-        assert SECRET not in response.text
         _refused(response, "not found in the repository")
 
 
