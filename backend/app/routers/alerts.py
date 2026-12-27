@@ -212,6 +212,11 @@ def update_alert(
             sent.get("window", rule.window),
             sent.get("threshold", rule.threshold),
         )
+    if "webhook_url" in sent:
+        # first: it re-reads the row, which would drop a change not yet written
+        url = _check_webhook(req.webhook_url)
+        if alert_service.set_webhook(db, rule_id, url) is None:
+            raise AppError("alert.not_found", "alert rule not found", status_code=404)
     if "name" in sent and req.name is not None:
         rule.name = req.name.strip()
     if "threshold" in sent and req.threshold is not None:
@@ -220,8 +225,6 @@ def update_alert(
         rule.window = req.window
     if "enabled" in sent and req.enabled is not None:
         rule.enabled = req.enabled
-    if "webhook_url" in sent:
-        rule.webhook_url = _check_webhook(req.webhook_url)
     db.commit()
     return alert_service.rule_out(rule)
 

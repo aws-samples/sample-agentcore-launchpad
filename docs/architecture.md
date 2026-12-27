@@ -5576,11 +5576,24 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
 - **An unreadable value is `unknown`, never `ok`.** No traffic in the window, or a failed
   query, records `unknown` with the reason.
 - **A transition notifies, not a state.** `state` lives on the row, so a rule that stays
-  firing does not re-notify: one delivery attempt per transition into `firing`, and a failed
-  one is not retried. A manual re-check that sees the transition first records it without
-  posting, and the background pass then finds the rule already firing, so that episode's
-  notification is not sent. A failed delivery is recorded in `last_detail` (until the next
-  pass rewrites that line) and never hides the breach.
+  firing does not re-notify.
+- **Each transition into `firing` is told once, whoever saw it first.** The commit that
+  records the transition also adds it to the row's `owed_notices`; a pass with notification
+  on delivers what is owed, oldest first. So a manual re-check that sees it first, a restart,
+  a failed send or a refused address delays the message but does not lose it, and a trigger
+  that is already over is announced as such ("was firing at …"). The list lives on the rule,
+  so it goes with it when the rule is deleted, purged or moved. The recording UPDATE is
+  conditional on the previous state and a send first claims the row (`notify_claimed_at`),
+  so overlapping passes (an API caller and the scheduler) neither record nor send it twice.
+  - *Failures.* Not accepted (an error status, no connection, a refused URL) is tried again on
+    each notifying pass, `MAX_SEND_ATTEMPTS` = 12 times; saving the webhook starts over. No
+    answer to a request that went out is not retried, or a slow endpoint would be paged every
+    five minutes for one trigger. The outcome stays in `last_detail` until it is delivered,
+    and never hides the breach.
+  - *What is dropped.* A trigger that is over, once it was given up on, is over 24 h old
+    (`LATE_NOTICE_MAX_AGE`: the rule was disabled or the server down), or has no webhook.
+  - *The one possible repeat.* A process that dies between a send and its commit: the claim
+    goes stale after two minutes and the next pass sends again, preferring a repeat to a loss.
 - **Delivery is one generic https JSON webhook**, which a Slack or Feishu incoming hook
   already is, so the platform stores no channel credentials. `services/webhook_safety.py`
   checks the URL on save and again on every send (https only, no credentials in the URL,
@@ -5888,8 +5901,8 @@ new telemetry path. Four properties are deliberate:
   query, records `unknown` with the reason — an alert that reports health it did not
   measure is worse than no alert.
 - **A transition notifies, not a state.** `state` lives on the row, so a rule that stays
-  firing does not re-notify every pass. A failed webhook is recorded in `last_detail` and
-  never hides the breach.
+  firing does not re-notify every pass. Each transition is owed to the webhook until it is
+  delivered (`owed_notices`), and a failed delivery never hides the breach.
 - **Delivery is one generic https JSON webhook** — a Slack or Feishu incoming hook already
   is one, so a single mechanism covers both and the platform stores no channel
   credentials. Plain `http` is refused: the alert text names the workspace and the breach.

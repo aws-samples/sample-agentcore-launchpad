@@ -512,6 +512,10 @@ def _migrate(bind) -> None:
          "ALTER TABLE greenlight_changes ADD COLUMN scope_kind VARCHAR(16)"),
         ("greenlight_changes", "scope_ref",
          "ALTER TABLE greenlight_changes ADD COLUMN scope_ref VARCHAR(128)"),
+        # the alert notifications a rule still owes its webhook (services/alerts.py)
+        ("alert_rules", "owed_notices", "ALTER TABLE alert_rules ADD COLUMN owed_notices JSON"),
+        ("alert_rules", "notify_claimed_at",
+         "ALTER TABLE alert_rules ADD COLUMN notify_claimed_at DATETIME"),
     ):
         if table in inspector.get_table_names():
             existing = {c["name"] for c in inspector.get_columns(table)}
@@ -519,6 +523,7 @@ def _migrate(bind) -> None:
                 with bind.begin() as conn:
                     conn.execute(text(ddl))
     _backfill_greenlight_change_scope(bind)
+    _backfill_alert_owed_notices(bind)
     _migrate_inbound_auth_columns(bind)
     _migrate_identity_provider_columns(bind)
     _migrate_oauth_session_columns(bind)
@@ -570,6 +575,33 @@ def _backfill_greenlight_change_scope(bind) -> None:
             "WHERE c.id = greenlight_changes.conversation_id) "
             "WHERE scope_kind IS NULL AND EXISTS (SELECT 1 FROM greenlight_conversations c "
             "WHERE c.id = greenlight_changes.conversation_id)"))
+
+
+def _backfill_alert_owed_notices(bind) -> None:
+    """A rule that is firing and was never notified still owes its webhook that trigger:
+    before `owed_notices`, a console re-check that saw it first lost it. A firing rule
+    that *was* notified at some time may have been told of this trigger, so it owes
+    nothing (one lost message rather than a repeat from every firing rule on upgrade).
+    Idempotent: the current code never leaves a rule in the state this looks for."""
+    from sqlalchemy import inspect, select, update
+
+    rules = Base.metadata.tables.get("alert_rules")
+    if rules is None or "alert_rules" not in inspect(bind).get_table_names():
+        return
+    with bind.begin() as conn:
+        for row in conn.execute(select(
+            rules.c.id, rules.c.last_fired_at, rules.c.last_value, rules.c.last_detail,
+            rules.c.threshold,
+        ).where(
+            rules.c.state == "firing", rules.c.last_notified_at.is_(None),
+            rules.c.last_fired_at.is_not(None), rules.c.last_value.is_not(None),
+            rules.c.owed_notices.is_(None),
+        )).all():
+            fired_at = row.last_fired_at.replace(tzinfo=UTC)
+            conn.execute(update(rules).where(rules.c.id == row.id).values(owed_notices=[{
+                "fired_at": fired_at.isoformat(), "value": row.last_value,
+                "detail": row.last_detail or "", "threshold": row.threshold, "attempts": 0,
+            }]))
 
 
 def _migrate_department_settings(bind) -> None:

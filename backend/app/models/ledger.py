@@ -655,8 +655,9 @@ class AlertRule(ProjectShared, Base):
     destination rather than a new telemetry path.
 
     `state` and `last_value` are the evaluation's own memory. They exist so a firing rule
-    notifies **once** on the transition rather than on every tick, and so the inbox can
-    show what is wrong without re-running a billed Logs Insights scan.
+    notifies **once** per transition rather than on every tick (`owed_notices` holds a
+    transition until its webhook was told), and so the inbox can show what is wrong
+    without re-running a billed Logs Insights scan.
     """
 
     __tablename__ = "alert_rules"
@@ -687,6 +688,14 @@ class AlertRule(ProjectShared, Base):
         DateTime(timezone=True), default=None
     )
     last_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    # The times this rule started firing that its webhook has not been told about yet,
+    # oldest first: {fired_at, value, detail, threshold, attempts, outcome?}. NULL = none.
+    # Written only under `services/alerts._lock_rule`; never edited in place.
+    owed_notices: Mapped[list | None] = mapped_column(JSON(none_as_null=True), default=None)
+    # Set while a pass is sending one of them, so an overlapping pass does not send it too.
+    notify_claimed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )
     created_by: Mapped[str | None] = mapped_column(String(64), default=None)

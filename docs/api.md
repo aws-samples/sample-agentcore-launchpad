@@ -1036,7 +1036,7 @@ for 60 s per workspace and range; `force=true` bypasses the cache.
 | `POST` | `/api/alerts` | body `{kind, threshold, name?, comparison?, window?, enabled?, webhook_url?}` → `201` rule. `comparison` defaults to the kind's natural direction |
 | `PATCH` | `/api/alerts/{id}` | body: any of `{name, threshold, window, enabled, webhook_url}`; only the fields sent change, and `webhook_url: null` or `""` removes the webhook. `kind` and `comparison` are fixed. Unknown id or another workspace's rule → `404 alert.not_found` |
 | `DELETE` | `/api/alerts/{id}` | `{deleted: id}`; `404 alert.not_found` |
-| `POST` | `/api/alerts/evaluate` | Re-reads every enabled rule now and records the state → `{workspace_id, evaluated_at, rules[], firing, unknown}`. `?notify=` defaults to `true` and posts the webhook of a rule that starts firing; the console sends `notify=false`, which never posts |
+| `POST` | `/api/alerts/evaluate` | Re-reads every enabled rule now and records the state → `{workspace_id, evaluated_at, rules[], firing, unknown}`. `?notify=` defaults to `true` and posts the webhook of every trigger not told yet; the console sends `notify=false`, which never posts: what it sees first is left to the background check |
 
 A rule: `{id, kind, name, comparison, threshold, window, enabled, has_webhook, state, last_value,
 last_detail, last_checked_at, last_fired_at, last_notified_at, created_by, created_by_name,
@@ -1060,13 +1060,29 @@ Validation errors (`400`): `alert.unknown_kind`, `alert.bad_comparison`,
 
 **Webhooks.** One generic https JSON webhook per rule; a Slack or Feishu incoming webhook
 renders its `text`. The body is `{text, workspace_id, project_id, rule_id, kind, value,
-threshold, comparison, detail}`. It is posted by an evaluation with `notify=true` and by the
-background check (the DLC scheduler's
+threshold, comparison, detail, fired_at, state}`: `fired_at` is when this trigger began and,
+with `rule_id`, identifies it; `state` is the rule's state when the message is sent. It is
+posted by an evaluation with `notify=true` and by the background check (the DLC scheduler's
 60-second tick, `app/dlc/scheduler.py`, evaluates alert rules every 5 minutes under a
-`scheduler_claims` row, so one backend process runs each pass), once per transition into `firing`, with no retry; the outcome is appended
-to `last_detail` until the next evaluation rewrites it. When a `notify=false` re-check sees
-the transition first, or a webhook is added to a rule that is already firing, that episode is
-not notified. The URL is checked on save and again on every send:
+`scheduler_claims` row, so one backend process runs each pass).
+
+Every transition into `firing` is told once. It is owed from the moment any evaluation
+records it, a `notify=false` re-check included, and the next evaluation that notifies
+delivers it:
+
+- A failed or refused delivery is tried again on each notifying evaluation, 12 times (about
+  an hour of background checks). `last_detail` ends with `webhook <outcome>` until it is
+  delivered. Saving `webhook_url` starts the count over and sends what is owed to the new URL.
+- A request that went out and got no answer (`ReadTimeout`, `ReadError`,
+  `RemoteProtocolError`) is not repeated: the endpoint may have acted on it.
+- A trigger that ended before it was told is still sent, as "was firing at …", within 24 hours
+  of its start. While the rule has no webhook only a trigger that is still firing is kept, so
+  adding a webhook to a firing rule notifies and adding one later does not.
+- A disabled rule sends nothing; enabled again, it sends what it still owes.
+- Only a backend that stops during a send can repeat a message: it cannot know whether the
+  request arrived.
+
+The URL is checked on save and again on every send:
 `alert.webhook_not_https`, `alert.webhook_credentials` (user or password in the URL),
 `alert.webhook_invalid`, `alert.webhook_unresolvable`, `alert.webhook_non_public` (any
 resolved address is private, loopback, link-local, reserved, multicast or unspecified,
@@ -2782,7 +2798,7 @@ pattern, answer, enabled, created_by, updated_by, source_issue_id, hit_count, �
 | `POST` | `/api/alerts` | admin | project | Body `{kind, name, threshold, comparison?, window, enabled?, webhook_url?, scope?: workspace\|project, project_id?}` → `201` rule. `scope=project` measures one project (default the request's), which must be bound to the workspace |
 | `PATCH` | `/api/alerts/{rule_id}` | admin | project | Any of `{name, threshold, window, enabled, webhook_url}` → rule |
 | `DELETE` | `/api/alerts/{rule_id}` | admin | project | `{deleted: rule_id}` |
-| `POST` | `/api/alerts/evaluate?notify=` | admin | project | `{workspace_id, evaluated_at, rules[…], firing, unknown}`: re-reads every enabled rule now; `notify=false` does not deliver webhooks |
+| `POST` | `/api/alerts/evaluate?notify=` | admin | project | `{workspace_id, evaluated_at, rules[…], firing, unknown}`: re-reads every enabled rule now; `notify=false` does not deliver webhooks (the background check then does) |
 | `GET` | `/api/costs?range=&project=&force=` | admin | ws | `{range, hours, generated_at, by_agent[…], sessions, …}`: estimated spend by agent, person and model; `unpriced_models` names models with no price. `project` narrows to one bound project; without it the report spans the workspace, with an unattributed bucket. Each `by_agent` row carries `project_id` and `project_source: span\|inference_profile\|agent\|null` (how the project was known: the spans' `launchpad.project` attribute, the project's application inference profile in the model id, else the ledger agent); `by_project[{project_id, agents, tokens, est_cost_usd}]` sums them per project, most expensive first, `project_id: null` being the spend attributed to no project. `422 costs.bad_range` |
 | `GET` | `/api/costs/month-to-date?project=&force=` | admin | ws | `{workspace_id, project?, est_cost_usd}`: the figure a `cost_mtd_usd` alert compares against |
 | `GET` | `/api/fleet?project=` | admin | hub | Every workspace in one table (agents, failures, pending releases, firing alerts), each also per project; `project` narrows to one project. A ledger read; an unusable workspace reports `readable: false`. `404 project.not_found` |

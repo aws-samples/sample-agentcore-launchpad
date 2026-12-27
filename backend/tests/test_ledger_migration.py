@@ -6,6 +6,8 @@ These tests build a database the way a *deployed* box has one — tables created
 older release — and assert startup upgrades it instead of 500-ing later.
 """
 
+from datetime import datetime
+
 import sqlalchemy as sa
 
 from app.core import db as db_module
@@ -449,3 +451,43 @@ def test_a_ledger_rolled_back_to_the_pre_projects_shape_upgrades_again(tmp_path)
             "SELECT project_id, user_id, role_key FROM project_members")).all() == [
             ("default", "u-alice", "inherit")]
         assert conn.execute(sa.text("SELECT value FROM access_epoch")).scalar() == 1
+
+
+# ── alert notices still owed ────────────────────────────────────────────────────
+
+
+def _alert_rule(conn, rule_id, **values):
+    _insert(conn, "alert_rules", id=rule_id, workspace_id="default", kind="error_rate",
+            threshold=0.1, **values)
+
+
+def _owed(engine) -> dict:
+    rules = Base.metadata.tables["alert_rules"]
+    with engine.connect() as conn:
+        return dict(conn.execute(sa.select(rules.c.id, rules.c.owed_notices)).all())
+
+
+def test_an_old_ledger_owes_only_the_notifications_it_never_sent(tmp_path):
+    """Before `owed_notices`, a re-check that saw a trigger first left the rule firing
+    and never notified. Any other firing rule may have been told already."""
+    engine = _engine(tmp_path)
+    db_module.init_db(engine)
+    fired, sent = datetime(2026, 12, 1, 9, 5), datetime(2026, 12, 1, 9, 0)
+    hook = {"webhook_url": "https://hook.example/x", "last_value": 0.9, "last_detail": "9/10",
+            "last_fired_at": fired}
+    with engine.begin() as conn:
+        _alert_rule(conn, "swallowed", state="firing", **hook)
+        _alert_rule(conn, "told", state="firing", last_notified_at=sent, **hook)
+        _alert_rule(conn, "recovered", state="ok", **hook)
+        for column in ("owed_notices", "notify_claimed_at"):
+            conn.execute(sa.text(f"ALTER TABLE alert_rules DROP COLUMN {column}"))
+
+    db_module.init_db(engine)
+    assert schema_drift(engine) == {}
+    owed = _owed(engine)
+    assert owed == {"told": None, "recovered": None, "swallowed": [{
+        "fired_at": "2026-12-01T09:05:00+00:00", "value": 0.9, "detail": "9/10",
+        "threshold": 0.1, "attempts": 0}]}
+
+    db_module.init_db(engine)  # every start runs it again
+    assert _owed(engine) == owed

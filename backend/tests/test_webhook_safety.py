@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 
+import httpcore
 import httpx
 import pytest
 
@@ -322,3 +323,67 @@ def test_an_unexpected_failure_never_raises(monkeypatch):
 
     assert ws.post_json("https://hook.example/x", {},
                         transport=httpx.MockTransport(broken)) == (False, "RuntimeError")
+
+
+# ── what a caller may safely send again ─────────────────────────────────────────
+
+
+class Wire(httpcore.MockBackend):
+    """A TCP/TLS endpoint under the real httpx + httpcore: what is written to it, and
+    where it hangs until released."""
+
+    def __init__(self, hang_on: str):
+        super().__init__([])
+        self.hang_on, self.release, self.written = hang_on, threading.Event(), b""
+
+    def connect_tcp(self, *args, **kwargs):
+        if self.hang_on == "connect":
+            self.release.wait(10)
+        wire = self
+
+        class Stream(httpcore.MockStream):
+            def write(self, buffer, timeout=None):
+                wire.written += buffer
+
+            def read(self, max_bytes, timeout=None):
+                wire.release.wait(10)
+                return b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+
+        return Stream([])
+
+    def transport(self) -> httpx.HTTPTransport:
+        transport = httpx.HTTPTransport()
+        transport._pool = httpcore.ConnectionPool(network_backend=self)
+        return transport
+
+
+def _deliveries() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "webhook-delivery"]
+
+
+def test_past_the_deadline_a_request_on_the_wire_may_have_been_delivered(monkeypatch):
+    _dns(monkeypatch, PUBLIC)
+    monkeypatch.setattr(ws, "DEADLINE_SECONDS", 0.3)
+    wire = Wire(hang_on="answer")
+    try:
+        outcome = ws.post_json("https://hook.example/x", {}, transport=wire.transport())
+    finally:
+        wire.release.set()
+    assert outcome == (False, "ReadTimeout") and outcome[1] in ws.MAYBE_DELIVERED
+    assert wire.written.startswith(b"POST /x HTTP/1.1")
+
+
+def test_past_the_deadline_a_request_not_yet_sent_never_is(monkeypatch):
+    """The caller will send it again, so the attempt it stopped waiting for must not
+    get through later."""
+    _dns(monkeypatch, PUBLIC)
+    monkeypatch.setattr(ws, "DEADLINE_SECONDS", 0.3)
+    wire = Wire(hang_on="connect")
+    try:
+        outcome = ws.post_json("https://hook.example/x", {}, transport=wire.transport())
+    finally:
+        wire.release.set()
+    assert outcome == (False, "TimeoutError") and outcome[1] not in ws.MAYBE_DELIVERED
+    for worker in _deliveries():
+        worker.join(10)
+    assert wire.written == b""
