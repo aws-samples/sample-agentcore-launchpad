@@ -177,3 +177,35 @@ def test_the_obo_connection_check_shares_the_guard_and_the_generic_message():
     assert err.value.status_code == 422
     assert "10.9.8.7" not in err.value.message and "internal-vault" not in err.value.message
     assert "internal" not in json.dumps(err.value.detail)
+
+
+# ── environment proxies ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"])
+@pytest.mark.parametrize("caller", ["inbound-jwt", "obo-connection"])
+def test_a_proxy_in_the_environment_does_not_carry_the_fetch(monkeypatch, name, caller):
+    """A proxy opens the connection itself, past the address that was checked. Through
+    the real callers and the real httpx transport; only DNS and the TCP connect are
+    stubbed."""
+    for other in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(other, raising=False)
+        monkeypatch.delenv(other.lower(), raising=False)
+    monkeypatch.setenv(name, "http://proxy.internal:3128")
+    connects: list[tuple[str, int]] = []
+
+    def connect(address, *args, **kwargs):
+        connects.append(tuple(address[:2]))
+        raise ConnectionRefusedError("no network in tests")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolver("93.184.215.14"))
+    # `resolver=socket.getaddrinfo` was bound at import
+    monkeypatch.setitem(pf.fetch_public_json.__kwdefaults__, "resolver", socket.getaddrinfo)
+    monkeypatch.setattr(socket, "create_connection", connect)
+    with pytest.raises(AppError) as err:
+        if caller == "inbound-jwt":
+            svc.probe_discovery(URL)
+        else:
+            ip.check_obo_idp("TOKEN_EXCHANGE", discovery_url=URL, token_endpoint=None)
+    assert err.value.detail == {"reason": "unreachable"}
+    assert connects == [("93.184.215.14", 443)]
