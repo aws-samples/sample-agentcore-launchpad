@@ -931,7 +931,7 @@ settings `UNAVAILABLE`.
 ### Tested alternatives: DeepSeek and Kimi
 
 Besides GLM-5.3, the DeepSeek and Kimi models on Bedrock are candidates for the
-platform's settings. Live probe matrix, account 784675006790, 2026-10-12 (all
+platform's settings. Live probe matrix, account 123456789012, 2026-10-12 (all
 probe evaluators deleted afterwards):
 
 | Model | us-east-1 Converse (latency) | us-west-2 Converse (latency) | Tool use (auto / forced any / stream) | Reasoning blocks | AgentCore judge | Eligible settings |

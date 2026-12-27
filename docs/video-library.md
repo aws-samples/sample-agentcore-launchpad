@@ -112,9 +112,17 @@ startup, and workspace creation do not deploy it.
 |---|---|
 | Account / Region | the dev box's AWS account (`aws sts get-caller-identity` there) / `us-west-2` |
 | Stack | `launchpad-videos` |
-| S3 bucket | `launchpad-videos-mediaa721a567-gzguwkeuaooh` |
-| CloudFront distribution | `E2I51GHCGNST3L` |
+| S3 bucket | `<video-bucket>` |
+| CloudFront distribution | `<video-distribution-id>` |
 | CDN base URL | `https://d3fbtvyrf8heia.cloudfront.net` |
+
+`<video-bucket>` and `<video-distribution-id>` are placeholders for the stack's `BucketName`
+and `DistributionId` outputs. With credentials for that account, read the actual values with:
+
+```bash
+aws cloudformation describe-stacks --stack-name launchpad-videos --region us-west-2 \
+  --query 'Stacks[0].Outputs'
+```
 
 S3 blocks all public access, enforces HTTPS and bucket-owner object ownership,
 uses SSE-S3 encryption, and enables versioning. Only this distribution's OAC can

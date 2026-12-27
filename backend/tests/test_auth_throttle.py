@@ -10,7 +10,7 @@ from app.main import create_app
 from app.services import auth_throttle
 
 ADMIN = {"username": "operator", "password": "s3cret-pass"}
-CLOUDFRONT_EDGE = "52.46.1.10"
+CLOUDFRONT_EDGE = "192.0.2.10"
 
 
 def _request(peer: str | None, *xff: str) -> Request:
@@ -43,24 +43,24 @@ class TestClientIp:
     def test_spoofed_entries_left_of_the_trusted_ones_change_nothing(self):
         settings = _settings(auth_trusted_proxy_hops=2)
         request = _request(
-            "127.0.0.1", f"1.1.1.1, 10.0.0.1, 198.51.100.7, {CLOUDFRONT_EDGE}"
+            "127.0.0.1", f"203.0.113.1, 10.0.0.1, 198.51.100.7, {CLOUDFRONT_EDGE}"
         )
         assert auth_throttle.client_ip(request, settings) == "198.51.100.7"
 
     def test_repeated_headers_are_joined_in_order(self):
         settings = _settings(auth_trusted_proxy_hops=2)
-        request = _request("127.0.0.1", "1.1.1.1, 198.51.100.7", CLOUDFRONT_EDGE)
+        request = _request("127.0.0.1", "203.0.113.1, 198.51.100.7", CLOUDFRONT_EDGE)
         assert auth_throttle.client_ip(request, settings) == "198.51.100.7"
 
     def test_one_hop_reads_the_rightmost_entry(self):
         settings = _settings(auth_trusted_proxy_hops=1)
-        request = _request("127.0.0.1", "1.1.1.1, 198.51.100.7")
+        request = _request("127.0.0.1", "203.0.113.1, 198.51.100.7")
         assert auth_throttle.client_ip(request, settings) == "198.51.100.7"
 
     def test_untrusted_peer_never_has_its_header_read(self):
         # someone reaching uvicorn directly cannot pick their own bucket
         settings = _settings(auth_trusted_proxy_hops=2)
-        request = _request("203.0.113.50", "198.51.100.7, 52.46.1.10")
+        request = _request("203.0.113.50", "198.51.100.7, 192.0.2.10")
         assert auth_throttle.client_ip(request, settings) == "203.0.113.50"
 
     def test_configured_proxy_networks_are_trusted(self):
@@ -77,7 +77,7 @@ class TestClientIp:
     def test_missing_or_garbage_header_falls_back_to_the_peer(self):
         settings = _settings(auth_trusted_proxy_hops=2)
         assert auth_throttle.client_ip(_request("127.0.0.1"), settings) == "127.0.0.1"
-        request = _request("127.0.0.1", "not-an-ip, 52.46.1.10")
+        request = _request("127.0.0.1", "not-an-ip, 192.0.2.10")
         assert auth_throttle.client_ip(request, settings) == "127.0.0.1"
 
     def test_ipv6_and_port_forms(self):
@@ -93,9 +93,9 @@ class TestClientIp:
         settings = _settings(
             auth_client_ip_header="CloudFront-Viewer-Address", auth_trusted_proxy_hops=2
         )
-        request = _request("127.0.0.1", f"9.9.9.9, {CLOUDFRONT_EDGE}")
-        request.scope["headers"].append((b"cloudfront-viewer-address", b"54.189.180.95:46164"))
-        assert auth_throttle.client_ip(request, settings) == "54.189.180.95"
+        request = _request("127.0.0.1", f"203.0.113.9, {CLOUDFRONT_EDGE}")
+        request.scope["headers"].append((b"cloudfront-viewer-address", b"203.0.113.95:46164"))
+        assert auth_throttle.client_ip(request, settings) == "203.0.113.95"
 
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -247,7 +247,7 @@ class TestLoginEndpoint:
         spoofed = client.post(
             "/api/auth/login",
             json=ADMIN,
-            headers={"X-Forwarded-For": f"9.9.9.9, 198.51.100.7, {CLOUDFRONT_EDGE}"},
+            headers={"X-Forwarded-For": f"203.0.113.9, 198.51.100.7, {CLOUDFRONT_EDGE}"},
         )
         assert spoofed.json()["code"] == "auth.login_locked"
 
@@ -391,7 +391,9 @@ class TestBehindUvicornProxyHeaders:
         assert auth_throttle.client_ip(request, _settings(**overrides)) == VIEWER
 
     def test_forged_forwarded_for_prefix_changes_nothing(self):
-        request = _through_uvicorn(("127.0.0.1", 51000), _cloudfront(forged="9.9.9.9, 10.0.0.1"))
+        request = _through_uvicorn(
+            ("127.0.0.1", 51000), _cloudfront(forged="203.0.113.9, 10.0.0.1")
+        )
         assert auth_throttle.client_ip(request, _settings(**PROD)) == VIEWER
         assert auth_throttle.client_ip(
             request, _settings(auth_trusted_proxy_hops=2)
@@ -400,7 +402,7 @@ class TestBehindUvicornProxyHeaders:
     def test_a_caller_supplied_viewer_address_is_not_trusted(self):
         # CloudFront overwrites the header; if a copy of the caller's still came
         # through beside CloudFront's, neither is trusted and the hop rule decides
-        headers = [("CloudFront-Viewer-Address", "9.9.9.9:1"), *_cloudfront()]
+        headers = [("CloudFront-Viewer-Address", "203.0.113.9:1"), *_cloudfront()]
         request = _through_uvicorn(("127.0.0.1", 51000), headers)
         assert auth_throttle.client_ip(request, _settings(**PROD)) == VIEWER
 
@@ -456,9 +458,9 @@ class TestProdTopologyEndToEnd:
             "auth.login_locked"
         )
         # rotating CloudFront PoPs (edges) does not escape it...
-        assert _prod_login(prod_client, ADMIN["password"], VIEWER, "15.158.0.9").status_code == 429
+        assert _prod_login(prod_client, ADMIN["password"], VIEWER, "192.0.2.20").status_code == 429
         # ...nor does a forged X-Forwarded-For prefix
-        forged = _prod_login(prod_client, ADMIN["password"], VIEWER, forged="9.9.9.9")
+        forged = _prod_login(prod_client, ADMIN["password"], VIEWER, forged="203.0.113.9")
         assert forged.status_code == 429
         # and another visitor behind the same edge is not caught in it
         assert _prod_login(prod_client, ADMIN["password"], "198.51.100.8").status_code == 200
