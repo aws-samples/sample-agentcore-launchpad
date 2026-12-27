@@ -2576,7 +2576,7 @@
     "dataset.kind_unsupported": "模拟用户数据集不能接收观测到的轨迹。",
     "pipeline.running": "该 Pipeline 正在运行中。",
     "pipeline.not_found": "Pipeline 不存在。",
-    "agent.hidden_credentials": "工具 URL 里的用户名和密码已隐藏（***），只有服务器不变时才能沿用。请填写完整的 URL。",
+    "agent.hidden_credentials": "URL 里的用户名和密码已隐藏（***），只有 URL 不变，或只改路径和查询参数时才能沿用。请填写完整的 URL。",
     "agent.converted_locked": "转换来的 Agent 的系统提示词和模型已写入导出的代码，重新部署时不能修改。",
     "identity.invalid_url": "无法识别此 URL。请检查其中是否有需要百分号编码的字符。",
     "identity.connection_exists": "此工作区已存在同名凭证。",

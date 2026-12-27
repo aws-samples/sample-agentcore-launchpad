@@ -160,7 +160,7 @@ def diff_specs(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, 
 def shown_changes(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
     """``diff_specs`` as a response: user names and passwords in tool addresses are hidden.
     Compared first, so a change of only the password is still listed."""
-    known = [*url_credentials.tool_urls(before), *url_credentials.tool_urls(after)]
+    known = [*url_credentials.spec_addresses(before), *url_credentials.spec_addresses(after)]
     return [
         {
             **row,

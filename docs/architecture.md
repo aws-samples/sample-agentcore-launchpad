@@ -3180,16 +3180,28 @@ translates.
 
 The URL of an MCP or REST tool may have a user name and password (`https://user:password@…`).
 The ledger and the deployed agent keep them; what leaves the backend shows `https://***@…`
-(`core/url_credentials.py`): agent, snapshot and version-diff responses, the generated code and
-the Harness configuration on the **Code** page, release bundle and project exports, promotion
-diffs, and deploy logs and errors. The same holds where the address is repeated, in a converted
-agent's `code_bundle` and a container agent's `LAUNCHPAD_MCP_SERVERS`.
+(`core/url_credentials.py`): agent, snapshot, version-diff, canary and experiment responses, the
+generated code and the Harness configuration on the **Code** page, release bundle and project
+exports, promotion diffs, and deploy and promotion logs and errors. In a spec this covers `tools`,
+`env`, `code`, `code_bundle` and `studio_flow`. The files of a member's own upload (`byoc`) are
+shown as they are.
 
-A redeploy that sends `***` back gets the stored ones, from the tool of the same type and name or
-from another one with the same scheme, host and port. For any other server, and for a new agent,
-it is refused with `422 agent.hidden_credentials`, so they never reach a server they were not
-entered for. The files of a member's own upload (`byoc`) are shown as they are. A URL that cannot
-be parsed is refused without being quoted.
+**A redeploy that sends `***` back** gets the stored ones only when nobody could use it to read
+them or to send them elsewhere:
+
+- A value that is exactly what was shown is replaced as a whole by the stored value.
+- The `url` of a tool, or of a server in `LAUNCHPAD_MCP_SERVERS`, may differ in its path and query.
+  The entry has the same name, both URLs are plain ones (ASCII, no fragment, no quote, space or
+  backslash, no second address inside), and `urllib` and httpx both read the same scheme, host,
+  port, user name and password out of the result.
+- Everything else with `***@` in it is refused with `422 agent.hidden_credentials`, also on a new
+  agent. Nothing is ever filled into a text.
+- A canvas (`studio`) agent is hidden, but not restored: it is published again only with the
+  complete URL.
+
+Someone who may edit the agent can still send the user name and password to another path of the
+same server. The REST tools of a running agent name only the host in their log, in their default
+description and in an error.
 
 ### Spec snapshots and rollback
 

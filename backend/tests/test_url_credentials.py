@@ -9,7 +9,9 @@ import sys
 import types
 import zipfile
 from unittest.mock import MagicMock
+from urllib.parse import urlsplit
 
+import httpx
 import pytest
 import yaml
 from fastapi.testclient import TestClient
@@ -274,23 +276,118 @@ def test_saving_what_was_shown_keeps_the_stored_one(client):
 ])
 def test_an_address_edited_on_the_same_server(client, url, stored):
     agent_id = _create(client, {**SPEC, "tools": TOOLS[:1]})
-    edited = {**SPEC, "tools": [{"type": "mcp", "name": "renamed", "config": {"url": url}}]}
+    edited = {**SPEC, "tools": [{"type": "mcp", "name": "docs", "config": {"url": url}}]}
     saved = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
     assert saved.status_code == 202, saved.text
-    assert _urls(_stored(agent_id)) == {"renamed": stored}
+    assert PW not in saved.text
+    assert _urls(_stored(agent_id)) == {"docs": stored}
 
 
-@pytest.mark.parametrize("url", [
-    "https://***@attacker.example.test/mcp", f"http://***@{HOST}/mcp",
-    f"https://***@{HOST}:8443/mcp", f"https://***@{HOST}.attacker.example.test/mcp",
+def test_a_renamed_tool_keeps_an_unchanged_address(client):
+    agent_id = _create(client, {**SPEC, "tools": TOOLS[:1]})
+    edited = {**SPEC, "tools": [{"type": "mcp", "name": "renamed", "config": {"url": SHOWN}}]}
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=edited).status_code == 202
+    assert _urls(_stored(agent_id)) == {"renamed": URL}
+    _activate(agent_id)
+    edited["tools"][0] = {"type": "mcp", "name": "again", "config": {"url": f"{SHOWN}/more"}}
+    refused = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
+    assert refused.json()["code"] == "agent.hidden_credentials"
+
+
+EVIL = "attacker.example.test"
+# Every one names the stored server somewhere, for at least one reader of the URL.
+REFUSED = [
+    f"https://***@{EVIL}/mcp",
+    f"http://***@{HOST}/mcp",
+    f"https://***@{HOST}:8443/mcp",
+    f"https://***@{HOST}:443/mcp",
+    f"https://***@{HOST}.{EVIL}/mcp",
+    f"https://***@{HOST}./mcp",
+    # in another part of the URL, where it would be shown
+    f"https://{EVIL}/?x=https://***@{HOST}/mcp",
+    f"https://{HOST}/mcp?x=https://***@{HOST}/mcp",
+    f"https://{HOST}/mcp#https://***@{HOST}/",
+    f"https://***@{HOST}/mcp?x=https://***@{HOST}/mcp",
+    f"https://***@{HOST}/mcp?x=***@",
+    f"https://***@{HOST}/***",
+    f"https://***@{HOST}/mcp#x",
+    f"https://***@{HOST}/mcp?u=//{EVIL}/",
+    # read as another server by some parser
+    *(f"https://***@{HOST}{odd}@{EVIL}/mcp" for odd in ("\\", "'", '"', " ", "<", ">", "`", "^")),
+    *(f"https://***@{HOST}{odd}.{EVIL}/mcp" for odd in "\t\n\r\0\u00ad\u200b"),
+    *(f"https://***@{HOST}{odd}{EVIL}/mcp" for odd in ("\\", "\uff0f", "\u3002", "%2f", "%5c")),
+    f"https://***@{HOST}:@{EVIL}/mcp",
+    f"https://***@{HOST}:80@{EVIL}/mcp",
+    f"https://***@***@{HOST}/mcp",
+    f"https://***@x@{HOST}/mcp",
+    f"https://***:x@{HOST}/mcp",
+    f"https://x:***@{HOST}/mcp",
+    f"https:///***@{HOST}/mcp",
+    f"https:\\\\***@{HOST}/mcp",
+    f"https:/***@{HOST}/mcp",
+    f"//***@{HOST}/mcp",
+    f"***@{HOST}/mcp",
+    f" https://***@{HOST}/mcp",
+    f"https://***@{HOST}/mcp ",
+    f"https://***@{HOST}/mcp\nhttps://{EVIL}/",
+    f"x https://***@{HOST}/mcp",
+    f"https://{EVIL} https://***@{HOST}/mcp",
+    f"javascript://***@{HOST}/mcp",
+    f"https://***@[{HOST}]/mcp",
+    f"https://***@{HOST}/m\u00fccp",
+]
+
+
+@pytest.mark.parametrize("url", REFUSED, ids=range(len(REFUSED)))
+@pytest.mark.parametrize("kind", ["mcp", "rest"])
+def test_a_hidden_one_is_put_back_only_into_the_same_plain_address(client, url, kind):
+    agent_id = _create(client, {**SPEC, "tools": [{**TOOLS[0], "type": kind}]})
+    before = _stored(agent_id)
+    edited = {**SPEC, "tools": [{"type": kind, "name": "docs", "config": {"url": url}}]}
+    refused = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
+    assert refused.status_code == 422, refused.text
+    assert PW not in refused.text and _stored(agent_id) == before
+
+
+@pytest.mark.parametrize("config", [
+    {"url": f"https://{EVIL}/", "headers": {"X": SHOWN}},
+    {"url": SHOWN, "headers": {"X": SHOWN}},
+    {"url": SHOWN, "description": f"see {SHOWN}"},
 ])
-def test_a_hidden_one_never_goes_to_another_server(client, url):
+def test_a_hidden_one_cannot_be_moved_to_another_field(client, config):
     agent_id = _create(client)
     before = _stored(agent_id)
-    edited = {**SPEC, "tools": [{"type": "mcp", "name": "docs", "config": {"url": url}}]}
-    refused = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
-    assert (refused.status_code, refused.json()["code"]) == (422, "agent.hidden_credentials")
-    assert PW not in refused.text and _stored(agent_id) == before
+    refused = client.post(f"/api/agents/{agent_id}/redeploy", json={
+        **SPEC, "tools": [{"type": "mcp", "name": "docs", "config": config}]})
+    assert refused.json()["code"] == "agent.hidden_credentials" and PW not in refused.text
+    assert _stored(agent_id) == before
+
+
+def test_random_addresses_lead_to_the_stored_server_or_nowhere():
+    """Whatever is restored, httpx and urllib both send to the stored server, and the
+    password is nowhere but in the credentials."""
+    import random
+
+    pieces = [
+        "https://", "http://", "://", "//", "/", "\\", "***", "***@", "@", ":", ":443", ":8443",
+        HOST, HOST.upper(), EVIL, ".", "mcp", "?", "#", "&", "=", "%2f", "%40", "%5c", "\t", " ",
+        "'", '"', "<", "[", "]", ";", "\u3002", "\uff20", "\n", "..", "a", "1", SHOWN, URL[8:20],
+    ]
+    pick = random.Random(20261227)
+    kept = 0
+    for _ in range(60_000):
+        tail = "".join(pick.choices(pieces, k=pick.randint(0, 6)))
+        url = pick.choice([SHOWN, f"https://***@{HOST}", "https://***@", ""]) + tail
+        restored = uc.restore_url(url, URL)
+        if restored is None:
+            continue
+        kept += 1
+        for parsed in (httpx.URL(restored), urlsplit(restored)):
+            assert (parsed.scheme, getattr(parsed, "host", None) or parsed.hostname) == (
+                "https", HOST), url
+            assert parsed.port is None
+        assert restored.count(PW) == 1 and restored.startswith(f"https://mcpuser:{PW}@{HOST}")
+    assert kept > 100  # it did restore some
 
 
 def test_two_users_of_one_server_are_told_apart_by_tool(client):
@@ -325,6 +422,100 @@ def test_the_mcp_servers_of_a_container_agent_can_be_edited(client):
     assert saved.status_code == 202, saved.text
     kept = json.loads(_stored(agent_id)["env"]["LAUNCHPAD_MCP_SERVERS"])
     assert kept == {**servers, "more": shown["more"]}
+
+
+@pytest.mark.parametrize("text", [
+    {"x": {"type": "http", "url": f"https://{EVIL}/mcp", "headers": {"X-A": SHOWN}}},
+    {"docs": {"type": "http", "url": SHOWN, "headers": {"X-A": SHOWN}}},
+    {"docs": {"type": "http", "url": f"https://{EVIL}/?x={SHOWN}"}},
+    {"docs": {"type": "http", "url": f"https://***@{HOST}\\@{EVIL}/mcp"}},
+    {"docs": {"type": "http", "url": [SHOWN]}},
+    {SHOWN: {"type": "http", "url": f"https://***@{EVIL}/mcp"}},
+    {"docs": SHOWN},
+    [SHOWN],
+    f"not json {SHOWN}",
+    f'{{"docs": {{"url": "{SHOWN}"}}}} trailing',
+], ids=range(10))
+@pytest.mark.parametrize("stored_in", ["env", "tools"])
+def test_the_mcp_servers_of_a_container_agent_cannot_leak_one(client, text, stored_in):
+    servers = json.dumps({"docs": {"type": "http", "url": URL}})
+    agent_id = _create(client, {
+        **SPEC, "method": "container", "tools": TOOLS[:1] if stored_in == "tools" else [],
+        "env": {"LAUNCHPAD_MCP_SERVERS": servers} if stored_in == "env" else {}})
+    before = _stored(agent_id)
+    edited = client.get(f"/api/agents/{agent_id}").json()["spec"]
+    edited["env"]["LAUNCHPAD_MCP_SERVERS"] = text if isinstance(text, str) else json.dumps(text)
+    refused = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
+    assert refused.status_code == 422, refused.text
+    assert PW not in refused.text and _stored(agent_id) == before
+
+
+@pytest.mark.parametrize("field,key", [("code_bundle", "main.py"), ("env", "OTHER_URL")])
+def test_other_texts_are_restored_only_unchanged(client, field, key):
+    text = f"url = {URL!r}\n" if field == "code_bundle" else URL
+    agent_id = _create(client, {**SPEC, "tools": [], field: {key: text}})
+    edited = client.get(f"/api/agents/{agent_id}").json()["spec"]
+    assert PW not in json.dumps(edited)
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=edited).status_code == 202
+    assert _stored(agent_id)[field] == {key: text}
+    _activate(agent_id)
+    edited[field][key] += "/more" if field == "env" else f"send({SHOWN!r})\n"
+    refused = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
+    assert refused.json()["code"] == "agent.hidden_credentials"
+    assert _stored(agent_id)[field] == {key: text}
+
+
+STUDIO = {
+    "name": "url-agent", "method": "studio", "system_prompt": "x",
+    "code": f'c = MCPClient(lambda: streamablehttp_client("{URL}"))\n',
+    "studio_flow": {"nodes": [
+        {"id": "m1", "type": "mcp-tool", "data": {"transportType": "streamable_http", "url": URL}}
+    ], "edges": []},
+}
+
+
+def test_a_canvas_agent_hides_it_and_is_not_published_with_the_mask(client):
+    agent_id = _create(client, STUDIO)
+    for path in (f"/api/agents/{agent_id}", "/api/agents", f"/api/agents/{agent_id}/snapshots/1"):
+        shown = client.get(path)
+        assert shown.status_code == 200 and SHOWN in shown.text and PW not in shown.text
+    before = _stored(agent_id)
+    assert URL in before["code"] and before["studio_flow"]["nodes"][0]["data"]["url"] == URL
+    spec = client.get(f"/api/agents/{agent_id}").json()["spec"]
+    for changes in ({}, {"code": before["code"]}, {"studio_flow": before["studio_flow"]}):
+        refused = client.post(f"/api/agents/{agent_id}/redeploy", json={**spec, **changes})
+        assert refused.json()["code"] == "agent.hidden_credentials", refused.text
+    assert _stored(agent_id) == before
+    complete = {**STUDIO, "code": STUDIO["code"] + "# new\n"}
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=complete).status_code == 202
+    diff = client.get(f"/api/agents/{agent_id}/snapshots/diff?from_seq=1&to_seq=2")
+    assert [row["field"] for row in diff.json()["changes"]] == ["code"] and PW not in diff.text
+
+
+@pytest.mark.parametrize("url", [
+    f"https://u:{PW}/x@{HOST}/mcp", f"https://u:{PW}#x@{HOST}/mcp", f"https://u:{PW}?x@{HOST}/",
+    f"//u:{PW}@{HOST}/mcp", f"u:{PW}@{HOST}/mcp", f"https:/u:{PW}@{HOST}/",
+    f"https:\\\\u:{PW}@{HOST}/", f"https://{HOST}/p?u=https://u:{PW}@{HOST}/",
+    f"HTTPS://u:{PW}@{HOST}/", f"https://u%3A{PW}%40{HOST}/",
+])
+def test_an_address_typed_wrong_hides_it_and_can_still_be_saved(client, url):
+    """Such an address is not refused: it may be one that worked."""
+    spec = {**SPEC, "tools": [{"type": "mcp", "name": "docs", "config": {
+        "url": url, "headers": {"X-Next": URL}}}]}
+    agent_id = _create(client, spec)
+    shown = client.get(f"/api/agents/{agent_id}").json()["spec"]
+    assert PW not in json.dumps(shown) and HOST in _urls(shown)["docs"]
+    shown["system_prompt"] = "new"
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=shown).status_code == 202
+    assert _stored(agent_id)["tools"] == spec["tools"]
+
+
+@pytest.mark.parametrize("url", [
+    f"https://{HOST}/@scope/pkg", f"https://{HOST}:8080/a?mail=a@b.c", "https://[::1]:80/@x",
+    "mailto:a@b.c", "", "plain",
+])
+def test_an_address_without_one_is_shown_as_it_is(url):
+    assert uc.mask_url(url) == url
 
 
 @pytest.mark.parametrize("odd", ["a'b", 'a"b', "a b", "a\\b", "a<b>", "a@b", "a：b"])
@@ -469,4 +660,153 @@ def test_a_failed_page_load_is_logged_without_the_password(server, monkeypatch, 
     failed = server.post("/api/demos/browser", json={"url": url})
     assert failed.status_code == 500
     assert "ERR_FAILED at https://***@site.example.test/" in caplog.text
+    assert PW not in caplog.text
+
+
+# ── canaries, experiments, errors and logs ───────────────────────────────────
+
+# passwords that end a URL in a text
+ODD = ["p'" + PW, 'p"' + PW, "p " + PW, "p<" + PW]
+
+
+def test_canary_and_experiment_responses_hide_it(client):
+    from app.optimization.models import Experiment, RuntimeCanary
+
+    agent_id = _create(client)
+    spec = _stored(agent_id)
+    common = {"workspace_id": DEFAULT_WORKSPACE_ID, "project_id": TEST_PROJECT}
+    with SessionLocal() as db:
+        canary = RuntimeCanary(
+            **common, name="c", champion_agent_id=agent_id, champion_agent_name="url-agent",
+            challenger_agent_id=agent_id, challenger_agent_name="url-agent",
+            artifacts={"edited_spec": spec}, error=f"Value '{URL}' failed")
+        experiment = Experiment(**common, name="e", agent_id=agent_id, agent_name="url-agent",
+                                artifacts={"promote": {"edited_spec": spec}},
+                                error=f"Value '{URL}' failed")
+        db.add_all([canary, experiment])
+        db.commit()
+        ids = canary.id, experiment.id
+    for path in ("/api/runtime-canaries", f"/api/runtime-canaries/{ids[0]}",
+                 "/api/experiments", f"/api/experiments/{ids[1]}"):
+        response = client.get(path)
+        assert response.status_code == 200, response.text
+        assert SHOWN in response.text and "edited_spec" in response.text
+        assert PW not in response.text
+    with SessionLocal() as db:  # what the canary deploys
+        assert _urls(db.get(RuntimeCanary, ids[0]).artifacts["edited_spec"])["docs"] == URL
+
+
+@pytest.mark.parametrize("password", [PW, *ODD])
+def test_a_failure_outside_a_deploy_stage_is_logged_without_it(client, caplog, password):
+    url = f"https://u:{password}@{HOST}/mcp"
+    agent_id = _create(client, {**SPEC, "tools": [
+        {"type": "mcp", "name": "docs", "config": {"url": url}}]})
+    with SessionLocal() as db:
+        job_id = db.query(Deployment).filter(Deployment.agent_id == agent_id).one().job_id
+        try:
+            raise ValueError(f"cannot use '{url}'")
+        except ValueError as exc:
+            pipeline._fail_job(db, job_id, exc)
+    assert "failed outside a stage" in caplog.text and "Traceback" in caplog.text
+    with SessionLocal() as db:
+        job, agent = db.get(Job, job_id), db.get(Agent, agent_id)
+        assert job.error == agent.error == f"ValueError: cannot use '{SHOWN}'"
+        assert PW not in f"{caplog.text}{job.log}"
+
+
+@pytest.mark.parametrize("password", ODD)
+def test_a_deploy_stage_hides_a_password_that_ends_a_url(client, monkeypatch, caplog, password):
+    url = f"https://u:{password}@{HOST}/mcp"
+    agent_id = _create(client, {**SPEC, "tools": [
+        {"type": "mcp", "name": "docs", "config": {"url": url}}]})
+
+    def refuse(ctx, agent):
+        ctx.log(f"connecting to {url}")
+        raise RuntimeError(f"ParamValidationError: {({'url': url})!r}, {json.dumps(url)}")
+
+    monkeypatch.setitem(pipeline._METHODS["zip_runtime"], "generate", refuse)
+    with SessionLocal() as db:
+        job_id = db.query(Deployment).filter(Deployment.agent_id == agent_id).one().job_id
+    pipeline.execute_deploy_job(job_id)
+    job = client.get(f"/api/jobs/{job_id}")
+    assert job.json()["status"] == "failed" and SHOWN in job.text
+    with SessionLocal() as db:
+        assert not any(PW in str(kept) for kept in (
+            job.text, db.get(Job, job_id).log, db.get(Agent, agent_id).error, caplog.text))
+
+
+@pytest.mark.parametrize("password", [PW, *ODD])
+def test_errors_and_logs_stored_before_hide_it(client, password):
+    url = f"https://u:{password}@{HOST}/mcp"
+    agent_id = _create(client, {**SPEC, "tools": [
+        {"type": "mcp", "name": "docs", "config": {"url": url}}]})
+    error = f"ValidationException: Value '{url}' failed"
+    with SessionLocal() as db:
+        db.get(Agent, agent_id).error = error
+        job = db.get(Job, db.query(Deployment).filter(
+            Deployment.agent_id == agent_id).one().job_id)
+        job.error, job.log = error, json.dumps({"stage": "deploy", "level": "error", "msg": error})
+        job.payload = {**job.payload, "note": error}
+        db.commit()
+        job_id = job.id
+    for path in (f"/api/agents/{agent_id}", "/api/agents", f"/api/jobs/{job_id}"):
+        response = client.get(path)
+        assert response.status_code == 200 and SHOWN in response.text and PW not in response.text
+
+
+@pytest.mark.parametrize("password", [PW, *ODD])
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_failed_promotion_hides_it(client, monkeypatch, caplog, password, outside):
+    from app.services import promotion_exec
+
+    url = f"https://u:{password}@{HOST}/mcp"
+    with SessionLocal() as db:
+        bundle = ReleaseBundle(
+            workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT,
+            agent_id=_create(client), agent_name="url-agent", method="zip_runtime",
+            digest="d" * 64, artifact={}, spec={**SPEC, "tools": [
+                {"type": "mcp", "name": "docs", "config": {"url": url}}]})
+        db.add(bundle)
+        db.flush()
+        promotion = Promotion(
+            workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT, bundle_id=bundle.id,
+            target_workspace_id=DEFAULT_WORKSPACE_ID, status="approved")
+        db.add(promotion)
+        db.flush()
+        job = Job(type=promotion_exec.JOB_TYPE, status="queued", log="",
+                  workspace_id=DEFAULT_WORKSPACE_ID, payload={"promotion_id": promotion.id})
+        db.add(job)
+        db.flush()
+        promotion.job_id = job.id
+        db.commit()
+        promotion_id, job_id = promotion.id, job.id
+
+    def refuse(*_):
+        raise RuntimeError(f"ValidationException: Value '{url}' failed")
+
+    monkeypatch.setattr(
+        promotion_exec, "Run" if outside else f"_stage_{promotion_exec.STAGE_ORDER[0]}", refuse)
+    promotion_exec.execute_job(job_id)
+    for path in (f"/api/promotions/{promotion_id}", f"/api/promotions/{promotion_id}/execution",
+                 f"/api/jobs/{job_id}"):
+        response = client.get(path)
+        assert response.status_code == 200, response.text
+        assert SHOWN in response.text and PW not in response.text
+    with SessionLocal() as db:
+        job, promotion = db.get(Job, job_id), db.get(Promotion, promotion_id)
+        assert SHOWN in job.error and SHOWN in promotion.error
+        assert not any(PW in str(kept) for kept in (
+            job.log, job.error, promotion.error, promotion.stages, caplog.text))
+
+
+def test_a_discovery_document_that_does_not_fit_is_refused_without_it(server, monkeypatch, caplog):
+    url = f"https://u:{PW}@idp.example.test"
+    monkeypatch.setattr("app.services.inbound_auth.fetch_public_json", lambda *a, **kw: {
+        "grant_types_supported": ["client_credentials"]})
+    refused = _inbound(server, monkeypatch, url)  # no jwks_uri
+    assert refused.json()["code"] == "identity.discovery_invalid"
+    unsupported = _obo_discovery(server, monkeypatch, url)
+    assert unsupported.json()["code"] == "identity.obo_unsupported"
+    for response in (refused, unsupported):
+        assert "https://***@idp.example.test" in response.text and PW not in response.text
     assert PW not in caplog.text

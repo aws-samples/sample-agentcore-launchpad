@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.actor import user_id_for
 from app.core.db import SessionLocal
 from app.core.project_scope import project_context
-from app.core.url_credentials import mask_text
+from app.core.url_credentials import mask_text, spec_addresses
 from app.models.ledger import Agent, Deployment, Job
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
 from app.services import memory_ownership, workspace_bootstrap
@@ -586,8 +586,11 @@ def _execute_deploy_job(job_id: str, *, resume: bool | None = None) -> None:
             if stage_name in done:
                 continue
 
-            def log(msg: str, _stage=stage_name) -> None:
-                _append_log(db, job_id, _stage, msg)
+            # a password with a quote or a space in it is found only when it is known
+            known = spec_addresses(agent.spec)
+
+            def log(msg: str, _stage=stage_name, _known=known) -> None:
+                _append_log(db, job_id, _stage, mask_text(msg, _known))
 
             ctx.log = log
             _set_stage(db, deployment_id, stage_name, "running")
@@ -606,14 +609,16 @@ def _execute_deploy_job(job_id: str, *, resume: bool | None = None) -> None:
                         else StageResult(skipped=True, detail="not used")
                     )
             except Exception as exc:
-                detail = mask_text(f"{type(exc).__name__}: {exc}")  # AWS quotes what it refuses
+                # AWS quotes what it refuses
+                detail = mask_text(f"{type(exc).__name__}: {exc}", known)
+                trace = mask_text(traceback.format_exc(limit=3), known)
                 logger.warning(
                     "deploy job %s: agent %s failed at stage %s: %s",
                     job_id, agent_id, stage_name, detail,
                 )
                 _set_stage(db, deployment_id, stage_name, "failed", detail)
                 _append_log(db, job_id, stage_name, detail, level="error")
-                _append_log(db, job_id, stage_name, traceback.format_exc(limit=3), level="debug")
+                _append_log(db, job_id, stage_name, trace, level="debug")
                 _finish(db, job_id, deployment_id, agent_id, error=detail)
                 return
             status = "skipped" if result.skipped else "succeeded"
@@ -638,13 +643,17 @@ def _fail_job(db: Session, job_id: str, exc: BaseException) -> None:
     counting it as deploying. Rows are resolved from the job payload and each one
     is optional, so a half-deleted ledger still gets the job marked failed.
     """
-    detail = mask_text(f"{type(exc).__name__}: {exc}")
     job = db.get(Job, job_id)
     payload = (job.payload or {}) if job is not None else {}
     agent_id = payload.get("agent_id")
     deployment_id = payload.get("deployment_id")
-    logger.exception(
-        "deploy job %s: agent %s failed outside a stage: %s", job_id, agent_id, detail
+    agent = db.get(Agent, agent_id) if agent_id else None
+    known = spec_addresses(agent.spec) if agent is not None else []
+    detail = mask_text(f"{type(exc).__name__}: {exc}", known)
+    trace = mask_text("".join(traceback.format_exception(exc, limit=3)), known)
+    # not logger.exception: the traceback ends with the error as it was raised
+    logger.error(
+        "deploy job %s: agent %s failed outside a stage: %s\n%s", job_id, agent_id, detail, trace
     )
     if job is None:
         return
@@ -655,13 +664,12 @@ def _fail_job(db: Session, job_id: str, exc: BaseException) -> None:
     if deployment is not None:
         deployment.status = "failed"
         deployment.ended_at = now
-    agent = db.get(Agent, agent_id) if agent_id else None
     if agent is not None:
         agent.status = "failed"
         agent.error = detail
     db.commit()
     _append_log(db, job_id, "job", detail, level="error")
-    _append_log(db, job_id, "job", traceback.format_exc(limit=3), level="debug")
+    _append_log(db, job_id, "job", trace, level="debug")
 
 
 def _finish(

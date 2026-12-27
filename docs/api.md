@@ -273,11 +273,11 @@ view disagree with what runs. Member route; the agent must be visible to the cal
 
 ## Console Agents API — versions and endpoints
 
-A user name and password in the URL of a tool (`tools[].config.url`, and where `code_bundle` or
-`env.LAUNCHPAD_MCP_SERVERS` repeats it) are shown as `https://***@…` in every response and export
-that has a spec. `POST /api/agents/{agent_id}/redeploy` accepts `***` for the same scheme, host and
-port and keeps the stored ones; otherwise, and on `POST /api/agents`, it answers
-`422 agent.hidden_credentials` with `detail.where`. See
+A user name and password in the URL of a tool are shown as `https://***@…` in every response and
+export that has a spec, wherever the spec repeats them. `POST /api/agents/{agent_id}/redeploy`
+puts the stored ones back for a value that is sent as it was shown, and for a tool's `config.url`
+that differs only in its path or query. Any other `***`, and any on `POST /api/agents`, is refused
+with `422 agent.hidden_credentials` and `detail.where`: send the complete URL. See
 [architecture.md](architecture.md#user-names-and-passwords-in-tool-addresses).
 
 `GET /api/agents/{agent_id}/versions` is the read-only AWS view behind the agent

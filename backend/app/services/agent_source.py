@@ -264,7 +264,7 @@ def _code_view(
     listed = members[:MAX_LISTED_FILES]
     files = _files(archive, listed, only)
     if generated_for is not None:
-        known = url_credentials.tool_urls(generated_for.spec)
+        known = url_credentials.spec_addresses(generated_for.spec)
         for entry in files:
             if entry["content"] is not None and not entry["path"].startswith("skills/"):
                 entry["content"] = url_credentials.mask_text(entry["content"], known)

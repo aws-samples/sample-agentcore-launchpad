@@ -2576,7 +2576,7 @@
     "dataset.kind_unsupported": "Simulated-persona datasets cannot receive observed trajectories.",
     "pipeline.running": "This pipeline is already running.",
     "pipeline.not_found": "Pipeline not found.",
-    "agent.hidden_credentials": "The user name and password in a tool's URL are hidden (***) and can only be kept for the same server. Enter the complete URL.",
+    "agent.hidden_credentials": "The user name and password in a URL are hidden (***). They are kept only while the URL stays as it is or its path or query changes. Enter the complete URL.",
     "agent.converted_locked": "A converted agent's system prompt and model are part of its exported code and can't change on redeploy.",
     "identity.invalid_url": "The URL cannot be read. Check it for characters that must be percent-encoded.",
     "identity.connection_exists": "A credential with this name already exists in this workspace.",

@@ -82,6 +82,7 @@ from app.assistant.principal import (
     project_can,
     viewer_clause,
 )
+from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
@@ -1259,7 +1260,9 @@ def _approval_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
         "agent_id": p.agent_id,
         "agent_name": agent.name if agent else None,
         "agent_status": agent.status if agent else None,
-        "agent_error": agent.error if agent else None,
+        "agent_error": (url_credentials.mask_text(
+            agent.error or "", url_credentials.spec_addresses(agent.spec)) or None)
+        if agent else None,
         "deployment_id": p.deployment_id,
         "job_id": p.job_id,
         "job_status": job.status if job else None,

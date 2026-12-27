@@ -126,7 +126,9 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         "owner": agent.owner,
         # the creating principal (NULL for discovered / preset / legacy rows)
         **creators.fields(agent),
-        "error": agent.error,
+        # an error stored before errors were masked may quote an address
+        "error": url_credentials.mask_text(
+            agent.error or "", url_credentials.spec_addresses(agent.spec)) or None,
         "spec": url_credentials.mask_spec(agent.spec),
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.
@@ -154,7 +156,7 @@ def _deployment_out(dep: Deployment) -> dict[str, Any]:
         "agent_id": dep.agent_id,
         "job_id": dep.job_id,
         "status": dep.status,
-        "stages": dep.stages,
+        "stages": url_credentials.mask_value(dep.stages),
         "started_at": dep.started_at.isoformat() if dep.started_at else None,
         "ended_at": dep.ended_at.isoformat() if dep.ended_at else None,
     }
@@ -1780,13 +1782,15 @@ def get_job(
     ):
         raise NotFoundError("job.not_found", "job not found")
     events = [json.loads(line) for line in job.log.splitlines() if line.strip()]
+    agent = db.get(Agent, job_agent_id) if job_agent_id else None
+    known = url_credentials.spec_addresses(agent.spec) if agent is not None else []
     return {
         "id": job.id,
         "type": job.type,
         "status": job.status,
-        "payload": job.payload,
-        "error": job.error,
-        "events": events,
+        "payload": url_credentials.mask_value(job.payload, known),
+        "error": url_credentials.mask_text(job.error or "", known) or None,
+        "events": url_credentials.mask_value(events, known),
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "updated_at": job.updated_at.isoformat() if job.updated_at else None,
     }

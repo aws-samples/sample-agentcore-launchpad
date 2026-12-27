@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.assistant import purge as assistant_purge
-from app.core import billing_policy
+from app.core import billing_policy, url_credentials
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import current_project, project_context
@@ -38,10 +38,10 @@ def _out(exp: Experiment) -> dict[str, Any]:
         "status": status,
         "stage": exp.stage,
         "stages": STAGES,
-        "artifacts": exp.artifacts,
+        "artifacts": url_credentials.mask_specs(exp.artifacts),
         "running_action": exp.running_action,
         "progress": exp.progress,
-        "error": exp.error,
+        "error": url_credentials.mask_text(exp.error or "") or None,
         "created_at": exp.created_at.isoformat() if exp.created_at else None,
         **creators.fields(exp),
     }

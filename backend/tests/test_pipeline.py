@@ -261,5 +261,6 @@ def test_failures_reach_the_process_logger(monkeypatch, caplog):
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1
     assert agent.id in errors[0].getMessage() and "no_such_method" in errors[0].getMessage()
-    assert errors[0].exc_info is not None  # logger.exception carries the traceback
+    # the traceback is in the message, where a URL's password in it is hidden
+    assert errors[0].exc_info is None and "Traceback" in errors[0].getMessage()
     assert all(r.levelno < logging.ERROR for r in caplog.records if r is not errors[0])

@@ -964,10 +964,10 @@ tools/toolkits/skills/knowledge_bases 与 `a2a` 协议。部署时服务端会�
 
 ## 控制台 Agent API——版本与端点 / Console Agents API
 
-工具 URL 里的用户名和密码（`tools[].config.url`，以及 `code_bundle`、`env.LAUNCHPAD_MCP_SERVERS` 里重复出现的地方）
-在所有含 spec 的响应和导出里都显示为 `https://***@…`。`POST /api/agents/{agent_id}/redeploy` 在协议、主机和端口不变时
-接受 `***` 并沿用已保存的值；否则，以及在 `POST /api/agents` 时，返回 `422 agent.hidden_credentials`，附
-`detail.where`。见 [architecture.zh-CN.md](architecture.zh-CN.md#工具地址里的用户名和密码)。
+工具 URL 里的用户名和密码，在所有含 spec 的响应和导出里都显示为 `https://***@…`，spec 里重复出现的地方也一样。
+`POST /api/agents/{agent_id}/redeploy` 收到与显示内容一致的值，或只改了路径和查询参数的工具 `config.url` 时，会换回
+已保存的值。其他任何 `***`，以及 `POST /api/agents` 里的 `***`，都返回 `422 agent.hidden_credentials`，附
+`detail.where`：请提供完整的 URL。见 [architecture.zh-CN.md](architecture.zh-CN.md#工具地址里的用户名和密码)。
 
 `GET /api/agents/{agent_id}/versions` 是 Agent 详情「版本与端点」面板背后的只读 AWS 视图。它对该 Agent
 所属资源族的两个列表操作跟随每一页 `nextToken`,并返回白名单投影——不含环境变量、制品位置、执行角色或
