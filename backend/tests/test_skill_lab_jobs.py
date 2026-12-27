@@ -1140,6 +1140,113 @@ def test_artifacts_endpoint_guards_paths_and_serves_raw_bytes(lab, monkeypatch):
     assert raw.content == report.encode("utf-8")  # the cap never touches downloads
 
 
+SECRET = "FAKE-SECRET-outside-out"
+
+
+@pytest.fixture
+def planted(lab, tmp_path):
+    """A finished job whose rollout has links in it, a file outside ``out/`` they lead to,
+    and the artifacts URL of the job."""
+    job = _wait(lab, _submit(lab, _taskset(lab, ["quick"])).json()["id"])
+    outside = tmp_path / "outside" / "server"
+    outside.mkdir(parents=True)
+    (outside / "secret.txt").write_text(SECRET)
+    rollout = artifacts.out_root(job["id"]) / "rollouts" / "t1"
+    (rollout / "sub").mkdir(parents=True)
+    (rollout / "sub" / "note.md").write_text("inside")
+    for name, target in {
+        "loop": "loop", "up": outside.parent, "server": outside, "file": outside / "secret.txt",
+        "alias": "sub", "alias.md": "sub/note.md",
+    }.items():
+        (rollout / name).symlink_to(target)
+    return SimpleNamespace(
+        rollout=rollout, outside=outside, url=f"/api/skill-lab/jobs/{job['id']}/artifacts"
+    )
+
+
+@pytest.mark.parametrize("path,status", [
+    ("up/server/secret.txt", 400), ("file", 400), ("server", 400),
+    # what follows a link loop used to be left unresolved, links included
+    ("loop/../up/server/secret.txt", 400), ("loop/../file", 400), ("loop/../server", 400),
+    ("loop/../sub/note.md", 400), ("loop", 400), ("loop/x", 400),
+    ("missing/../file", 400), ("missing/../loop/../file", 404),
+    ("missing/../loop/../up/server/secret.txt", 404), ("missing/../loop/../server", 404),
+])
+@pytest.mark.parametrize("raw", ["", "/raw"])
+def test_artifact_links_cannot_leave_the_job(lab, planted, path, status, raw):
+    response = lab.get(f"{planted.url}{raw}", params={"path": f"rollouts/t1/{path}"})
+    assert SECRET not in response.text and "secret.txt\"" not in response.text
+    assert (response.status_code, response.json()["code"]) == (
+        status, {400: "skill_lab.bad_path", 404: "skill_lab.artifact_not_found"}[status]
+    )
+
+
+def test_artifact_links_inside_the_job_keep_working(lab, planted):
+    def get(path, raw="", **headers):
+        return lab.get(
+            f"{planted.url}{raw}", params={"path": f"rollouts/t1/{path}"}, headers=headers)
+
+    # Neither the size of a file outside nor that it exists is in the listing.
+    assert get("").json() == {
+        "kind": "dir", "path": "rollouts/t1/", "dirs": ["alias", "sub"],
+        "files": [{"name": "alias.md", "size": 6}],
+    }
+    assert get("alias").json()["files"] == [{"name": "note.md", "size": 6}]
+    for path in ("alias.md", "alias/note.md", "sub/../sub/note.md", "missing/../sub/note.md"):
+        assert get(path).json()["content"] == "inside"
+        download = get(path, "/raw")
+        assert download.content == b"inside"
+        assert download.headers["content-disposition"] == 'attachment; filename="note.md"'
+        assert download.headers["content-type"].startswith("text/markdown")
+        assert download.headers["content-length"] == "6" and download.headers["etag"]
+    part = get("sub/note.md", "/raw", Range="bytes=2-3")
+    assert (part.status_code, part.content) == (206, b"si")
+
+
+@pytest.mark.parametrize("swapped", ["sub/note.md", "sub"])
+def test_an_artifact_replaced_after_the_check_is_not_followed(
+    lab, planted, monkeypatch, swapped
+):
+    """A running job rewrites the tree: a link may take the place of what was checked."""
+    (planted.outside / "note.md").write_text(SECRET)
+    real = artifacts._safe_resolve
+
+    def resolve_then_swap(job_id, rel):
+        target = real(job_id, rel)
+        entry = planted.rollout / swapped
+        if not entry.is_symlink():
+            entry.rename(planted.rollout / "moved")
+            entry.symlink_to(planted.outside / entry.relative_to(planted.rollout / "sub"))
+        return target
+
+    params = {"path": "rollouts/t1/sub/note.md"}
+    for url in (planted.url, f"{planted.url}/raw"):
+        with monkeypatch.context() as patch:
+            patch.setattr(artifacts, "_safe_resolve", resolve_then_swap)
+            response = lab.get(url, params=params)
+        assert SECRET not in response.text
+        assert response.status_code in (400, 404)
+        (planted.rollout / swapped).unlink()
+        (planted.rollout / "moved").rename(planted.rollout / swapped)
+
+
+def test_a_download_is_the_file_that_was_checked(lab, planted, monkeypatch):
+    """The response is sent later than the check: it must not open the path again."""
+    real, opened = artifacts.artifact_file, []
+
+    def check_then_swap(job_id, rel):
+        opened.append(real(job_id, rel))
+        note = planted.rollout / "sub" / "note.md"
+        note.unlink()
+        note.symlink_to(planted.outside / "secret.txt")
+        return opened[-1]
+
+    monkeypatch.setattr(artifacts, "artifact_file", check_then_swap)
+    response = lab.get(f"{planted.url}/raw", params={"path": "rollouts/t1/sub/note.md"})
+    assert response.content == b"inside"
+    assert opened[0][0].closed
+
+
 # ── ad-hoc upload source ───────────────────────────────────────────────────
 
 

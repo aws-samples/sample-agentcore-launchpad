@@ -9,11 +9,14 @@ are cheap to parse and running ones change under us).
 from __future__ import annotations
 
 import difflib
+import errno
 import json
 import math
+import os
 import re
+import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.core.config import DATA_DIR
 from app.core.errors import AppError
@@ -367,17 +370,48 @@ def _safe_resolve(job_id: str, rel: str) -> Path:
 
     Both sides are resolved, so a symlink the CLI (or a rollout artifact) planted
     inside out/ cannot widen the window either — the link's target is what gets
-    compared, not the link.
+    compared, not the link. Read the result only through `_open`: a path that does
+    not exist is returned with what follows the missing part possibly unresolved,
+    and the tree may change after this check.
     """
-    root = out_root(job_id).resolve()
+    root = os.path.realpath(out_root(job_id))
     rel = (rel or "").strip()
     # A NUL would raise ValueError out of resolve() and surface as a 500.
     if rel.startswith(("/", "~")) or "\\" in rel or "\0" in rel:
         raise AppError("skill_lab.bad_path", f"invalid artifact path {rel!r}", status_code=400)
-    target = (root / rel).resolve() if rel else root
-    if target != root and root not in target.parents:
-        raise AppError("skill_lab.bad_path", f"invalid artifact path {rel!r}", status_code=400)
-    return target
+    bad_path = AppError("skill_lab.bad_path", f"invalid artifact path {rel!r}", status_code=400)
+    path = os.path.join(root, rel)
+    try:
+        # Strict: otherwise what follows a link loop is left as it is, links included.
+        target = os.path.realpath(path, strict=True)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise bad_path from exc
+        target = os.path.realpath(path)
+    if not f"{target}{os.sep}".startswith(f"{root}{os.sep}"):
+        raise bad_path
+    return Path(target)
+
+
+def _open(job_id: str, rel: str, target: Path) -> int:
+    """Descriptor of a `_safe_resolve` result, opened one name at a time from out/ without
+    following a link: one that is there now was not there, or not resolved, at the check."""
+    root = os.path.realpath(out_root(job_id))
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        for name in target.relative_to(root).parts:
+            parent = fd
+            try:  # O_NONBLOCK: a FIFO must not hang the request
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            finally:
+                os.close(parent)
+    except OSError as exc:
+        raise _not_found(rel) from exc
+    return fd
+
+
+def _not_found(rel: str) -> AppError:
+    return AppError("skill_lab.artifact_not_found", f"no artifact at {rel!r}", status_code=404)
 
 
 def list_artifacts(job_id: str, rel: str = "") -> dict[str, Any]:
@@ -392,32 +426,45 @@ def list_artifacts(job_id: str, rel: str = "") -> dict[str, Any]:
     target = _safe_resolve(job_id, rel)
     if target == out_root(job_id).resolve() and not target.exists():
         return {"kind": "dir", "path": "", "dirs": [], "files": []}
-    if target.is_dir():
+    directory = _open(job_id, rel, target)
+    try:
+        if not stat.S_ISDIR(os.fstat(directory).st_mode):
+            return read_artifact(job_id, rel)
         dirs: list[str] = []
         files: list[dict[str, Any]] = []
-        for entry in target.iterdir():
-            try:  # a running job writes under us — a vanished entry is not an error
-                if entry.is_dir():
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:  # a running job writes under us — a vanished entry is not an error
+                    if entry.is_symlink():  # one that leads out of out/ is not listed
+                        info = _stat_link(job_id, os.path.join(rel, entry.name))
+                    else:
+                        info = entry.stat(follow_symlinks=False)
+                except (OSError, AppError):
+                    continue
+                if stat.S_ISDIR(info.st_mode):
                     dirs.append(entry.name)
-                elif entry.is_file():
-                    files.append({"name": entry.name, "size": entry.stat().st_size})
-            except OSError:
-                continue
-        dirs.sort()
-        files.sort(key=lambda f: f["name"])
-        return {"kind": "dir", "path": rel, "dirs": dirs, "files": files}
-    if target.is_file():
-        return read_artifact(job_id, rel)
-    raise AppError("skill_lab.artifact_not_found", f"no artifact at {rel!r}", status_code=404)
+                elif stat.S_ISREG(info.st_mode):
+                    files.append({"name": entry.name, "size": info.st_size})
+    finally:
+        os.close(directory)
+    dirs.sort()
+    files.sort(key=lambda f: f["name"])
+    return {"kind": "dir", "path": rel, "dirs": dirs, "files": files}
+
+
+def _stat_link(job_id: str, rel: str) -> os.stat_result:
+    fd = _open(job_id, rel, _safe_resolve(job_id, rel))
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
 
 
 def read_artifact(job_id: str, rel: str) -> dict[str, Any]:
-    target = _safe_resolve(job_id, rel)
-    if not target.is_file():
-        raise AppError("skill_lab.artifact_not_found", f"no artifact at {rel!r}", status_code=404)
-    size = target.stat().st_size
-    with open(target, "rb") as handle:  # read the cap, not the file: an artifact
-        data = handle.read(TEXT_ARTIFACT_CAP)  # can be a multi-GB rollout dump
+    handle, _name = artifact_file(job_id, rel)
+    with handle:  # read the cap, not the file: an artifact can be a multi-GB rollout dump
+        size = os.fstat(handle.fileno()).st_size
+        data = handle.read(TEXT_ARTIFACT_CAP)
     truncated = size > TEXT_ARTIFACT_CAP
     if b"\0" in data:
         return {"kind": "binary", "path": rel, "size": size}
@@ -438,12 +485,15 @@ def read_artifact(job_id: str, rel: str) -> dict[str, Any]:
     }
 
 
-def artifact_file(job_id: str, rel: str) -> Path:
-    """Path for a raw download; existence-checked."""
+def artifact_file(job_id: str, rel: str) -> tuple[BinaryIO, str]:
+    """The open file and its name; the caller closes it. Not a path: what is at the path
+    may be something else by the time it is read."""
     target = _safe_resolve(job_id, rel)
-    if not target.is_file():
-        raise AppError("skill_lab.artifact_not_found", f"no artifact at {rel!r}", status_code=404)
-    return target
+    fd = _open(job_id, rel, target)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise _not_found(rel)
+    return os.fdopen(fd, "rb"), target.name
 
 
 # ── training reads ─────────────────────────────────────────────────────────

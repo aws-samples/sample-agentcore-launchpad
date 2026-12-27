@@ -7119,6 +7119,17 @@ ECR repo, built by the shared CodeBuild project). Workspaces bootstrapped
 before this feature simply show Skill Lab as unprovisioned — the worker's
 resource keys are deliberately optional.
 
+**What comes back from a microVM** is an archive that the subprocess extracts on the
+backend host. `skill_lab/vendored_cli.py` starts every vendored script that does this
+and accepts plain files and directories only, on any supported Python: a link, a hard
+link, a special file or a file name that leads out of the task's directory refuses the
+archive before anything is written. This includes links inside the task's directory, also
+in the `.agents`, `.claude`, `.codex` and `.git` directories that scoring otherwise skips.
+An evaluation or training task then scores 0 and its row says which entries were refused;
+its output, reply, transcript and token usage are not kept. A task generation job fails with
+the same message. The rule applies to archives as they arrive: what is already in a job's
+directory is not checked again, also not when a training job resumes.
+
 **Console surface** (`/skill-lab`, `?view=tasksets|eval|train`): task sets
 (train/val/test splits, row-level validation with the vendored validator's own
 locators), evaluation jobs (any-status Registry skills or ad-hoc zip uploads,
@@ -7139,7 +7150,8 @@ the files, not the ledger, are the source of truth for content).
 serve any job the caller's workspace owns, in every status: a job that has not written `out/` yet
 answers an empty root listing, a sub-path that is gone is a 404. The server's
 path guard (`_safe_resolve`: no absolute/`~`/backslash/NUL paths, both sides
-resolved so a planted symlink cannot widen the window) is the authority; the
+resolved completely so a planted symlink cannot widen the window; `_open` then
+follows no link, so neither can one that appears after the check) is the authority; the
 console never asks for anything outside it. The console shows the browser for
 queued and running jobs as well as finished ones and **never polls the tree** —
 the listing and the open file carry a "refreshed at" time and a manual refresh,
