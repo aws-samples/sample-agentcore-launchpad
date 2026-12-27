@@ -7139,7 +7139,8 @@ the files, not the ledger, are the source of truth for content).
 serve any job the caller's workspace owns, in every status: a job that has not written `out/` yet
 answers an empty root listing, a sub-path that is gone is a 404. The server's
 path guard (`_safe_resolve`: no absolute/`~`/backslash/NUL paths, both sides
-resolved so a planted symlink cannot widen the window) is the authority; the
+resolved completely so a planted symlink cannot widen the window; `_open` then
+follows no link, so neither can one that appears after the check) is the authority; the
 console never asks for anything outside it. The console shows the browser for
 queued and running jobs as well as finished ones and **never polls the tree** —
 the listing and the open file carry a "refreshed at" time and a manual refresh,

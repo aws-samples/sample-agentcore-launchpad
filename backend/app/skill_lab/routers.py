@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -526,5 +528,11 @@ def job_artifact_raw(
     viewer: Viewer = Depends(require_viewer),
 ) -> FileResponse:
     jobs_svc.get_job(db, ws.id, job_id, viewer=viewer)
-    target = artifacts_svc.artifact_file(job_id, path)
-    return FileResponse(target, filename=target.name)
+    handle, name = artifacts_svc.artifact_file(job_id, path)
+    # /dev/fd: the file that was checked, whatever is at its path by now.
+    return FileResponse(
+        f"/dev/fd/{handle.fileno()}",
+        filename=name,
+        stat_result=os.fstat(handle.fileno()),
+        background=BackgroundTask(handle.close),
+    )
