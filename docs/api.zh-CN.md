@@ -162,7 +162,7 @@ API-key 信任边界的控制台一侧。
 | `GET` | `/api/identity/connections/templates` | `{templates[{id, kind, vendor, fields[], discovery_hint?}]}`——创建表单的提供方模板 |
 | `GET` | `/api/identity/connections/oidc-sources` | 成员——`{sources[{name, vendor, discovery_url, issuer, derived_from: discovery_url\|issuer}]}`：存储的 `oauthDiscovery` 能得出 OIDC discovery URL 的 OAuth2 Connections（入站 JWT 表单的“从 Connection 选择”）。系统提供方与 GitHub 不在其中；不返回 Connection 的 client id |
 | `GET` | `/api/identity/connections/{kind}/{name}` | 单个 Connection（同一形状），从 AWS 重新读取——回调 URL 对话框使用 |
-| `POST` | `/api/identity/connections/oauth2` | `201` Connection。请求体 `{name, vendor, template?, description?, client_id, client_secret, discovery_url? \| issuer+authorization_endpoint+token_endpoint, scopes[], obo?{grant_type: TOKEN_EXCHANGE\|JWT_AUTHORIZATION_GRANT, actor_token_content?: NONE\|M2M, actor_token_scopes?[]}}`。`obo`（P3）设置 `onBehalfOfTokenExchangeConfig`，仅限 CustomOauth2（`422 identity.obo_vendor_unsupported`）；对 Cognito 或 discovery 文档未声明该授权方式的 IdP 拒绝（`422 identity.obo_unsupported`）；Connection 条目以 `obo` 回显 |
+| `POST` | `/api/identity/connections/oauth2` | `201` Connection。请求体 `{name, vendor, template?, description?, client_id, client_secret, discovery_url? \| issuer+authorization_endpoint+token_endpoint, scopes[], obo?{grant_type: TOKEN_EXCHANGE\|JWT_AUTHORIZATION_GRANT, actor_token_content?: NONE\|M2M, actor_token_scopes?[]}}`。`obo`（P3）设置 `onBehalfOfTokenExchangeConfig`，仅限 CustomOauth2（`422 identity.obo_vendor_unsupported`）；对 Cognito 或 discovery 文档未声明该授权方式的 IdP 拒绝（`422 identity.obo_unsupported`），URL 无法解析时返回 `422 identity.invalid_url`；Connection 条目以 `obo` 回显 |
 | `POST` | `/api/identity/connections/api-key` | `201` Connection。请求体 `{name, description?, api_key}` |
 | `DELETE` | `/api/identity/connections/{kind}/{name}` | `{deleted: true}`；仍被 Agent spec 或网关目标引用时拒绝，`409 identity.connection_referenced` |
 | `GET` | `/api/identity/gateway-targets` | 工作区网关的 `{gateway_id, targets[{target_id, name, description, status, status_reasons, source, system, auth, connection, mode, scopes}]}` |
@@ -963,6 +963,11 @@ tools/toolkits/skills/knowledge_bases 与 `a2a` 协议。部署时服务端会�
 | `GET` | `/api/agents/{agent_id}/source` | `{agent_id, name, method, kind: code\|harness_config\|image, origin, files[{path, size, content, truncated, omitted: null\|binary\|budget}], files_total, ledger_version, deployment_status, …}`。**`zip_runtime` / `studio`**（`origin: deployed_package`）：由 `GetAgentRuntime` 找到 Runtime 运行的 S3 zip，用范围请求只读取中央目录和平台自己的文件（入口文件、`requirements.txt`、`requirements.lock`、转换导出的 `code_bundle` 文件、`skills/…`），不读安装的依赖；附带 `entrypoint`、`runtime_version`、`package_updated_at`。**`container`**（`build_context`）：`builds/{name}/source.zip`，即 CodeBuild 最近一次构建用的上下文。**`byoc`** 的 `code_zip` / `container_source`（`upload`）：成员上传的原始包（去掉顶层目录），附带 `artifact_kind`、`original_filename`、`uploaded_by`、`uploaded_at`、`sha256`；`container_image` 返回 `kind: image`，带 `image_uri` / `image_digest`，没有文件。**`harness`**（`harness_config`）：`GetHarness` 经白名单投影（不含 `arn`、执行角色、环境、环境制品/变量和认证配置），工具请求头的值、OAuth `customParameters` 的值和 URL 查询串打码；附带 `harness_version`、`config`。内容每个文件最多 512 KiB（`truncated`），每次响应最多 4 MiB（`omitted: budget`）；`?path=<列表中的路径>` 不受响应预算限制，单独读取该文件（路径不存在返回 404 `agent.source_file_not_found`）。`deployment_status` 是最近一次部署的状态，不是 `succeeded` 时，运行中的版本可能还是之前的代码。没有代码时返回 409 `agent.source_unavailable`，`detail.reason` 取 `method`（如导入的 Runtime）、`no_resource`、`deleted`、`gone`（资源或代码包已不存在）、`not_code`、`unreadable`、`no_bucket`。不改变任何状态 |
 
 ## 控制台 Agent API——版本与端点 / Console Agents API
+
+工具 URL 里的用户名和密码（`tools[].config.url`，以及 `code_bundle`、`env.LAUNCHPAD_MCP_SERVERS` 里重复出现的地方）
+在所有含 spec 的响应和导出里都显示为 `https://***@…`。`POST /api/agents/{agent_id}/redeploy` 在协议、主机和端口不变时
+接受 `***` 并沿用已保存的值；否则，以及在 `POST /api/agents` 时，返回 `422 agent.hidden_credentials`，附
+`detail.where`。见 [architecture.zh-CN.md](architecture.zh-CN.md#工具地址里的用户名和密码)。
 
 `GET /api/agents/{agent_id}/versions` 是 Agent 详情「版本与端点」面板背后的只读 AWS 视图。它对该 Agent
 所属资源族的两个列表操作跟随每一页 `nextToken`,并返回白名单投影——不含环境变量、制品位置、执行角色或

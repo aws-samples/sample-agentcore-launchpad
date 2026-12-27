@@ -49,6 +49,7 @@ import yaml
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.config import DATA_DIR
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.errors import AppError, NotFoundError
@@ -167,7 +168,10 @@ def _models_by_table() -> dict[str, Any]:
 
 
 def _row_dict(table: Any, row: Any) -> dict[str, Any]:
-    return {c: getattr(row, c) for c in table.c.keys() if not _SECRET_COLUMN.search(c)}
+    return {
+        c: url_credentials.mask_specs(getattr(row, c))
+        for c in table.c.keys() if not _SECRET_COLUMN.search(c)
+    }
 
 
 def _jsonl(rows: list[dict[str, Any]]) -> str:
@@ -248,7 +252,7 @@ def build_export(db: Session, identity: Any, row: Project) -> dict[str, Any]:
                 "kind": "AgentSpec",
                 "metadata": {"name": agent.name, "id": agent.id, "method": agent.method,
                              "workspace_id": agent.workspace_id, "status": agent.status},
-                "spec": agent.spec or {},
+                "spec": url_credentials.mask_spec(agent.spec or {}),
             })
         for bundle in db.scalars(select(ReleaseBundle).where(
             ReleaseBundle.project_id == row.id,

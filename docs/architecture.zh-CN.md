@@ -1676,12 +1676,23 @@ Agent 详情的「代码」按钮打开 `/v2/agents?view=source&id=`，背后是
   （`byoc/{workspace}/{upload_id}/source.zip`），也就是成员自己的文件，不含打包阶段安装的依赖；
   `container_image` 没有源代码，页面显示镜像地址和 digest。
 - **`harness`**——托管的 Agent 循环没有代码。页面显示 `GetHarness` 的白名单投影，规则与版本视图相同
-  （不含执行角色、环境、制品位置和认证配置），工具请求头的值、OAuth `customParameters` 的值和 URL 查询串
-  都会打码。
+  （不含执行角色、环境、制品位置和认证配置），工具请求头的值、OAuth `customParameters` 的值、URL 查询串，
+  以及 URL 里的用户名和密码都会打码。
 
 内容按文件和按响应都有上限，因预算省略的文件可以用 `?path=` 单独读取。最近一次部署没有成功时，页面会
 提示运行中的版本可能还是之前的代码。导入的 Runtime 和没有 AWS 资源的行返回 409
 `agent.source_unavailable`，页面按 `detail.reason` 显示对应说明。
+
+### 工具地址里的用户名和密码
+
+MCP 或 REST 工具的 URL 可以带用户名和密码（`https://user:password@…`）。台账和已部署的 Agent 保留它们；后端对外
+一律显示为 `https://***@…`（`core/url_credentials.py`），包括：Agent、快照和版本对比的响应，“代码”页里平台生成的
+代码和 Harness 配置，发布包与项目导出，晋升对比，以及部署日志和报错。地址在别处重复出现时也一样，例如转换得到的
+Agent 的 `code_bundle` 和容器 Agent 的 `LAUNCHPAD_MCP_SERVERS`。
+
+重新部署时送回的 `***` 会换回已保存的值：先找类型和名称都相同的工具，再找协议、主机和端口都相同的其他工具。换成别的
+服务器，或用来新建 Agent 时，会返回 `422 agent.hidden_credentials`，所以它们不会被发给原来没有填写的服务器。成员自己
+上传的文件（`byoc`）照原样显示。无法解析的 URL 会被拒绝，报错里不引用它。
 
 ### 配置快照与回滚
 

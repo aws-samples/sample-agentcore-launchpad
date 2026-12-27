@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile
 from app.assistant import purge as assistant_purge
 from app.assistant.principal import principal_of
 from app.assistant.sessions import PrivateSessions
+from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
@@ -126,7 +127,7 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         # the creating principal (NULL for discovered / preset / legacy rows)
         **creators.fields(agent),
         "error": agent.error,
-        "spec": agent.spec,
+        "spec": url_credentials.mask_spec(agent.spec),
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.
         "system": system_agents.system_projection(agent),
@@ -479,6 +480,7 @@ def start_create(
     its quota and monthly budget. ``request`` carries that project (body project_id
     or X-Project) and the caller's identity. ``viewer`` decides which KB / memory
     pins the caller may use and whether a name holder's id is disclosed."""
+    spec = url_credentials.restore_spec(spec, None)  # nothing stored yet: refuses a hidden one
     # the business project the agent is filed under (body project_id or X-Project),
     # validated before anything else — it becomes the request's project from here on
     project_id = agent_project.resolve_agent_project(
@@ -1143,6 +1145,7 @@ def redeploy_agent(
     # before any step that re-validates the spec: only the raw request body can say
     # whether `env` was stated
     spec = _keep_converted_env(spec, agent.spec or {})
+    spec = url_credentials.restore_spec(spec, agent.spec)
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1363,7 +1366,7 @@ def diff_agent_snapshots(
     return {
         "from": snapshots.snapshot_out(before, with_spec=False),
         "to": snapshots.snapshot_out(after, with_spec=False),
-        "changes": snapshots.diff_specs(before.spec or {}, after.spec or {}),
+        "changes": snapshots.shown_changes(before.spec or {}, after.spec or {}),
     }
 
 

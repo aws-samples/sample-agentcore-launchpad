@@ -41,6 +41,7 @@ from joserfc.jwk import KeySet
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.config import DATA_DIR, Settings, get_settings
 from app.core.errors import AppError
 from app.models.ledger import User
@@ -122,7 +123,9 @@ def _error(code: str, message: str, status_code: int = 400, **detail: Any) -> Ap
 def check_url(url: str, field: str = "issuer") -> str:
     """An IdP URL: https, or http to this machine only (a local Keycloak in dev)."""
     value = (url or "").strip()
-    parts = urllib.parse.urlsplit(value)
+    parts = url_credentials.split_url(value)
+    if parts is None:
+        raise _error("sso.invalid_url", f"{field} is not a valid URL", field=field)
     local = parts.hostname in {"localhost", "127.0.0.1", "::1"}
     if not parts.hostname or not (
         parts.scheme == "https" or (parts.scheme == "http" and local)

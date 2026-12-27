@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.actor import user_id_for
 from app.core.db import SessionLocal
 from app.core.project_scope import project_context
+from app.core.url_credentials import mask_text
 from app.models.ledger import Agent, Deployment, Job
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
 from app.services import memory_ownership, workspace_bootstrap
@@ -91,7 +92,8 @@ def _append_log(db: Session, job_id: str, stage: str, message: str, level: str =
     if job is None:
         return
     line = json.dumps(
-        {"ts": _now_iso(), "stage": stage, "level": level, "msg": message}, ensure_ascii=False
+        {"ts": _now_iso(), "stage": stage, "level": level, "msg": mask_text(message)},
+        ensure_ascii=False,
     )
     job.log = (job.log + "\n" + line) if job.log else line
     db.commit()
@@ -604,7 +606,7 @@ def _execute_deploy_job(job_id: str, *, resume: bool | None = None) -> None:
                         else StageResult(skipped=True, detail="not used")
                     )
             except Exception as exc:
-                detail = f"{type(exc).__name__}: {exc}"
+                detail = mask_text(f"{type(exc).__name__}: {exc}")  # AWS quotes what it refuses
                 logger.warning(
                     "deploy job %s: agent %s failed at stage %s: %s",
                     job_id, agent_id, stage_name, detail,
@@ -636,7 +638,7 @@ def _fail_job(db: Session, job_id: str, exc: BaseException) -> None:
     counting it as deploying. Rows are resolved from the job payload and each one
     is optional, so a half-deleted ledger still gets the job marked failed.
     """
-    detail = f"{type(exc).__name__}: {exc}"
+    detail = mask_text(f"{type(exc).__name__}: {exc}")
     job = db.get(Job, job_id)
     payload = (job.payload or {}) if job is not None else {}
     agent_id = payload.get("agent_id")

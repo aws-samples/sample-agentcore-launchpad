@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.actor import same_actor, user_id_for
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import project_context
@@ -561,7 +562,7 @@ def spec_diff(before: dict[str, Any] | None, after: dict[str, Any]) -> list[dict
     def shown(key: str, value: Any) -> str:
         if key in REDACTED_DIFF_FIELDS and value not in (None, {}, [], ""):
             return REDACTED
-        return show(value)
+        return show(url_credentials.mask_change(key, value))
 
     keys = sorted(set(before or {}) | set(after or {}))
     rows = []

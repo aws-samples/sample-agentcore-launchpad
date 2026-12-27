@@ -28,6 +28,7 @@ from typing import Any
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.errors import AppError
 from app.services.agentcore import policy as policy_api
 
@@ -1138,22 +1139,20 @@ def validate_provider_url(provider_id: str, url: str) -> None:
     """The documented URL rules: absolute https, no port/credentials/whitespace, an
     allowed host. The service re-validates (``URL host is not an endpoint of this
     provider``); failing here keeps a typo from reaching UpdatePolicyEngine."""
-    from urllib.parse import urlsplit
-
     meta = THIRD_PARTY_PROVIDERS[provider_id]
 
     def invalid(reason: str) -> AppError:
         return AppError(
             "governance.guardrail_provider_url_invalid",
-            f"{url!r} is not a valid {provider_id} URL: {reason}",
+            f"{url_credentials.mask_url(url)!r} is not a valid {provider_id} URL: {reason}",
             {"provider": provider_id, "reason": reason, "hint": meta["url_hint"]},
             status_code=422,
         )
 
     if any(char.isspace() for char in url):
         raise invalid("whitespace")
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
+    parts = url_credentials.split_url(url)
+    if parts is None or parts.scheme != "https" or not parts.hostname:
         raise invalid("must be an absolute https URL")
     if parts.username or parts.password:
         raise invalid("must not carry credentials")

@@ -273,6 +273,13 @@ view disagree with what runs. Member route; the agent must be visible to the cal
 
 ## Console Agents API — versions and endpoints
 
+A user name and password in the URL of a tool (`tools[].config.url`, and where `code_bundle` or
+`env.LAUNCHPAD_MCP_SERVERS` repeats it) are shown as `https://***@…` in every response and export
+that has a spec. `POST /api/agents/{agent_id}/redeploy` accepts `***` for the same scheme, host and
+port and keeps the stored ones; otherwise, and on `POST /api/agents`, it answers
+`422 agent.hidden_credentials` with `detail.where`. See
+[architecture.md](architecture.md#user-names-and-passwords-in-tool-addresses).
+
 `GET /api/agents/{agent_id}/versions` is the read-only AWS view behind the agent
 detail's VERSIONS & ENDPOINTS panel. It follows every `nextToken` page of the two
 list operations for the agent's resource family and returns an allow-listed
@@ -358,7 +365,7 @@ ledger nor returned.
 | `GET` | `/api/identity/connections/templates` | `{templates[{id, kind, vendor, fields[], discovery_hint?}]}` — the create form's provider templates |
 | `GET` | `/api/identity/connections/oidc-sources` | member — `{sources[{name, vendor, discovery_url, issuer, derived_from: discovery_url\|issuer}]}`: OAuth2 Connections whose stored `oauthDiscovery` yields an OIDC discovery URL (the inbound JWT form's "Choose from a Connection"). System providers and GitHub are left out; the Connection's client id is never returned |
 | `GET` | `/api/identity/connections/{kind}/{name}` | one Connection (same shape), re-read from AWS — the callback URL dialog uses it |
-| `POST` | `/api/identity/connections/oauth2` | `201` Connection. Body `{name, vendor, template?, description?, client_id, client_secret, discovery_url? \| issuer+authorization_endpoint+token_endpoint, scopes[], obo?{grant_type: TOKEN_EXCHANGE\|JWT_AUTHORIZATION_GRANT, actor_token_content?: NONE\|M2M, actor_token_scopes?[]}}`. `obo` (P3) sets `onBehalfOfTokenExchangeConfig` — CustomOauth2 only (`422 identity.obo_vendor_unsupported`), refused for Cognito or an IdP whose discovery document omits the grant (`422 identity.obo_unsupported`); the Connection item echoes it as `obo` |
+| `POST` | `/api/identity/connections/oauth2` | `201` Connection. Body `{name, vendor, template?, description?, client_id, client_secret, discovery_url? \| issuer+authorization_endpoint+token_endpoint, scopes[], obo?{grant_type: TOKEN_EXCHANGE\|JWT_AUTHORIZATION_GRANT, actor_token_content?: NONE\|M2M, actor_token_scopes?[]}}`. `obo` (P3) sets `onBehalfOfTokenExchangeConfig` — CustomOauth2 only (`422 identity.obo_vendor_unsupported`), refused for Cognito or an IdP whose discovery document omits the grant (`422 identity.obo_unsupported`) or for a URL that cannot be read (`422 identity.invalid_url`); the Connection item echoes it as `obo` |
 | `POST` | `/api/identity/connections/api-key` | `201` Connection. Body `{name, description?, api_key}` |
 | `DELETE` | `/api/identity/connections/{kind}/{name}` | `{deleted: true}`; refused with `409 identity.connection_referenced` while an agent spec or a gateway target references it |
 | `GET` | `/api/identity/gateway-targets` | `{gateway_id, targets[{target_id, name, description, status, status_reasons, source, system, auth, connection, mode, scopes}]}` for the workspace gateway |

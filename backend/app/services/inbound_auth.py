@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.errors import AppError
 from app.models.ledger import Agent, Workspace
 from app.models.projects import Project
@@ -89,11 +90,14 @@ def fetch_discovery_document(url: str, probe: ProbeFn | None = None) -> dict[str
     except PublicFetchError as exc:
         reason, label = exc.reason, exc.label
     except Exception as exc:  # an injected probe, or an unexpected failure
-        logger.info("discovery fetch of %s failed: %s: %s", url, type(exc).__name__, exc)
+        # neither the URL nor the error text, which may quote it
+        parts = url_credentials.split_url(url)
+        logger.info("discovery fetch from %s failed: %s",
+                    parts.hostname if parts else "an invalid URL", type(exc).__name__)
         reason, label = "unreachable", REASON_LABELS["unreachable"]
     raise AppError(
         "identity.discovery_unreachable",
-        f"could not fetch the OIDC discovery document at {url} ({label})",
+        f"could not fetch the OIDC discovery document at {url_credentials.mask_url(url)} ({label})",
         {"reason": reason},
         status_code=422,
     )
@@ -110,7 +114,7 @@ def probe_discovery(url: str, probe: ProbeFn | None = None) -> dict[str, Any]:
     if not str(document.get("jwks_uri") or ""):
         raise AppError(
             "identity.discovery_invalid",
-            f"the document at {url} has no jwks_uri — it is not an OIDC "
+            f"the document at {url_credentials.mask_url(url)} has no jwks_uri — it is not an OIDC "
             "discovery document, so the Runtime authorizer could not validate "
             "any token signature",
             status_code=422,

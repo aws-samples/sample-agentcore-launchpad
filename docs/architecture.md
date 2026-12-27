@@ -3168,13 +3168,28 @@ stored in the ledger and the view never re-renders it; it reads back what AWS ho
 - **`harness`** — a managed loop has no code. The page shows `GetHarness` projected
   through an allow-list with the same rule as the versions view (no execution role,
   environment, artifact location or authorizer), with tool header values, OAuth
-  `customParameters` values and URL query strings masked.
+  `customParameters` values, URL query strings and a URL's user name and password masked.
 
 Contents are capped per file and per response; a file left out for the budget is
 fetched alone with `?path=`. When the latest deployment did not succeed the page warns
 that the live version may still run the earlier code. Imported runtimes and rows with
 no AWS resource answer 409 `agent.source_unavailable` with a `detail.reason` the page
 translates.
+
+### User names and passwords in tool addresses
+
+The URL of an MCP or REST tool may have a user name and password (`https://user:password@…`).
+The ledger and the deployed agent keep them; what leaves the backend shows `https://***@…`
+(`core/url_credentials.py`): agent, snapshot and version-diff responses, the generated code and
+the Harness configuration on the **Code** page, release bundle and project exports, promotion
+diffs, and deploy logs and errors. The same holds where the address is repeated, in a converted
+agent's `code_bundle` and a container agent's `LAUNCHPAD_MCP_SERVERS`.
+
+A redeploy that sends `***` back gets the stored ones, from the tool of the same type and name or
+from another one with the same scheme, host and port. For any other server, and for a new agent,
+it is refused with `422 agent.hidden_credentials`, so they never reach a server they were not
+entered for. The files of a member's own upload (`byoc`) are shown as they are. A URL that cannot
+be parsed is refused without being quoted.
 
 ### Spec snapshots and rollback
 

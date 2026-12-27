@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app.assistant.principal import principal_of
+from app.core import url_credentials
 from app.core.db import get_db
 from app.core.errors import (
     AppError,
@@ -296,7 +297,7 @@ def _shown_descriptors(descriptors: Any) -> Any:
         skills = descriptors["agentSkills"]
         definition = json.loads(skills["skillDefinition"]["inlineContent"])
         url = definition["source"]["url"]
-        shown = si.mask_url_credentials(url)
+        shown = url_credentials.mask_url(url)
     except (KeyError, TypeError, ValueError, AttributeError):
         return descriptors  # another record type, or no URL to hide
     if shown == url:
