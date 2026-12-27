@@ -1074,7 +1074,9 @@ delivers it:
   an hour of background checks). `last_detail` ends with `webhook <outcome>` until it is
   delivered. Saving `webhook_url` starts the count over and sends what is owed to the new URL.
 - A request that went out and got no answer (`ReadTimeout`, `ReadError`,
-  `RemoteProtocolError`) is not repeated: the endpoint may have acted on it.
+  `RemoteProtocolError`) is not repeated by itself: the endpoint may have acted on it.
+  `last_detail` shows it for as long as the rule fires. If nothing arrived, save the webhook
+  again (the same URL will do) while the rule fires, and it is sent once more.
 - A trigger that ended before it was told is still sent, as "was firing at …", within 24 hours
   of its start. While the rule has no webhook only a trigger that is still firing is kept, so
   adding a webhook to a firing rule notifies and adding one later does not.

@@ -362,15 +362,21 @@ def _deliver_owed(db: Session, rule: AlertRule, workspace_id: str) -> AlertRule 
 def _settle(
     db: Session, rule_id: str, sent: dict[str, Any], delivered: bool, outcome: str
 ) -> AlertRule | None:
-    """Record how a send ended: the notice is done, or the attempt counts."""
+    """Record how a send ended: the notice is done, given up on, or an attempt counts."""
     rule = _lock_rule(
         db, rule_id, notify_claimed_at=None, last_notified_at=datetime.now(UTC)
     )
     if rule is None:
         return None
     owed = list(rule.owed_notices or [])
-    if delivered or outcome in webhook_safety.MAYBE_DELIVERED:
+    if delivered:
         owed = [notice for notice in owed if notice["fired_at"] != sent["fired_at"]]
+    elif outcome in webhook_safety.MAYBE_DELIVERED:
+        # not sent again by itself, but kept: it shows while the rule fires, and saving
+        # the webhook (`set_webhook`) sends it once more
+        owed = [{**notice, "attempts": MAX_SEND_ATTEMPTS, "outcome": outcome}
+                if notice["fired_at"] == sent["fired_at"] else notice for notice in owed]
+        logger.warning("alert rule %s: webhook sent, no answer: %s", rule_id, outcome)
     else:  # the destination failed, so every notice waiting for it has used an attempt
         owed = [{**notice, "attempts": notice["attempts"] + 1, "outcome": outcome}
                 for notice in owed]

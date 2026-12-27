@@ -5588,8 +5588,9 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
   - *Failures.* Not accepted (an error status, no connection, a refused URL) is tried again on
     each notifying pass, `MAX_SEND_ATTEMPTS` = 12 times; saving the webhook starts over. No
     answer to a request that went out is not retried, or a slow endpoint would be paged every
-    five minutes for one trigger. The outcome stays in `last_detail` until it is delivered,
-    and never hides the breach.
+    five minutes for one trigger; it counts as given up on, so saving the webhook sends it
+    once more. The outcome stays in `last_detail` until it is delivered or the trigger is
+    over, and never hides the breach.
   - *What is dropped.* A trigger that is over, once it was given up on, is over 24 h old
     (`LATE_NOTICE_MAX_AGE`: the rule was disabled or the server down), or has no webhook.
   - *The one possible repeat.* A send whose outcome was not recorded: the process died before

@@ -511,3 +511,42 @@ def test_the_claim_outlasts_a_send_and_the_record_of_it():
     assert alert_service.SEND_CLAIM_STALE.total_seconds() > (
         alert_service.webhook_safety.DEADLINE_SECONDS + alert_service.SETTLE_RETRY_SECONDS
         + 2 * sqlite_wait)
+
+
+# ── no answer ───────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("error", [
+    httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError])
+def test_no_answer_is_shown_while_firing_and_sent_again_only_on_request(
+    client, world, rule_id, error
+):
+    def no_answer(request):
+        raise error("nothing came back")
+
+    world.value, ok, world.answer = 0.9, world.answer, no_answer
+    for _ in range(3):
+        background()
+    recheck(client)
+    assert len(world.posts) == 1  # it may have been acted on: never repeated by itself
+    assert stored(rule_id).last_detail == f"read 0.9 · webhook {error.__name__}"
+
+    world.answer = ok
+    client.patch(f"/api/alerts/{rule_id}", json={"webhook_url": HOOK})
+    background()
+    background()
+    assert len(world.posts) == 2 and stored(rule_id).last_detail == "read 0.9"
+
+
+def test_no_answer_is_forgotten_once_the_trigger_is_over(client, world, rule_id):
+    def no_answer(request):
+        raise httpx.ReadTimeout("nothing came back")
+
+    world.value, world.answer = 0.9, no_answer
+    background()
+    world.value = 0.0
+    background()
+    assert stored(rule_id).last_detail == "read 0"
+    client.patch(f"/api/alerts/{rule_id}", json={"webhook_url": HOOK})
+    background()
+    assert len(world.posts) == 1
