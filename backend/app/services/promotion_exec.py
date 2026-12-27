@@ -696,7 +696,7 @@ def _bounded_invoke(run: Run, label: str, index: int, agent_id: str, prompt: str
             error = outcome["error"]
             if attempt == PROBE_ATTEMPTS or not transient_invoke_error(error):
                 raise error
-            last = f"{type(error).__name__}: {str(error)[:160]}"
+            last = f"{type(error).__name__}: {url_credentials.mask_text(str(error))[:160]}"
             run.log(f"{label} #{index} attempt {attempt}/{PROBE_ATTEMPTS}: {last}", level="warn")
             _sleep(PROBE_TRANSIENT_BACKOFF_SECONDS)
             continue
@@ -713,7 +713,8 @@ def _run_smoke(run: Run, label: str) -> str:
         try:
             answer = _bounded_invoke(run, label, index, agent_id, prompt)
         except Exception as exc:
-            failures.append(f"#{index} raised {type(exc).__name__}: {str(exc)[:160]}")
+            error = url_credentials.mask_text(str(exc))[:160]
+            failures.append(f"#{index} raised {type(exc).__name__}: {error}")
             continue
         if not answer.strip():
             failures.append(f"#{index} returned an empty answer")

@@ -25,6 +25,10 @@ _MARK = f"{MASK}@"  # what a hidden user name and password looks like
 
 # URLs inside other text: a quote, a backslash or a space ends one.
 _IN_TEXT = re.compile(r"""://([^/?#\s"'`<>\\]+)@""")
+# The same when the password has one of those in it: from "user:" to the last "@" of the line
+# before a path. This may take in text after a URL that has none; that only hides more.
+_IN_LINE = re.compile(
+    r"""://[^/?#\s"'`<>\\@:]{0,200}:(?![0-9]*(?:[/?#\s"'`<>\\),;]|$))[^/?#\n]{0,300}@""")
 # A field that holds an address by its name, whatever is written in it.
 _ADDRESS_KEY = re.compile(r"(?:url|uri|endpoint)s?$", re.IGNORECASE)
 _ABSOLUTE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
@@ -116,7 +120,7 @@ def mask_text(text: str, known: Iterable[str] = ()) -> str:
                 text = text.replace(whole, mask_url(url))
             for part in _forms(found[1]):  # with another path, or none
                 text = text.replace(f"/{part}", f"/{_MARK}")
-    return _IN_TEXT.sub(f"://{_MARK}", text)
+    return _IN_LINE.sub(f"://{_MARK}", _IN_TEXT.sub(f"://{_MARK}", text))
 
 
 def mask_value(value: Any, known: Iterable[str] = (), *, address: bool = False) -> Any:

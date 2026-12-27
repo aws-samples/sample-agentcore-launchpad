@@ -38,7 +38,7 @@ def _out(exp: Experiment) -> dict[str, Any]:
         "status": status,
         "stage": exp.stage,
         "stages": STAGES,
-        "artifacts": url_credentials.mask_specs(exp.artifacts),
+        "artifacts": url_credentials.mask_value(url_credentials.mask_specs(exp.artifacts)),
         "running_action": exp.running_action,
         "progress": exp.progress,
         "error": url_credentials.mask_text(exp.error or "") or None,

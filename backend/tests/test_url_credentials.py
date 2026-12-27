@@ -799,6 +799,28 @@ def test_a_failed_promotion_hides_it(client, monkeypatch, caplog, password, outs
             job.log, job.error, promotion.error, promotion.stages, caplog.text))
 
 
+def test_the_inbox_and_the_plan_hide_it(client):
+    error = f"RuntimeError: {'x' * 30} {URL} and {'y' * 80}"  # the inbox cuts it in the password
+    with SessionLocal() as db:
+        bundle = ReleaseBundle(
+            workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT, agent_id="a",
+            agent_name="url-agent", method="zip_runtime", digest="d" * 64, artifact={}, spec=SPEC)
+        db.add(bundle)
+        db.flush()
+        promotion = Promotion(
+            workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT, bundle_id=bundle.id,
+            target_workspace_id=DEFAULT_WORKSPACE_ID, status="failed",
+            stages=[{"name": "deploy", "status": "failed", "detail": error}])
+        db.add_all([promotion, Job(type="deploy", status="failed", error=error, log="",
+                                   workspace_id=DEFAULT_WORKSPACE_ID, payload={})])
+        db.commit()
+        promotion_id = promotion.id
+    for path in ("/api/inbox", f"/api/promotions/{promotion_id}/plan"):
+        response = client.get(path)
+        assert response.status_code == 200 and "RuntimeError" in response.text
+        assert PW[:5] not in response.text and "mcpuser" not in response.text
+
+
 def test_a_discovery_document_that_does_not_fit_is_refused_without_it(server, monkeypatch, caplog):
     url = f"https://u:{PW}@idp.example.test"
     monkeypatch.setattr("app.services.inbound_auth.fetch_public_json", lambda *a, **kw: {

@@ -45,7 +45,7 @@ def _out(row: RuntimeCanary) -> dict[str, Any]:
         "stage": row.stage,
         "stages": RUNTIME_CANARY_STAGES,
         # a canary's holds the candidate's whole spec
-        "artifacts": url_credentials.mask_specs(row.artifacts),
+        "artifacts": url_credentials.mask_value(url_credentials.mask_specs(row.artifacts)),
         "running_action": row.running_action,
         "progress": row.progress,
         "error": url_credentials.mask_text(row.error or "") or None,

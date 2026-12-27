@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.errors import AppError
 from app.models.ledger import Promotion, ReleaseBundle, Workspace
 from app.services import promotion as promotion_service
@@ -641,7 +642,8 @@ def build_plan(
         "target_tier": target.tier,
         "mode": "replace" if existing is not None else "create",
         "items": items,
-        "stages": [] if promotion.stages is None else list(promotion.stages),
+        "stages": url_credentials.mask_value(
+            list(promotion.stages or []), url_credentials.spec_addresses(bundle.spec)),
         "observe_seconds": policy["observe_seconds"],
         "gates": gates,
         "can_execute": (
