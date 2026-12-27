@@ -7119,6 +7119,13 @@ ECR repo, built by the shared CodeBuild project). Workspaces bootstrapped
 before this feature simply show Skill Lab as unprovisioned — the worker's
 resource keys are deliberately optional.
 
+**What comes back from a microVM** is an archive that the subprocess extracts on the
+backend host. `skill_lab/vendored_cli.py` starts every vendored script that does this
+and accepts plain files and directories only, on any supported Python: a link, a hard
+link, a special file or a file name that leads out of the task's directory refuses the
+archive before anything is written. An evaluation or training task then scores 0 and its
+row says which entries were refused; a task generation job fails with the same message.
+
 **Console surface** (`/skill-lab`, `?view=tasksets|eval|train`): task sets
 (train/val/test splits, row-level validation with the vendored validator's own
 locators), evaluation jobs (any-status Registry skills or ad-hoc zip uploads,

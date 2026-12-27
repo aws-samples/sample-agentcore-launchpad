@@ -33,6 +33,8 @@ from app.skill_lab.worker_build import VENDOR_ROOT, _codex_catalog_bytes
 EVAL_SCRIPT = VENDOR_ROOT / "scripts" / "evaluate_skill.py"
 TRAIN_SCRIPT = VENDOR_ROOT / "scripts" / "train.py"
 TASKGEN_SCRIPT = VENDOR_ROOT / "scripts" / "generate_tasks.py"
+# Starts each of them: it limits what they accept from a sandbox.
+VENDORED_CLI = Path(__file__).with_name("vendored_cli.py")
 
 # Studio PARAM_RANGES floor (S§2.1) — refuse impossible jobs before spending money.
 PARAM_BOUNDS = {"workers": (1, 8), "timeout": (60, 3600), "limit": (0, 10000)}
@@ -388,7 +390,7 @@ def build_eval_command(
 ) -> list[str]:
     command = [
         get_settings().skill_lab_python,
-        str(EVAL_SCRIPT),
+        str(VENDORED_CLI), str(EVAL_SCRIPT),
         "--skill", str(skill_dir),
         "--tasks", str(tasks_file),
         "--out_root", str(out_dir),
@@ -521,7 +523,7 @@ def build_taskgen_command(
     count = int(params["count"])
     if len(skill_dirs) > 1:
         count = max(count, len(skill_dirs) * TASKGEN_MIN_TASKS_PER_SKILL)
-    command = [get_settings().skill_lab_python, str(TASKGEN_SCRIPT)]
+    command = [get_settings().skill_lab_python, str(VENDORED_CLI), str(TASKGEN_SCRIPT)]
     for skill_dir in skill_dirs:
         command += ["--skill", str(skill_dir)]
     command += [
@@ -899,7 +901,7 @@ def build_train_config(
 def build_train_command(*, config_file: Path, out_dir: Path) -> list[str]:
     return [
         get_settings().skill_lab_python,
-        str(TRAIN_SCRIPT),
+        str(VENDORED_CLI), str(TRAIN_SCRIPT),
         "--config", str(config_file),
         "--out_root", str(out_dir),
     ]

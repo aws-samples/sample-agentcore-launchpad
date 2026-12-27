@@ -3231,6 +3231,11 @@ microVM 会话中（托管会话存储，5 分钟空闲 / 8 小时生命周期�
 `launchpad-agents` ECR 仓库，由共享的 CodeBuild 项目构建）。在此能力出现之前 bootstrap 过的
 workspace 只会把 Skill Lab 显示为未开通——worker 的 resource key 刻意是可选的。
 
+**microVM 传回的产物**是一个压缩包，由子进程在后端主机上解包。凡是会解包的内置脚本都由
+`skill_lab/vendored_cli.py` 启动，它在任何受支持的 Python 上都只接受普通文件和目录：只要含有
+链接、硬链接、特殊文件，或指向任务目录之外的文件名，就在写入任何内容之前拒收整个压缩包。此时评估或训练任务
+记 0 分，结果行会写明被拒收的条目；任务生成作业则以同样的信息失败。
+
 **控制台界面**（`/skill-lab`，`?view=tasksets|eval|train`）:任务集（train/val/test 划分，
 行级校验直接用内置校验器自己的定位信息）、评估作业（任意状态的 Registry 技能或临时上传的
 zip，日志实时跟随，逐任务的硬/软评审结果，产物浏览器）、训练作业（实时分数曲线与带
