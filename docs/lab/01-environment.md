@@ -4,7 +4,7 @@
 > AgentCore 服务，并认识控制台的 11 个模块分别对应哪个 AgentCore 能力。
 >
 > **前置条件**：一个开启了 Bedrock AgentCore 预览的 AWS 账号（`us-west-2`）、管理员级凭证、
-> `uv ≥ 0.8`、`Node.js ≥ 20`、AWS CDK CLI v2、Docker（仅方式A 容器路径需要）。
+> `uv ≥ 0.8`、`Node.js ≥ 20`、`git ≥ 2.37`、AWS CDK CLI v2、Docker（仅方式A 容器路径需要）。
 >
 > **本章将创建的 AWS 资源**：`make bootstrap` 创建的共享基础设施（S3 产物桶、ECR 仓库、
 > CodeBuild 项目、Cognito 用户池、IAM 执行角色、AgentCore Registry / Memory / Gateway /
@@ -17,6 +17,7 @@
 
 ```bash
 uv --version          # ≥ 0.8
+git --version         # ≥ 2.37
 node --version        # ≥ 20
 cdk --version         # v2
 docker --version      # 仅方式A 需要

@@ -102,6 +102,8 @@ For how these map onto AgentCore services, see [docs/architecture.md](docs/archi
 - Credentials with administrator-level access (`aws sts get-caller-identity` works)
 - `uv` ≥ 0.8, Node.js ≥ 20 (`npm`), AWS CDK CLI v2 (`npm i -g aws-cdk`),
   Docker (ARM64-capable — only needed for the 方式A container path)
+- `git` ≥ 2.37 on the backend host, to import Skills from git (an older git is enough only
+  when it goes through a proxy)
 - One-time CDK bootstrap per account/region: `cdk bootstrap aws://<account>/us-west-2`
 
 ### 1. Install dependencies

@@ -74,6 +74,7 @@ Launchpad 由 React 控制台、FastAPI 后端和一套 CDK 共享基础设施�
 - 具备管理员级权限的凭证（`aws sts get-caller-identity` 可用）
 - `uv` ≥ 0.8、Node.js ≥ 20（`npm`）、AWS CDK CLI v2（`npm i -g aws-cdk`）
 - Docker，且支持 ARM64（仅方式A容器路径需要）
+- 后端主机上的 `git` ≥ 2.37，用于从 git 导入技能（只有 git 走代理时才可以用旧版）
 - 每个账号/区域执行一次 CDK bootstrap：`cdk bootstrap aws://<account>/us-west-2`
 
 ### 1. 安装依赖

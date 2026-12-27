@@ -2,6 +2,7 @@
 attachables catalog, search, defaults sync, multi-source skill ingestion."""
 
 import contextvars
+import json
 import logging
 import secrets
 import threading
@@ -288,6 +289,23 @@ def _invalidate_attachables(workspace_id: str) -> None:
     _attachables_cache.pop(workspace_id, None)
 
 
+def _shown_descriptors(descriptors: Any) -> Any:
+    """``descriptors`` without the password a skill's source URL may hold: imports kept it
+    before they stopped storing it, and such a record still re-imports with it."""
+    try:
+        skills = descriptors["agentSkills"]
+        definition = json.loads(skills["skillDefinition"]["inlineContent"])
+        url = definition["source"]["url"]
+        shown = si.mask_url_credentials(url)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return descriptors  # another record type, or no URL to hide
+    if shown == url:
+        return descriptors
+    definition["source"]["url"] = shown
+    return {**descriptors, "agentSkills": {**skills, "skillDefinition": {
+        **skills["skillDefinition"], "inlineContent": json.dumps(definition)}}}
+
+
 def _record_out(
     record: dict[str, Any], system: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -303,7 +321,7 @@ def _record_out(
         "status": record.get("status"),
         "status_reason": record.get("statusReason"),
         "version": record.get("recordVersion"),
-        "descriptors": record.get("descriptors"),
+        "descriptors": _shown_descriptors(record.get("descriptors")),
         "created_at": str(record.get("createdAt", "")) or None,
         "updated_at": str(record.get("updatedAt", "")) or None,
     }
@@ -855,8 +873,9 @@ def reimport_record(
     """Re-run the ingestion pipeline for a git/url-sourced skill: re-acquire from
     the stored source, replace the S3 prefix, and bump the record version. Returns
     the updated record (same shape as GET). inline/zip records (no retrievable
-    origin) and DEPRECATED records return 400 ``registry.not_reimportable``; a
-    failed re-acquire/validation returns 422 ``registry.skill_invalid``."""
+    origin) and DEPRECATED records return 400 ``registry.not_reimportable``; one whose
+    URL needed a password returns 422 ``registry.source_credentials_removed``; a failed
+    re-acquire/validation returns 422 ``registry.skill_invalid``."""
     _require_record_visible(ws, viewer, record_id)
     record = console.reimport_skill(ws.context, record_id)
     _invalidate_attachables(ws.id)

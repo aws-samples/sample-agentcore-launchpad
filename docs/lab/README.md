@@ -60,7 +60,7 @@
       Gateway、Policy、Evaluation）
 - [ ] 管理员级凭证可用（`aws sts get-caller-identity` 有输出）
 - [ ] 已开启 **CloudWatch Transaction Search**（否则第 07 章所有视图为空）
-- [ ] `uv ≥ 0.8`、`Node.js ≥ 20`、AWS CDK CLI v2、Docker（仅方式A 需要）
+- [ ] `uv ≥ 0.8`、`Node.js ≥ 20`、`git ≥ 2.37`、AWS CDK CLI v2、Docker（仅方式A 需要）
 - [ ] 每账号/区域一次性 `cdk bootstrap aws://<ACCOUNT_ID>/us-west-2`
 - [ ] 已执行 `make bootstrap`，`config/launchpad.yaml` 已生成
 - [ ] 本地栈已启动（`./start.py` 或 `make dev`），控制台 http://localhost:5173 可打开

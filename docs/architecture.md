@@ -1497,6 +1497,49 @@ artifacts. Re-publish the agent to capture a new snapshot. A2A has two separate
 Skill concepts: `AgentSpec.skills` mounts instruction/resource bundles, while
 `AgentSpec.a2a_skills` publishes AgentCard routing metadata.
 
+### Where a Skill download may connect
+
+A Skill imported from a URL or a git repository comes from an address a console user typed,
+and re-import fetches it again. `services/skill_ingest.py` therefore accepts `https` only,
+resolves the host, refuses it when any answer is not public (the check in
+`services/public_fetch.py`), and connects to the addresses that passed, so a DNS answer that
+changes in between cannot lead inside. Every redirect hop is checked the same way, at most 10,
+and credentials are dropped when a hop leaves the host. Zip uploads and pasted `SKILL.md`
+text fetch nothing.
+
+| Path | Without a proxy | With a proxy |
+|---|---|---|
+| URL import; archive download when git is not installed | Pinned to the checked address | The proxy is not used |
+| `git clone` | Pinned (`http.curloptResolve`, git 2.37 or newer; an older git is refused) | Goes through the proxy, **not pinned** |
+
+Behind a proxy, **the proxy resolves the name and decides where the clone connects**, so DNS
+rebinding is the proxy's to prevent. The backend still refuses a non-public IP literal, a name it
+can itself resolve to a non-public address, and such a redirect. A name only the proxy can
+resolve is allowed.
+
+Whether a proxy applies follows git: `remote.origin.proxy`, `http.<url>.proxy` / `http.proxy`,
+then `https_proxy`, `HTTPS_PROXY`, `all_proxy`, `ALL_PROXY`; a host in `NO_PROXY` is direct,
+and so pinned. The clone gets a private configuration that keeps the server's `http.*`
+connection settings (proxy, custom CA, client certificate) and nothing else: no
+`url.*.insteadOf`, credential helper, extra header or filter. Submodules and Git LFS files are
+not fetched; an LFS file arrives as its pointer.
+
+**A Skill is plain files only.** A symbolic link, hard link or special file anywhere in a Skill's
+directory makes that Skill unimportable, also when the link stays inside the repository; nothing
+follows it, so an import cannot show or store a file of the server. Other Skills of the same
+repository still import, and links elsewhere in the repository do not matter. A zip, uploaded or
+downloaded, is refused as a whole when it has a symbolic link. The files are opened without
+following links again on upload and when Skill Lab copies them, so an entry replaced after the
+check is refused too. The subdirectory field may name a link that stays in the repository.
+
+**A user name and password in the URL are used for that import only.** The stored source, the
+responses and the logs have the URL without them. A git source may be re-imported as long as the
+repository is readable without them or through `~/.netrc`; a URL source that had them is marked
+`credentials_removed` and answers a re-import with `422 registry.source_credentials_removed`,
+without a request: a sign-in page would otherwise replace the Skill's files. A record saved before
+this keeps its password until its next re-import, which still uses it; the API shows it as
+`https://***@…`. The query string is part of the address and stays, a signature in it included.
+
 ### System-managed presets (`aws-agent-solution-architect`)
 
 A **system-managed preset** is an agent whose identity and spec belong to the

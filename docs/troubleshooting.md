@@ -75,6 +75,32 @@ entry below was observed during implementation — none is speculative.
   record moves it to `DEPRECATED`, from which it cannot return.
 - Descriptor schema versions are strict (MCP `2025-07-09`, skills `0.1.0`) — the
   platform sends the exact versions the service expects.
+- **A Skill import from git or a URL is refused.** The backend connects only to the public
+  address it checked ([architecture.md](architecture.md#where-a-skill-download-may-connect)):
+  - `host '…' does not resolve` — the name must resolve on the backend host, unless a proxy
+    applies to it (git imports only).
+  - `importing from git needs git 2.37 or newer` — an older git cannot be held to the checked
+    address. Upgrade git, or upload the Skill as a `.zip`.
+  - `A private repository needs an access token` — a credential helper, `http.extraHeader` or
+    cookie file in the server's git configuration is not used. Fill in the token on the
+    Registry's git import. The Create Agent wizard and **re-import** have no token field: there,
+    use a `.zip`, or put the credentials in `~/.netrc` of the user the backend runs as, which
+    git still reads.
+  - The server's `url.<base>.insteadOf` rewrites are ignored too: enter the mirror's own URL.
+  - `The git proxy setting on the server has no host name` — git would silently ignore a value
+    such as `http://` and connect directly, so the import stops. Fix or remove it.
+  - A URL import on a host that reaches the internet only through a proxy fails: it never
+    uses `HTTPS_PROXY`. A git import does. A list in `NO_PROXY` makes the named hosts direct.
+- **Re-import says the Skill was imported from a URL with a user name or password.** They are
+  not stored, so the file cannot be downloaded again. Replace the files with a `.zip` on the
+  record's edit page, or import again from the URL with them, under another name or after deleting
+  the record. A source shown as `https://***@…` was saved before this and still holds its password;
+  re-import it once, or delete the record, to remove it.
+- **`'…' is a symbolic link — refused`.** A Skill may hold plain files only. Replace the link with
+  a copy of the file in the repository, or upload the Skill as a `.zip` without links. This also
+  applies to a repository whose root is the Skill and links, say, `CLAUDE.md` to `AGENTS.md`.
+- **A Skill file contains `version https://git-lfs.github.com/spec/v1`.** Git LFS files are
+  not downloaded, only their pointers. Upload the Skill as a `.zip` that has the real files.
 
 ## Evaluation & optimization
 

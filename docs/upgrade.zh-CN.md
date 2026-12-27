@@ -73,7 +73,7 @@ df -h .                                        # 空闲磁盘（见下文）
 
 - **磁盘。** 升级需要空间存放台账备份（与 `data/launchpad.db` 一样大）、新的 Python 包、`node_modules` 和新的 `dist`。请保留几 GB 空闲；在线更新在空闲空间低于 `LAUNCHPAD_UPDATE_MIN_FREE_GB`（默认 3）时拒绝准备。
 - **进行中的任务。** 重启会中断后台任务：尚未开始批处理的评测运行、Skill Lab 作业、架构助手正在进行的对话轮次、运行中的数据流水线。部署和工作区引导会从检查点继续。`scripts/inflight.py` 以只读方式读取台账，列出每一项以及重启对它的影响。退出码 `0`（没有任务）或 `2`（只有可续跑的任务）：继续。退出码 `3`：有任务会失败或被清除，请等待后重新运行，或者知情后重启，并告知相关人员需要重新提交哪些任务。各结果的含义见 [agent-runbook-prod.md](agent-runbook-prod.md#update-recipe-verified-sequence)。在线更新会要求同样的确认（见下文）。
-- **工具链。** `uv` ≥ 0.8、Node.js ≥ 20，与 [setup.zh-CN.md](setup.zh-CN.md#前置条件) 一致。后端需要 Python ≥ 3.12，由 `uv` 提供。
+- **工具链。** `uv` ≥ 0.8、Node.js ≥ 20，与 [setup.zh-CN.md](setup.zh-CN.md#前置条件) 一致。后端需要 Python ≥ 3.12，由 `uv` 提供。另请检查 `git --version`：低于 2.37 时，升级后从 git 导入技能会被拒绝，除非 git 走代理。
 - **网络。** 主机需要能访问 git 远端、PyPI 和 npm 源。前端锁文件还会从 `https://cdn.sheetjs.com` 下载 `xlsx`，如果出站流量受限，请放行该地址。
 
 ### 2. 备份台账
@@ -262,6 +262,8 @@ sudo systemctl start launchpad-backend
 | 其他迁移错误，或演练失败 | 停下。保存日志或演练输出，回滚代码；只有当迁移后的台账无法在旧版本上使用时才恢复备份。 |
 | 告警规则的详情以 `webhook refused (…)` 结尾 | 该规则的 webhook URL 是在平台加入检查之前保存的，现在不合规：不是 https、带有用户名或密码、主机名无法解析，或解析到非公网地址。平台不再向它发送，但没有改动 URL 本身。用 `PATCH /api/alerts/{id}`（`webhook_url`）改成公网 https 地址，或删除规则后重新创建。规则若仍在触发，改好后会补发之前没发出去的通知。 |
 | 升级后不久，收到一条已触发一段时间的规则的 webhook | 正常现象，每条规则最多一次。以前如果是“立即重新检查”先发现了触发，webhook 就不会发送；升级会标记正在触发但从未通知过的规则，由第一次后台检查补发。以前通知过的规则视为已经通知，下次重新触发时才会再发。 |
+| 重新导入技能时提示它来自带用户名或密码的 URL | 从 URL 导入的技能不再保存它们。升级前保存的记录不会被改写：控制台把来源显示为 `https://***@…`，密码仍在 Registry 记录里，直到该技能重新导入一次（仍然可用）或被删除。如果其他人能读到这些记录，请更换密码。之后请在编辑页上传 `.zip` 更新这类技能。 |
+| 技能不能再从 git 导入或重新导入 | 见 [troubleshooting.zh-CN.md](troubleshooting.zh-CN.md)：技能目录里有符号链接、私有仓库依赖服务器的 git 凭证助手，或 git 低于 2.37。已注册的技能不受影响。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 
 ## 参考：2026-10-16 的升级

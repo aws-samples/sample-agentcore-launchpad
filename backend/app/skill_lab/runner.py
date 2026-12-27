@@ -239,7 +239,7 @@ def materialize_staged_skill(
     reclaims it.
     """
     from app.routers.registry import _staging, _sweep_staging
-    from app.services.skill_ingest import SKILL_NAME_RE, validate_bundle
+    from app.services.skill_ingest import SKILL_NAME_RE, copy_bundle, validate_bundle
 
     _sweep_staging()
     entry = _staging.get(staging_id)
@@ -268,7 +268,7 @@ def materialize_staged_skill(
             status_code=422,
         )
     skill_dir = dest_parent / "skills" / name
-    shutil.copytree(bundle.root, skill_dir)
+    copy_bundle(bundle, skill_dir)
     return skill_dir, {"kind": "upload", "name": name, "version": bundle.version}
 
 

@@ -11,6 +11,8 @@ English: [setup.md](setup.md)
 - 具备管理员级别权限的凭证(`aws sts get-caller-identity` 可用)
 - `uv` ≥ 0.8、Node.js ≥ 20(`npm`)、AWS CDK CLI v2(`npm i -g aws-cdk`)、
   Docker(支持 ARM64,第 5 阶段容器路径需要；也可用 [finch](https://github.com/runfinch/finch)，见下文)
+- 后端主机上的 `git` ≥ 2.37，用于从 git 导入技能（只有 git 走代理时才可以用旧版，
+  见[技能下载可以连接到哪里](architecture.zh-CN.md#技能下载可以连接到哪里)）
 - 每个账号/区域执行一次 CDK bootstrap:`cdk bootstrap aws://<account>/us-west-2`
 
 ## 引导(Bootstrap)

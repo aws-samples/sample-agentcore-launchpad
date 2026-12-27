@@ -127,26 +127,26 @@ def test_bundle_from_url_oversized_propagates(monkeypatch):
         "https://foo.internal/skill.zip",  # .internal suffix
     ],
 )
-def test_assert_public_url_rejects_internal(url):
+def test_public_addresses_rejects_internal(url):
     with pytest.raises(si.SkillValidationError):
-        si._assert_public_url(url)
+        si._public_addresses(httpx.URL(url))
 
 
-def test_assert_public_url_allows_public():
-    si._assert_public_url("https://8.8.8.8/skill.zip")  # public IP literal → no raise
+def test_public_addresses_allows_public():
+    assert si._public_addresses(httpx.URL("https://8.8.8.8/skill.zip")) == ["8.8.8.8"]
 
 
-def test_guarding_transport_blocks_before_delegating():
+def test_pinned_transport_blocks_before_delegating():
     def must_not_be_called(_req):  # pragma: no cover - asserts it isn't reached
         raise AssertionError("inner transport reached for a blocked host")
 
-    guard = si._GuardingTransport(httpx.MockTransport(must_not_be_called))
+    guard = si._PinnedTransport(httpx.MockTransport(must_not_be_called))
     with pytest.raises(si.SkillValidationError):
         guard.handle_request(httpx.Request("GET", "https://169.254.169.254/x"))
 
 
-def test_guarding_transport_delegates_for_public_host():
-    guard = si._GuardingTransport(
+def test_pinned_transport_delegates_for_public_host():
+    guard = si._PinnedTransport(
         httpx.MockTransport(lambda _req: httpx.Response(200, content=b"ok"))
     )
     resp = guard.handle_request(httpx.Request("GET", "https://8.8.8.8/x"))

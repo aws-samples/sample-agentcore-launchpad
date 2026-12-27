@@ -6,7 +6,6 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
 
@@ -83,13 +82,13 @@ class S3:
         self.fail_on = None
         self.on_upload = None
 
-    def upload_file(self, src, bucket, key):
+    def upload_fileobj(self, file, bucket, key):
         if self.on_upload:
             self.on_upload()
         if self.fail_on and key.endswith(self.fail_on):
             raise RuntimeError("upload failed")
         self.uploaded.append(key)
-        self.files[(bucket, key)] = Path(src).read_bytes()
+        self.files[(bucket, key)] = file.read()
 
     def delete_object(self, Bucket, Key):
         self.files.pop((Bucket, Key), None)

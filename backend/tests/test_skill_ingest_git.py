@@ -191,11 +191,19 @@ def test_git_rejects_non_public_host():
 
 # ---------- token redaction ----------
 
+def _public_dns(monkeypatch) -> None:
+    monkeypatch.setattr(si, "git_available", lambda refresh=False: (True, "2.50.1"))
+    monkeypatch.setattr(si, "resolve_public", lambda host, port, resolver: ["93.184.216.34"])
+
+
 def test_git_clone_redacts_token_on_failure(tmp_path, monkeypatch):
     token = "supersecrettoken123"
+    _public_dns(monkeypatch)
 
     def fake_run(cmd, **kwargs):
-        assert any(token in str(c) for c in cmd)  # token IS injected into clone URL
+        if cmd[1] == "config":  # reading the server's http.* settings: none
+            return types.SimpleNamespace(returncode=1, stderr="", stdout="")
+        assert not any(token in str(c) for c in cmd)  # `ps` shows the arguments
         return types.SimpleNamespace(
             returncode=1,
             stderr=f"fatal: unable to access 'https://x-access-token:{token}@github.com/o/r/'",
@@ -212,7 +220,11 @@ def test_git_clone_redacts_token_on_failure(tmp_path, monkeypatch):
 
 def test_git_clone_redacts_url_embedded_creds(tmp_path, monkeypatch):
     # creds pasted into the URL field (not the token param) must not leak either
+    _public_dns(monkeypatch)
+
     def fake_run(cmd, **kwargs):
+        if cmd[1] == "config":
+            return types.SimpleNamespace(returncode=1, stderr="", stdout="")
         return types.SimpleNamespace(
             returncode=1,
             stderr="fatal: unable to access 'https://alice:hunter2@github.com/o/r/'",

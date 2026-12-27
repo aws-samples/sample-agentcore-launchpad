@@ -21,7 +21,7 @@ class FakeS3:
         self.deleted: list[str] = []
         self.fail_keys = fail_keys or set()
 
-    def upload_file(self, src, bucket, key):
+    def upload_fileobj(self, file, bucket, key):
         if any(fk in key for fk in self.fail_keys):
             raise RuntimeError("s3 down")
         self.uploaded.append(key)

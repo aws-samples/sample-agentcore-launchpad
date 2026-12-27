@@ -110,7 +110,8 @@ df -h .                                        # free disk (see below)
   The online update asks for the same acknowledgement (see below).
 - **Toolchain.** `uv` ≥ 0.8 and Node.js ≥ 20, as in
   [setup.md](setup.md#prerequisites--前置条件). The backend requires Python ≥ 3.12;
-  `uv` provides it.
+  `uv` provides it. Check `git --version` too: below 2.37, imports of Skills from git are
+  refused after the upgrade unless they go through a proxy.
 - **Network.** The host must reach the git remote, PyPI and the npm registry. The
   frontend lockfile also pulls `xlsx` from `https://cdn.sheetjs.com`, so allow that
   host if outbound traffic is filtered.
@@ -407,6 +408,8 @@ sign-on, cost tags, network profiles and storage are configured on their
 | Any other migration error, or the rehearsal fails | Stop. Keep the journal or the rehearsal output, roll the code back, and restore the ledger backup only if the migrated ledger does not work with the old version. |
 | An alert rule's detail ends with `webhook refused (…)` | The rule's webhook URL was saved before the platform checked it and does not pass: it is not https, carries a user name or password, or its host does not resolve or resolves to a non-public address. Nothing is sent there any more; the URL itself was not changed. Set a public https URL with `PATCH /api/alerts/{id}` (`webhook_url`), or delete the rule and create it again. A rule that is still firing then sends the notification it could not send. |
 | Right after the upgrade a webhook arrives for a rule that has been firing for a while | Expected, once per rule. Before, a **Re-check now** that saw the breach first left the webhook unsent; the upgrade marks firing rules that were never notified, and the first background check sends them. A firing rule that was notified before is assumed to have been told and stays quiet until it fires again. |
+| Re-importing a Skill says it came from a URL with a user name or password | They are no longer stored with a Skill imported from a URL. Records saved before the upgrade are not rewritten: the console shows their source as `https://***@…`, and the password stays in the Registry record until the Skill is re-imported once (which still works) or deleted. If others could read those records, change the password. Afterwards, update such a Skill with a `.zip` on its edit page. |
+| A Skill can no longer be imported or re-imported from git | See [troubleshooting.md](troubleshooting.md#registry): a symbolic link in the Skill's directory, a private repository that relied on the server's git credential helper, or git older than 2.37. Skills already registered keep working. |
 | `curl /api/auth/status` reports the old `version.sha` | The process was not restarted, or it runs from another checkout: check `WorkingDirectory` with `systemctl cat launchpad-backend`. |
 
 ## Reference: the 2026-10-16 upgrade
