@@ -229,6 +229,12 @@ entry below was observed during implementation — none is speculative.
   trusts the gateway issuer's tokens as subject tokens; configure that trust at
   the IdP or pick a Connection on the same issuer
   ([identity.md §8.3](identity.md#83-obo-on-behalf-of-token-exchange)).
+- **`422 identity.discovery_unreachable` on a host that reaches the internet
+  only through a proxy** — the backend fetches an OIDC discovery document (inbound JWT, an
+  OBO Connection) by connecting straight to the public address it checked, and does not use
+  `HTTPS_PROXY` / `ALL_PROXY`: a proxy would open the connection past that check. Alert
+  webhooks work the same way. Allow direct outbound HTTPS (443) from the backend host to the
+  IdP and the webhook hosts; there is no setting that sends these through a proxy.
 
 ## Agent-DLC: criteria, the golden set and the release gate
 

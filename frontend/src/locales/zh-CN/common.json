@@ -11631,6 +11631,7 @@
       "toggle": "启用或停用",
       "recheck": "立即重新检查",
       "rechecking": "正在检查……",
+      "recheckFailed": "{{n}} 条规则未能检查：台账正忙，请稍后重试。",
       "rechecked": "已重新检查，{{firing}} 条触发中",
       "confirmDeleteTitle": "删除告警规则",
       "confirmDeleteBody": "确定删除规则“{{name}}”吗？此操作不可撤销。",

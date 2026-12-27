@@ -12,6 +12,8 @@ is attacker-controlled, so the fetch:
 - connects to the address it validated (pinned: the URL host is swapped for
   the IP, with the original Host header and TLS SNI/certificate name), so a
   DNS answer that changes between check and connect cannot reach inside;
+- uses no proxy from the environment (``HTTPS_PROXY``, ``ALL_PROXY``): a proxy
+  opens the connection itself, past the pinned address;
 - never follows a redirect — a 3xx is a failure, since a redirect is exactly
   how a public URL would bounce the request to an internal one;
 - caps the body size.
@@ -129,8 +131,12 @@ def fetch_public_json(
     host_header = host if parts.port in (None, 443) else f"{host}:{port}"
     body = bytearray()
     try:
+        # An explicit transport is what keeps httpx from routing through an environment
+        # proxy; unlike `trust_env=False` it still honours an operator's SSL_CERT_FILE.
         with httpx.Client(
-            timeout=timeout, follow_redirects=False, transport=transport
+            timeout=timeout,
+            follow_redirects=False,
+            transport=transport or httpx.HTTPTransport(),
         ) as client, client.stream(
             "GET",
             target,

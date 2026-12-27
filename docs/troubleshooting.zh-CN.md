@@ -173,6 +173,10 @@ English: [troubleshooting.md](troubleshooting.md)
 - **创建 obo 目标时出现签发者警告。** 连接的 IdP 不是网关的入站签发者。只有该
   IdP 信任网关签发者的令牌作为主体令牌时，交换才会成功；请在 IdP 侧配置该信任，
   或选择同一签发者的连接（[identity.md §8.3](identity.md#83-obo-on-behalf-of-token-exchange)）。
+- **只能通过代理访问外网的主机上出现 `422 identity.discovery_unreachable`** ——
+  后端读取 OIDC 发现文档（入站 JWT、OBO Connection）时直接连接检查过的公网地址，不使用
+  `HTTPS_PROXY` / `ALL_PROXY`：代理会自行建立连接，绕过这项检查。告警 webhook 也是如此。请放通后端
+  主机到 IdP 和 webhook 主机的直连出站 HTTPS（443）；没有让这些请求走代理的设置。
 
 ## Agent-DLC：判据、黄金集与放行门
 

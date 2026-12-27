@@ -776,7 +776,10 @@ save time:
 
 - The discovery URL must end in `/.well-known/openid-configuration`.
 - The document is fetched once and must expose `jwks_uri`
-  (`identity.discovery_unreachable` / `identity.discovery_invalid`).
+  (`identity.discovery_unreachable` / `identity.discovery_invalid`). The backend
+  connects straight to the public address it checked, never through a proxy from its
+  environment (`HTTPS_PROXY`, `ALL_PROXY`), so its host needs direct outbound HTTPS to
+  the IdP. The check of an OBO Connection's discovery URL (§2) works the same way.
 - At least one restriction is required. A discovery URL alone would admit every
   token the issuer ever minted.
 

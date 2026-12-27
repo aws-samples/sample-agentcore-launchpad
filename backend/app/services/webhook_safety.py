@@ -31,6 +31,7 @@ import json
 import logging
 import socket
 import threading
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
@@ -45,6 +46,10 @@ TIMEOUT_SECONDS = 5.0
 DEADLINE_SECONDS = 15.0
 MAX_BODY_BYTES = 16_384
 MAX_URL_LENGTH = 512
+
+# The request went out and no answer came back: the endpoint may have acted on it, so
+# sending again could repeat it. Every other failure means it was not accepted.
+MAYBE_DELIVERED = frozenset({"ReadTimeout", "ReadError", "RemoteProtocolError"})
 
 # reason → (error code, message) for a refused URL
 _REFUSALS: dict[str, tuple[str, str]] = {
@@ -61,6 +66,11 @@ _REFUSALS: dict[str, tuple[str, str]] = {
         "the webhook host resolves to a non-public address",
     ),
 }
+
+# The host could not be reached: whatever is sent there next would only wait again.
+HOST_DOWN = frozenset({
+    "ConnectError", "ConnectTimeout", "TimeoutError", f"refused ({_REFUSALS['unresolvable'][1]})",
+})
 
 
 class WebhookRefused(Exception):
@@ -100,6 +110,14 @@ def _validate(url: str) -> tuple[SplitResult, str, int, list[str]]:
     return parts, host, port, addresses
 
 
+def host_of(url: str) -> str:
+    """`host[:port]` of a stored URL, "" when it has none."""
+    try:
+        return urlsplit(url).netloc.lower()
+    except ValueError:
+        return ""
+
+
 def check_webhook_url(url: str) -> str:
     """The cleaned URL, or `AppError` 400 naming why it is refused."""
     cleaned = url.strip()
@@ -123,13 +141,26 @@ def post_json(
     Never raises, and answers within ``DEADLINE_SECONDS`` — a broken destination must
     neither fail nor hold up the evaluation that called it. ``transport`` is a test seam
     (httpx's default transport in production).
+
+    An outcome in ``MAYBE_DELIVERED`` is the one failure a caller must not simply retry.
+    Past the deadline that is a request already on the wire (``ReadTimeout``); one that
+    was not (``TimeoutError``: a hung resolver, a slow handshake) is never sent after all.
     """
-    outcome = (False, "TimeoutError")
+    outcome: tuple[bool, str] | None = None
+    gate = threading.Lock()
+    sending = expired = False
+
+    def before_send() -> None:
+        nonlocal sending
+        with gate:
+            if expired:
+                raise TimeoutError
+            sending = True
 
     def deliver() -> None:
         nonlocal outcome
         try:
-            outcome = _post(url, body, timeout, transport)
+            outcome = _post(url, body, timeout, transport, before_send)
         except Exception as exc:  # noqa: BLE001 - delivery must never raise
             logger.warning("webhook delivery failed: %s", type(exc).__name__)
             outcome = (False, type(exc).__name__)
@@ -140,11 +171,17 @@ def post_json(
     worker = threading.Thread(target=deliver, name="webhook-delivery", daemon=True)
     worker.start()
     worker.join(DEADLINE_SECONDS)
-    return outcome
+    with gate:
+        expired = True
+        return outcome or (False, "ReadTimeout" if sending else "TimeoutError")
 
 
 def _post(
-    url: str, body: dict[str, Any], timeout: float, transport: httpx.BaseTransport | None
+    url: str,
+    body: dict[str, Any],
+    timeout: float,
+    transport: httpx.BaseTransport | None,
+    before_send: Callable[[], None],
 ) -> tuple[bool, str]:
     try:
         parts, host, port, addresses = _validate(url)
@@ -160,6 +197,12 @@ def _post(
     # `hostname` drops an IPv6 literal's brackets; the Host header needs them back
     host_part = f"[{host}]" if ":" in host else host
     host_header = host_part if parts.port in (None, 443) else f"{host_part}:{port}"
+
+    def trace(event: str, _info: dict[str, Any]) -> None:
+        # connected and about to write the request: the last moment to call it off
+        if event == "http11.send_request_headers.started":
+            before_send()
+
     try:
         # An explicit transport is what keeps httpx from routing through an environment
         # proxy; unlike `trust_env=False` it still honours an operator's SSL_CERT_FILE.
@@ -173,7 +216,7 @@ def _post(
             content=payload,
             headers={"Host": host_header, "Content-Type": "application/json"},
             # TLS SNI + certificate verification against the real host name
-            extensions={"sni_hostname": host},
+            extensions={"sni_hostname": host, "trace": trace},
         ) as response:
             # Only the status matters: the response body is never read, so a hostile
             # endpoint cannot make the (single) scheduler thread buffer or wait on it.

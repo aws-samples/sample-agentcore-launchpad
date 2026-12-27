@@ -7203,7 +7203,9 @@ export const api = {
     request<{ deleted: string }>(`/api/alerts/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** `notify: false` re-reads without delivering — what a console refresh wants. */
   evaluateAlerts: (notify = false) =>
-    request<{ rules: AlertRuleInfo[]; firing: number; unknown: number; evaluated_at: string }>(
+    request<{
+      rules: AlertRuleInfo[]; firing: number; unknown: number; failed: number; evaluated_at: string;
+    }>(
       `/api/alerts/evaluate?notify=${notify}`,
       { method: "POST" },
     ),

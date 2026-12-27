@@ -146,15 +146,17 @@ def evaluate_alerts(db: Session) -> dict[str, Any]:
     from app.services.workspace import context_for_workspace
 
     out: list[dict[str, Any]] = []
-    for workspace in db.query(Workspace).all():
+    # ids, not rows: a pass that rolls back expires them, and one may be deleted by then
+    for workspace_id in [workspace.id for workspace in db.query(Workspace).all()]:
         try:
             result = alert_service.evaluate_rules(
-                db, context_for_workspace(workspace.id), notify_transitions=True
+                db, context_for_workspace(workspace_id), notify_transitions=True
             )
-            out.append({"workspace_id": workspace.id, "firing": result.get("firing")})
+            out.append({"workspace_id": workspace_id, "firing": result.get("firing")})
         except Exception as exc:  # noqa: BLE001 - one workspace must not stop the rest
-            logger.warning("alert evaluation failed for %s: %s", workspace.id, exc)
-            out.append({"workspace_id": workspace.id, "error": type(exc).__name__})
+            db.rollback()
+            logger.warning("alert evaluation failed for %s: %s", workspace_id, exc)
+            out.append({"workspace_id": workspace_id, "error": type(exc).__name__})
     return {"workspaces": out}
 
 

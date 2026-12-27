@@ -7,13 +7,14 @@ the 1st UTC, fail-open, exempt without a project), the count quotas at their
 boundaries, the advisory release gate, and the 80 % / 100 % budget alert rules."""
 
 import json
+import sqlite3
 import threading
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 
 from app.core import billing_policy
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal, engine
@@ -649,3 +650,60 @@ def test_the_budget_rules_fire_at_80_and_100_percent(world, monkeypatch, spent, 
     finally:
         db.close()
     assert _budget_rules() == {}
+
+
+def _pass() -> dict:
+    ctx = WorkspaceContext(account_id="111122223333", region="us-west-2", resources={})
+    db = SessionLocal()
+    try:
+        return alerts.evaluate_rules(db, ctx, notify_transitions=False)
+    finally:
+        db.close()
+
+
+def test_the_rules_are_read_without_holding_the_write_lock(world, monkeypatch):
+    """The pass has just written the budget rules; a read can take tens of seconds."""
+    _set("alpha", {"monthly_budget_usd": 10})
+    read = []
+
+    def spend(db, workspace, *, force=False, project=None):
+        read.append(project)
+        other = sqlite3.connect(engine.url.database, timeout=0, isolation_level=None)
+        try:
+            other.execute("BEGIN IMMEDIATE")  # raises when the pass holds the write lock
+            other.rollback()
+        finally:
+            other.close()
+        return 9.0
+
+    monkeypatch.setattr(alerts.costs, "month_to_date_usd", spend)
+    states = {r["name"]: r["state"] for r in _pass()["rules"] if r["budget"]}
+    assert read == ["alpha"]
+    assert states == {alerts.BUDGET_WARN_RULE_NAME: "firing", alerts.BUDGET_RULE_NAME: "ok"}
+
+
+def test_a_budget_rule_deleted_under_the_sync_does_not_fail_the_pass(world, monkeypatch):
+    monkeypatch.setattr(alerts.costs, "month_to_date_usd", lambda *a, **k: 9.0)
+    _set("alpha", {"monthly_budget_usd": 10})
+    _pass()
+    _set("alpha", {"monthly_budget_usd": 20})  # the next pass retunes both rules
+    doomed = _budget_rules()[alerts.BUDGET_RULE_NAME].id
+
+    deleted = []
+
+    def delete_first(session, *_):
+        if not deleted and any(isinstance(row, AlertRule) for row in session.dirty):
+            deleted.append(doomed)
+            assert world.admin.delete(
+                f"/api/alerts/{doomed}", headers=ALPHA).status_code == 200
+
+    event.listen(SessionLocal, "before_flush", delete_first)
+    try:
+        rules = _pass()["rules"]
+    finally:
+        event.remove(SessionLocal, "before_flush", delete_first)
+    assert deleted and [r["name"] for r in rules if r["budget"]] == [
+        alerts.BUDGET_WARN_RULE_NAME]
+    _pass()
+    assert {n: r.threshold for n, r in _budget_rules().items()} == {
+        alerts.BUDGET_WARN_RULE_NAME: 16.0, alerts.BUDGET_RULE_NAME: 20.0}

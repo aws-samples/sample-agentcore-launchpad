@@ -3,13 +3,14 @@ the permission matrix (platform administrator / this department's administrator 
 another department's administrator / a project member), the 80/100 and 80/105/110
 thresholds, the department alerts, and the three cost views."""
 
+import sqlite3
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
-from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
+from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal, engine
 from app.core.project_scope import project_context
 from app.core.route_policy import (
     ADMIN_DATA,
@@ -19,9 +20,10 @@ from app.core.route_policy import (
     WORKSPACE_EXEMPT,
     admin_kind,
 )
+from app.dlc import scheduler
 from app.models.ledger import AlertRule, AuditEvent
 from app.models.projects import Department, Project
-from app.services import alerts, project_quotas
+from app.services import alerts, audit, project_quotas
 from app.services.workspace import WorkspaceContext
 from tests.test_project_scope import _login, _member_of, _user, app  # noqa: F401
 from tests.test_projects_api import _admin, _create
@@ -587,3 +589,58 @@ def test_the_managed_coa_gateway_is_tagged_as_shared_infrastructure(app):  # noq
             "launchpad:project"] == "shared"
     finally:
         db.close()
+
+
+# ── the ledger during an evaluation pass ──────────────────────────────────────
+
+
+def _pass() -> None:
+    db = SessionLocal()
+    try:
+        out = scheduler.evaluate_alerts(db)
+    finally:
+        db.close()
+    assert [row for row in out["workspaces"] if "error" in row] == []
+
+
+def test_a_line_crossed_holds_no_lock_while_the_next_department_is_read(world, monkeypatch):
+    """A department's spend can take an AWS query; every other write would wait for it."""
+    for dept in ("retail", "ops"):
+        assert world.admin.put(f"/api/departments/{dept}/budget",
+                               json={"monthly_budget_usd": 100}).status_code == 200
+    read = []
+
+    def usd(project_id):
+        read.append(project_id)
+        other = sqlite3.connect(engine.url.database, timeout=0, isolation_level=None)
+        try:
+            other.execute("BEGIN IMMEDIATE")  # raises when the pass holds the write lock
+            other.rollback()
+        finally:
+            other.close()
+        return 95.0
+
+    _spend(monkeypatch, usd)
+    _pass()
+    assert sorted(read) == ["alpha", "alpha2", "gamma"]
+    assert len(_journal("department.budget.alert")) == 3  # retail 80 % and 100 %, ops 80 %
+
+
+def test_a_department_that_fails_is_undone_and_told_on_the_next_pass(world, monkeypatch):
+    for dept in ("retail", "ops"):
+        world.admin.put(f"/api/departments/{dept}/budget", json={"monthly_budget_usd": 100})
+    _spend(monkeypatch, lambda project_id: 45.0 if project_id.startswith("alpha") else 90.0)
+    journal = audit.record_structure_event
+
+    def broken(**event):
+        if event["target"].startswith("department:retail"):
+            raise RuntimeError("anything at all")
+        return journal(**event)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(audit, "record_structure_event", broken)
+        _pass()
+    assert [t.split()[0] for t in _journal("department.budget.alert")] == ["department:ops"]
+    _pass()
+    assert sorted(t.split()[0] for t in _journal("department.budget.alert")) == [
+        "department:ops", "department:retail"]

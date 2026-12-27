@@ -612,7 +612,7 @@ workspace 划分；覆盖设置保存在本部署的账本（`platform_settings`
 | `POST` | `/api/alerts` | body `{kind, threshold, name?, comparison?, window?, enabled?, webhook_url?}` → `201` 规则。`comparison` 默认取该类型的自然方向 |
 | `PATCH` | `/api/alerts/{id}` | body 为 `{name, threshold, window, enabled, webhook_url}` 中任意字段；只修改传入的字段，`webhook_url: null` 或 `""` 删除 webhook。`kind` 与 `comparison` 不可改。未知 id 或其他 Workspace 的规则 → `404 alert.not_found` |
 | `DELETE` | `/api/alerts/{id}` | `{deleted: id}`；`404 alert.not_found` |
-| `POST` | `/api/alerts/evaluate` | 立即重新读取所有已启用的规则并记录状态 → `{workspace_id, evaluated_at, rules[], firing, unknown}`。`?notify=` 默认为 `true`，会为刚开始触发的规则发送 webhook；控制台传 `notify=false`，从不发送 |
+| `POST` | `/api/alerts/evaluate` | 立即重新读取所有已启用的规则并记录状态 → `{workspace_id, evaluated_at, rules[], firing, unknown, failed}`。`?notify=` 默认为 `true`，会为尚未通知的每次触发发送 webhook；控制台传 `notify=false`，从不发送，它先发现的触发由后台检查通知 |
 
 规则：`{id, kind, name, comparison, threshold, window, enabled, has_webhook, state, last_value,
 last_detail, last_checked_at, last_fired_at, last_notified_at, created_by, created_by_name,
@@ -634,11 +634,30 @@ created_at, updated_at}`。webhook URL 只写不读——响应只带 `has_webho
 `online_quality` 超出 0–1——错误率是比例，`0.05` 即 5%）。
 
 **Webhook。** 每条规则一个通用 https JSON webhook；Slack 或飞书的传入 webhook 会显示其中的
-`text`。请求体为 `{text, workspace_id, project_id, rule_id, kind, value, threshold, comparison, detail}`。
-由 `notify=true` 的评估和后台检查发送（DLC 调度器 `app/dlc/scheduler.py` 的 60 秒心跳每 5 分钟评估一次告警规则，
-并通过 `scheduler_claims` 行保证每次只由一个后端进程执行），每次进入 `firing` 只发送
-一次，不重试；结果追加到 `last_detail`，下一次评估会改写它。如果是 `notify=false` 的重新检查先发现了
-状态变化，或者给已在触发中的规则新加 webhook，这个触发期不会发送通知。URL 在保存时和每次发送时都会检查：`alert.webhook_not_https`、
+`text`。请求体为 `{text, workspace_id, project_id, rule_id, kind, value, threshold, comparison, detail,
+fired_at, state}`：`fired_at` 是这次触发的开始时间，与 `rule_id` 一起可以唯一标识一次触发；`state` 是
+发送时规则的状态。由 `notify=true` 的评估和后台检查发送（DLC 调度器 `app/dlc/scheduler.py` 的 60 秒心跳
+每 5 分钟评估一次告警规则，并通过 `scheduler_claims` 行保证每次只由一个后端进程执行）。
+
+每次进入 `firing` 都会通知一次。任何一次评估记录到它（包括 `notify=false` 的重新检查），就进入待发状态，
+由下一次开启通知的评估发送：
+
+- 发送失败或被拒绝时，每次开启通知的评估都会重试，最多 12 次（约一小时的后台检查）。送达之前，
+  `last_detail` 以 `webhook <结果>` 结尾。重新保存 `webhook_url` 会重新计数，并把待发通知发到新的 URL。
+- 某个主机连不上时，指向它的其他规则留到下一次评估再发，不计入尝试次数。因此这些规则会依次用完各自的
+  12 次：多条规则指向同一个失效主机时，最后一条要几小时后才会放弃，而不是一小时。
+- 请求已发出但没有收到响应（`ReadTimeout`、`ReadError`、`RemoteProtocolError`）时不会自动重发：接收端
+  可能已经处理。规则触发期间，`last_detail` 会一直显示这个结果。如果确实没有收到，在触发期间重新保存
+  webhook（URL 不变也可以），会再发送一次。
+- 触发在通知发出前就结束的，在开始后 24 小时内仍会发送，写明“was firing at …”。规则没有 webhook 时，
+  只保留仍在触发的那一次，因此给正在触发的规则添加 webhook 会通知，恢复之后再添加则不会。
+- 停用的规则不发送任何通知；重新启用后会发送仍待发的通知。
+- 只有发送结果没能记录下来时才可能重复：后端在发送过程中退出，或发送后台账持续被锁定一分钟。
+
+`failed` 是遇到台账错误的规则数，这些规则不在 `rules` 中：可能没有完成检查，也可能已经检查，但
+webhook 的发送结果没能记录下来。其他规则照常检查，下一次评估会再试。
+
+URL 在保存时和每次发送时都会检查：`alert.webhook_not_https`、
 `alert.webhook_credentials`（URL 中带用户名或密码）、`alert.webhook_invalid`、
 `alert.webhook_unresolvable`、`alert.webhook_non_public`（任一解析地址为私有、回环、链路本地、
 保留、组播或未指定地址，含 IPv4 映射的 IPv6）。错误信息不会给出解析到的地址。请求直接发往检查过的
@@ -1970,7 +1989,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `POST` | `/api/alerts` | admin | project | 请求体 `{kind, name, threshold, comparison?, window, enabled?, webhook_url?, scope?: workspace\|project, project_id?}` → `201` 规则。`scope=project` 只度量一个项目（默认是请求所在项目），该项目必须绑定到此 Workspace |
 | `PATCH` | `/api/alerts/{rule_id}` | admin | project | `{name, threshold, window, enabled, webhook_url}` 中任意项 → 规则 |
 | `DELETE` | `/api/alerts/{rule_id}` | admin | project | `{deleted: rule_id}` |
-| `POST` | `/api/alerts/evaluate?notify=` | admin | project | `{workspace_id, evaluated_at, rules[…], firing, unknown}`：立即重读每条启用的规则；`notify=false` 不投递 webhook |
+| `POST` | `/api/alerts/evaluate?notify=` | admin | project | `{workspace_id, evaluated_at, rules[…], firing, unknown, failed}`：立即重读每条启用的规则；`notify=false` 不投递 webhook（随后由后台检查投递） |
 | `GET` | `/api/costs?range=&project=&force=` | admin | ws | `{range, hours, generated_at, by_agent[…], sessions, …}`：按 Agent、按人、按模型的估算花费；`unpriced_models` 列出没有价格的模型。`project` 收窄到一个已绑定的项目；不带时覆盖整个 Workspace，并含未归属的桶。每个 `by_agent` 行带 `project_id` 与 `project_source: span\|inference_profile\|agent\|null`（项目从何得知：span 的 `launchpad.project` 属性、模型 id 中项目的应用推理配置文件，否则按账本中的 Agent）；`by_project[{project_id, agents, tokens, est_cost_usd}]` 按项目汇总，花费高者在前，`project_id: null` 为未归属任何项目的花费。`422 costs.bad_range` |
 | `GET` | `/api/costs/month-to-date?project=&force=` | admin | ws | `{workspace_id, project?, est_cost_usd}`：`cost_mtd_usd` 告警比较的数值 |
 | `GET` | `/api/fleet?project=` | admin | hub | 所有 Workspace 一张表（Agent、失败、待处理发布、正在告警），每项也按项目列出；`project` 收窄到一个项目。只读台账；不可用的 Workspace 报告 `readable: false`。`404 project.not_found` |
