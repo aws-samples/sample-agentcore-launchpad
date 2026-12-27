@@ -27,10 +27,12 @@ silent `ok` — an alert that reports health it did not measure is worse than no
 """
 
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -55,8 +57,12 @@ MAX_SEND_ATTEMPTS = 12
 # A rule that stopped firing is still announced this long after it started ("was firing
 # at …"). Past that — disabled, archived or a server down for days — it is not news.
 LATE_NOTICE_MAX_AGE = timedelta(hours=24)
+# A send that got an answer is recorded even if another writer holds the ledger this long
+# (each try already waits SQLite's own 5 s): not recorded, it would be sent again.
+SETTLE_RETRY_SECONDS = 60.0
+SETTLE_PAUSE_SECONDS = 0.5
 # A send outlives this only if its process died: it is bounded by
-# `webhook_safety.DEADLINE_SECONDS`.
+# `webhook_safety.DEADLINE_SECONDS` plus the time to record it, above.
 SEND_CLAIM_STALE = timedelta(minutes=2)
 # joins the outcome of a send to `last_detail` (parsed by frontend/src/lib/alertDetail.ts)
 _OUTCOME_MARK = " · webhook "
@@ -317,8 +323,8 @@ def _deliver_owed(db: Session, rule: AlertRule, workspace_id: str) -> AlertRule 
     rule as it then is, or None when it was deleted meanwhile.
 
     The claim is committed before the send and the result after it. A process that dies
-    in between therefore sends that notice again — the one case that can repeat it, and
-    preferred over losing it."""
+    in between, or a ledger that cannot be written for `SETTLE_RETRY_SECONDS`, therefore
+    sends that notice again — preferred over losing it."""
     rule_id = rule.id
     while _next_owed(rule) is not None:
         now = datetime.now(UTC)
@@ -337,7 +343,16 @@ def _deliver_owed(db: Session, rule: AlertRule, workspace_id: str) -> AlertRule 
             return rule
         db.commit()
         delivered, outcome = notify(rule, notice, workspace_id)
-        settled = _settle(db, rule_id, notice, delivered, outcome)
+        give_up = time.monotonic() + SETTLE_RETRY_SECONDS
+        while True:
+            try:
+                settled = _settle(db, rule_id, notice, delivered, outcome)
+                break
+            except OperationalError:
+                db.rollback()
+                if time.monotonic() >= give_up:
+                    raise
+                time.sleep(SETTLE_PAUSE_SECONDS)
         if settled is None or not delivered:
             return settled
         rule = settled
@@ -387,7 +402,7 @@ def evaluate_rules(
 
     Each rule is re-read before and after its value is read and committed on its own, so
     one deleted meanwhile is skipped — not written back, not notified — and costs the
-    other rules nothing.
+    other rules nothing. So does one whose ledger access fails (counted in `failed`).
     """
     try:
         sync_budget_rules(db, workspace.id)
@@ -402,32 +417,19 @@ def evaluate_rules(
     now = datetime.now(UTC)
     evaluated: list[dict[str, Any]] = []
     inactive = _inactive_projects(db, {project_id for _, project_id in listed if project_id})
+    failed = 0
     for rule_id, project_id in listed:
-        rule = _reload(db, rule_id)
-        if rule is None:
-            continue  # deleted since the list was read
-        if not rule.enabled:
-            evaluated.append(rule_out(rule, skipped="disabled"))
+        try:
+            row = _evaluate_rule(db, workspace, rule_id, archived=project_id in inactive,
+                                 deliver=notify_transitions)
+        except SQLAlchemyError:
+            # a ledger busy for too long, say: this rule waits for the next pass
+            db.rollback()
+            failed += 1
+            logger.exception("alert rule %s: not evaluated in this pass", rule_id)
             continue
-        if project_id in inactive:
-            # an archived project serves reads only (design §5.12): its rules keep the
-            # state they last saw rather than re-reading (billed) and re-notifying
-            evaluated.append(rule_out(rule, skipped="project_archived"))
-            continue
-        value, detail = read_value(rule, db, workspace)
-        # judged as it is now: the read takes a while, and the rule may have been
-        # deleted, disabled or changed meanwhile
-        rule = _reload(db, rule_id)
-        if rule is None:
-            continue
-        if not rule.enabled:
-            evaluated.append(rule_out(rule, skipped="disabled"))
-            continue
-        rule = _record(db, rule, value, detail)
-        if rule is not None and notify_transitions:
-            rule = _deliver_owed(db, rule, workspace.id)
-        if rule is not None:
-            evaluated.append(rule_out(rule))
+        if row is not None:
+            evaluated.append(row)
     from app.services import department_budgets
 
     # department budgets (notify only): the departments with a project bound here
@@ -440,8 +442,37 @@ def evaluate_rules(
         "rules": evaluated,
         "firing": len(firing),
         "unknown": len([row for row in evaluated if row["state"] == STATE_UNKNOWN]),
+        # rules a ledger error kept out of this pass (not in `rules`)
+        "failed": failed,
         "departments": departments,
     }
+
+
+def _evaluate_rule(
+    db: Session, workspace: WorkspaceContext, rule_id: str, *, archived: bool, deliver: bool
+) -> dict[str, Any] | None:
+    """One rule's part of a pass: its row, or None when it was deleted meanwhile."""
+    rule = _reload(db, rule_id)
+    if rule is None:
+        return None  # deleted since the list was read
+    if not rule.enabled:
+        return rule_out(rule, skipped="disabled")
+    if archived:
+        # an archived project serves reads only (design §5.12): its rules keep the
+        # state they last saw rather than re-reading (billed) and re-notifying
+        return rule_out(rule, skipped="project_archived")
+    value, detail = read_value(rule, db, workspace)
+    # judged as it is now: the read takes a while, and the rule may have been
+    # deleted, disabled or changed meanwhile
+    rule = _reload(db, rule_id)
+    if rule is None:
+        return None
+    if not rule.enabled:
+        return rule_out(rule, skipped="disabled")
+    rule = _record(db, rule, value, detail)
+    if rule is not None and deliver:
+        rule = _deliver_owed(db, rule, workspace.id)
+    return rule_out(rule) if rule is not None else None
 
 
 def _record(

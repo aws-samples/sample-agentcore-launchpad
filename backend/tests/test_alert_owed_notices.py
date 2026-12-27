@@ -7,15 +7,16 @@ and the value a rule reads.
 """
 
 import socket
+import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, engine
 from app.dlc import scheduler
 from app.main import create_app
 from app.models.dlc import SchedulerClaim
@@ -430,3 +431,83 @@ def test_a_trigger_given_up_on_does_not_come_back_with_the_next_one(client, worl
     client.patch(f"/api/alerts/{rule_id}", json={"webhook_url": "https://other.example/y"})
     background()
     assert [(host, body["value"]) for host, body in world.posts] == [("hook.example", 0.9)]
+
+
+# ── a busy ledger ───────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def ledger_lock():
+    """Another writer of the ledger, which the app waits 0.1 s for instead of 5."""
+    def impatient(connection, _record):
+        connection.execute("PRAGMA busy_timeout = 100")
+
+    event.listen(engine, "connect", impatient)
+    other = sqlite3.connect(engine.url.database, check_same_thread=False, isolation_level=None)
+    yield other
+    other.rollback()
+    other.close()
+    event.remove(engine, "connect", impatient)
+
+
+def second_rule(client, **fields) -> str:
+    created = client.post("/api/alerts", json={
+        "kind": "error_rate", "name": "second", "threshold": 0.1, **fields})
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def expire_claim(rule_id: str) -> None:
+    with SessionLocal() as db:
+        rule = db.get(AlertRule, rule_id)
+        if rule.notify_claimed_at is not None:
+            rule.notify_claimed_at = datetime.now(UTC) - alert_service.SEND_CLAIM_STALE
+            db.commit()
+
+
+def test_a_ledger_busy_after_the_send_does_not_repeat_it(client, world, rule_id, ledger_lock):
+    other = second_rule(client)
+
+    def answer(request):
+        ledger_lock.execute("BEGIN IMMEDIATE")
+        threading.Timer(1, ledger_lock.rollback).start()
+        return httpx.Response(200)
+
+    world.value, world.answer = 0.9, answer
+    background()
+    assert stored(rule_id).owed_notices is None and stored(other).state == "firing"
+    expire_claim(rule_id)
+    background()
+    assert len(world.posts) == 1
+
+
+def test_one_rules_database_error_costs_only_that_rule(
+    client, world, rule_id, ledger_lock, monkeypatch
+):
+    """Longer than a pass waits: the lock goes only once the next rule is read."""
+    monkeypatch.setattr(alert_service, "SETTLE_RETRY_SECONDS", 0)
+    other = second_rule(client)
+
+    def read(rule, db, ws):
+        if rule.id == other:
+            ledger_lock.rollback()
+        return 0.9, "read 0.9"
+
+    def answer(request):
+        ledger_lock.execute("BEGIN IMMEDIATE")
+        return httpx.Response(200)
+
+    monkeypatch.setattr(alert_service, "read_value", read)
+    world.answer = answer
+    checked = client.post("/api/alerts/evaluate")
+    assert checked.status_code == 200, checked.text
+    body = checked.json()
+    assert body["failed"] == 1 and [rule["id"] for rule in body["rules"]] == [other]
+    assert stored(other).state == "firing"
+
+
+def test_the_claim_outlasts_a_send_and_the_record_of_it():
+    sqlite_wait = 5  # sqlite3's default; the last try and its commit may each take it
+    assert alert_service.SEND_CLAIM_STALE.total_seconds() > (
+        alert_service.webhook_safety.DEADLINE_SECONDS + alert_service.SETTLE_RETRY_SECONDS
+        + 2 * sqlite_wait)

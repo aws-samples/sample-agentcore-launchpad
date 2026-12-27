@@ -11631,6 +11631,7 @@
       "toggle": "Enable or disable",
       "recheck": "Re-check now",
       "rechecking": "Checking…",
+      "recheckFailed": "{{n}} rule(s) could not be checked: the ledger was busy. Try again.",
       "rechecked": "Re-checked · {{firing}} firing",
       "confirmDeleteTitle": "Delete alert rule",
       "confirmDeleteBody": "Delete the rule \"{{name}}\"? This cannot be undone.",

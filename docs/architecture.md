@@ -5592,8 +5592,10 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
     and never hides the breach.
   - *What is dropped.* A trigger that is over, once it was given up on, is over 24 h old
     (`LATE_NOTICE_MAX_AGE`: the rule was disabled or the server down), or has no webhook.
-  - *The one possible repeat.* A process that dies between a send and its commit: the claim
-    goes stale after two minutes and the next pass sends again, preferring a repeat to a loss.
+  - *The one possible repeat.* A send whose outcome was not recorded: the process died before
+    the commit, or another writer held the ledger for over a minute (`SETTLE_RETRY_SECONDS`).
+    The claim goes stale after two minutes and the next pass sends again, preferring a repeat
+    to a loss.
 - **Delivery is one generic https JSON webhook**, which a Slack or Feishu incoming hook
   already is, so the platform stores no channel credentials. `services/webhook_safety.py`
   checks the URL on save and again on every send (https only, no credentials in the URL,
@@ -5613,7 +5615,9 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
 - **A rule deleted or changed during a check costs only itself.** A check reads every
   rule's value in turn, tens of seconds each on a wide window. Each rule is re-read before
   and after its value and committed on its own: a deleted one is skipped, not written back
-  and not notified, and one disabled or changed meanwhile is judged as it now stands.
+  and not notified, and one disabled or changed meanwhile is judged as it now stands. A
+  ledger error costs only the rule it hits (`failed` in the response). Department budgets
+  are committed one by one, so no write lock is held while the next one's spend is read.
 
 The spend routes are **admin**: the per-person breakdown names who spent what. So is
 everything that changes or evaluates a rule (`POST`, `PATCH`, `DELETE`,

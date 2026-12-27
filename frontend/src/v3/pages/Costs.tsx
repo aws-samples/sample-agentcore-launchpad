@@ -405,7 +405,8 @@ function AlertsView() {
       failed.clear();
       // notify=false: opening or refreshing the page must never page anyone
       const result = await api.evaluateAlerts(false);
-      toast("ok", t("v2.alerts.rechecked", { firing: result.firing }));
+      if (result.failed) failed.fail(undefined, t("v2.alerts.recheckFailed", { n: result.failed }));
+      else toast("ok", t("v2.alerts.rechecked", { firing: result.firing }));
       refresh();
     } catch (err) {
       failed.fail(err);

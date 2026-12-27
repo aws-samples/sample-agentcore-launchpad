@@ -453,7 +453,10 @@ def evaluate_department(db: Session, row: Department) -> dict[str, Any] | None:
 
 def evaluate_departments(db: Session, *, workspace_id: str | None = None) -> list[dict]:
     """Every budgeted active department (with a project bound to `workspace_id`, when
-    given). Never raises: a department that cannot be read is skipped (logged)."""
+    given). Never raises: a department that cannot be read is skipped (logged).
+
+    Commits each department: crossing a line writes to the journal, and reading the next
+    department's spend can take an AWS query, over which no write lock may be held."""
     with project_context(None):
         rows = list(db.scalars(select(Department).where(Department.archived_at.is_(None))))
         if workspace_id is not None:
@@ -462,13 +465,16 @@ def evaluate_departments(db: Session, *, workspace_id: str | None = None) -> lis
                 ProjectWorkspace.workspace_id == workspace_id)))
             rows = [r for r in rows if r.id in bound]
     out = []
-    for row in rows:
-        if department_budget(row)["monthly_budget_usd"] is None:
-            continue
+    for department_id in [row.id for row in rows]:
         try:
+            row = db.get(Department, department_id)
+            if row is None or department_budget(row)["monthly_budget_usd"] is None:
+                continue
             result = evaluate_department(db, row)
+            db.commit()
         except Exception:  # noqa: BLE001 - one department never stops the pass
-            logger.exception("department budget %s not evaluated", row.id)
+            db.rollback()
+            logger.exception("department budget %s not evaluated", department_id)
             continue
         if result is not None:
             out.append(result)
