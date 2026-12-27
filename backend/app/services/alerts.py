@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.errors import AppError
 from app.core.project_scope import project_context
@@ -261,26 +262,45 @@ def evaluate_rules(
 
     Notifies only on an ok/unknown → firing transition. A delivery result is recorded in
     `last_detail` rather than raised: a broken webhook must not hide the breach.
+
+    Each rule is re-read before and after its value is read and committed on its own, so
+    one deleted meanwhile is skipped — not written back, not notified — and costs the
+    other rules nothing.
     """
-    sync_budget_rules(db, workspace.id)
-    rules = db.scalars(
-        select(AlertRule).where(AlertRule.workspace_id == workspace.id).order_by(
-            AlertRule.created_at
-        )
+    try:
+        sync_budget_rules(db, workspace.id)
+        db.commit()  # the reads below take a while: hold no write lock over them
+    except StaleDataError:
+        db.rollback()  # a budget rule was deleted under the sync; the next pass redoes it
+    listed = db.execute(
+        select(AlertRule.id, AlertRule.project_id).where(
+            AlertRule.workspace_id == workspace.id
+        ).order_by(AlertRule.created_at)
     ).all()
     now = datetime.now(UTC)
     evaluated: list[dict[str, Any]] = []
-    inactive = _inactive_projects(db, {r.project_id for r in rules if r.project_id})
-    for rule in rules:
+    inactive = _inactive_projects(db, {project_id for _, project_id in listed if project_id})
+    for rule_id, project_id in listed:
+        rule = _reload(db, rule_id)
+        if rule is None:
+            continue  # deleted since the list was read
         if not rule.enabled:
             evaluated.append(rule_out(rule, skipped="disabled"))
             continue
-        if rule.project_id in inactive:
+        if project_id in inactive:
             # an archived project serves reads only (design §5.12): its rules keep the
             # state they last saw rather than re-reading (billed) and re-notifying
             evaluated.append(rule_out(rule, skipped="project_archived"))
             continue
         value, detail = read_value(rule, db, workspace)
+        # judged as it is now: the read takes a while, and the rule may have been
+        # deleted, disabled or changed meanwhile
+        rule = _reload(db, rule_id)
+        if rule is None:
+            continue
+        if not rule.enabled:
+            evaluated.append(rule_out(rule, skipped="disabled"))
+            continue
         previous = rule.state
         if value is None:
             rule.state = STATE_UNKNOWN
@@ -296,7 +316,13 @@ def evaluate_rules(
                 if outcome is not None:
                     rule.last_notified_at = now
                     rule.last_detail = f"{detail} · webhook {outcome}"
-        evaluated.append(rule_out(rule))
+        row = rule_out(rule)
+        try:
+            db.commit()
+        except StaleDataError:
+            db.rollback()  # deleted between that look and this write
+            continue
+        evaluated.append(row)
     from app.services import department_budgets
 
     # department budgets (notify only): the departments with a project bound here
@@ -311,6 +337,15 @@ def evaluate_rules(
         "unknown": len([row for row in evaluated if row["state"] == STATE_UNKNOWN]),
         "departments": departments,
     }
+
+
+def _reload(db: Session, rule_id: str) -> AlertRule | None:
+    """The rule as the ledger has it now (not the identity map), or None once deleted."""
+    return db.scalar(
+        select(AlertRule).where(AlertRule.id == rule_id).execution_options(
+            populate_existing=True
+        )
+    )
 
 
 # ── project budgets (projects §11.3) ─────────────────────────────────────────────

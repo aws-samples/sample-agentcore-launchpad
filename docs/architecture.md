@@ -5597,6 +5597,10 @@ aggregates, `online_quality` from the online-evaluation mean, `spend_usd` and
   `evaluate_alerts`, every 5 minutes): it evaluates every workspace's rules with
   notification on, and its `scheduler_claims` row keeps a second backend process on the
   same ledger from running the same pass.
+- **A rule deleted or changed during a check costs only itself.** A check reads every
+  rule's value in turn, tens of seconds each on a wide window. Each rule is re-read before
+  and after its value and committed on its own: a deleted one is skipped, not written back
+  and not notified, and one disabled or changed meanwhile is judged as it now stands.
 
 The spend routes are **admin**: the per-person breakdown names who spent what. So is
 everything that changes or evaluates a rule (`POST`, `PATCH`, `DELETE`,
