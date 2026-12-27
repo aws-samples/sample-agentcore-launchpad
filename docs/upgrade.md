@@ -405,6 +405,7 @@ sign-on, cost tags, network profiles and storage are configured on their
 | `ledger schema is behind the models` | A column the code expects was not added by `_migrate`. Do not edit the ledger by hand: roll the code back (the ledger is still usable) and report the listed `ALTER TABLE` lines. |
 | `ledger rows with no workspace_id` / `ledger rows with no project_id` | Rows that the startup checks cannot place. For `project_id` in a workspace with several projects, run `backend/scripts/backfill_projects.py --workspace <id> --project <id>` with the backend stopped. For `workspace_id`, roll the code back and report it. |
 | Any other migration error, or the rehearsal fails | Stop. Keep the journal or the rehearsal output, roll the code back, and restore the ledger backup only if the migrated ledger does not work with the old version. |
+| An alert rule's detail ends with `webhook refused (…)` | The rule's webhook URL was saved before the platform checked it and does not pass: it is not https, carries a user name or password, or its host does not resolve or resolves to a non-public address. Nothing is sent there any more; the URL itself was not changed. Set a public https URL with `PATCH /api/alerts/{id}` (`webhook_url`), or delete the rule and create it again. |
 | `curl /api/auth/status` reports the old `version.sha` | The process was not restarted, or it runs from another checkout: check `WorkingDirectory` with `systemctl cat launchpad-backend`. |
 
 ## Reference: the 2026-10-16 upgrade

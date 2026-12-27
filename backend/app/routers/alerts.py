@@ -21,6 +21,7 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import access
 from app.services import alerts as alert_service
 from app.services import costs as cost_service
+from app.services.webhook_safety import check_webhook_url
 
 router = APIRouter(prefix="/api", tags=["costs-alerts"])
 
@@ -43,7 +44,7 @@ class RuleCreate(BaseModel):
 
 
 class RulePatch(BaseModel):
-    """Only the fields present change; `webhook_url: null` clears the destination."""
+    """Only the fields present change; `webhook_url: null` or `""` clears the destination."""
 
     name: str | None = Field(default=None, max_length=64)
     threshold: float | None = None
@@ -69,19 +70,11 @@ def _bound_project(db: Session, ws: WorkspaceScope, project_id: str) -> str:
 
 
 def _check_webhook(url: str | None) -> str | None:
-    """Only an https destination, and only when one is given.
-
-    An http webhook would put the alert text — which names the workspace and the breach —
-    on the wire in clear, and the platform has no reason to allow that.
-    """
-    if url is None:
+    """None or blank clears it; anything else must pass the SSRF guard (https, no
+    credentials, every resolved address public), which every send applies again."""
+    if url is None or not url.strip():
         return None
-    cleaned = url.strip()
-    if not cleaned:
-        return None
-    if not cleaned.startswith("https://"):
-        raise AppError("alert.webhook_not_https", "a webhook URL must be https://")
-    return cleaned
+    return check_webhook_url(url)
 
 
 # ── T28: spend ───────────────────────────────────────────────────────────────────

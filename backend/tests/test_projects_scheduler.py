@@ -12,6 +12,7 @@ from app.dlc import watch as watch_svc
 from app.models.dlc import WatchConfig
 from app.models.ledger import Agent, AlertRule
 from app.services import alerts as alert_service
+from app.services import webhook_safety
 from tests.conftest import TEST_PROJECT
 from tests.test_project_scope import _project
 
@@ -173,8 +174,8 @@ def test_an_archived_projects_rules_keep_their_state(monkeypatch):
     monkeypatch.setattr(alert_service, "_dashboard_value", lambda kind, window, db, ws: (
         read.append(current_project()), (0.9, "9/10 traces failed"))[1])
     posted: list[dict] = []
-    monkeypatch.setattr(alert_service, "_post_webhook",
-                        lambda url, payload: (posted.append(payload), "HTTP 200")[1])
+    monkeypatch.setattr(webhook_safety, "post_json", lambda url, payload: (
+        posted.append(payload), (True, "HTTP 200"))[1])
     db = SessionLocal()
     try:
         with project_context(None):

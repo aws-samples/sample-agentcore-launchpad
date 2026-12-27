@@ -8,6 +8,8 @@ redirect is never followed.
 
 import json
 import socket
+import threading
+import time
 
 import httpx
 import pytest
@@ -290,3 +292,33 @@ def test_a_non_default_port_keeps_it_in_the_host_header(monkeypatch):
     )
     [request] = recorder.requests
     assert request.url.port == 8443 and request.headers["host"] == "hook.example:8443"
+
+
+def test_an_endpoint_that_never_finishes_answering_is_abandoned(monkeypatch):
+    """Dripped headers satisfy every per-read timeout, so the whole delivery has a
+    deadline: one endpoint must not hold the scheduler thread."""
+    _dns(monkeypatch, PUBLIC)
+    monkeypatch.setattr(ws, "DEADLINE_SECONDS", 0.2)
+    release = threading.Event()
+
+    def drip(request):
+        release.wait(10)
+        return httpx.Response(200)
+
+    started = time.monotonic()
+    try:
+        assert ws.post_json("https://hook.example/x", {},
+                            transport=httpx.MockTransport(drip)) == (False, "TimeoutError")
+        assert time.monotonic() - started < 5
+    finally:
+        release.set()
+
+
+def test_an_unexpected_failure_never_raises(monkeypatch):
+    _dns(monkeypatch, PUBLIC)
+
+    def broken(request):
+        raise RuntimeError("anything at all")
+
+    assert ws.post_json("https://hook.example/x", {},
+                        transport=httpx.MockTransport(broken)) == (False, "RuntimeError")

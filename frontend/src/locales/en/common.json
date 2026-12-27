@@ -19452,6 +19452,13 @@
     "billedParts": "month-to-date billed cost (Cost Explorer, launchpad:project) ({{parts}})",
     "unknownKind": "unknown kind '{{kind}}'",
     "webhook": "webhook {{outcome}}",
+    "webhookRedirect": "redirect refused (HTTP {{status}})",
+    "webhookNotHttps": "refused (a webhook URL must be https://)",
+    "webhookNoHost": "refused (a webhook URL needs a host)",
+    "webhookInvalid": "refused (the webhook URL is not a valid URL)",
+    "webhookCredentials": "refused (a webhook URL must not carry credentials (user:password@))",
+    "webhookUnresolvable": "refused (the webhook host does not resolve)",
+    "webhookNonPublic": "refused (the webhook host resolves to a non-public address)",
     "watchRun": "run {{id}}",
     "projectArchived": "project archived",
     "overCeiling": "estimated ${{estimate}} exceeds the configured ceiling ${{ceiling}}"

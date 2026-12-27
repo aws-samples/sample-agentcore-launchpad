@@ -15,10 +15,14 @@ the OIDC discovery fetch (`services.public_fetch`), whose address checks it reus
   name), so a DNS answer that changes between check and connect cannot reach
   inside. The residual is the resolver itself: a check is only as good as the
   answer DNS gives at that moment, which is accepted;
+- no proxy from the environment (``HTTPS_PROXY`` …): a proxy opens the connection
+  itself, past the pinned address, and httpx then verifies the certificate against
+  the bare IP, so every delivery would fail anyway;
 - a redirect is never followed — a 3xx is a failed delivery, since a redirect is
   exactly how a public URL would bounce the request to an internal one;
-- a 5 s timeout (per connect / write / read step) and a small JSON body; the
-  response body is never read, only the status line.
+- a 5 s timeout per connect / write / read step, 15 s for the whole delivery (DNS
+  included), and a small JSON body; the response body is never read, only the
+  status line.
 
 `check_webhook_url` raises `AppError` (400) for the router; `post_json` never raises.
 """
@@ -26,6 +30,7 @@ the OIDC discovery fetch (`services.public_fetch`), whose address checks it reus
 import json
 import logging
 import socket
+import threading
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
@@ -37,6 +42,7 @@ from app.services.public_fetch import PublicFetchError, resolve_public
 logger = logging.getLogger("launchpad.webhook")
 
 TIMEOUT_SECONDS = 5.0
+DEADLINE_SECONDS = 15.0
 MAX_BODY_BYTES = 16_384
 MAX_URL_LENGTH = 512
 
@@ -114,9 +120,32 @@ def post_json(
 ) -> tuple[bool, str]:
     """POST ``body`` as JSON under the guards above: `(delivered, short outcome)`.
 
-    Never raises — a broken destination must not fail the evaluation that called it.
-    ``transport`` is a test seam (httpx's default transport in production).
+    Never raises, and answers within ``DEADLINE_SECONDS`` — a broken destination must
+    neither fail nor hold up the evaluation that called it. ``transport`` is a test seam
+    (httpx's default transport in production).
     """
+    outcome = (False, "TimeoutError")
+
+    def deliver() -> None:
+        nonlocal outcome
+        try:
+            outcome = _post(url, body, timeout, transport)
+        except Exception as exc:  # noqa: BLE001 - delivery must never raise
+            logger.warning("webhook delivery failed: %s", type(exc).__name__)
+            outcome = (False, type(exc).__name__)
+
+    # httpx has no overall timeout: an endpoint dripping its headers a byte at a time
+    # satisfies every read step. The caller stops waiting; the daemon thread ends with
+    # its connection (httpx caps the header size).
+    worker = threading.Thread(target=deliver, name="webhook-delivery", daemon=True)
+    worker.start()
+    worker.join(DEADLINE_SECONDS)
+    return outcome
+
+
+def _post(
+    url: str, body: dict[str, Any], timeout: float, transport: httpx.BaseTransport | None
+) -> tuple[bool, str]:
     try:
         parts, host, port, addresses = _validate(url)
     except WebhookRefused as exc:
@@ -132,8 +161,12 @@ def post_json(
     host_part = f"[{host}]" if ":" in host else host
     host_header = host_part if parts.port in (None, 443) else f"{host_part}:{port}"
     try:
+        # An explicit transport is what keeps httpx from routing through an environment
+        # proxy; unlike `trust_env=False` it still honours an operator's SSL_CERT_FILE.
         with httpx.Client(
-            timeout=timeout, follow_redirects=False, transport=transport
+            timeout=timeout,
+            follow_redirects=False,
+            transport=transport or httpx.HTTPTransport(),
         ) as client, client.stream(
             "POST",
             target,
@@ -147,9 +180,6 @@ def post_json(
             status = response.status_code
     except (httpx.HTTPError, OSError) as exc:
         logger.info("webhook to %s failed: %s: %s", host, type(exc).__name__, exc)
-        return False, type(exc).__name__
-    except Exception as exc:  # noqa: BLE001 - delivery must never raise
-        logger.warning("webhook to %s failed: %s", host, type(exc).__name__)
         return False, type(exc).__name__
     if 300 <= status < 400:
         logger.warning("webhook: refused a %s redirect from %s", status, host)

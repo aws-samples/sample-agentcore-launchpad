@@ -32,6 +32,26 @@ const RULES: Rule[] = [
   [/^estimated \$([\d.]+) exceeds the configured ceiling \$([\d.]+)$/, (m, t) => t("alertDetail.overCeiling", { estimate: m[1], ceiling: m[2] })],
 ];
 
+// How a delivery ended, when `app/services/webhook_safety.py` says it in words; an HTTP
+// status or an exception name is shown as it is.
+const OUTCOMES: Rule[] = [
+  [/^redirect refused \(HTTP (\d+)\)$/, (m, t) => t("alertDetail.webhookRedirect", { status: m[1] })],
+  [/^refused \(a webhook URL must be https:\/\/\)$/, (_m, t) => t("alertDetail.webhookNotHttps")],
+  [/^refused \(a webhook URL needs a host\)$/, (_m, t) => t("alertDetail.webhookNoHost")],
+  [/^refused \(the webhook URL is not a valid URL\)$/, (_m, t) => t("alertDetail.webhookInvalid")],
+  [/^refused \(a webhook URL must not carry credentials \(user:password@\)\)$/, (_m, t) => t("alertDetail.webhookCredentials")],
+  [/^refused \(the webhook host does not resolve\)$/, (_m, t) => t("alertDetail.webhookUnresolvable")],
+  [/^refused \(the webhook host resolves to a non-public address\)$/, (_m, t) => t("alertDetail.webhookNonPublic")],
+];
+
+function outcomeText(t: Translate, text: string): string {
+  for (const [re, render] of OUTCOMES) {
+    const m = re.exec(text);
+    if (m) return render(m, t);
+  }
+  return text;
+}
+
 function one(t: Translate, text: string): string {
   for (const [re, render] of RULES) {
     const m = re.exec(text);
@@ -51,7 +71,7 @@ export function alertDetailText(t: Translate, text: string | null | undefined): 
   // "<detail> · webhook <outcome>" — the delivery result is appended after a breach
   const hook = / · webhook (.+)$/.exec(text);
   if (hook) {
-    return `${one(t, text.slice(0, hook.index))} · ${t("alertDetail.webhook", { outcome: hook[1] })}`;
+    return `${one(t, text.slice(0, hook.index))} · ${t("alertDetail.webhook", { outcome: outcomeText(t, hook[1]) })}`;
   }
   return one(t, text);
 }

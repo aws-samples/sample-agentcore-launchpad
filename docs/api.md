@@ -1035,7 +1035,7 @@ for 60 s per workspace and range; `force=true` bypasses the cache.
 | `POST` | `/api/alerts` | body `{kind, threshold, name?, comparison?, window?, enabled?, webhook_url?}` → `201` rule. `comparison` defaults to the kind's natural direction |
 | `PATCH` | `/api/alerts/{id}` | body: any of `{name, threshold, window, enabled, webhook_url}`; only the fields sent change, and `webhook_url: null` or `""` removes the webhook. `kind` and `comparison` are fixed. Unknown id or another workspace's rule → `404 alert.not_found` |
 | `DELETE` | `/api/alerts/{id}` | `{deleted: id}`; `404 alert.not_found` |
-| `POST` | `/api/alerts/evaluate` | Re-reads every enabled rule now and records the state → `{workspace_id, evaluated_at, rules[], firing, unknown}`. **Never notifies**, whatever the query string |
+| `POST` | `/api/alerts/evaluate` | Re-reads every enabled rule now and records the state → `{workspace_id, evaluated_at, rules[], firing, unknown}`. `?notify=` defaults to `true` and posts the webhook of a rule that starts firing; the console sends `notify=false`, which never posts |
 
 A rule: `{id, kind, name, comparison, threshold, window, enabled, has_webhook, state, last_value,
 last_detail, last_checked_at, last_fired_at, last_notified_at, created_by, created_by_name,
@@ -1058,18 +1058,23 @@ Validation errors (`400`): `alert.unknown_kind`, `alert.bad_comparison`,
 0–1 — an error rate is a fraction, `0.05` = 5 %).
 
 **Webhooks.** One generic https JSON webhook per rule; a Slack or Feishu incoming webhook
-renders its `text`. The body is `{text, workspace_id, rule_id, kind, value, threshold,
-comparison, detail}`. It is posted only by the background check (the DLC scheduler's
+renders its `text`. The body is `{text, workspace_id, project_id, rule_id, kind, value,
+threshold, comparison, detail}`. It is posted by an evaluation with `notify=true` and by the
+background check (the DLC scheduler's
 60-second tick, `app/dlc/scheduler.py`, evaluates alert rules every 5 minutes under a
-`scheduler_claims` row, so one backend process runs each pass), once per firing episode (a transition into `firing`); the outcome is appended
-to `last_detail`. A manual re-check that sees the transition first posts nothing, and the
-next background pass still sends that episode's notification — as it does when a webhook is
-added to a rule that is already firing. The URL is checked on save and again on every send:
+`scheduler_claims` row, so one backend process runs each pass), once per transition into `firing`, with no retry; the outcome is appended
+to `last_detail` until the next evaluation rewrites it. When a `notify=false` re-check sees
+the transition first, or a webhook is added to a rule that is already firing, that episode is
+not notified. The URL is checked on save and again on every send:
 `alert.webhook_not_https`, `alert.webhook_credentials` (user or password in the URL),
 `alert.webhook_invalid`, `alert.webhook_unresolvable`, `alert.webhook_non_public` (any
 resolved address is private, loopback, link-local, reserved, multicast or unspecified,
-IPv4-mapped IPv6 included). The request goes to the address that was checked, redirects are
-not followed, the timeout is 5 s, and the response body is never read.
+IPv4-mapped IPv6 included). The messages never name the resolved address. The request goes to
+the address that was checked and never through an environment proxy, redirects are not
+followed, the timeout is 5 s per network step and 15 s in all, and the response body is never
+read. A URL refused on send is not called; `last_detail` ends with `webhook refused (<reason>)`.
+A rule saved before the check with a URL that does not pass keeps that URL and can still be
+edited: replace it with `PATCH`, or clear it with `webhook_url: null`.
 
 ## Console Knowledge Bases API
 

@@ -18,6 +18,7 @@ from app.main import create_app
 from app.models.ledger import Agent, AlertRule, ChatSession
 from app.services import alerts as alert_service
 from app.services import costs as cost_service
+from app.services import webhook_safety
 from app.services.workspace import WorkspaceContext
 
 PRICES = {"claude-sonnet": {"input": 3.0, "output": 15.0}}
@@ -368,7 +369,8 @@ def test_notification_fires_on_the_transition_only(monkeypatch, ctx):
     _rule(kind="cost_mtd_usd", threshold=100, webhook_url="https://hook.example/x")
     sent: list[dict] = []
     monkeypatch.setattr(
-        alert_service, "_post_webhook", lambda url, payload: sent.append(payload) or "HTTP 200"
+        webhook_safety, "post_json",
+        lambda url, payload: (sent.append(payload), (True, "HTTP 200"))[1],
     )
     monkeypatch.setattr(alert_service, "read_value", lambda rule, db, ws: (250.0, "mtd"))
     db = SessionLocal()
@@ -392,7 +394,9 @@ def test_notification_fires_on_the_transition_only(monkeypatch, ctx):
 def test_a_failed_webhook_does_not_hide_the_breach(monkeypatch, ctx):
     _clear_rules()
     _rule(kind="error_rate", threshold=0.1, webhook_url="https://hook.example/down")
-    monkeypatch.setattr(alert_service, "_post_webhook", lambda url, payload: "URLError")
+    monkeypatch.setattr(
+        webhook_safety, "post_json", lambda url, payload: (False, "ConnectError")
+    )
     monkeypatch.setattr(alert_service, "read_value", lambda rule, db, ws: (0.9, "bad"))
     db = SessionLocal()
     try:
@@ -400,7 +404,7 @@ def test_a_failed_webhook_does_not_hide_the_breach(monkeypatch, ctx):
     finally:
         db.close()
     assert result["rules"][0]["state"] == "firing"
-    assert "URLError" in result["rules"][0]["last_detail"]
+    assert "ConnectError" in result["rules"][0]["last_detail"]
 
 
 def test_a_rule_without_a_webhook_evaluates_silently(monkeypatch, ctx):
@@ -423,7 +427,8 @@ def test_evaluate_can_read_without_notifying(monkeypatch, ctx, client):
     _rule(kind="error_rate", threshold=0.1, webhook_url="https://hook.example/x")
     sent: list[dict] = []
     monkeypatch.setattr(
-        alert_service, "_post_webhook", lambda url, payload: sent.append(payload) or "HTTP 200"
+        webhook_safety, "post_json",
+        lambda url, payload: (sent.append(payload), (True, "HTTP 200"))[1],
     )
     monkeypatch.setattr(alert_service, "read_value", lambda rule, db, ws: (0.9, "bad"))
     body = client.post("/api/alerts/evaluate", params={"notify": "false"}).json()

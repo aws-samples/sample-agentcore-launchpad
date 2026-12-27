@@ -260,6 +260,7 @@ sudo systemctl start launchpad-backend
 | `ledger schema is behind the models` | 代码需要的某一列没有被 `_migrate` 添加。不要手工修改台账：回滚代码（台账仍可使用），并报告日志中列出的 `ALTER TABLE` 行。 |
 | `ledger rows with no workspace_id` / `ledger rows with no project_id` | 启动检查无法归属的行。如果是多项目工作区中的 `project_id`，停止后端后运行 `backend/scripts/backfill_projects.py --workspace <id> --project <id>`。如果是 `workspace_id`，回滚代码并报告。 |
 | 其他迁移错误，或演练失败 | 停下。保存日志或演练输出，回滚代码；只有当迁移后的台账无法在旧版本上使用时才恢复备份。 |
+| 告警规则的详情以 `webhook refused (…)` 结尾 | 该规则的 webhook URL 是在平台加入检查之前保存的，现在不合规：不是 https、带有用户名或密码、主机名无法解析，或解析到非公网地址。平台不再向它发送，但没有改动 URL 本身。用 `PATCH /api/alerts/{id}`（`webhook_url`）改成公网 https 地址，或删除规则后重新创建。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 
 ## 参考：2026-10-16 的升级

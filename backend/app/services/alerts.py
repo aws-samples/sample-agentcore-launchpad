@@ -14,8 +14,9 @@ console page. This closes that, deliberately as the smallest honest mechanism:
 * **A transition notifies, not a state.** `state` is remembered on the row, so a rule that
   stays firing does not re-notify on every pass — the thing that made pager fatigue a
   cliché.
-* **Delivery is one generic JSON webhook.** A Slack or Feishu incoming hook already *is*
-  one, so a single mechanism covers both without the platform storing channel
+* **Delivery is one generic JSON webhook** (`services/webhook_safety.py`, the only way out:
+  it checks the URL on save and on every send). A Slack or Feishu incoming hook already
+  *is* one, so a single mechanism covers both without the platform storing channel
   credentials. A failed delivery never fails the evaluation: the state is still recorded
   and the inbox still shows it.
 
@@ -23,9 +24,6 @@ A value that cannot be read (no telemetry yet, a query failure) yields `unknown`
 silent `ok` — an alert that reports health it did not measure is worse than no alert.
 """
 
-import json
-import urllib.error
-import urllib.request
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -35,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.project_scope import project_context
 from app.models.ledger import AlertRule
-from app.services import costs
+from app.services import costs, webhook_safety
 from app.services.workspace import WorkspaceContext
 
 KINDS = ("error_rate", "latency_p95_ms", "online_quality", "cost_mtd_usd")
@@ -44,7 +42,6 @@ COMPARISONS = ("above", "below")
 STATE_OK = "ok"
 STATE_FIRING = "firing"
 STATE_UNKNOWN = "unknown"
-WEBHOOK_TIMEOUT_SECONDS = 5
 
 # Which direction each kind is bad in, so a rule created with the wrong comparison is
 # refused rather than silently never firing.
@@ -219,23 +216,13 @@ def breached(rule: AlertRule, value: float) -> bool:
 # ── delivery ─────────────────────────────────────────────────────────────────────
 
 
-def _post_webhook(url: str, payload: dict[str, Any]) -> str:
-    """One JSON POST. Returns a short outcome string; never raises."""
-    body = json.dumps(payload).encode()
-    request = urllib.request.Request(  # noqa: S310 - the URL is an operator's own config
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=WEBHOOK_TIMEOUT_SECONDS) as response:
-            return f"HTTP {response.status}"
-    except urllib.error.HTTPError as exc:
-        return f"HTTP {exc.code}"
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return f"{type(exc).__name__}"
-
-
 def notify(rule: AlertRule, value: float, detail: str, workspace_id: str) -> str | None:
-    """Deliver the transition, if the rule has somewhere to send it."""
+    """Deliver the transition, if the rule has somewhere to send it.
+
+    Returns a short outcome string, or None when the rule has no webhook. The URL is
+    checked again here, on every send: a refused one is not called, and is recorded like
+    any other failed delivery.
+    """
     if not rule.webhook_url:
         return None
     text = (
@@ -244,7 +231,7 @@ def notify(rule: AlertRule, value: float, detail: str, workspace_id: str) -> str
     )
     # `text` is what a Slack or Feishu incoming hook renders; the structured fields ride
     # alongside for anything else consuming the same hook.
-    return _post_webhook(
+    _, outcome = webhook_safety.post_json(
         rule.webhook_url,
         {
             "text": text,
@@ -258,6 +245,7 @@ def notify(rule: AlertRule, value: float, detail: str, workspace_id: str) -> str
             "detail": detail,
         },
     )
+    return outcome
 
 
 # ── evaluation ───────────────────────────────────────────────────────────────────
