@@ -690,3 +690,59 @@ def test_a_workspace_deleted_during_the_check_does_not_stop_the_later_ones(
             db.commit()
     assert read == ["default", "w-last"]
     assert [row["workspace_id"] for row in out if "error" in row] == ["w-gone"]
+
+
+# ── what the reviewed tests left open ───────────────────────────────────────────
+
+
+def test_a_failed_send_counts_for_everything_waiting(client, world, rule_id):
+    for value in (0.8, 0.0, 0.9):
+        world.value = value
+        recheck(client)
+    world.answer = lambda request: httpx.Response(503)
+    for _ in range(alert_service.MAX_SEND_ATTEMPTS + 3):
+        background()
+    assert len(world.posts) == alert_service.MAX_SEND_ATTEMPTS  # not that many for each
+
+
+def test_a_trigger_still_going_on_is_told_with_its_latest_value(client, world, rule_id):
+    for value in (0.8, 0.95):
+        world.value = value
+        recheck(client)
+    background()
+    ((_, body),) = world.posts
+    assert (body["value"], body["detail"]) == (0.95, "read 0.95")
+
+
+def test_a_workspace_that_fails_leaves_the_later_ones_a_working_session(
+    client, world, rule_id, ledger_lock, monkeypatch
+):
+    """The ledger is busy when the first one writes its budget rules."""
+    sync = alert_service.sync_budget_rules
+
+    def busy(db, workspace_id):
+        if workspace_id != "default":
+            return sync(db, workspace_id)
+        ledger_lock.execute("BEGIN IMMEDIATE")
+        try:
+            db.add(AlertRule(workspace_id="default", kind="cost_mtd_usd", threshold=1))
+            db.flush()
+        finally:
+            ledger_lock.rollback()
+
+    monkeypatch.setattr(alert_service, "sync_budget_rules", busy)
+    try:
+        with SessionLocal() as db:
+            db.add(Workspace(id="w-later", name="w-later", account_id="111122223333",
+                             region="eu-west-1"))
+            db.add(AlertRule(workspace_id="w-later", kind="error_rate", threshold=0.1))
+            db.commit()
+        world.value = 0.9
+        with SessionLocal() as db:
+            out = scheduler.evaluate_alerts(db)["workspaces"]
+    finally:
+        with SessionLocal() as db:
+            db.execute(delete(Workspace).where(Workspace.id == "w-later"))
+            db.commit()
+    assert out == [{"workspace_id": "default", "error": "OperationalError"},
+                   {"workspace_id": "w-later", "firing": 1}]
