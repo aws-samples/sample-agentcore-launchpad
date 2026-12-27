@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO, Literal
-from urllib.parse import quote, unquote, unquote_to_bytes, urlparse, urlunparse
+from urllib.parse import quote, unquote, unquote_to_bytes
 
 import httpx
 import yaml
@@ -350,7 +350,7 @@ def _looks_like_zip(url: str, content_type: str, data: bytes) -> bool:
     ct = (content_type or "").lower()
     if "application/zip" in ct or "application/x-zip" in ct:
         return True
-    if urlparse(url).path.lower().endswith(".zip"):
+    if _parse_url(url).path.lower().endswith(".zip"):
         return True
     return data[:4] == b"PK\x03\x04"
 
@@ -746,7 +746,9 @@ def _run_git_clone(
         ) from None
     if proc.returncode == 0:
         return None
-    lines = proc.stderr.splitlines()
+    # Only "\n" ends a line of git's: `splitlines` also splits at characters a user name in
+    # the trace may contain, and the rest of it would pass for a message.
+    lines = proc.stderr.split("\n")
     location = _refused_redirect([line for line in lines if _GIT_TRACE_LINE.match(line)])
     if location:
         return location
@@ -1086,9 +1088,9 @@ def _strip_wrapper_dir(base: Path) -> Path:
 
 
 def _parse_repo(url: str) -> tuple[str, str, str]:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    parts = [p for p in parsed.path.split("/") if p]
+    parsed = _parse_url(url)
+    host = parsed.raw_host.decode("ascii")
+    parts = [p for p in parsed.raw_path.decode("ascii").partition("?")[0].split("/") if p]
     if len(parts) < 2:
         raise SkillValidationError("cannot parse owner/repo from the git URL")
     owner, repo = parts[0], parts[1]
@@ -1123,14 +1125,15 @@ _URL_HOST_RE = re.compile(r"[a-z0-9_.:-]+")
 
 def _parse_url(url: str) -> httpx.URL:
     """``url`` normalized (ASCII host, no trailing dot), refused unless its host is one
-    every resolver, proxy and HTTP client reads the same way."""
+    every resolver, proxy and HTTP client reads the same way. For a URL that may have
+    credentials, unlike ``urlparse``: that refuses some passwords and quotes them."""
     try:
         parsed = httpx.URL(url)
         host = parsed.raw_host.decode("ascii")
         if host.endswith("."):
             host = host.rstrip(".")
             parsed = parsed.copy_with(host=host)
-    except httpx.InvalidURL as exc:
+    except (httpx.InvalidURL, UnicodeError) as exc:
         raise SkillValidationError("not a valid URL") from exc
     if not _URL_HOST_RE.fullmatch(host):
         raise SkillValidationError("the URL has no valid host")
@@ -1266,10 +1269,7 @@ def _redact(text: str, token: str | None) -> str:
 
 def _redact_url(url: str) -> str:
     """``url`` as it may be stored and shown: without its ``user:password@``."""
-    parsed = urlparse(url)
-    if "@" not in parsed.netloc:
-        return url
-    return urlunparse(parsed._replace(netloc=parsed.netloc.rpartition("@")[2]))
+    return re.sub(r"^([^:/?#]+://)[^/?#]*@", r"\1", url)
 
 
 def mask_url_credentials(url: str) -> str:

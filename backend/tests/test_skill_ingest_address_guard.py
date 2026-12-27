@@ -14,6 +14,8 @@ import contextlib
 import datetime
 import http.server
 import io
+import json
+import logging
 import os
 import select
 import shutil
@@ -27,6 +29,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
+import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -843,6 +846,100 @@ def test_a_password_in_a_url_is_used_once_and_kept_nowhere(
     assert (source["url"], source["credentials_removed"]) == (clean, True)
     for kept in (inspected.text, staged, imported.text, str(records.saved), caplog.text):
         assert "s3c" not in kept
+
+
+# "：" and "℀" become ":" and "a/c" when normalized, so `urlparse` refuses them, and a lone
+# bracket; httpx sends all of them.
+ODD_PASSWORDS = [
+    "s3c\uff1aret", "s3c\uff20ret", "s3c\uff0fret", "s3c\uff1fret", "s3c\uff03ret", "s3c\u2100ret",
+    "[s3c]", "[s3c", "s3c]", "s3c@ret",
+]
+
+
+@pytest.fixture
+def server(client):
+    """The client as under uvicorn: an unhandled error is a 500, and its traceback is logged."""
+
+    class Server:
+        def post(self, path, **kwargs):
+            try:
+                return client.post(path, **kwargs)
+            except Exception:
+                logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+                return httpx.Response(500, text="Internal Server Error")
+
+    return Server()
+
+
+@pytest.mark.parametrize("password", ODD_PASSWORDS, ids=range(len(ODD_PASSWORDS)))
+@pytest.mark.parametrize("kind", ["url", "git"])
+def test_an_unquoted_password_imports_and_is_logged_nowhere(
+    server, client, world, registry, caplog, kind, password
+):
+    caplog.set_level("DEBUG")
+    records = registry({"kind": "inline"})
+    path = f"{HOST}/SKILL.md" if kind == "url" else f"{HOST}:{world.port}/o/r"
+    world.resolve(HOST, [PUBLIC if kind == "url" else LOOPBACK])
+    world.private = kind == "git"
+    world.bodies[f"{HOST}/SKILL.md"] = ("text/markdown", SKILL.encode())
+    inspected = _inspect(server, f"https://u:{password}@{path}", kind)
+    assert "s3c" not in caplog.text
+    assert inspected.status_code == 200, inspected.text
+    assert {base64.b64decode(a.split()[1]).decode() for _, _, a in world.requests if a} == {
+        f"u:{password}"}
+    imported = client.post("/api/registry/skills/import", json={
+        "staging_id": inspected.json()["staging_id"], "selections": [{"index": 0}]})
+    assert imported.json()["records"][0]["ok"], imported.text
+    assert _definition_from(records.saved)["source"]["url"] == f"https://{path}"
+    for kept in (inspected.text, imported.text, str(records.saved), caplog.text):
+        assert "s3c" not in kept
+
+
+@pytest.mark.parametrize("with_git", [True, False])
+@pytest.mark.parametrize("kind", ["url", "git"])
+@pytest.mark.parametrize("host", [
+    "[bad", "bad]", "ho\uff1ast.test", "\u2100.test", "host:s3c", "SURROGATE.test", "",
+], ids=range(7))
+def test_a_url_that_cannot_be_parsed_is_refused_without_its_password(
+    server, world, monkeypatch, caplog, host, kind, with_git
+):
+    caplog.set_level("DEBUG")
+    if not with_git:
+        monkeypatch.setattr(si, "git_available", lambda refresh=False: (False, None))
+    body = json.dumps({"source": {"kind": kind, "url": f"https://u:s3c\uff1aret@{host}/o/r"}})
+    body = body.replace("SURROGATE", "\\ud800")  # half a character: pytest cannot report one
+    refused = server.post("/api/registry/skills/inspect", content=body,
+                          headers={"Content-Type": "application/json"})
+    # without git, a host that is not one of the known archive hosts gets the install hint
+    assert refused.status_code in ((422,) if with_git or kind == "url" else (422, 503))
+    assert "s3c" not in refused.text and "s3c" not in caplog.text
+    assert world.requests == []
+
+
+def test_an_archive_download_accepts_an_unquoted_password(server, world, monkeypatch, caplog):
+    caplog.set_level("DEBUG")
+    monkeypatch.setattr(si, "git_available", lambda refresh=False: (False, None))
+    world.resolve("github.com", [PUBLIC])
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr(f"r-{SHA}/SKILL.md", SKILL)
+    world.bodies[f"github.com/o/r/archive/{SHA}.zip"] = ("application/zip", packed.getvalue())
+    done = _inspect(server, "https://u:s3c\uff1aret@github.com/o/r", ref=SHA)
+    assert "s3c" not in caplog.text
+    assert _imported(done)["source"]["url"] == "https://github.com/o/r"
+    assert "s3c" not in done.text
+
+
+@pytest.mark.parametrize("separator", ["%0B", "%0C", "%1C", "%1D", "%1E", "%C2%85", "%E2%80%A8"])
+def test_a_user_name_does_not_get_into_an_error(client, world, caplog, separator):
+    """`str.splitlines` splits at these; the user name is in git's trace, which is left out."""
+    caplog.set_level("DEBUG")
+    world.resolve(HOST, [LOOPBACK])
+    world.private = True
+    failed = _refused(_inspect(
+        client, f"https://first{separator}s3cret@{HOST}:{world.port}/o/none"), "git clone failed")
+    assert any(auth for _, _, auth in world.requests)  # so it was in the trace
+    assert "s3cret" not in failed and "s3cret" not in caplog.text
 
 
 def test_reimport_without_the_password_says_so_and_changes_nothing(client, world, registry):
