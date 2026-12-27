@@ -83,13 +83,13 @@ def _id_log(message: str) -> None:
 
 
 def _id_host_only(url: str) -> str:
-    """Loggable form of an authorization URL: scheme + host only, never the
-    query string (it carries client and state parameters)."""
+    """Loggable form of a URL: scheme + host only, never the query string (it may
+    carry client and state parameters or an API key) or a user name and password."""
     try:
         import urllib.parse
 
         parsed = urllib.parse.urlparse(url)
-        return f"{parsed.scheme}://{parsed.netloc}"
+        return f"{parsed.scheme}://{parsed.netloc.rpartition('@')[2]}"
     except Exception:
         return "<unparseable-url>"
 
@@ -326,6 +326,7 @@ def _rest_call(spec: dict, path: str, body: str) -> str:
     request_headers.update(headers)
     if data is not None:
         request_headers.setdefault("Content-Type", "application/json")
+    where = _id_host_only(spec["url"])
     request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
     try:
         with _id_no_redirect_opener().open(request, timeout=30) as response:
@@ -337,7 +338,7 @@ def _rest_call(spec: dict, path: str, body: str) -> str:
             # state); the credential never left for it
             location = str(exc.headers.get("Location") or "")
             target = _id_host_only(location) if "://" in location else "a relative path"
-            _id_log(f"{spec['name']} {method} {spec['url']} refused a {exc.code} redirect")
+            _id_log(f"{spec['name']} {method} {where} refused a {exc.code} redirect")
             return (
                 f"error: the API answered HTTP {exc.code} (redirect to {target}); "
                 "redirects are not followed, so the request and its credentials "
@@ -348,7 +349,7 @@ def _rest_call(spec: dict, path: str, body: str) -> str:
             detail = exc.read().decode("utf-8", errors="replace")[:2000]
         except Exception:
             detail = ""
-        _id_log(f"{spec['name']} {method} {spec['url']} failed: HTTP {exc.code}")
+        _id_log(f"{spec['name']} {method} {where} failed: HTTP {exc.code}")
         return f"error: {type(exc).__name__}: {exc} {detail}".strip()
     except Exception as exc:
         detail = ""
@@ -357,8 +358,9 @@ def _rest_call(spec: dict, path: str, body: str) -> str:
                 detail = exc.read().decode("utf-8", errors="replace")[:2000]
             except Exception:
                 detail = ""
-        # the URL is logged without the query string (an API key may ride there)
-        _id_log(f"{spec['name']} {method} {spec['url']} failed: {type(exc).__name__}")
+        _id_log(f"{spec['name']} {method} {where} failed: {type(exc).__name__}")
+        if "@" in spec["url"]:  # the error text may quote a part of the user name and password
+            return f"error: {type(exc).__name__} calling {where}"
         return f"error: {type(exc).__name__}: {exc} {detail}".strip()
     try:  # pretty-print JSON so the model reads structure, not a byte blob
         text = _json.dumps(_json.loads(text), ensure_ascii=False, indent=1)
@@ -375,7 +377,7 @@ def _make_rest_tool(spec: dict):
 
     _call.__name__ = spec["name"].replace("-", "_")
     _call.__doc__ = spec.get("description") or (
-        f"Call the {spec['name']} REST API at {spec['url']} "
+        f"Call the {spec['name']} REST API at {_id_host_only(spec['url'])} "
         "(authenticated by the platform). Optional `path` is appended to the "
         "URL; optional `body` is sent as the request body."
     )

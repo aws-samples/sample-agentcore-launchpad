@@ -810,3 +810,46 @@ def test_a_discovery_document_that_does_not_fit_is_refused_without_it(server, mo
     for response in (refused, unsupported):
         assert "https://***@idp.example.test" in response.text and PW not in response.text
     assert PW not in caplog.text
+
+
+# ── a running agent's REST tools ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("url,answer", [
+    (f"http://u:{PW}@127.0.0.1:9/x?key={PW}", "http://127.0.0.1:9"),
+    (f"http://u:{PW}@localhost/x", "http://localhost"),  # urllib quotes the password as a port
+    (f"http://127.0.0.1:9/{PW}?key={PW}", "http://127.0.0.1:9"),
+])
+def test_a_rest_tool_names_only_its_host(url, answer):
+    import asyncio
+    import contextlib
+    import os
+    import re
+    import threading
+    import time
+
+    from app.schemas.agent import AgentSpec
+    from app.templates import identity_support
+
+    source = identity_support.render_identity_source(AgentSpec(
+        name="url-agent", method="zip_runtime", system_prompt="x",
+        tools=[{"type": "rest", "name": "orders", "config": {"url": url}}]))
+    log: list[str] = []
+    names = {"__name__": "agent", "os": os, "json": json, "contextlib": contextlib, "re": re,
+             "asyncio": asyncio, "sys": sys, "time": time, "threading": threading, "boto3": None}
+    exec(compile(source, "identity", "exec"), names)  # noqa: S102 — what a deployed agent runs
+    names.update(identity_credential=lambda spec: ({}, {}), _id_log=log.append)
+    [tool] = names["IDENTITY_AUTH_TOOLS"]
+    assert tool["url"] == url  # what it calls
+    told = names["_rest_call"](tool, "", "")
+    assert told.startswith("error: ") and answer in log[0]
+    monkey = types.ModuleType("strands")
+    monkey.tool = lambda function: function
+    before = sys.modules.get("strands")
+    sys.modules["strands"] = monkey
+    try:
+        described = names["_make_rest_tool"](tool).__doc__
+    finally:
+        sys.modules.pop("strands") if before is None else sys.modules.update(strands=before)
+    assert answer in described
+    assert PW not in f"{told}{log}{described}"

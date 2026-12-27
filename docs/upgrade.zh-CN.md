@@ -267,7 +267,7 @@ sudo systemctl start launchpad-backend
 | 技能不能再从 git 导入或重新导入 | 见 [troubleshooting.zh-CN.md](troubleshooting.zh-CN.md)：技能目录里有符号链接、私有仓库依赖服务器的 git 凭证助手，或 git 低于 2.37。已注册的技能不受影响。 |
 | Skill Lab 任务得 0 分并提示 `the sandbox output was refused`，或任务生成作业因此失败 | 任务在工作目录里留下了链接、硬链接或特殊文件，例如来自 `npm install`、Python 虚拟环境或本地 `git clone`。现在只接受普通文件和目录。技能自己目录（`.agents`）里的链接也算，这类任务以前可以得分。请让技能或任务把它们建在工作目录之外，或在结束前删除，然后重新运行作业。 |
 | 续跑升级前的 Skill Lab 训练作业 | 先检查它的目录：已经存在的链接不会被清除。`find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` 只列出它们，正常应该没有输出。被列出的作业不要续跑，请重新提交。 |
-| 保存 Agent 时提示 `agent.hidden_credentials`，或工具 URL 显示为 `https://***@…` | 工具 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。只要服务器不变，保存时会沿用。换成别的服务器或新建 Agent 时，请填写完整的 URL。升级后生成的发布包和项目导出里也不再包含它们。 |
+| 保存 Agent 时提示 `agent.hidden_credentials`，或工具 URL 显示为 `https://***@…` | 工具 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 
 ## 参考：2026-10-16 的升级
