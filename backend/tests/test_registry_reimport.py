@@ -55,7 +55,7 @@ class FakeS3:
     def delete_object(self, Bucket, Key):  # noqa: N803
         self.ops.append(("delete", Key))
 
-    def upload_file(self, src, bucket, key):
+    def upload_fileobj(self, file, bucket, key):
         self.ops.append(("upload", key))
 
 

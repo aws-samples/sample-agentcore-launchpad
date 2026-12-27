@@ -26,7 +26,7 @@ class FakeS3:
         self.uploaded: list[str] = []
         self.deleted: list[str] = []
 
-    def upload_file(self, src, bucket, key):
+    def upload_fileobj(self, file, bucket, key):
         self.uploaded.append(key)
 
     def delete_object(self, Bucket, Key):  # noqa: N803 (boto3 kwarg names)

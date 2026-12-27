@@ -1524,6 +1524,14 @@ connection settings (proxy, custom CA, client certificate) and nothing else: no
 `url.*.insteadOf`, credential helper, extra header or filter. Submodules and Git LFS files are
 not fetched; an LFS file arrives as its pointer.
 
+**A Skill is plain files only.** A symbolic link, hard link or special file anywhere in a Skill's
+directory makes that Skill unimportable, also when the link stays inside the repository; nothing
+follows it, so an import cannot show or store a file of the server. Other Skills of the same
+repository still import, and links elsewhere in the repository do not matter. A zip, uploaded or
+downloaded, is refused as a whole when it has a symbolic link. The files are opened without
+following links again on upload and when Skill Lab copies them, so an entry replaced after the
+check is refused too. The subdirectory field may name a link that stays in the repository.
+
 ### System-managed presets (`aws-agent-solution-architect`)
 
 A **system-managed preset** is an agent whose identity and spec belong to the

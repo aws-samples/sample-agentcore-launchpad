@@ -1,4 +1,5 @@
-"""Skill downloads connect only to the address that was checked, through the real routes.
+"""Skill imports connect only to the address that was checked and read only the files that
+came with the skill, through the real routes.
 
 Nothing in `skill_ingest` is stubbed. The outside world is a TLS server and a CONNECT
 proxy on loopback, a fake resolver for the backend process, and the real `git`, which
@@ -18,9 +19,11 @@ import shutil
 import socket
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 from cryptography import x509
@@ -28,8 +31,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from app.services import public_fetch, registry_console
+from app.routers import registry as registry_router
+from app.services import aws_clients, public_fetch, registry_console
 from app.services import skill_ingest as si
+from app.skill_lab import runner as skill_lab_runner
+from tests.conftest import set_default_resources
 from tests.test_registry_reimport import FakeS3, _definition_from, _patch_reimport_aws, _record
 
 LOOPBACK = "127.0.0.1"
@@ -661,3 +667,272 @@ def test_archive_download_is_pinned_and_keeps_the_token_on_its_host(client, worl
     assert world.dialed == [(PUBLIC, 443)] * 2
     assert [(host, auth) for host, _, auth in world.requests] == [
         ("github.com", "Bearer s3cret"), ("codeload.github.com", None)]
+
+
+# ── links and special files ────────────────────────────────────────────────────
+
+SECRET = "only-the-server-may-read-this"
+MD = SKILL.replace("guarded-skill", "{}")
+
+
+class Bucket:
+    """S3 that keeps what was uploaded."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def upload_fileobj(self, file, bucket, key):
+        self.objects[key] = file.read()
+
+    def upload_file(self, path, bucket, key):
+        self.objects[key] = Path(path).read_bytes()
+
+    def delete_object(self, Bucket, Key):  # noqa: N803 (boto3 kwarg names)
+        self.objects.pop(Key, None)
+
+    def holds(self, text: str) -> bool:
+        return any(text.encode() in body for body in self.objects.values())
+
+
+@pytest.fixture
+def outside(tmp_path):
+    """A directory of the server that no import may read."""
+    folder = tmp_path / "server"
+    folder.mkdir()
+    (folder / "secret.txt").write_text(SECRET)
+    (folder / "SKILL.md").write_text(MD.format("outside-skill") + SECRET)
+    return folder
+
+
+@pytest.fixture
+def bucket(monkeypatch):
+    s3 = Bucket()
+    set_default_resources({"artifacts_bucket": "bkt"})
+    monkeypatch.setattr(aws_clients, "client", lambda *args, **kwargs: s3)
+    return s3
+
+
+@pytest.fixture
+def staging(tmp_path, monkeypatch):
+    """Where imports are staged; empty again once a refused one is over."""
+    folder = tmp_path / "staging"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    registry_router._staging.clear()
+    yield folder
+    for sid in list(registry_router._staging):
+        registry_router._drop_staging(sid)
+
+
+@pytest.fixture
+def publish(world, repos):
+    """publish({path: text | Path (a link to it)}) → the URL of a repository with these."""
+    world.resolve(HOST, [LOOPBACK])
+    made = []
+
+    def make(entries) -> str:
+        repo = repos / "o" / f"made-{len(made)}"
+        shutil.rmtree(repo, ignore_errors=True)
+        made.append(repo)
+        repo.mkdir()
+        for rel, content in entries.items():
+            path = repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(content) if isinstance(content, Path) else path.write_text(content)
+        _sh("git", "init", "-q", cwd=repo)
+        _sh("git", "add", "-A", cwd=repo)
+        _sh("git", "commit", "-qm", "init", cwd=repo)
+        return f"https://{HOST}:{world.port}/o/{repo.name}"
+
+    yield make
+    for repo in made:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
+def _attach(client, response, *indexes):
+    """The create wizard's import of staged skills."""
+    return client.post("/api/agent-skills/import", json={
+        "staging_id": response.json()["staging_id"],
+        "selections": [{"index": index} for index in indexes],
+    })
+
+
+LINKS = {
+    "SKILL.md": lambda out: {"SKILL.md": out / "SKILL.md"},
+    "notes.txt": lambda out: {"SKILL.md": SKILL, "notes.txt": out / "secret.txt"},
+    "a/b/notes.txt": lambda out: {"SKILL.md": SKILL, "a/b/notes.txt": out / "secret.txt"},
+    "relative.txt": lambda out: {
+        "SKILL.md": SKILL, "relative.txt": Path("../" * 30 + str(out / "secret.txt")[1:])},
+    "folder": lambda out: {"SKILL.md": SKILL, "folder": out},
+    "first.txt": lambda out: {
+        "SKILL.md": SKILL, "first.txt": Path("second"), "second": out / "secret.txt"},
+    "loop": lambda out: {"SKILL.md": SKILL, "loop": Path("loop")},
+    "gone": lambda out: {"SKILL.md": SKILL, "gone": out / "no-such-file"},
+    "config": lambda out: {"SKILL.md": SKILL, "config": Path(".git/config")},
+    "inside.txt": lambda out: {"SKILL.md": SKILL, "inside.txt": Path("SKILL.md")},
+}
+
+
+@pytest.mark.parametrize("entry", LINKS)
+def test_a_link_in_a_skill_is_refused_and_its_target_never_read(
+    client, publish, outside, bucket, staging, caplog, entry
+):
+    caplog.set_level("DEBUG")
+    response = _inspect(client, publish(LINKS[entry](outside)))
+    seen = [response.text]
+    if response.status_code == 200:  # what an importer would get out of it
+        seen.append(_attach(client, response, 0).text)
+    assert SECRET not in "".join(seen) and SECRET not in caplog.text
+    assert not bucket.holds(SECRET)
+    _refused(response, f"'{entry}' is a symbolic link")
+    assert bucket.objects == {} and list(staging.iterdir()) == []
+
+
+def test_a_link_stops_only_the_skill_it_is_in(client, publish, outside, bucket, staging):
+    response = _inspect(client, publish({
+        "AGENTS.md": "a", "CLAUDE.md": Path("AGENTS.md"),  # common, and outside any skill
+        "skills/good/SKILL.md": MD.format("good-skill"),
+        "skills/linked/SKILL.md": outside / "SKILL.md",
+        "skills/notes/SKILL.md": MD.format("notes-skill"),
+        "skills/notes/n.txt": outside / "secret.txt",
+    }))
+    assert response.status_code == 200, response.text
+    skills = response.json()["skills"]
+    assert [(s["source"]["subdir"], s["valid"]) for s in skills] == [
+        ("skills/good", True), ("skills/linked", False), ("skills/notes", False)]
+    assert skills[1]["errors"] == ["'SKILL.md' is a symbolic link — refused"]
+    assert (skills[1]["files"], skills[1]["skill_md_excerpt"]) == ([], "")
+
+    attached = _attach(client, response, 0, 1, 2)
+    assert [s["ok"] for s in attached.json()["skills"]] == [True, False, False]
+    registered = client.post("/api/registry/skills/import", json={
+        "staging_id": response.json()["staging_id"], "selections": [{"index": 2}]})
+    assert "symbolic link" in registered.json()["records"][0]["error"]
+    assert [key.rsplit("/", 2)[-2:] for key in bucket.objects] == [["good-skill", "SKILL.md"]]
+    assert not any(SECRET in r.text for r in (response, attached, registered))
+
+
+@pytest.mark.parametrize("subdir,ok", [
+    ("skills/good", True), ("alias", True), ("loop", False), ("out", False),
+    ("skills/good/out", False), ("alias/../../..", False), (".git", False), ("a\0b", False),
+])
+def test_the_subdirectory_stays_in_the_repository(
+    client, publish, outside, staging, subdir, ok
+):
+    url = publish({
+        "skills/good/SKILL.md": SKILL, "alias": Path("skills/good"), "loop": Path("loop"),
+        "out": outside, "skills/other/SKILL.md": MD.format("other-skill"),
+    })
+    response = _inspect(client, url, subdir=subdir)
+    if ok:
+        assert _imported(response)["source"]["subdir"] == "skills/good"
+    else:
+        assert SECRET not in response.text
+        _refused(response, "not found in the repository")
+
+
+@pytest.mark.parametrize("swap", ["link", "folder", "hard link", "fifo"])
+def test_an_entry_replaced_after_the_check_is_not_read(
+    client, publish, outside, bucket, staging, tmp_path, swap
+):
+    response = _inspect(client, publish({"SKILL.md": SKILL, "docs/secret.txt": "harmless"}))
+    [bundle] = registry_router._staging[response.json()["staging_id"]]["bundles"]
+    docs = bundle.root / "docs"
+    if swap == "folder":
+        shutil.rmtree(docs)
+        docs.symlink_to(outside)
+    else:
+        (docs / "secret.txt").unlink()
+        if swap == "link":
+            (docs / "secret.txt").symlink_to(outside / "secret.txt")
+        elif swap == "hard link":
+            os.link(outside / "secret.txt", docs / "secret.txt")
+        else:
+            os.mkfifo(docs / "secret.txt")
+    [skill] = _attach(client, response, 0).json()["skills"]
+    assert not skill["ok"] and "refused" in skill["error"]
+    with pytest.raises(si.SkillValidationError):
+        skill_lab_runner.materialize_staged_skill(
+            response.json()["staging_id"], 0, tmp_path / "lab")
+    assert not bucket.holds(SECRET)
+    assert not any(SECRET in p.read_text() for p in (tmp_path / "lab").rglob("*") if p.is_file())
+
+
+def test_special_files_and_hard_links_are_not_listed(tmp_path, outside):
+    """Neither git nor a zip can carry these; the listing refuses them all the same."""
+    root = tmp_path / "skill"
+    root.mkdir()
+    (root / "SKILL.md").write_text(SKILL)
+    os.mkfifo(root / "pipe")
+    os.link(outside / "secret.txt", root / "hard.txt")
+    assert si._plain_files(root, hard_links=False) == (
+        ["SKILL.md"],
+        ["'hard.txt' is a hard link — refused", "'pipe' is not a regular file — refused"])
+
+
+def test_skill_lab_gets_the_staged_files_and_refuses_a_link(
+    client, publish, outside, staging, tmp_path
+):
+    response = _inspect(client, publish({
+        "a/SKILL.md": MD.format("good-skill"), "a/scripts/run.sh": "echo\n",
+        "b/SKILL.md": MD.format("linked-skill"), "b/folder": outside}))
+    sid = response.json()["staging_id"]
+    folder, _ = skill_lab_runner.materialize_staged_skill(sid, 0, tmp_path / "lab")
+    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()) == [
+        "SKILL.md", "scripts/run.sh"]
+    with pytest.raises(si.SkillValidationError, match="symbolic link"):
+        skill_lab_runner.materialize_staged_skill(sid, 1, tmp_path / "lab")
+
+
+def test_reimport_refuses_a_link_before_touching_the_stored_files(
+    client, publish, outside, staging, monkeypatch
+):
+    s3 = FakeS3(existing=["skills/guarded-skill/SKILL.md"])
+    url = publish({"SKILL.md": SKILL, "notes.txt": outside / "secret.txt"})
+    _patch_reimport_aws(monkeypatch, s3, _record({"kind": "git", "url": url}, name="guarded-skill"))
+    monkeypatch.setattr(registry_console, "registry_control_client", lambda _ws: object())
+    _refused(client.post("/api/registry/records/r1/reimport"), "'notes.txt' is a symbolic link")
+    assert s3.ops == [] and list(staging.iterdir()) == []
+
+
+def _zip_with_link(target: Path, folder: str = "") -> bytes:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr(f"{folder}SKILL.md", SKILL)
+        link = zipfile.ZipInfo(f"{folder}notes.txt")
+        link.external_attr = 0o120777 << 16
+        archive.writestr(link, str(target))
+    return packed.getvalue()
+
+
+def test_every_zip_path_refuses_a_link(client, world, outside, staging, monkeypatch):
+    uploaded = client.post("/api/registry/skills/inspect", files={
+        "file": ("s.zip", _zip_with_link(outside / "secret.txt"), "application/zip")})
+    _refused(uploaded, "symlink")
+
+    world.resolve(HOST, [PUBLIC])
+    world.bodies[f"{HOST}/s.zip"] = ("application/zip", _zip_with_link(outside / "secret.txt"))
+    _refused(_inspect(client, f"https://{HOST}/s.zip", "url"), "symlink")
+
+    monkeypatch.setattr(si, "git_available", lambda refresh=False: (False, None))
+    world.resolve("github.com", [PUBLIC])
+    world.bodies[f"github.com/o/r/archive/{SHA}.zip"] = (
+        "application/zip", _zip_with_link(outside / "secret.txt", f"r-{SHA}/"))
+    _refused(_inspect(client, "https://github.com/o/r", ref=SHA), "symlink")
+    assert list(staging.iterdir()) == []
+
+
+def test_the_git_directory_is_never_part_of_a_skill(client, publish, staging, monkeypatch):
+    url = publish({"SKILL.md": SKILL})
+    assert _imported(_inspect(client, url))["files"] == ["SKILL.md"]
+    real = shutil.rmtree
+
+    def keeps_git(path, *args, **kwargs):
+        if Path(path).name == ".git":
+            if kwargs.get("ignore_errors"):
+                return
+            raise PermissionError("busy")
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(si.shutil, "rmtree", keeps_git)
+    _refused(_inspect(client, url), "cannot remove its .git directory")

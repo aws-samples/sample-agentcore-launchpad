@@ -91,6 +91,9 @@ entry below was observed during implementation — none is speculative.
     such as `http://` and connect directly, so the import stops. Fix or remove it.
   - A URL import on a host that reaches the internet only through a proxy fails: it never
     uses `HTTPS_PROXY`. A git import does. A list in `NO_PROXY` makes the named hosts direct.
+- **`'…' is a symbolic link — refused`.** A Skill may hold plain files only. Replace the link with
+  a copy of the file in the repository, or upload the Skill as a `.zip` without links. This also
+  applies to a repository whose root is the Skill and links, say, `CLAUDE.md` to `AGENTS.md`.
 - **A Skill file contains `version https://git-lfs.github.com/spec/v1`.** Git LFS files are
   not downloaded, only their pointers. Upload the Skill as a `.zip` that has the real files.
 
