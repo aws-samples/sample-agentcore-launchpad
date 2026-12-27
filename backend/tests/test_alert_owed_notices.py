@@ -15,6 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, event, select
+from sqlalchemy.exc import OperationalError
 
 from app.core.db import SessionLocal, engine
 from app.dlc import scheduler
@@ -506,6 +507,29 @@ def test_one_rules_database_error_costs_only_that_rule(
     assert stored(other).state == "firing"
 
 
+def test_a_rules_half_written_result_is_undone_and_told_later(client, world, rule_id):
+    """The ledger fails after taking the new state and before the notice it owes. Kept in
+    the session, the next rule's commit would save that state, and nobody would be told."""
+    other, broken = second_rule(client), []
+
+    def fail_once(conn, cursor, statement, *_):
+        if not broken and statement.startswith("UPDATE alert_rules"):
+            broken.append(statement)
+            raise OperationalError(statement, None, Exception("disk I/O error"))
+
+    world.value = 0.9
+    event.listen(engine, "after_cursor_execute", fail_once)
+    try:
+        checked = client.post("/api/alerts/evaluate").json()
+    finally:
+        event.remove(engine, "after_cursor_execute", fail_once)
+    assert checked["failed"] == 1 and [rule["id"] for rule in checked["rules"]] == [other]
+    assert stored(rule_id).state == "unknown"
+    background()
+    background()
+    assert [body["rule_id"] for _, body in world.posts] == [rule_id]
+
+
 def test_the_claim_outlasts_a_send_and_the_record_of_it():
     sqlite_wait = 5  # sqlite3's default; the last try and its commit may each take it
     assert alert_service.SEND_CLAIM_STALE.total_seconds() > (
@@ -536,6 +560,23 @@ def test_no_answer_is_shown_while_firing_and_sent_again_only_on_request(
     background()
     background()
     assert len(world.posts) == 2 and stored(rule_id).last_detail == "read 0.9"
+
+
+def test_no_answer_to_one_trigger_does_not_lose_the_next(client, world, rule_id):
+    for value in (0.8, 0.0, 0.9):
+        world.value = value
+        recheck(client)
+    ok = world.answer
+
+    def no_answer_at_first(request):
+        if len(world.posts) == 1:
+            raise httpx.ReadTimeout("nothing came back")
+        return ok(request)
+
+    world.answer = no_answer_at_first
+    for _ in range(3):
+        background()
+    assert [body["value"] for _, body in world.posts] == [0.8, 0.9]
 
 
 def test_no_answer_is_forgotten_once_the_trigger_is_over(client, world, rule_id):
@@ -600,7 +641,7 @@ def test_a_rule_reset_during_the_check_is_judged_again(client, world, rule_id, m
 # ── a host that is down ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("failure", ["refused", "no-dns", "hangs"])
+@pytest.mark.parametrize("failure", ["refused", "connect-timeout", "no-dns", "hangs"])
 def test_a_host_that_is_down_is_tried_once_per_pass(client, world, monkeypatch, failure):
     """Each try can hold the scheduler's only thread for 15 s. The other rules on that
     host wait for the next pass, and a rule on another host is not held up."""
@@ -620,8 +661,11 @@ def test_a_host_that_is_down_is_tried_once_per_pass(client, world, monkeypatch, 
         return world.getaddrinfo(host, port)
 
     def answer(request):
-        if failure == "refused" and request.headers["host"] == "dead.example":
-            raise httpx.ConnectError("refused")
+        if request.headers["host"] == "dead.example":
+            if failure == "refused":
+                raise httpx.ConnectError("refused")
+            if failure == "connect-timeout":
+                raise httpx.ConnectTimeout("no route")
         return ok(request)
 
     with monkeypatch.context() as patch:

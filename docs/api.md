@@ -1074,7 +1074,8 @@ delivers it:
   an hour of background checks). `last_detail` ends with `webhook <outcome>` until it is
   delivered. Saving `webhook_url` starts the count over and sends what is owed to the new URL.
 - When a host cannot be reached, the other rules on it wait for the next evaluation. That does
-  not use up an attempt.
+  not use up an attempt, so these rules use up their 12 one after another: with several on
+  one dead host, the last is given up on hours later rather than after one.
 - A request that went out and got no answer (`ReadTimeout`, `ReadError`,
   `RemoteProtocolError`) is not repeated by itself: the endpoint may have acted on it.
   `last_detail` shows it for as long as the rule fires. If nothing arrived, save the webhook
@@ -1086,8 +1087,9 @@ delivers it:
 - A message can repeat only when its outcome was not recorded: the backend stopped during the
   send, or the ledger stayed locked for a minute after it.
 
-`failed` counts the rules a ledger error kept out of the evaluation; the others are checked
-as usual, and the next one tries again.
+`failed` counts the rules hit by a ledger error, which `rules` leaves out. Such a rule was not
+checked, or it was and the outcome of its webhook could not be recorded. The other rules are
+checked as usual, and the next evaluation tries again.
 
 The URL is checked on save and again on every send:
 `alert.webhook_not_https`, `alert.webhook_credentials` (user or password in the URL),
