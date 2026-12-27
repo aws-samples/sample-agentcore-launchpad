@@ -72,6 +72,8 @@ English: [troubleshooting.md](troubleshooting.md)
     `http.extraHeader` 和 cookie 文件，请在 Registry 的 git 导入里填写访问令牌。创建 Agent 向导和
     **重新导入**没有令牌输入框：请改用 `.zip`，或把凭证写进运行后端的用户的 `~/.netrc`，git 仍会读取它。
   - 服务器上的 `url.<base>.insteadOf` 改写同样不生效，请直接填写镜像自己的地址。
+  - `服务器上的 git 代理配置里没有主机名`：像 `http://` 这样的值会被 git 悄悄忽略并改为直连，
+    所以导入会停止。请修正或删除该配置。
   - 只能经代理出网的主机上，URL 导入会失败：它从不使用 `HTTPS_PROXY`。git 导入会使用。
     `NO_PROXY` 列出的主机按直连处理。
 - **技能文件的内容是 `version https://git-lfs.github.com/spec/v1`。** Git LFS 文件不会下载，

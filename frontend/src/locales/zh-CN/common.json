@@ -3390,6 +3390,7 @@
     "registry.bad_type": "未知的注册表记录类型。",
     "registry.field_conflict": "请内联编辑 SKILL.md 或替换整个包——不能同时进行。",
     "registry.field_type_mismatch": "只有 MCP 记录可以设置 URL。",
+    "registry.git_proxy_invalid": "服务器上的 git 代理配置里没有主机名。请管理员修正或删除 git 配置中的 http.proxy，或环境变量 HTTPS_PROXY / ALL_PROXY。",
     "registry.git_unavailable": "服务器未安装 git，且该主机不是已知的归档下载主机——请安装 git 后再导入。",
     "registry.import_failed": "导入失败。修正问题后重试——已上传的内容会保留。",
     "registry.invalid_source": "不支持的技能来源。",

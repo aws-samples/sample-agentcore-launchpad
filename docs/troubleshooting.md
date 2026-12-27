@@ -87,6 +87,8 @@ entry below was observed during implementation — none is speculative.
     use a `.zip`, or put the credentials in `~/.netrc` of the user the backend runs as, which
     git still reads.
   - The server's `url.<base>.insteadOf` rewrites are ignored too: enter the mirror's own URL.
+  - `The git proxy setting on the server has no host name` — git would silently ignore a value
+    such as `http://` and connect directly, so the import stops. Fix or remove it.
   - A URL import on a host that reaches the internet only through a proxy fails: it never
     uses `HTTPS_PROXY`. A git import does. A list in `NO_PROXY` makes the named hosts direct.
 - **A Skill file contains `version https://git-lfs.github.com/spec/v1`.** Git LFS files are

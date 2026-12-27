@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
-from urllib.parse import quote, urlparse, urlunparse
+from urllib.parse import quote, unquote, urlparse, urlunparse
 
 import httpx
 import yaml
@@ -88,6 +88,19 @@ class GitUnavailableError(AppError):
             f"git is not installed on the server and '{host}' is not a known "
             f"archive-download host — install git to import from it ({install['hint']})",
             detail={"host": host, "install": install},
+            status_code=503,
+        )
+
+
+class GitProxyConfigError(AppError):
+    """The proxy git would use on this server names no host. The value is not shown: it
+    may carry a password."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "registry.git_proxy_invalid",
+            "the server's git proxy setting has no host name — fix or remove http.proxy in its "
+            "git configuration, or the HTTPS_PROXY / ALL_PROXY environment variable",
             status_code=503,
         )
 
@@ -676,13 +689,27 @@ def _git_proxy(configured: str | None, host: str) -> str:
     git's own order: the configured proxy, then the first of these variables that is set,
     where an empty value turns the proxy off. The caller writes the answer back as
     ``http.proxy``, so git does what was decided here even if it would have read
-    ``NO_PROXY`` differently."""
+    ``NO_PROXY`` differently. Raises :class:`GitProxyConfigError` for a value that names
+    no host."""
     proxy = configured
     for name in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
         if proxy is None:
             proxy = os.environ.get(name)
     no_proxy = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
-    return "" if not proxy or _bypasses_proxy(host, no_proxy) else proxy
+    if not proxy or _bypasses_proxy(host, no_proxy):
+        return ""
+    if not _names_a_host(proxy):
+        # git takes `http://` or `direct://` for "no proxy": it would connect directly,
+        # with nothing pinned.
+        raise GitProxyConfigError()
+    return proxy
+
+
+def _names_a_host(proxy: str) -> bool:
+    """Whether git finds a host in a proxy value (``[scheme://][user[:password]@]host[:port]``)."""
+    authority = re.split(r"[/?#]", proxy.split("://", 1)[-1], maxsplit=1)[0]
+    host = unquote(authority.split("@", 1)[-1])
+    return re.fullmatch(r"(\[[^\]\s]+\]|[^:\s\x00-\x1f]+)(:\d*)?", host) is not None
 
 
 def _bypasses_proxy(host: str, no_proxy: str) -> bool:

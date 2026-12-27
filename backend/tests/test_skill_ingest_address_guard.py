@@ -19,6 +19,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 import zipfile
 
 import pytest
@@ -101,6 +102,8 @@ class World:
 
     def __init__(self):
         self.requests: list[tuple[str, str, str | None]] = []  # host, path, Authorization
+        self.headers: list[dict[str, str]] = []  # of each request
+        self.delay = 0.0  # before each answer
         self.redirects: dict[str, str] = {}  # "host/path" prefix → where it moved
         self.bodies: dict[str, tuple[str, bytes]] = {}  # "host/path" → type, body
         self.private = False  # git asks for credentials
@@ -138,10 +141,14 @@ def world(tls, repos, tmp_path, monkeypatch):
     backend = os.path.join(_sh("git", "--exec-path"), "git-http-backend")
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # keep-alive, as real servers do
+
         def do_GET(self):
             host = (self.headers["Host"] or "").split(":")[0]
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             seen.requests.append((host, self.path, self.headers.get("Authorization")))
+            seen.headers.append({k.lower(): v for k, v in self.headers.items()})
+            time.sleep(seen.delay)
             for prefix, moved in seen.redirects.items():
                 if f"{host}{self.path}".startswith(prefix):
                     # a renamed repository keeps the request's tail, a sign-in page does not
@@ -355,6 +362,15 @@ def test_git_stops_a_redirect_loop(client, world):
     assert len(world.requests) == si._MAX_REDIRECTS + 1
 
 
+def test_all_redirect_hops_share_one_time_limit(client, world, monkeypatch):
+    monkeypatch.setattr(si, "_GIT_CLONE_TIMEOUT_S", 2)
+    world.resolve(HOST, [LOOPBACK])
+    world.delay = 0.5  # each hop alone is well within the limit
+    world.redirects[f"{HOST}/old/r"] = f"https://{HOST}:{world.port}/old/r"
+    _refused(_inspect(client, f"https://{HOST}:{world.port}/old/r"), "timed out")
+    assert len(world.requests) < si._MAX_REDIRECTS
+
+
 # ── git credentials ────────────────────────────────────────────────────────────
 
 
@@ -381,6 +397,15 @@ def test_git_credentials_stay_on_the_host_they_were_given_for(
     assert "s3cret" not in message
     assert OTHER in world.hosts()
     assert [auth for host, _, auth in world.requests if host == OTHER and auth] == []
+
+
+def test_git_credentials_stay_on_the_port_they_were_given_for(client, world, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", world.proxy)  # it forwards any port to the server
+    world.private = True
+    world.redirects[f"{HOST}/moved/r"] = f"https://{HOST}:8443/o/r"
+    _refused(_inspect(client, f"https://{HOST}/moved/r", token="s3cret"), "access token")
+    assert f"{HOST}:8443" in world.connects
+    assert [auth for _, path, auth in world.requests if path.startswith("/o/r") and auth] == []
 
 
 @pytest.mark.parametrize("proxied", [False, True])
@@ -423,6 +448,40 @@ def test_git_still_uses_an_environment_proxy(client, world, monkeypatch, name):
     """Including for a name only the proxy can resolve."""
     monkeypatch.setenv(name, world.proxy)
     monkeypatch.setenv("NO_PROXY", "localhost,notgit.example.test,example.com")
+    _imported(_inspect(client, f"https://{HOST}/o/r"))
+    assert set(world.connects) == {f"{HOST}:443"}
+
+
+def test_git_stays_on_the_proxy_when_it_would_read_no_proxy_differently(
+    client, world, monkeypatch
+):
+    monkeypatch.setenv("HTTPS_PROXY", world.proxy)
+    monkeypatch.setenv("NO_PROXY", REBIND)
+    monkeypatch.setattr(si, "_bypasses_proxy", lambda host, no_proxy: False)
+    _imported(_inspect(client, f"https://{REBIND}:{world.port}/o/r"))
+    assert set(world.connects) == {f"{REBIND}:{world.port}"}
+
+
+@pytest.mark.parametrize("where", ["env", "config"])
+@pytest.mark.parametrize("proxy", [
+    "http://", "http:///", "https://", "socks5://", "direct://", "http://u:s3cret@", "http://:8080",
+    "http://?x", " ", "http://%20",
+])
+def test_a_proxy_without_a_host_is_refused(client, world, monkeypatch, where, proxy):
+    """git takes most of these for "no proxy" and would connect directly, unpinned."""
+    if where == "env":
+        monkeypatch.setenv("HTTPS_PROXY", proxy)
+    else:
+        world.gitconfig.write_text(f'[http]\n\tproxy = "{proxy}"\n')
+    refused = _inspect(client, f"https://{REBIND}:{world.port}/o/r")
+    assert (refused.status_code, refused.json()["code"]) == (503, "registry.git_proxy_invalid")
+    assert "s3cret" not in refused.text and "8080" not in refused.text
+    assert world.requests == []
+
+
+@pytest.mark.parametrize("prefix", ["", "http://", "http://u:pa%40ss@", "http://u:@"])
+def test_the_usual_ways_to_write_a_proxy_still_work(client, world, monkeypatch, prefix):
+    monkeypatch.setenv("HTTPS_PROXY", world.proxy.replace("http://", prefix))
     _imported(_inspect(client, f"https://{HOST}/o/r"))
     assert set(world.connects) == {f"{HOST}:443"}
 
@@ -515,6 +574,17 @@ def test_other_git_configuration_cannot_redirect_the_clone(client, world, monkey
     skill = _imported(_inspect(client, f"https://{HOST}:{world.port}/o/r"))
     assert world.hosts() == {HOST}  # neither the rewrite nor the submodule
     assert "data.bin" in skill["files"] and not ran.exists()  # the LFS pointer, as is
+
+
+def test_the_servers_own_headers_and_cookies_are_not_sent(client, world, tmp_path):
+    world.resolve(HOST, [LOOPBACK])
+    jar = tmp_path / "jar"
+    jar.write_text(f"{HOST}\tFALSE\t/\tFALSE\t0\tsession\ts3cret\n")
+    world.gitconfig.write_text(
+        f"[http]\n\textraHeader = X-Server-Secret: s3cret\n\tcookieFile = {jar}\n")
+    _imported(_inspect(client, f"https://{HOST}:{world.port}/o/r"))
+    assert world.headers
+    assert not any("s3cret" in value for sent in world.headers for value in sent.values())
 
 
 def test_reimport_is_pinned_too(client, world, monkeypatch):

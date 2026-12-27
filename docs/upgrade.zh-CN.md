@@ -73,7 +73,7 @@ df -h .                                        # 空闲磁盘（见下文）
 
 - **磁盘。** 升级需要空间存放台账备份（与 `data/launchpad.db` 一样大）、新的 Python 包、`node_modules` 和新的 `dist`。请保留几 GB 空闲；在线更新在空闲空间低于 `LAUNCHPAD_UPDATE_MIN_FREE_GB`（默认 3）时拒绝准备。
 - **进行中的任务。** 重启会中断后台任务：尚未开始批处理的评测运行、Skill Lab 作业、架构助手正在进行的对话轮次、运行中的数据流水线。部署和工作区引导会从检查点继续。`scripts/inflight.py` 以只读方式读取台账，列出每一项以及重启对它的影响。退出码 `0`（没有任务）或 `2`（只有可续跑的任务）：继续。退出码 `3`：有任务会失败或被清除，请等待后重新运行，或者知情后重启，并告知相关人员需要重新提交哪些任务。各结果的含义见 [agent-runbook-prod.md](agent-runbook-prod.md#update-recipe-verified-sequence)。在线更新会要求同样的确认（见下文）。
-- **工具链。** `uv` ≥ 0.8、Node.js ≥ 20，与 [setup.zh-CN.md](setup.zh-CN.md#前置条件) 一致。后端需要 Python ≥ 3.12，由 `uv` 提供。
+- **工具链。** `uv` ≥ 0.8、Node.js ≥ 20，与 [setup.zh-CN.md](setup.zh-CN.md#前置条件) 一致。后端需要 Python ≥ 3.12，由 `uv` 提供。另请检查 `git --version`：低于 2.37 时，升级后从 git 导入技能会被拒绝，除非 git 走代理。
 - **网络。** 主机需要能访问 git 远端、PyPI 和 npm 源。前端锁文件还会从 `https://cdn.sheetjs.com` 下载 `xlsx`，如果出站流量受限，请放行该地址。
 
 ### 2. 备份台账

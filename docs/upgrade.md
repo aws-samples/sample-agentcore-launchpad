@@ -110,7 +110,8 @@ df -h .                                        # free disk (see below)
   The online update asks for the same acknowledgement (see below).
 - **Toolchain.** `uv` ≥ 0.8 and Node.js ≥ 20, as in
   [setup.md](setup.md#prerequisites--前置条件). The backend requires Python ≥ 3.12;
-  `uv` provides it.
+  `uv` provides it. Check `git --version` too: below 2.37, imports of Skills from git are
+  refused after the upgrade unless they go through a proxy.
 - **Network.** The host must reach the git remote, PyPI and the npm registry. The
   frontend lockfile also pulls `xlsx` from `https://cdn.sheetjs.com`, so allow that
   host if outbound traffic is filtered.
