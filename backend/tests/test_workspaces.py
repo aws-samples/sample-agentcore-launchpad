@@ -221,7 +221,7 @@ def test_the_default_row_follows_settings_from_a_fresh_clone_to_bootstrapped(tmp
     first = _default_row(engine)
     assert (first.account_id, first.bootstrap_status) == ("", "registered")
 
-    settings.account_id = "434444145045"
+    settings.account_id = "123456789012"
     settings.region = "us-west-2"
     settings.resources = {"artifacts_bucket": "launchpad-artifacts", "gateway_id": "gw-1"}
     db_module.init_db(engine)
@@ -229,7 +229,7 @@ def test_the_default_row_follows_settings_from_a_fresh_clone_to_bootstrapped(tmp
     with engine.begin() as conn:
         assert conn.execute(sa.text("SELECT COUNT(*) FROM workspaces")).scalar_one() == 1
     row = _default_row(engine)
-    assert (row.account_id, row.region) == ("434444145045", "us-west-2")
+    assert (row.account_id, row.region) == ("123456789012", "us-west-2")
     assert row.bootstrap_status == "ready"
     assert json.loads(row.resources) == settings.resources
     assert row.created_at == first.created_at  # updated in place, not recreated
@@ -239,7 +239,7 @@ def test_the_default_row_follows_settings_from_a_fresh_clone_to_bootstrapped(tmp
 def test_the_default_row_follows_a_later_resource_map_change(tmp_path, settings):
     """kb_gateway provisions lazily and rewrites launchpad.yaml long after the
     first seed, so the row has to converge on the newer map."""
-    settings.account_id = "434444145045"
+    settings.account_id = "123456789012"
     settings.resources = {"gateway_id": "gw-1"}
     engine = _pre_p2_database(tmp_path)
     db_module.init_db(engine)
@@ -254,7 +254,7 @@ def test_the_default_row_follows_a_later_resource_map_change(tmp_path, settings)
 def test_the_mirror_only_touches_the_default_row(tmp_path, settings):
     """Settings describes the hub environment only; every other workspace is
     authoritative in its own row."""
-    settings.account_id = "434444145045"
+    settings.account_id = "123456789012"
     settings.resources = {"gateway_id": "gw-1"}
     engine = _pre_p2_database(tmp_path)
     db_module.init_db(engine)
@@ -296,13 +296,13 @@ def test_an_identity_collision_fails_startup_loudly(tmp_path, settings):
             sa.text(
                 "INSERT INTO workspaces (id, name, account_id, region, role_arn,"
                 " external_id, bootstrap_status, resources, created_at, updated_at)"
-                " VALUES ('acct2', 'Second', '434444145045', 'us-west-2', NULL, NULL,"
+                " VALUES ('acct2', 'Second', '123456789012', 'us-west-2', NULL, NULL,"
                 " 'ready', '{}', :now, :now)"
             ),
             {"now": NOW},
         )
 
-    settings.account_id = "434444145045"
+    settings.account_id = "123456789012"
     settings.region = "us-west-2"
     with pytest.raises(sa.exc.IntegrityError):
         db_module.init_db(engine)

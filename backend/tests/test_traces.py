@@ -25,7 +25,7 @@ from .conftest import ws_ctx
 SID = "bc796356c8bf4349a846de46870fcf633c82b513faa244a49da2be8e3fdc1fdf"
 SHARED = "aws/spans"
 AGENT_GROUP = "/aws/bedrock-agentcore/runtimes/kb_deep_zip_eeaaea-ly9FpCDNz2-DEFAULT"
-ACCOUNT = "434444145045"
+ACCOUNT = "123456789012"
 
 
 def _span(name: str, start_ns: int, end_ns: int) -> str:

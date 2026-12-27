@@ -153,7 +153,8 @@ other workspaces are ledger-authoritative and provisioned by the ten-stage
 bootstrap job (resumable: a failed run re-POSTs and skips succeeded stages).
 Mutating calls against a non-`ready` workspace 409 by design; reads work.
 
-**Never register `(434444145045, us-east-1)`** — that region hosts the
+**Never register this box's own account in `us-east-1`** (the account
+`aws sts get-caller-identity` reports on this box) — that region hosts the
 independent prod deployment; the bootstrap's validate-access stage refuses
 regions with foreign Launchpad resources, so it fails fast, but don't try.
 

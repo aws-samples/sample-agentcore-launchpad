@@ -110,7 +110,7 @@ startup, and workspace creation do not deploy it.
 
 | Resource | Shared deployment |
 |---|---|
-| Account / Region | `434444145045` / `us-west-2` |
+| Account / Region | the dev box's AWS account (`aws sts get-caller-identity` there) / `us-west-2` |
 | Stack | `launchpad-videos` |
 | S3 bucket | `launchpad-videos-mediaa721a567-gzguwkeuaooh` |
 | CloudFront distribution | `E2I51GHCGNST3L` |

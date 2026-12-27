@@ -16,9 +16,9 @@ from app.core.errors import AppError
 from app.services import governance_spans as gs
 
 GW_ID = "launchpad-gw-em0yuqmmdp"
-GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:434444145045:gateway/{GW_ID}"
+GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:123456789012:gateway/{GW_ID}"
 ENGINE_ARN = (
-    "arn:aws:bedrock-agentcore:us-west-2:434444145045:policy-engine/launchpad_pe-rwtcceczvs"
+    "arn:aws:bedrock-agentcore:us-west-2:123456789012:policy-engine/launchpad_pe-rwtcceczvs"
 )
 TRACE = "6a6a005492b3acc3e318e0f22ae9909e"
 SESSION = "f3f6cd2ec7f44768849c00e1847c5f481c3b552a3d174327a2da4748de9e1da5"
@@ -375,9 +375,9 @@ def test_malformed_span_message_is_skipped(monkeypatch):
 # ---- guardrail policies (captured live 2026-12-02 on an isolated spike gateway) ----
 
 SPIKE_GW = "lpgrspike-gw-27qozjrvnp"
-SPIKE_GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:434444145045:gateway/{SPIKE_GW}"
+SPIKE_GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:123456789012:gateway/{SPIKE_GW}"
 SPIKE_ENGINE_ARN = (
-    "arn:aws:bedrock-agentcore:us-west-2:434444145045:policy-engine/lpgrspike_engine-vdc9ubzwzo"
+    "arn:aws:bedrock-agentcore:us-west-2:123456789012:policy-engine/lpgrspike_engine-vdc9ubzwzo"
 )
 
 

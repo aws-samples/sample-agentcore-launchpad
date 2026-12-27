@@ -154,10 +154,10 @@ def test_spans_resource_policy_ignores_unrelated_policies():
 # ── gateway TRACES delivery (Policy span channel) ───────────────────────────
 
 GW_ID = "launchpad-gw-em0yuqmmdp"
-GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:434444145045:gateway/{GW_ID}"
+GW_ARN = f"arn:aws:bedrock-agentcore:us-west-2:123456789012:gateway/{GW_ID}"
 SOURCE = f"{GW_ID}-traces-source"
 DEST = f"{GW_ID}-traces-destination"
-DEST_ARN = f"arn:aws:logs:us-west-2:434444145045:delivery-destination:{DEST}"
+DEST_ARN = f"arn:aws:logs:us-west-2:123456789012:delivery-destination:{DEST}"
 
 
 def _not_found(op: str) -> ClientError:
