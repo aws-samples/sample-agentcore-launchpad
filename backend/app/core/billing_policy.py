@@ -52,8 +52,6 @@ SOURCE_EXPERIMENT = "experiment"
 SOURCE_CANARY = "canary"
 SOURCE_SKILL_LAB = "skill_lab"
 SOURCE_KNOWLEDGE = "knowledge"
-SOURCE_STUDIO = "studio"
-SOURCE_CODEGEN = "codegen"
 SOURCE_TOOLS = "tools"
 SOURCE_GOVERNANCE = "governance"
 SOURCE_MODELS_PROBE = "models_probe"
@@ -82,8 +80,7 @@ CONTEXT_GATEWAY_ACTIONS = frozenset({"create", "link", "sync", "validate", "enab
 # The prefixes whose every mutating route is classified (the guard test's scope).
 BILLABLE_PREFIXES = (
     "/api/agents", "/api/assistant", "/api/aws-context", "/api/chat", "/api/coding",
-    "/api/context-layer", "/api/conversations", "/api/demos",
-    "/api/eval", "/api/execute", "/api/experiments", "/api/fix-code", "/api/golden-sets",
+    "/api/context-layer", "/api/demos", "/api/eval", "/api/experiments", "/api/golden-sets",
     "/api/governance", "/api/knowledge-bases", "/api/mcp-servers", "/api/memory",
     "/api/model-probe", "/api/observability", "/api/promotions", "/api/registry",
     "/api/runtime-canaries", "/api/skill-lab", "/api/tools",
@@ -187,15 +184,6 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("PUT", "/api/context-layer/gateway"): FREE,
     ("POST", "/api/context-layer/gateway/refresh"): FREE,
     ("DELETE", "/api/context-layer/gateway"): FREE,
-    # ---- Studio local debug and the AI fix: model calls on the host ----
-    ("POST", "/api/conversations"): FREE,
-    ("DELETE", "/api/conversations/{session_id}"): FREE,
-    ("PUT", "/api/conversations/{session_id}/code"): FREE,
-    ("POST", "/api/conversations/{session_id}/messages"): Billable(SOURCE_STUDIO),
-    ("POST", "/api/conversations/{session_id}/messages/stream"): Billable(SOURCE_STUDIO),
-    ("POST", "/api/execute"): Billable(SOURCE_STUDIO),
-    ("POST", "/api/execute/stream"): Billable(SOURCE_STUDIO),
-    ("POST", "/api/fix-code/stream"): Billable(SOURCE_CODEGEN),
     # ---- tools: a Gateway tools/call, Code Interpreter / Browser sessions ----
     ("POST", "/api/demos/browser"): Billable(SOURCE_TOOLS),
     ("DELETE", "/api/demos/browser/{session_id}"): FREE,

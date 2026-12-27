@@ -7,7 +7,7 @@ runnable locally.
 """
 
 import ipaddress
-import shutil
+import os
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -67,8 +67,8 @@ class Settings(BaseSettings):
     # `start.py` already exports LAUNCHPAD_RUN_MODE for its children; this field
     # is what finally consumes it. The security posture keys off this single
     # value instead of each control guessing at production-ness on its own:
-    # secure cookies + HSTS (see routers.auth.cookie_secure), local execution
-    # (see local_exec_enabled), and the create_app() open-console assertion.
+    # secure cookies + HSTS (see routers.auth.cookie_secure) and the create_app()
+    # open-console assertion.
     run_mode: Literal["dev", "prod"] = "dev"
 
     # Optional local operator gate for the console. This remains independent
@@ -312,7 +312,8 @@ class Settings(BaseSettings):
     # Default simulated-user (actor) model the console pre-selects for persona
     # scenarios; it must accept Converse forced tool choice (any / tool).
     actor_model_id: str = "global.openai.gpt-6-luna"
-    # Model of a Strands Studio canvas node that names none.
+    # Model of a node that names none in the stored flow of a Strands Studio agent (the
+    # canvas is retired): a redeploy scopes the agent's execution role to it.
     studio_fallback_model_id: str = "global.anthropic.claude-sonnet-5-5"
     # Default of the Claude Agent SDK ("container") method — Claude models only.
     claude_sdk_model_id: str = "global.anthropic.claude-sonnet-5-5"
@@ -320,7 +321,7 @@ class Settings(BaseSettings):
     # administrator installs or repairs it; ``greenlight_steward.model_id`` wins when set.
     greenlight_steward_model_id: str = "global.openai.gpt-6.1-sol"
     # The features that run on Anthropic Claude models only: the Claude Agent SDK
-    # ("container") creation method, Strands Studio's AI fix and Skill Lab. False
+    # ("container") creation method and Skill Lab. False
     # (env LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false) for an account that cannot
     # invoke Claude: the console hides them and their routes answer 409
     # ``features.claude_only_disabled`` (app/services/claude_features.py).
@@ -348,64 +349,6 @@ class Settings(BaseSettings):
     # past botocore's 60 s default (prod, 2026-09-03: five silent re-sends, then
     # ReadTimeoutError); the call streams, so this bounds the gap between chunks.
     prompt_opt_read_timeout_s: int = Field(default=900, gt=0)
-
-    # Studio local-debug (un-deployed flow execution + AI fix). The control-plane
-    # backend env has no strands/openai; generated code runs in the dedicated
-    # interpreter provisioned by scripts/setup_exec_env.sh. Endpoints return a
-    # friendly 503 pointing at that script when the interpreter is missing.
-    studio_exec_python: str = str(DATA_DIR / "exec-venv" / "bin" / "python")
-    execute_timeout_s: float = 300.0
-    # Which sandbox runs the generated code. "subprocess" = the historical path
-    # (dedicated host interpreter + rlimits + optional uid drop); "docker" = a
-    # one-shot container per run from studio_exec_docker_image, provisioned by
-    # scripts/setup_exec_docker.sh. Selecting docker is itself the operator's
-    # prod opt-in: the code no longer runs on the control-plane host, so
-    # local_exec_enabled() serves the endpoints in prod without also setting
-    # LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true.
-    studio_exec_backend: Literal["subprocess", "docker"] = "subprocess"
-    studio_exec_docker_image: str = "launchpad-studio-exec:latest"
-    # The docker-compatible CLI every container call shells out to (the docker
-    # exec backend, its e2e and the local container smoke). "auto" = `docker`
-    # if it is on PATH, else `finch` (macOS hosts without Docker Desktop);
-    # any other value is used as-is. Read it through resolve_container_cli().
-    container_cli: str = "auto"
-    # Docker network the exec containers join. Empty = docker's default bridge.
-    # Set to the network created by scripts/setup_exec_docker.sh --harden-net
-    # (whose subnet a DOCKER-USER rule blocks from IMDS) when running with
-    # studio_exec_forward_aws_credentials=false.
-    studio_exec_docker_network: str = ""
-    # Running caller-supplied Python is the platform's sharpest edge (T2), so it
-    # is off in prod unless an operator explicitly accepts the risk. None = derive
-    # from run_mode; read it through `services.local_exec.local_exec_enabled()`.
-    studio_local_exec_enabled: bool | None = None
-    # Dedicated OS user the execution subprocess drops to, created by
-    # scripts/setup_exec_env.sh together with a firewall rule denying that uid
-    # egress to the instance metadata service. Empty = no uid drop (the child
-    # then keeps the backend's own uid, and IMDS stays reachable to code that
-    # asks for it directly — Linux-only hardening).
-    studio_exec_user: str = ""
-    # The default Mantle path mints its bearer token from the ambient AWS
-    # credentials, so local debug works off the operator's profile with no API key
-    # (scripts/setup_exec_env.sh). Forwarding them is therefore on by default;
-    # turning it off is the hardened posture and obliges the caller to supply
-    # bedrock_api_key / openai_api_key with the request.
-    studio_exec_forward_aws_credentials: bool = True
-    # Resource ceilings for that subprocess, alongside the existing timeout.
-    studio_exec_memory_mb: int = Field(default=2048, gt=0)
-    studio_exec_cpu_seconds: int = Field(default=300, gt=0)
-    studio_exec_max_processes: int = Field(default=64, gt=0)
-    studio_exec_max_file_mb: int = Field(default=256, gt=0)
-    # Studio AI Fix as a whole. Off by default: turning it on is not recommended until
-    # a security fix for this feature is released. Off, its route answers 403
-    # ``studio.ai_fix.disabled`` and the console offers no button; the rest of Studio
-    # does not depend on it.
-    studio_ai_fix_enabled: bool = False
-    # AI-fix coding backend (slice 3 consumes these; declared here so the whole
-    # local-debug surface shares one settings block).
-    codegen_backend: str = "claude"
-    codegen_model: str = "global.anthropic.claude-sonnet-5-5"
-    codegen_timeout_s: float = 180.0
-    codegen_max_repair_rounds: int = 2
 
     # Skill Lab (vendored SkillOpt integration). Evaluation/training CLIs from
     # vendor/skillopt run as subprocesses in the dedicated interpreter below
@@ -630,16 +573,32 @@ class Settings(BaseSettings):
         )
 
 
-def resolve_container_cli(value: str = "auto") -> str:
-    """The container CLI to invoke for setting value ``value``.
+# Settings of removed features. A deployment's config/launchpad.yaml, its environment or
+# /etc/launchpad-models.env may still carry them: ``extra="ignore"`` drops every unknown
+# key whatever its value, so the backend starts, and `retired_settings_in_use` lets it
+# say once which keys no longer do anything.
+RETIRED_SETTINGS = frozenset({
+    # Strands Studio canvas: local execution, local chat and AI fix
+    "studio_exec_python", "execute_timeout_s", "studio_exec_backend",
+    "studio_exec_docker_image", "studio_exec_docker_network", "container_cli",
+    "studio_local_exec_enabled", "studio_exec_user", "studio_exec_forward_aws_credentials",
+    "studio_exec_memory_mb", "studio_exec_cpu_seconds", "studio_exec_max_processes",
+    "studio_exec_max_file_mb", "studio_ai_fix_enabled",
+    "codegen_backend", "codegen_model", "codegen_timeout_s", "codegen_max_repair_rounds",
+})
 
-    "auto" (or empty) picks `docker` if it is on PATH, else `finch`, else the
-    bare name "docker" — so a host with neither still gets the familiar
-    "docker is not installed" refusal. An explicit value is returned as-is.
-    """
-    if value and value != "auto":
-        return value
-    return shutil.which("docker") or shutil.which("finch") or "docker"
+
+def retired_settings_in_use() -> list[str]:
+    """The retired settings this host still sets, as an operator would look for them:
+    the YAML key or the environment variable's name. Names only, never a value."""
+    prefix = Settings.model_config.get("env_prefix", "")
+    # LAUNCHPAD_CONTAINER_CLI still selects the CLI of scripts/local_container_smoke.sh
+    retired_env = RETIRED_SETTINGS - {"container_cli"}
+    env = [
+        name for name in os.environ
+        if name.upper().startswith(prefix) and name[len(prefix):].lower() in retired_env
+    ]
+    return sorted(RETIRED_SETTINGS & {str(k) for k in load_yaml_config(CONFIG_FILE)}) + sorted(env)
 
 
 # ── console overrides ─────────────────────────────────────────────────────────

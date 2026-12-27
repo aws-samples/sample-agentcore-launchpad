@@ -1,11 +1,12 @@
-"""Execute canvas-generated Python input handling against both template adapters."""
+"""The code existing Strands Studio agents carry still packages, takes attachments and
+imports only tools the pinned release has."""
 
 import ast
 import asyncio
 import builtins
+import importlib
 import json
-import shutil
-import subprocess
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,56 +17,41 @@ from app.templates.studio_agent import adapt_studio_code
 
 from .test_runtime_attachments import FILES, assert_binary_content, stock_responses_formatter
 
-FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
+# What the canvas generated for its eight sample flows, on Bedrock and on Mantle, frozen
+# when the canvas was retired. Agents built with it keep exactly this code in the ledger
+# and are re-packaged from it by every redeploy, canary and rollback.
+STORED_DIR = Path(__file__).parent / "fixtures" / "studio_generated"
+STORED = {path.name.removesuffix(".py.txt"): path.read_text(encoding="utf-8")
+          for path in sorted(STORED_DIR.glob("*.py.txt"))}
 
 
-@pytest.fixture(scope="module")
-def generated():
-    if not shutil.which("node") or not (FRONTEND / "node_modules/esbuild").exists():
-        pytest.skip("Studio codegen execution requires installed frontend dependencies")
-    script = r"""
-import { buildSync } from 'esbuild';
-import { createRequire } from 'node:module';
-const contents = `
-import { generateStrandsAgentCode } from './src/studio/lib/code-generator';
-import { SAMPLE_FLOWS } from './src/studio/lib/sample-flows';
-import { MANTLE_PROVIDER } from './src/studio/lib/models';
-export const generated = SAMPLE_FLOWS.flatMap(flow => [false, true].map(mantle => {
-  const nodes = flow.nodes.map(node => ({
-    ...node, data: {...node.data, ...(mantle && node.type.includes('agent')
-      ? {modelProvider: MANTLE_PROVIDER, modelId: 'openai.gpt-5.6-sol'} : {})}
-  }));
-  return {id: flow.id, mantle, ...generateStrandsAgentCode(nodes, flow.edges, flow.graphMode)};
-}));
-`;
-const result = buildSync({
-  stdin: {contents, resolveDir: process.cwd(), loader: 'ts'},
-  bundle: true, platform: 'node', format: 'cjs', write: false
-});
-const module = {exports: {}};
-new Function('module', 'exports', 'require', result.outputFiles[0].text)(
-  module, module.exports, createRequire(import.meta.url)
-);
-console.log(JSON.stringify(module.exports.generated));
-"""
-    result = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        cwd=FRONTEND,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    return json.loads(result.stdout)
+def test_every_stored_shape_is_covered():
+    flows = {name.removesuffix(".mantle") for name in STORED}
+    assert len(flows) == 8 and len(STORED) == 16
 
 
-def test_all_sample_flows_generate_compilable_native_contracts(generated):
-    for item in generated:
-        assert not item["errors"], (item["id"], item["errors"])
-        source = "\n".join(item["imports"]) + "\n\n" + item["code"]
-        assert has_attachment_contract(source)
-        compile(source, item["id"] + ".py", "exec")
-        compile(adapt_studio_code(source), item["id"] + "_runtime.py", "exec")
+@pytest.mark.parametrize("name", sorted(STORED))
+def test_stored_code_adapts_to_a_compilable_native_contract(name):
+    source = STORED[name]
+    assert has_attachment_contract(source)
+    compile(source, name + ".py", "exec")
+    adapted = adapt_studio_code(source)
+    compile(adapted, name + "_runtime.py", "exec")
+    assert "@app.entrypoint" in adapted
+
+
+def test_every_tool_the_stored_code_imports_exists_in_the_pinned_release():
+    # the backend installs the pinned release (test_strands_builder checks the pair)
+    imported = {
+        name.strip()
+        for source in STORED.values()
+        for line in re.findall(r"^from strands_tools import ([a-z_, ]+)$", source, re.M)
+        for name in line.split(",")
+    }
+    assert {"calculator", "current_time"} <= imported
+    for name in imported:
+        module = importlib.import_module(f"strands_tools.{name}")
+        assert hasattr(module, name), name
 
 
 @pytest.mark.parametrize(
@@ -77,9 +63,8 @@ def test_all_sample_flows_generate_compilable_native_contracts(generated):
         "orchestrator-sub-agents",
     ],
 )
-def test_generated_main_passes_native_content_and_keeps_text(generated, flow_id):
-    item = next(item for item in generated if item["id"] == flow_id and not item["mantle"])
-    tree = ast.parse(item["code"])
+def test_stored_main_passes_native_content_and_keeps_text(flow_id):
+    tree = ast.parse(STORED[flow_id])
     main = next(
         node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "main"
     )
@@ -130,9 +115,8 @@ def test_generated_main_passes_native_content_and_keeps_text(generated, flow_id)
 
 
 @pytest.mark.parametrize("flow_id", ["single-agent", "graph-dag"])
-def test_codegen_mantle_formatter_uses_file_data(generated, flow_id):
-    item = next(item for item in generated if item["id"] == flow_id and item["mantle"])
-    tree = ast.parse(item["code"])
+def test_stored_mantle_formatter_uses_file_data(flow_id):
+    tree = ast.parse(STORED[flow_id + ".mantle"])
     adapter = next(node for node in tree.body if isinstance(node, ast.ClassDef))
     namespace = {"OpenAIResponsesModel": stock_responses_formatter()}
     exec(compile(ast.Module(body=[adapter], type_ignores=[]), "mantle.py", "exec"), namespace)

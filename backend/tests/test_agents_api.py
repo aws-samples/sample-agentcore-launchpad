@@ -84,9 +84,9 @@ def test_duplicate_name_conflict(client):
 
 
 def test_unsupported_method_rejected(client, monkeypatch):
-    # all four methods ship now — simulate a future/disabled method gate
+    # every accepted method ships — simulate a future/disabled method gate
     monkeypatch.setattr(agents_router, "SUPPORTED_METHODS", {"harness"})
-    res = client.post("/api/agents", json={**SPEC, "method": "studio"})
+    res = client.post("/api/agents", json={**SPEC, "method": "zip_runtime"})
     assert res.status_code == 400
     assert res.json()["code"] == "agent.method_not_available"
 
@@ -121,9 +121,15 @@ def test_requirement_injection_is_422_on_create_and_redeploy(
     with SessionLocal() as db:
         assert db.query(Agent).count() == 0
 
-    created = client.post("/api/agents", json=spec).json()
+    # a Studio agent exists already (none is created any more): the row an earlier
+    # version stored, on top of an ordinary create
+    created = client.post("/api/agents", json={**spec, "method": "zip_runtime"}).json()
     agent_id = created["agent"]["id"]
     _activate(agent_id)
+    with SessionLocal() as db:
+        row = db.get(Agent, agent_id)
+        row.method, row.spec = method, {**row.spec, "method": method}
+        db.commit()
     before = client.get(f"/api/agents/{agent_id}").json()
     rejected = client.post(f"/api/agents/{agent_id}/redeploy", json=injected)
     assert rejected.status_code == 422, rejected.text

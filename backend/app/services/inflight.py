@@ -94,8 +94,6 @@ STARTUP_HOOKS: dict[str, tuple[str, ...] | str] = {
     "sweep_coding_runtime_jobs": (JOB,),
     "clear_stale_canary_actions": (CANARY_ACTION,),
     "reconcile_policy_changes": (POLICY_CHANGE,),
-    "local_exec.reap_orphan_containers":
-        "kills leftover studio exec containers + scratch dirs; transient, no ledger row",
     "start_auto_refresh": "starts the model-price refresh thread; restart-safe, no ledger row",
     "start_dlc_scheduler": (
         "starts the Agent-DLC tick thread (due watch runs, alert rules, expiry sweeps); "

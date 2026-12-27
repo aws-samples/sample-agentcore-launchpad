@@ -45,7 +45,6 @@ prompt.md
 data/*.db
 data/*.db-journal
 data/*.png
-data/exec-venv/
 config/launchpad.yaml
 
 # --- misc ---

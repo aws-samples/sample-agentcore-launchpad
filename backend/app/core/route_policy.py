@@ -30,7 +30,7 @@ billable AWS eval jobs, which revocation can still shut off per user.
 Amended by river 2026-08-11: **the whole console is member-reachable except user
 management** — every route that used to demand `ADMIN` (registry writes, knowledge
 bases, governance, evaluation datasets/evaluators, experiments, canaries, API keys,
-studio local exec, tools/demos, prices refresh) is now `MEMBER`; only `/api/users*`
+tools/demos, prices refresh) is now `MEMBER`; only `/api/users*`
 still requires an administrator. The `perm:*` entries keep their revocation
 semantics unchanged.
 Amended 2026-10-04 (issue #55): creating, editing and deleting AgentCore Memory
@@ -58,10 +58,6 @@ Consequences worth knowing before editing this table:
   404. `ADMIN` marks user/workspace management, announcement publication and
   the gateway's consent portal (it passes an operator-named IAM role);
   it does not generically mark "state changes".
-* The studio local-exec surface (`/api/execute*`, conversations writes) stays safe
-  in production through its own handler guard (`local_exec`, refused outright in
-  prod unless explicitly opted in) — that guard, not this table, is the real
-  boundary there.
 * Invoking an agent is deliberately `MEMBER` (`/api/agents/{id}/invoke`,
   `/api/registry/a2a-demo`): it is the same capability the Chat console gives
   every member, so gating it while Chat stays open would protect nothing.
@@ -254,21 +250,6 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/chat/{agent_id}/sessions/{session_id}/files"): MEMBER,
     ("GET", "/api/chat/{agent_id}/sessions/{session_id}/files/download"): MEMBER,
     ("POST", "/api/chat/{agent_id}/sessions/{session_id}/stop"): PERM_PROJECT_USE,
-    # ---- studio local-debug scaffolding: prod refuses these in the handler
-    # (local_exec guard) regardless of role ----
-    ("GET", "/api/conversations"): MEMBER,
-    ("POST", "/api/conversations"): PERM_PROJECT_USE,
-    ("GET", "/api/conversations/{session_id}"): MEMBER,
-    ("DELETE", "/api/conversations/{session_id}"): PERM_PROJECT_USE,
-    ("PUT", "/api/conversations/{session_id}/code"): PERM_PROJECT_USE,
-    ("GET", "/api/conversations/{session_id}/messages"): MEMBER,
-    ("POST", "/api/conversations/{session_id}/messages"): PERM_PROJECT_USE,
-    ("POST", "/api/conversations/{session_id}/messages/stream"): PERM_PROJECT_USE,
-    # ---- local code execution (also refused outright in prod; see local_exec) ----
-    ("POST", "/api/execute"): PERM_PROJECT_USE,
-    ("POST", "/api/execute/stream"): PERM_PROJECT_USE,
-    ("POST", "/api/fix-code/stream"): PERM_PROJECT_USE,
-    ("GET", "/api/generate-code/status"): MEMBER,
     # ---- registry skill sources become deployable code; the two staging
     # helpers ride the deploy permission because the create wizard needs them ----
     ("POST", "/api/agent-skills/import"): PERM_AGENT_DEPLOY,
@@ -1182,7 +1163,6 @@ UNREVIEWED_PREFIXES = (
     "/api/eval/",
     "/api/experiments",
     "/api/runtime-canaries",
-    "/api/conversations",
     "/api/observability/",
 )
 
@@ -1212,7 +1192,6 @@ PROJECT_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/costs/month-to-date"),
         ("GET", "/api/demos/browser/options"),
         ("GET", "/api/experiments/providers"),
-        ("GET", "/api/generate-code/status"),
         ("GET", "/api/governance/guardrail"),
         ("GET", "/api/governance/policy-generation/{generation_id}"),
         ("GET", "/api/identity/connections/templates"),

@@ -1,10 +1,7 @@
 """Projects phase 1 (design §5.5) for chat, feedback, issues and links: a preset chat
 turn is filed in the caller's project from inside the stream, a preset session id is
-never continued across projects, a channel turn runs as its link's project, the intent
-cache never serves one project's view to another, and Studio local-debug conversations
-stay inside the project that opened them."""
-
-import asyncio
+never continued across projects, a channel turn runs as its link's project, and the intent
+cache never serves one project's view to another."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,11 +11,9 @@ import app.routers.chat as chat_router
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.project_scope import current_project, project_context
 from app.main import create_app
-from app.models.conversation import CreateConversationRequest
 from app.models.ledger import Agent, ChatMessage, ChatSession, ShareLink
 from app.services import channels, intents
 from app.services.channels.base import Inbound
-from app.services.conversation_service import ConversationService
 from tests.conftest import TEST_PROJECT
 from tests.test_project_scope import _project
 
@@ -163,31 +158,3 @@ def test_the_intent_cache_is_keyed_by_project(monkeypatch):
         assert calls == ["alpha", TEST_PROJECT]  # the third call is alpha's cache hit
     finally:
         intents.reset_cache()
-
-
-# ── Studio local-debug conversations ──────────────────────────────────────────
-
-
-def test_studio_conversations_stay_in_the_project_that_opened_them(monkeypatch):
-    service = ConversationService()
-    monkeypatch.setattr(service, "_initialize_agent", lambda *a: None)
-    run = asyncio.run
-    with project_context("alpha"):
-        mine = run(service.create_session(CreateConversationRequest(generated_code="x")))
-    with project_context(TEST_PROJECT):
-        theirs = run(service.create_session(CreateConversationRequest(generated_code="x")))
-        listed = [s.session_id for s in run(service.get_sessions()).sessions]
-        assert listed == [theirs.session_id]
-        for call in (service.get_session_history, service.get_session_messages,
-                     service.delete_session):
-            with pytest.raises(ValueError, match="not found"):
-                run(call(mine.session_id))
-        with pytest.raises(ValueError, match="not found"):
-            run(service.send_message(mine.session_id, "hi"))
-        with pytest.raises(ValueError, match="not found"):
-            run(service.update_session_code(mine.session_id, "y"))
-    with project_context("alpha"):
-        assert run(service.get_session_history(mine.session_id)).session.session_id \
-            == mine.session_id
-    with project_context(None):  # unscoped housekeeping sees every session
-        assert len(run(service.get_sessions()).sessions) == 2

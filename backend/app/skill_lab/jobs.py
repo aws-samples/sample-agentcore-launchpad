@@ -27,7 +27,7 @@ from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.evaluation.queue import EvalRunQueue
 from app.services import creators, visibility
-from app.services.local_exec import kill_process_group
+from app.services.child_process import kill_process_group
 from app.services.visibility import Viewer
 from app.services.workspace import context_for_workspace
 from app.skill_lab import artifacts, runner, task_assets

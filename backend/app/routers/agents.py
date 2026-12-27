@@ -105,7 +105,13 @@ logger = logging.getLogger("launchpad.agents")
 
 router = APIRouter(prefix="/api", tags=["agents"])
 
-SUPPORTED_METHODS = {"harness", "zip_runtime", "container", "studio", "byoc"}
+# Creation methods a NEW agent may use. "studio" (the retired Strands Studio canvas) stays a
+# valid method of the agents that exist: they are read, invoked, evaluated, released,
+# re-published and deleted like any Runtime agent, but no new one is created.
+SUPPORTED_METHODS = {"harness", "zip_runtime", "container", "byoc"}
+RETIRED_STUDIO_METHOD = "studio"
+# what to use instead, best fit first (the console's copy names the same three)
+STUDIO_ALTERNATIVES = ("zip_runtime", "byoc", "harness")
 BYOC_PYTHON_VERSIONS = set(get_args(ByocPythonVersion))
 
 
@@ -471,6 +477,20 @@ def create_agent(
     )
 
 
+def _refuse_studio_create(spec: AgentSpec) -> None:
+    """422 ``agent.studio_retired`` for a new canvas agent, before any lookup or row."""
+    if spec.method != RETIRED_STUDIO_METHOD:
+        return
+    raise AppError(
+        "agent.studio_retired",
+        "the Strands Studio canvas is retired and creates no new agents — use "
+        "'zip_runtime' (a generated Strands agent), 'byoc' (your own Strands code, e.g. "
+        "a Graph or Swarm) or 'harness' (managed, no code) instead",
+        {"method": spec.method, "use": list(STUDIO_ALTERNATIVES)},
+        status_code=422,
+    )
+
+
 def start_create(
     db: Session, ws: WorkspaceScope, spec: AgentSpec, *, request: Request,
     creator: Creator | None, viewer: Viewer = Viewer.ALL,
@@ -482,6 +502,7 @@ def start_create(
     its quota and monthly budget. ``request`` carries that project (body project_id
     or X-Project) and the caller's identity. ``viewer`` decides which KB / memory
     pins the caller may use and whether a name holder's id is disclosed."""
+    _refuse_studio_create(spec)
     # the business project the agent is filed under (body project_id or X-Project),
     # validated before anything else — it becomes the request's project from here on
     project_id = agent_project.resolve_agent_project(

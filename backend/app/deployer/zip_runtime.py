@@ -218,8 +218,7 @@ def build_zip(
 
 
 # Studio's generated code references skills as os.path.join(_skills_dir, "<name>");
-# the runtime resolves that to Path(__file__).parent/"skills"/<name>. This is the
-# same emission pattern upstream extracts (agentcore_deployment_service.py).
+# the runtime resolves that to Path(__file__).parent/"skills"/<name>.
 _SKILL_REF_RE = re.compile(r'os\.path\.join\(\s*_skills_dir\s*,\s*"([a-z0-9-]+)"\s*\)')
 _SKILL_BUNDLE_MAX_BYTES = SKILL_BUNDLE_MAX_BYTES  # shared with the ingest producer
 
@@ -328,10 +327,8 @@ def bundle_skills_into(
     s3_client: Any = None,
 ) -> dict[str, Any]:
     """Method-agnostic core of ``bundle_skills``: download every APPROVED skill
-    referenced by ``code`` into ``dest_parent/skills/{name}/``. Shared by the
-    deploy-time packager (which gates on ``spec.method == "studio"``) and the
-    studio local-debug executor (which has no AgentSpec — it bundles skills into
-    the run's temp workdir so ``Path(__file__).parent/"skills"`` resolves them).
+    referenced by ``code`` into ``dest_parent/skills/{name}/``, where the canvas
+    code of a Studio agent resolves them (``Path(__file__).parent/"skills"``).
     Any skill issue logs + skips — never raises."""
     names = extract_skill_names(code)
     if not names:
@@ -469,10 +466,10 @@ def write_bundle_files(spec: AgentSpec, pkg_dir: Path) -> int:
 
 
 STUDIO_EXTRA_REQUIREMENTS = [
-    # studio's generator imports the strands_tools catalog (calculator, file_read,
+    # the stored canvas code imports the strands_tools catalog (calculator, file_read,
     # file_write, shell, current_time, http_request, editor, retrieve). Pinned: left
     # open it resolved strands-agents-tools 0.9.0 (2026-11-04), which removed
-    # calculator, current_time and others, so a fresh studio build failed at import.
+    # calculator, current_time and others, so a studio rebuild failed at import.
     STRANDS_TOOLS_REQUIREMENT,
 ]
 
@@ -541,7 +538,7 @@ def platform_requirements(
 
         return a2a_base_requirements() + tools_extra
     if method == "studio":
-        # The canvas bakes the model into its code and knows which providers its
+        # The canvas baked the model into its code and knew which providers its
         # nodes use, so it supplies its own extras via spec.requirements;
         # spec.model_source is inert for studio specs.
         extra = STUDIO_EXTRA_REQUIREMENTS

@@ -32,7 +32,6 @@ def test_defaults_are_unchanged():
     assert defaults["actor_model_id"] == "global.openai.gpt-6-luna"
     assert defaults["studio_fallback_model_id"] == "global.anthropic.claude-sonnet-5-5"
     assert defaults["claude_sdk_model_id"] == "global.anthropic.claude-sonnet-5-5"
-    assert defaults["codegen_model"] == "global.anthropic.claude-sonnet-5-5"
     assert defaults["skill_lab_judge_model_id"] == "global.openai.gpt-6.1-sol"
     assert defaults["skill_lab_target_model_id"] == "global.anthropic.claude-opus-5-5"
     assert defaults["skill_lab_codex_target_model_id"] == "global.openai.gpt-6.1-sol"
@@ -293,7 +292,7 @@ def test_bad_values_are_refused(client, restore_settings):
     assert client.put("/api/models/settings/judge_model_id",
                       json={"model_id": ""}).status_code == 400
     # Claude-only features refuse another family
-    wrong = client.put("/api/models/settings/codegen_model", json={"model_id": GLM})
+    wrong = client.put("/api/models/settings/claude_sdk_model_id", json={"model_id": GLM})
     assert wrong.status_code == 400 and "anthropic" in wrong.text
     # the judge fallback may be disabled
     ok = client.put("/api/models/settings/judge_fallback_model_id", json={"model_id": ""})

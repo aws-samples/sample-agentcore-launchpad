@@ -218,7 +218,7 @@ def _assert_accepts(method: str, row: Workspace) -> None:
     if row.id == DEFAULT_WORKSPACE_ID:
         # `default` mirrors settings, so it reads "registered" on a box where
         # `make bootstrap` never ran. The flows that legitimately work there —
-        # studio local debug, code generation, everything AWS-free — must keep
+        # everything AWS-free — must keep
         # working exactly as they did before workspaces existed. The gate is for
         # operator-registered workspaces awaiting their bootstrap job.
         return

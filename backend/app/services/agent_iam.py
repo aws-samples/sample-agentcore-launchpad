@@ -259,19 +259,16 @@ def model_resources(model_id: str, ctx: RoleContext) -> list[str]:
     return [f"arn:{ctx.partition}:bedrock:*::foundation-model/*"]
 
 
-# Strands Studio canvas flows carry their models on the nodes, not in
-# ``spec.model_id``: the publish sends none, so that field is always AgentSpec's
-# default and scoping the role to it silently refused every other model at
-# invoke. Provider strings and the node types that carry a model mirror
-# ``frontend/src/studio`` (``MANTLE_PROVIDER`` in lib/models.ts, the agent-node
-# filter in lib/graph-code-generator.ts); a node without a model id generates
-# the canvas fallback, ``studio_fallback_model_id()``.
+# A Strands Studio agent (the canvas is retired; its agents keep running) carries its
+# models on the nodes of ``spec.studio_flow``, not in ``spec.model_id``: that field is
+# always AgentSpec's default, and scoping the role to it refused every other model at
+# invoke. The provider strings and node types below are the stored flow's format; a node
+# without a model id was generated with the canvas fallback, ``studio_fallback_model_id()``.
 STUDIO_MODEL_NODE_TYPES = frozenset({"agent", "orchestrator-agent", "swarm"})
-# The canvas's own fallback (``DEFAULT_MODEL_ID`` in frontend/src/studio/lib/
-# models.ts), which deliberately does not follow the platform default: changing
-# it would silently change every existing flow's model-less nodes. Configurable as
-# settings.studio_fallback_model_id (env LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID) for
-# accounts without Claude; the console reads the same value from /api/models/defaults.
+# The model the canvas generated for a node that named none. It deliberately does not
+# follow the platform default: the model is baked into the agent's stored code, so this
+# must stay what the workspace generated with. settings.studio_fallback_model_id
+# (env LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID).
 
 
 def studio_fallback_model_id() -> str:

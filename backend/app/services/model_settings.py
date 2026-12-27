@@ -67,7 +67,6 @@ ROLES: tuple[Role, ...] = (
     Role("assistant_digest_model_id", allow_empty=True),
     Role("agent_default_model_id", needs_tools=True),
     Role("actor_model_id", probe="actor", needs_tools=True),
-    Role("codegen_model", families=("anthropic",)),
     Role("prompt_opt_default_model_id"),
     Role("studio_fallback_model_id", needs_tools=True),
     Role("claude_sdk_model_id", families=("anthropic",)),

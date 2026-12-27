@@ -358,9 +358,9 @@ def all_codes() -> dict[str, str]:
 def test_scan_finds_the_known_shapes():
     codes = all_codes()
     # a literal, a subclass's super().__init__, a module constant, a local
-    # tuple-unpacked code, an `*_error` tuple return, the AWS map
+    # tuple-unpacked code, the AWS map
     for code in ("agent.not_found", "registry.skill_invalid", "kb.has_attached_agents",
-                 "harness.context_window_exceeded", "studio.exec.disabled", "aws.throttled"):
+                 "harness.context_window_exceeded", "agent.studio_retired", "aws.throttled"):
         assert code in codes, code
 
 

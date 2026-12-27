@@ -1,4 +1,4 @@
-"""Studio artifact path: adapter wrap, bundle shim, API acceptance."""
+"""Studio artifact path: adapter wrap, bundle shim, legacy tool cleanup."""
 
 import ast
 import asyncio
@@ -8,7 +8,6 @@ import types
 
 import pytest
 
-import app.routers.agents as agents_router
 from app.schemas.agent import AgentSpec
 from app.templates.studio_agent import _drop_removed_tools, adapt_studio_code
 
@@ -40,26 +39,6 @@ def test_adapt_studio_code_wraps_for_agentcore(tmp_path):
     target = tmp_path / "adapted.py"
     target.write_text(adapted, encoding="utf-8")
     py_compile.compile(str(target), doraise=True)
-
-
-def test_platform_accepts_studio_artifact(client, monkeypatch):
-    launched: list[str] = []
-    monkeypatch.setattr(agents_router, "start_deploy_async", lambda jid: launched.append(jid))
-    res = client.post(
-        "/api/agents",
-        json={
-            "name": "studio-sample-agent",
-            "method": "studio",
-            "system_prompt": "Strands Studio generated agent",
-            "code": SAMPLE_STUDIO_CODE,
-        },
-    )
-    assert res.status_code == 202, res.text
-    body = res.json()
-    assert body["agent"]["method"] == "studio"
-    assert launched == [body["job_id"]]
-    spec = AgentSpec(**body["agent"]["spec"])
-    assert spec.code and "strands" in spec.code
 
 
 def test_generate_stage_uses_studio_code():

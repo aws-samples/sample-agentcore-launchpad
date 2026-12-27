@@ -16,7 +16,7 @@ from app.coding import watcher as coding_watcher
 from app.coding.install import sweep_interrupted_jobs as sweep_coding_runtime_jobs
 from app.coding.routers import router as coding_router
 from app.core.billing_policy import enforce_budget
-from app.core.config import get_settings
+from app.core.config import get_settings, retired_settings_in_use
 from app.core.db import init_db
 from app.core.errors import register_error_handlers
 from app.core.route_policy import bind_request_project, enforce_route_policy
@@ -53,15 +53,12 @@ from app.routers.budgets import router as budgets_router
 from app.routers.channels import console_router as channel_links_router
 from app.routers.channels import router as channels_router
 from app.routers.chat import router as chat_router
-from app.routers.codegen import router as codegen_router
 from app.routers.context_layer import router as context_layer_router
-from app.routers.conversations import router as conversations_router
 from app.routers.cost_tags import router as cost_tags_router
 from app.routers.custom_tools import router as custom_tools_router
 from app.routers.departments import router as departments_router
 from app.routers.dlc import router as dlc_router
 from app.routers.environments import router as environments_router
-from app.routers.execution import router as execution_router
 from app.routers.feedback import router as feedback_router
 from app.routers.fleet import router as fleet_router
 from app.routers.gateway_lambda import router as gateway_lambda_router
@@ -106,7 +103,7 @@ from app.routers.tools import router as tools_router
 from app.routers.users import router as users_router
 from app.routers.videos import router as videos_router
 from app.routers.workspaces import router as workspaces_router
-from app.services import byoc_uploads, local_exec
+from app.services import byoc_uploads
 from app.services.attachment_body import AttachmentBodyCap
 from app.services.governance import reconcile_policy_changes
 from app.services.model_prices import start_auto_refresh
@@ -183,6 +180,22 @@ def _warn_local_return_url(settings) -> bool:
     return True
 
 
+def _warn_retired_settings() -> bool:
+    """One warning per boot naming the settings this host still sets for removed features
+    (`core/config.RETIRED_SETTINGS`). They are ignored, whatever their value; the names
+    are enough to find and delete the lines. Returns whether it warned."""
+    names = retired_settings_in_use()
+    if not names:
+        return False
+    logging.getLogger("launchpad").warning(
+        "Ignoring settings of removed features: %s. The Strands Studio canvas, its local "
+        "execution and AI fix are retired; delete these lines from config/launchpad.yaml "
+        "or the environment (see docs/upgrade.md).",
+        ", ".join(names),
+    )
+    return True
+
+
 def _apply_model_overrides() -> None:
     """Console model choices (admin Models page) win over env — load them onto the
     cached Settings before any route reads a model id."""
@@ -202,6 +215,7 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     settings = get_settings()
     _assert_production_is_authenticated(settings)
     _warn_local_return_url(settings)
+    _warn_retired_settings()
     app = FastAPI(
         title=f"{settings.app_name} API",
         version=settings.version,
@@ -266,9 +280,6 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     app.include_router(chat_router)
     app.include_router(memory_router)  # read-only short-/long-term memory console
     app.include_router(memory_resources_router)  # memory resource lifecycle (create/delete)
-    app.include_router(execution_router)  # studio local-debug: run un-deployed code
-    app.include_router(conversations_router)  # studio local-debug: multi-turn chat
-    app.include_router(codegen_router)  # studio local-debug: AI fix (diagnose + repair)
     app.include_router(governance_router)
     app.include_router(observability_router)
     app.include_router(evaluation_router)
@@ -368,11 +379,6 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
             logging.getLogger("launchpad").info(
                 "reconciled %d interrupted Policy operation(s)",
                 len(reconciled_policy_changes),
-            )
-        reaped = local_exec.reap_orphan_containers()
-        if reaped:
-            logging.getLogger("launchpad").info(
-                "reaped %d orphaned studio exec container(s)", reaped
             )
         start_auto_refresh()  # periodic model-price refresh (real server only)
         # online update (OU-1): the updater's apply.result, interrupted prepare jobs

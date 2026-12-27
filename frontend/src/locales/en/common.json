@@ -2406,6 +2406,7 @@
     "skill_lab.attachment_path_conflict": "A generated task both declares an attached document and defines the same path inline.",
     "skill_lab.snapshot_exists": "This job already has an immutable input snapshot.",
     "agent.name_exists": "An agent with this name already exists",
+    "agent.studio_retired": "The Strands Studio canvas is retired and creates no new agents. Use Strands (generated code), Bring your own code (your own Graph or Swarm) or the managed Harness instead. Existing Studio agents keep working.",
     "agent.project_required": "A new agent must belong to a business project. Choose one.",
     "agent.project_not_found": "That project was not found in this workspace, or you are not a member of it.",
     "agent.project_mismatch": "The chosen project differs from the project this request runs in. Reload the page and choose again.",

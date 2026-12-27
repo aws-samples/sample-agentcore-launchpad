@@ -2406,6 +2406,7 @@
     "skill_lab.attachment_path_conflict": "某个生成的任务既声明了附件，又在同一路径内联定义了文件。",
     "skill_lab.snapshot_exists": "该作业已有不可变输入快照。",
     "agent.name_exists": "同名 Agent 已存在",
+    "agent.studio_retired": "Strands Studio 画布已下线，不能再创建新的智能体。请改用 Strands（平台生成代码）、自带代码（自己写的 Graph 或 Swarm）或托管 Harness。已有的 Studio 智能体不受影响。",
     "agent.project_required": "新智能体必须归属一个业务项目，请先选择项目。",
     "agent.project_not_found": "在这个工作空间中找不到该项目，或你不是该项目的成员。",
     "agent.project_mismatch": "所选项目与本次请求所在的项目不一致，请刷新页面后重新选择。",

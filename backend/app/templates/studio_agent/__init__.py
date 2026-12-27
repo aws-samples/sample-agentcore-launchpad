@@ -1,17 +1,16 @@
 """Studio artifact adaptation — platform contracts around studio-generated code.
 
-Studio canvas output is a standalone script: module-level setup (model config,
-MCP clients, custom tools), an ``async def main(user_input_arg, messages_arg)``
-that streams the answer to stdout, and an argparse ``__main__`` block. Rather
-than re-extracting sections from it (upstream's keyword-heuristic adapter drops
-MCP client definitions), the platform keeps the module VERBATIM, cuts the
-argparse block, and appends a BedrockAgentCoreApp entrypoint that drives
-``main()`` and captures its streamed stdout as the result.
+The Strands Studio canvas is retired, but the agents it built keep their stored
+code and are re-packaged from it by every redeploy, canary and rollback. That
+code is a standalone script: module-level setup (model config, MCP clients,
+custom tools), an ``async def main(user_input_arg, messages_arg)`` that streams
+the answer to stdout, and an argparse ``__main__`` block. The platform keeps the
+module VERBATIM, cuts the argparse block, and appends a BedrockAgentCoreApp
+entrypoint that drives ``main()`` and captures its streamed stdout as the result.
 
 Automatic system-prompt override for arbitrary studio code is intentionally
 NOT attempted (rewriting user code is unsafe); the shim exposes
-``launchpad_config_bundle()`` so studio authors can opt in — documented in
-docs/studio-integration.md.
+``launchpad_config_bundle()`` for code that opts in — see docs/studio-integration.md.
 
 The one edit made to the module is generator-owned: canvas code generated before
 0b380650 (2026-08-10) imports ``strands_tools.mem0_memory``, which the package
@@ -60,7 +59,7 @@ async def invoke(payload, context=None):
     prompt = str((payload or {}).get("prompt", "")).strip()
     attachments = (payload or {}).get("attachments")
     if attachments and not __LAUNCHPAD_STUDIO_NATIVE_INPUT__:
-        return {"error": "studio code lacks native attachments; regenerate and republish"}
+        return {"error": "this Studio agent's code predates native attachments"}
     if not prompt and not attachments:
         return {"error": "payload must include a non-empty 'prompt'"}
     if "main" not in globals():
