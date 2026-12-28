@@ -6,7 +6,6 @@ they send is only visible on the wire. This serves the four operations they use 
 """
 
 import json
-import re
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,16 +57,17 @@ def serve(monkeypatch):
         def do_POST(self):  # noqa: N802 — http.server's name
             size = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(size) or b"{}")
-            path = unquote(self.path)
-            if match := re.fullmatch(r"/memories/([^/]+)/events", path):
-                answer = service.create_event(match[1], body)
-            elif match := re.fullmatch(r"/memories/([^/]+)/actor/(.+)/sessions/([^/]+)", path):
-                answer = service.list_events(match[1], match[2], match[3], body)
-            elif match := re.fullmatch(r"/memories/([^/]+)/retrieve", path):
-                answer = service.retrieve(match[1], body)
-            else:
-                self.send_error(404, path)
-                return
+            # split before unquoting: an id may carry an encoded "/"
+            match [unquote(part) for part in self.path.split("/")]:
+                case ["", "memories", memory_id, "events"]:
+                    answer = service.create_event(memory_id, body)
+                case ["", "memories", memory_id, "actor", actor, "sessions", session]:
+                    answer = service.list_events(memory_id, actor, session, body)
+                case ["", "memories", memory_id, "retrieve"]:
+                    answer = service.retrieve(memory_id, body)
+                case _:
+                    self.send_error(404, self.path)
+                    return
             data = json.dumps(answer).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
