@@ -2406,6 +2406,10 @@
     "skill_lab.snapshot_exists": "该作业已有不可变输入快照。",
     "agent.name_exists": "同名 Agent 已存在",
     "agent.studio_retired": "Strands Studio 画布已下线，不能再创建新的智能体。请改用 Strands（平台生成代码）、自带代码（自己写的 Graph 或 Swarm）或托管 Harness。已有的 Studio 智能体不受影响。",
+    "agent.not_studio": "只有用 Strands Studio 画布创建的智能体才能这样重新部署。",
+    "agent.stored_spec_invalid": "这个智能体保存的设置不符合现在的校验规则。管理员可以用 scripts/migrate_pin_requirements.py 锁定它的依赖版本。",
+    "agent.studio_no_code": "这个 Studio 智能体没有保存代码，不能再次发布。",
+    "agent.studio_models_unresolved": "无法从代码中读出这个 Studio 智能体调用的全部模型。请在它的设置页填写后重新部署。",
     "agent.project_required": "新智能体必须归属一个业务项目，请先选择项目。",
     "agent.project_not_found": "在这个工作空间中找不到该项目，或你不是该项目的成员。",
     "agent.project_mismatch": "所选项目与本次请求所在的项目不一致，请刷新页面后重新选择。",
@@ -3034,6 +3038,7 @@
     "canary.already_running": "该 Agent 已有金丝雀正在运行。",
     "canary.candidate_empty": "候选版本必须有所改动。",
     "canary.candidate_invalid": "转换后的 Runtime 包缺少 main.py。",
+    "canary.candidate_models": "候选代码调用了智能体角色未授权的模型。请改为用这份代码重新部署该智能体。",
     "canary.dataset_required": "回放流量需要数据集。",
     "canary.dataset_unsupported": "该数据集不能作为金丝雀流量回放。",
     "canary.evaluator_categorical": "金丝雀比较的是数值分数——该评估器使用分类评分。",
@@ -12782,10 +12787,6 @@
           "name": "模拟用户（actor）",
           "desc": "在模拟人格评估运行中扮演用户；必须支持强制工具调用（tool choice）。"
         },
-        "studio_fallback_model_id": {
-          "name": "Studio 回退模型",
-          "desc": "仅用于已有的 Studio 智能体：当时画布为未指定模型的节点生成的模型。重新部署时 Agent 的执行角色按它授权，请保持创建时的取值。"
-        },
         "prompt_opt_default_model_id": {
           "name": "提示词优化",
           "desc": "实验中提示词优化的默认反思模型。"
@@ -15843,10 +15844,6 @@
         "prompt_opt_default_model_id": {
           "name": "提示词优化",
           "desc": "提示词推荐（优化）的默认模型。"
-        },
-        "studio_fallback_model_id": {
-          "name": "Studio 回退模型",
-          "desc": "仅用于已有的 Strands Studio 智能体：未指定模型的节点所用的模型。重新部署时按它给角色授权，请保持创建时的取值。"
         },
         "greenlight_steward_model_id": {
           "name": "Greenlight 助手",
@@ -19128,14 +19125,14 @@
     "createNotice": "Strands Studio 画布已下线。多智能体流程请用代码方式搭建：用 Strands 智能体调用其他智能体，或上传自己写的 Graph、Swarm 代码。已有的 Studio 智能体照常运行，仍在智能体列表中。",
     "openList": "打开智能体列表",
     "title": "Studio 智能体设置：{{name}}",
-    "note": "Strands Studio 画布已下线。这个智能体照常运行：对话、评估、金丝雀、版本与回滚都和以前一样。流程、提示词和模型已固定在下方生成的代码中，不能再在这里编辑。",
+    "note": "Strands Studio 画布已下线。这个智能体照常运行，对话、评估和版本都和以前一样。流程、提示词和模型已固定在下方生成的代码中，不能再在这里编辑。",
     "forward": "要继续开发，请打开已部署的代码，用“自带代码”方式新建一个智能体。没有原地转换：“转换”只适用于托管 Harness 智能体。",
     "openCode": "查看已部署的代码",
     "openByoc": "自带代码",
     "redeployTitle": "不改代码，重新部署",
-    "redeploySub": "用已保存的代码重新打包并发布新版本。这里没有列出的设置都保持不变。",
+    "redeploySub": "用已保存的代码和平台当前的依赖版本打包，并发布新版本。这里没有列出的设置都保持不变。",
     "keyLabel": "更换 {{name}}",
-    "keyHint": "留空则保留已保存的密钥。",
+    "keyHint": "留空则保留已保存的密钥。被更换的密钥会从这个智能体的设置中清除，请到服务商处作废它。回滚到更早的快照会恢复旧密钥。",
     "redeploy": "重新部署",
     "started": "正在重新部署 {{name}}",
     "deploying": "正在部署，完成后才能修改设置。",
@@ -19143,6 +19140,10 @@
     "codeSub": "画布当时生成、随智能体保存的代码，只读。",
     "noCode": "这个智能体没有保存生成的代码。",
     "copy": "复制",
-    "download": "下载"
+    "download": "下载",
+    "models": "代码调用的 Bedrock 模型，智能体的角色只授权这些：",
+    "modelsLabel": "代码调用的模型",
+    "modelsHint": "有些模型无法从代码中读出（{{places}}）。请填写准确的 Bedrock 模型 ID，用逗号分隔；不填的话，部署后调用会被拒绝。",
+    "blockedNoCode": "这个智能体没有保存代码，不能重新部署：部署会把它换成通用模板。它会照常运行；要修改请新建一个智能体。"
   }
 }

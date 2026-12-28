@@ -30,11 +30,10 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from app.core.config import get_settings
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.regions import partition_for_region
 from app.models.ledger import Agent
@@ -44,6 +43,7 @@ from app.schemas.agent import (
     byoc_model_target,
 )
 from app.schemas.strands_builder import uses_code_interpreter
+from app.services import studio_agents
 from app.services.workspace import WorkspaceContext
 from app.templates import agent_context_support, context_layer_support
 
@@ -259,67 +259,22 @@ def model_resources(model_id: str, ctx: RoleContext) -> list[str]:
     return [f"arn:{ctx.partition}:bedrock:*::foundation-model/*"]
 
 
-# A Strands Studio agent (the canvas is retired; its agents keep running) carries its
-# models on the nodes of ``spec.studio_flow``, not in ``spec.model_id``: that field is
-# always AgentSpec's default, and scoping the role to it refused every other model at
-# invoke. The provider strings and node types below are the stored flow's format; a node
-# without a model id was generated with the canvas fallback, ``studio_fallback_model_id()``.
-STUDIO_MODEL_NODE_TYPES = frozenset({"agent", "orchestrator-agent", "swarm"})
-# The model the canvas generated for a node that named none. It deliberately does not
-# follow the platform default: the model is baked into the agent's stored code, so this
-# must stay what the workspace generated with. settings.studio_fallback_model_id
-# (env LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID).
-
-
-def studio_fallback_model_id() -> str:
-    return get_settings().studio_fallback_model_id.strip()
-
-
-STUDIO_BEDROCK_PROVIDER = "AWS Bedrock"
-STUDIO_MANTLE_PROVIDER = "Amazon Bedrock (Mantle)"
-
-
-def studio_node_models(spec: AgentSpec) -> list[tuple[str, str]]:
-    """``(provider, model id)`` for every model-bearing node of a studio flow."""
-    if spec.method != "studio" or not isinstance(spec.studio_flow, dict):
-        return []
-    models: list[tuple[str, str]] = []
-    for node in spec.studio_flow.get("nodes") or []:
-        if not isinstance(node, dict) or node.get("type") not in STUDIO_MODEL_NODE_TYPES:
-            continue
-        data = node.get("data") if isinstance(node.get("data"), dict) else {}
-        provider = data.get("modelProvider") or STUDIO_BEDROCK_PROVIDER
-        model = data.get("modelId") or (
-            studio_fallback_model_id() if provider == STUDIO_BEDROCK_PROVIDER else ""
-        )
-        models.append((str(provider), str(model)))
-    return models
-
-
 def uses_mantle(spec: AgentSpec) -> bool:
     """Whether the agent calls Bedrock Mantle (its own IAM service)."""
-    return spec.model_source == "mantle" or any(
-        provider == STUDIO_MANTLE_PROVIDER for provider, _ in studio_node_models(spec)
-    )
+    if spec.method == studio_agents.METHOD:
+        return studio_agents.models(spec).mantle
+    return spec.model_source == "mantle"
 
 
 def allowed_model_resources(spec: AgentSpec, ctx: RoleContext) -> list[str]:
     """Union of `model_resources` over every model the spec permits, deduped in
     order. One entry for every method except byoc, whose ``allowed_models`` list
     may authorize several — each still scoped to its exact id, never widened —
-    and studio, which authorizes each native-Bedrock model its flow's nodes use. A
-    summarizing conversation manager's ``summary_model`` is authorized beside the
+    and studio, whose stored code names its models (none for a flow on OpenAI or Mantle
+    only). A summarizing conversation manager's ``summary_model`` is authorized beside the
     agent's own model."""
-    if spec.method == "studio":
-        ids = [m for provider, m in studio_node_models(spec) if provider == STUDIO_BEDROCK_PROVIDER]
-        resources: list[str] = []
-        # a flow with no Bedrock node (Mantle / OpenAI only) keeps the spec's id so
-        # the statement stays well-formed
-        for model_id in ids or [spec.model_id]:
-            for resource in model_resources(model_id, ctx):
-                if resource not in resources:
-                    resources.append(resource)
-        return resources
+    if spec.method == studio_agents.METHOD:
+        return _exact_model_resources(studio_agents.models(spec).bedrock, ctx)
     if spec.method != "byoc":
         resources = model_resources(spec.model_id, ctx)
         # the summarizing conversation manager calls its own (Bedrock) model (SB-1)
@@ -327,14 +282,19 @@ def allowed_model_resources(spec: AgentSpec, ctx: RoleContext) -> list[str]:
         if summary:
             resources = list(dict.fromkeys([*resources, *model_resources(summary, ctx)]))
         return resources
+    return _exact_model_resources(spec.allowed_model_ids, ctx)
+
+
+def _exact_model_resources(selections: Iterable[str], ctx: RoleContext) -> list[str]:
+    """The ARNs of literal model ids or ARNs (`byoc_model_target`), never a wildcard."""
     resources: list[str] = []
-    for selection in spec.allowed_model_ids:
+    for selection in selections:
         kind, model_id = byoc_model_target(selection)
         if selection.startswith("arn:"):
             partition = selection.split(":", 2)[1]
             resource = selection
         else:
-            partition = "aws"
+            partition = ctx.partition
             scope = f"{ctx.region}:{ctx.account_id}" if kind == "inference-profile" else "*:"
             resource = f"arn:{partition}:bedrock:{scope}:{kind}/{model_id}"
         if kind == "inference-profile":
@@ -679,16 +639,17 @@ def policy_document(
 
     # ---- models: scoped to the configured id(s); an MCP server is a tool that
     # calls no model, so it gets none ----
-    if spec.protocol != "mcp":
+    # an application inference profile authorizes against the profile and the models it
+    # routes to — the latter are already the spec's own resources
+    invokable = [] if spec.protocol == "mcp" else list(dict.fromkeys(
+        [*allowed_model_resources(spec, ctx), *ctx.inference_profile_arns]
+    ))
+    if invokable:
         statements.append({
             "Sid": "BedrockModels",
             "Effect": "Allow",
             "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-            # an application inference profile authorizes against the profile and the
-            # models it routes to — the latter are already the spec's own resources
-            "Resource": list(dict.fromkeys(
-                [*allowed_model_resources(spec, ctx), *ctx.inference_profile_arns]
-            )),
+            "Resource": invokable,
         })
 
     if spec.protocol != "mcp" and uses_mantle(spec):
@@ -1372,6 +1333,8 @@ def provision_execution_role(
         log(f"per-agent roles disabled — reusing shared execution role {arn}")
         return arn, "iam role reused · launchpad-base (shared)"
 
+    # the backstop of the same check at save time, for a job queued without it
+    studio_agents.require_publishable(spec)
     if iam is None:
         iam = workspace.client("iam")
     project_id = getattr(agent, "project_id", None)

@@ -3,7 +3,7 @@
  * that exist keep running from the code and flow stored in their spec, and what is not
  * drawn on the canvas — network, provider keys — still changes by a re-publish.
  */
-import type { AgentSpecInput } from "../api";
+import type { AgentSpecInput, StudioPublishView, StudioRedeployInput } from "../api";
 import type { UiVersion } from "../ui-version";
 import { editPath } from "./edit";
 
@@ -43,21 +43,29 @@ export function studioKeyNames(spec: StudioSpec): string[] {
 }
 
 /**
- * The spec a redeploy sends: the stored one as it is — code, flow, requirements, mounts,
- * inbound auth — with only the network (`undefined` = untouched, `""` = public) and the
- * keys that were typed in replaced. The route takes the whole spec, so leaving a field out
- * would reset it.
+ * The body of a redeploy: only what changes. The backend re-publishes the code, flow and
+ * settings it has stored — the page never sends them back, since what it read may have
+ * been masked. `networkId`: `undefined` = untouched, `""` = public.
  */
-export function studioRedeploySpec(
-  stored: StudioSpec,
-  change: { networkId?: string; keys?: Record<string, string> } = {},
-): AgentSpecInput {
+export function studioRedeployBody(
+  change: { networkId?: string; keys?: Record<string, string>; models?: string } = {},
+): StudioRedeployInput {
   const keys = Object.fromEntries(
     Object.entries(change.keys ?? {}).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v),
   );
+  const models = modelIds(change.models ?? "");
   return {
-    ...stored,
-    ...(Object.keys(keys).length ? { env: { ...stored.env, ...keys } } : {}),
     ...(change.networkId === undefined ? {} : { network: change.networkId ? { profile_id: change.networkId } : null }),
-  } as AgentSpecInput;
+    ...(Object.keys(keys).length ? { provider_keys: keys } : {}),
+    ...(models.length ? { allowed_models: models } : {}),
+  };
+}
+
+/** Model ids typed one per line or separated by commas. */
+export const modelIds = (text: string): string[] => [...new Set(text.split(/[\s,，]+/).filter(Boolean))];
+
+/** Why this agent cannot be redeployed as it is; null = it can. */
+export function studioBlocked(view: StudioPublishView | undefined, models: string): "noCode" | "models" | null {
+  if (view && !view.has_code) return "noCode";
+  return view?.unresolved.length && !modelIds(models).length ? "models" : null;
 }

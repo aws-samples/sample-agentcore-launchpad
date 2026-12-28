@@ -4,7 +4,7 @@ from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.assistant import purge as assistant_purge
@@ -22,7 +22,7 @@ from app.optimization import canary_harness, canary_infra, canary_service, servi
 from app.optimization.models import RUNTIME_CANARY_STAGES, Experiment, RuntimeCanary
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import AgentSpec
-from app.services import agent_access, creators, visibility
+from app.services import agent_access, creators, studio_agents, visibility
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
 from app.services.harness_convert import graft_config_bundle
@@ -45,7 +45,8 @@ def _out(row: RuntimeCanary) -> dict[str, Any]:
         "stage": row.stage,
         "stages": RUNTIME_CANARY_STAGES,
         # a canary's holds the candidate's whole spec
-        "artifacts": url_credentials.mask_value(url_credentials.mask_specs(row.artifacts)),
+        "artifacts": studio_agents.hide_keys_deep(
+            url_credentials.mask_value(url_credentials.mask_specs(row.artifacts))),
         "running_action": row.running_action,
         "progress": row.progress,
         "error": url_credentials.mask_text(row.error or "") or None,
@@ -250,7 +251,27 @@ def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
     })
     if agent.method == "studio" and candidate.code is not None:
         spec_data["code"] = candidate.code
-    spec = AgentSpec(**spec_data)
+    try:
+        spec = AgentSpec(**spec_data)
+    except ValidationError as exc:
+        raise AppError(
+            "canary.candidate_invalid",
+            "the candidate does not pass today's checks: "
+            + "; ".join(dict.fromkeys(error["msg"] for error in exc.errors())),
+            status_code=422,
+        ) from exc
+    if agent.method == studio_agents.METHOD:
+        studio_agents.require_code(spec)
+        # the candidate runs under production's role, which the canary does not touch
+        added = canary_infra.added_studio_models(agent, spec)
+        if added:
+            raise AppError(
+                "canary.candidate_models",
+                "the candidate's code calls models the agent's role does not grant: "
+                + ", ".join(added) + " — redeploy the agent with this code instead",
+                {"added": added},
+                status_code=422,
+            )
     if spec.source_harness:
         bundle = dict(spec.code_bundle or {})
         if "main.py" not in bundle:

@@ -312,9 +312,6 @@ class Settings(BaseSettings):
     # Default simulated-user (actor) model the console pre-selects for persona
     # scenarios; it must accept Converse forced tool choice (any / tool).
     actor_model_id: str = "global.openai.gpt-6-luna"
-    # Model of a node that names none in the stored flow of a Strands Studio agent (the
-    # canvas is retired): a redeploy scopes the agent's execution role to it.
-    studio_fallback_model_id: str = "global.anthropic.claude-sonnet-5-5"
     # Default of the Claude Agent SDK ("container") method — Claude models only.
     claude_sdk_model_id: str = "global.anthropic.claude-sonnet-5-5"
     # Model of the AWS Greenlight steward preset (app/greenlight_steward) when an
@@ -585,6 +582,8 @@ RETIRED_SETTINGS = frozenset({
     "studio_exec_memory_mb", "studio_exec_cpu_seconds", "studio_exec_max_processes",
     "studio_exec_max_file_mb", "studio_ai_fix_enabled",
     "codegen_backend", "codegen_model", "codegen_timeout_s", "codegen_max_repair_rounds",
+    # the model of canvas nodes that name none: read from each agent's stored code instead
+    "studio_fallback_model_id",
 })
 
 

@@ -77,12 +77,31 @@ export interface DeploymentInfo {
   ended_at: string | null;
 }
 
+/** What a redeploy of a Studio agent's stored code would do (`GET /api/agents/{id}`). */
+export interface StudioPublishView {
+  has_code: boolean;
+  /** the Bedrock models its code calls: exactly what the execution role will grant */
+  models: string[];
+  mantle: boolean;
+  /** places whose model could not be read from the code; the redeploy needs them named */
+  unresolved: string[];
+}
+
+/** `POST /api/agents/{id}/studio-redeploy`: what changes; the rest stays as stored. */
+export interface StudioRedeployInput {
+  network?: { profile_id: string } | null;
+  provider_keys?: Record<string, string>;
+  allowed_models?: string[];
+}
+
 export interface AgentInfo {
   id: string;
   name: string;
   /** Human label from `spec.display_name` (any language); null ⇒ show `name`. */
   display_name?: string | null;
   method: "harness" | "zip_runtime" | "container" | "studio" | "byoc" | "discovered_runtime";
+  /** single-agent read of a Studio agent only */
+  studio?: StudioPublishView;
   status: "draft" | "deploying" | "active" | "failed" | "deleted";
   arn: string | null;
   resource_id: string | null;
@@ -4837,8 +4856,6 @@ export interface ModelDefaults {
   architect_model_id: string;
   /** default simulated-user (actor) model of persona scenarios */
   actor_model_id: string;
-  /** existing Strands Studio agents: the model of their nodes that name none */
-  studio_fallback_model_id: string;
   /** Claude Agent SDK (container method) default */
   claude_sdk_model_id: string;
   /** AWS Greenlight steward preset install default */
@@ -7075,6 +7092,11 @@ export const api = {
   /** Config-bundle experiments of the workspace (summary projection). */
   listExperiments: () =>
     request<{ experiments: ExperimentSummary[] }>("/api/experiments"),
+  redeployStudioAgent: (id: string, body: StudioRedeployInput) =>
+    request<{ agent: AgentInfo; job_id: string; deployment_id: string }>(
+      `/api/agents/${encodeURIComponent(id)}/studio-redeploy`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   redeployAgent: (id: string, spec: AgentSpecInput) =>
     request<{ agent: AgentInfo; job_id: string; deployment_id: string }>(
       `/api/agents/${id}/redeploy`,

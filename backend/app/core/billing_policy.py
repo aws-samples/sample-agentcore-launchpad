@@ -110,6 +110,7 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("POST", f"{_AGENT}/inbound-auth"): FREE,
     ("POST", f"{_AGENT}/invoke"): Billable(SOURCE_INVOKE),
     ("POST", f"{_AGENT}/redeploy"): Billable(SOURCE_DEPLOY),
+    ("POST", f"{_AGENT}/studio-redeploy"): Billable(SOURCE_DEPLOY),
     # adopting the AWS console's prompt is a redeploy
     ("POST", f"{_AGENT}/prompt-drift/adopt"): Billable(SOURCE_DEPLOY),
     ("POST", f"{_AGENT}/release-bundles"): FREE,

@@ -2406,6 +2406,10 @@
     "skill_lab.snapshot_exists": "This job already has an immutable input snapshot.",
     "agent.name_exists": "An agent with this name already exists",
     "agent.studio_retired": "The Strands Studio canvas is retired and creates no new agents. Use Strands (generated code), Bring your own code (your own Graph or Swarm) or the managed Harness instead. Existing Studio agents keep working.",
+    "agent.not_studio": "Only an agent built on the Strands Studio canvas is redeployed this way.",
+    "agent.stored_spec_invalid": "This agent's stored settings do not pass today's checks. An administrator can pin its dependencies with scripts/migrate_pin_requirements.py.",
+    "agent.studio_no_code": "This Studio agent has no stored code, so it cannot be published again.",
+    "agent.studio_models_unresolved": "Not every model this Studio agent calls could be read from its code. Name them on its settings page and redeploy.",
     "agent.project_required": "A new agent must belong to a business project. Choose one.",
     "agent.project_not_found": "That project was not found in this workspace, or you are not a member of it.",
     "agent.project_mismatch": "The chosen project differs from the project this request runs in. Reload the page and choose again.",
@@ -3034,6 +3038,7 @@
     "canary.already_running": "A canary is already running for this agent.",
     "canary.candidate_empty": "The candidate must change something.",
     "canary.candidate_invalid": "The converted runtime bundle has no main.py.",
+    "canary.candidate_models": "The candidate's code calls models the agent's role does not allow. Redeploy the agent with this code instead.",
     "canary.dataset_required": "Replay traffic needs a dataset.",
     "canary.dataset_unsupported": "This dataset cannot be replayed as canary traffic.",
     "canary.evaluator_categorical": "A canary compares numeric scores — this evaluator rates on a categorical scale.",
@@ -12782,10 +12787,6 @@
           "name": "Simulated user (actor)",
           "desc": "Plays the user of a simulated-persona evaluation run; it must accept forced tool choice."
         },
-        "studio_fallback_model_id": {
-          "name": "Studio fallback",
-          "desc": "Existing Studio agents only: the model their canvas generated for a node that named none. A redeploy scopes the agent's execution role to it, so keep the value they were built with."
-        },
         "prompt_opt_default_model_id": {
           "name": "Prompt optimisation",
           "desc": "The default reflection model of an experiment's prompt optimisation."
@@ -15843,10 +15844,6 @@
         "prompt_opt_default_model_id": {
           "name": "Prompt optimisation",
           "desc": "Default model of the prompt recommendation (optimisation) provider."
-        },
-        "studio_fallback_model_id": {
-          "name": "Studio fallback",
-          "desc": "Existing Strands Studio agents only: the model of their nodes that name none. A redeploy grants the agent's role this model; keep the value they were built with."
         },
         "greenlight_steward_model_id": {
           "name": "Greenlight steward",
@@ -19128,14 +19125,14 @@
     "createNotice": "The Strands Studio canvas is retired. Build multi-agent flows in code: a Strands agent that calls other agents, or your own Graph or Swarm uploaded as code. Studio agents you already have keep running and stay in the agent list.",
     "openList": "Open the agent list",
     "title": "Studio agent settings: {{name}}",
-    "note": "The Strands Studio canvas is retired. This agent keeps running: chat, evaluation, canaries, versions and rollback work as before. Its flow, prompts and models can no longer be edited here; they are fixed in the generated code below.",
+    "note": "The Strands Studio canvas is retired. This agent keeps running, and chat, evaluation and versions work as before. Its flow, prompts and models can no longer be edited here; they are fixed in the generated code below.",
     "forward": "To keep developing it, open the deployed code and create a new agent from it with Bring your own code. There is no in-place conversion: Convert works on managed Harness agents only.",
     "openCode": "View the deployed code",
     "openByoc": "Bring your own code",
     "redeployTitle": "Redeploy without changing the code",
-    "redeploySub": "Rebuilds the package from the stored code and publishes a new version. Everything not listed here stays as it is.",
+    "redeploySub": "Builds the stored code with the platform's current package versions and publishes a new version. Everything not listed here stays as it is.",
     "keyLabel": "Replace {{name}}",
-    "keyHint": "Leave empty to keep the stored key.",
+    "keyHint": "Leave empty to keep the stored key. A replaced key is removed from this agent's settings; revoke it at the provider. Rolling back to an earlier snapshot brings the old key back.",
     "redeploy": "Redeploy",
     "started": "Redeploying {{name}}",
     "deploying": "A deployment is in progress. Settings unlock when it finishes.",
@@ -19143,6 +19140,10 @@
     "codeSub": "What the canvas generated, as stored with the agent. Read-only.",
     "noCode": "No generated code is stored for this agent.",
     "copy": "Copy",
-    "download": "Download"
+    "download": "Download",
+    "models": "Bedrock models the code calls; the agent's role will allow exactly these:",
+    "modelsLabel": "Models the code calls",
+    "modelsHint": "Not every model could be read from the code ({{places}}). Enter the exact Bedrock model ids, separated by commas; without them the calls would be refused after the deploy.",
+    "blockedNoCode": "This agent has no stored code, so it cannot be redeployed: a deploy would replace it with a generic template. It keeps running as it is; to change it, create a new agent."
   }
 }

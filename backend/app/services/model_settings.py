@@ -68,7 +68,6 @@ ROLES: tuple[Role, ...] = (
     Role("agent_default_model_id", needs_tools=True),
     Role("actor_model_id", probe="actor", needs_tools=True),
     Role("prompt_opt_default_model_id"),
-    Role("studio_fallback_model_id", needs_tools=True),
     Role("claude_sdk_model_id", families=("anthropic",)),
     # the AWS Greenlight steward preset (an agent loop with three inline functions)
     Role("greenlight_steward_model_id", needs_tools=True),

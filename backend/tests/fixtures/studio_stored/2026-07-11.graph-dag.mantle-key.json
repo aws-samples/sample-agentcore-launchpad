@@ -1,0 +1,138 @@
+{
+ "name": "flow-agent",
+ "method": "studio",
+ "system_prompt": "Strands Studio generated agent",
+ "code": "from strands import Agent, tool\nfrom strands.models import BedrockModel, CacheConfig\nfrom strands.multiagent import GraphBuilder\nfrom strands_tools import calculator, file_read, file_write, shell, current_time, mem0_memory\nimport json\nimport os\nimport asyncio\nimport argparse\nfrom strands.models.openai_responses import OpenAIResponsesModel\n\n# Planner Configuration\nplanner_model = OpenAIResponsesModel(\n    client_args={\n        \"api_key\": os.environ.get(\"BEDROCK_API_KEY\"),\n        \"base_url\": \"https://bedrock-mantle.us-east-1.api.aws/openai/v1\"\n    },\n    model_id=\"openai.gpt-5.6-terra\",\n    params={\n        \"max_output_tokens\": 4000,\n        \"temperature\": 0.7,\n    }\n)\n\nplanner = Agent(\n    name=\"Planner\",\n    model=planner_model,\n    system_prompt=\"\"\"You are a planning agent. Break the user request into a research plan.\"\"\",\n    callback_handler=None\n)\n\n# Researcher Configuration\nresearcher_model = BedrockModel(\n    model_id=\"global.anthropic.claude-sonnet-4-6\",\n    temperature=0.7,\n    max_tokens=4000\n)\n\nresearcher = Agent(\n    name=\"Researcher\",\n    model=researcher_model,\n    system_prompt=\"\"\"You are a research agent. Execute the research plan you receive and report findings.\"\"\",\n    callback_handler=None\n)\n\n# Reviewer Configuration\nreviewer_model = BedrockModel(\n    model_id=\"global.anthropic.claude-sonnet-4-6\",\n    temperature=0.7,\n    max_tokens=4000\n)\n\nreviewer = Agent(\n    name=\"Reviewer\",\n    model=reviewer_model,\n    system_prompt=\"\"\"You are a review agent. Critically review the plan you receive and point out gaps.\"\"\",\n    callback_handler=None\n)\n\n# Graph Construction\nbuilder = GraphBuilder()\n\nbuilder.add_node(planner, \"planner\")\nbuilder.add_node(researcher, \"researcher\")\nbuilder.add_node(reviewer, \"reviewer\")\n\nbuilder.add_edge(\"planner\", \"researcher\")\nbuilder.add_edge(\"planner\", \"reviewer\")\n\nbuilder.set_entry_point(\"planner\")\n\n# Build the graph\ngraph = builder.build()\n\n# Main execution\nasync def main(user_input_arg: str = None, messages_arg: str = None):\n    # User input from command-line arguments with priority: --messages > --user-input > default\n    if messages_arg is not None and messages_arg.strip():\n        try:\n            messages_list = json.loads(messages_arg)\n            user_input = messages_list\n        except (json.JSONDecodeError, KeyError, TypeError):\n            user_input = \"Hello, how can you help me?\"\n    elif user_input_arg is not None and user_input_arg.strip():\n        user_input = user_input_arg.strip()\n    else:\n        user_input = \"Hello, how can you help me?\"\n\n    # Execute graph\n    result = graph(user_input)\n\n    # Output results\n    print(f\"Status: {result.status}\")\n    print(f\"Execution order: {[node.node_id for node in result.execution_order]}\")\n    print(f\"Total nodes: {result.total_nodes}\")\n    print(f\"Completed nodes: {result.completed_nodes}\")\n    print(f\"Failed nodes: {result.failed_nodes}\")\n    print(f\"Execution time: {result.execution_time}ms\")\n\n    # Print individual node results\n    for node_id, node_result in result.results.items():\n        print(f\"\\n=== {node_id} ===\")\n        print(str(node_result.result))\n\n    return str(result)\n\nif __name__ == \"__main__\":\n    parser = argparse.ArgumentParser(description='Execute Strands Graph')\n    parser.add_argument('--user-input', type=str, help='User input prompt')\n    parser.add_argument('--messages', type=str, help='JSON string of conversation messages')\n\n    args = parser.parse_args()\n\n    user_input_param = args.user_input\n    messages_param = args.messages\n\n    asyncio.run(main(user_input_param, messages_param))",
+ "memory": {
+  "short_term": false,
+  "long_term": false
+ },
+ "studio_flow": {
+  "nodes": [
+   {
+    "id": "input-1006",
+    "type": "input",
+    "position": {
+     "x": 40,
+     "y": 120
+    },
+    "data": {
+     "label": "User Input",
+     "inputType": "user-prompt"
+    }
+   },
+   {
+    "id": "agent-A006",
+    "type": "agent",
+    "position": {
+     "x": 360,
+     "y": 100
+    },
+    "data": {
+     "label": "Planner",
+     "modelProvider": "Amazon Bedrock (Mantle)",
+     "modelId": "openai.gpt-5.6-terra",
+     "modelName": "openai.gpt-5.6-terra",
+     "systemPrompt": "You are a planning agent. Break the user request into a research plan.",
+     "temperature": 0.7,
+     "maxTokens": 4000,
+     "streaming": false,
+     "region": "us-east-1",
+     "baseUrl": "https://bedrock-mantle.us-east-1.api.aws/openai/v1",
+     "apiKey": "bk-old-node-key"
+    }
+   },
+   {
+    "id": "agent-B006",
+    "type": "agent",
+    "position": {
+     "x": 200,
+     "y": 380
+    },
+    "data": {
+     "label": "Researcher",
+     "modelProvider": "AWS Bedrock",
+     "modelId": "global.anthropic.claude-sonnet-4-6",
+     "modelName": "Claude Sonnet 4.6",
+     "systemPrompt": "You are a research agent. Execute the research plan you receive and report findings.",
+     "temperature": 0.7,
+     "maxTokens": 4000,
+     "streaming": false
+    }
+   },
+   {
+    "id": "agent-C006",
+    "type": "agent",
+    "position": {
+     "x": 540,
+     "y": 380
+    },
+    "data": {
+     "label": "Reviewer",
+     "modelProvider": "AWS Bedrock",
+     "modelId": "global.anthropic.claude-sonnet-4-6",
+     "modelName": "Claude Sonnet 4.6",
+     "systemPrompt": "You are a review agent. Critically review the plan you receive and point out gaps.",
+     "temperature": 0.7,
+     "maxTokens": 4000,
+     "streaming": false
+    }
+   },
+   {
+    "id": "output-3006",
+    "type": "output",
+    "position": {
+     "x": 380,
+     "y": 620
+    },
+    "data": {
+     "label": "Output"
+    }
+   }
+  ],
+  "edges": [
+   {
+    "id": "e-1006-A006",
+    "source": "input-1006",
+    "target": "agent-A006",
+    "sourceHandle": "output",
+    "targetHandle": "user-input"
+   },
+   {
+    "id": "e-A006-B006",
+    "source": "agent-A006",
+    "target": "agent-B006",
+    "sourceHandle": "output",
+    "targetHandle": "user-input"
+   },
+   {
+    "id": "e-A006-C006",
+    "source": "agent-A006",
+    "target": "agent-C006",
+    "sourceHandle": "output",
+    "targetHandle": "user-input"
+   },
+   {
+    "id": "e-B006-3006",
+    "source": "agent-B006",
+    "target": "output-3006",
+    "sourceHandle": "output",
+    "targetHandle": "input"
+   },
+   {
+    "id": "e-C006-3006",
+    "source": "agent-C006",
+    "target": "output-3006",
+    "sourceHandle": "output",
+    "targetHandle": "input"
+   }
+  ],
+  "graphMode": true
+ },
+ "requirements": [
+  "strands-agents[openai]"
+ ],
+ "env": {
+  "BEDROCK_API_KEY": "bk-old-node-key"
+ }
+}

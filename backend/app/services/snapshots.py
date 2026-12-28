@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core import url_credentials
 from app.core.errors import NotFoundError
 from app.models.ledger import Agent, SpecSnapshot
+from app.services import studio_agents
 
 # Top-level spec field -> the group the console labels it with.
 _GROUPS = {
@@ -83,7 +84,7 @@ def snapshot_out(snap: SpecSnapshot, *, with_spec: bool) -> dict[str, Any]:
         "created_at": snap.created_at.isoformat() if snap.created_at else None,
     }
     if with_spec:
-        out["spec"] = url_credentials.mask_spec(snap.spec)
+        out["spec"] = studio_agents.hide_keys(url_credentials.mask_spec(snap.spec))
     return out
 
 

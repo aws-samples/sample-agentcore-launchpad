@@ -30,7 +30,6 @@ def test_defaults_are_unchanged():
     assert defaults["assistant_model_id"] == "global.openai.gpt-6.1-sol"
     assert defaults["architect_model_id"] == "global.openai.gpt-6-astra"
     assert defaults["actor_model_id"] == "global.openai.gpt-6-luna"
-    assert defaults["studio_fallback_model_id"] == "global.anthropic.claude-sonnet-5-5"
     assert defaults["claude_sdk_model_id"] == "global.anthropic.claude-sonnet-5-5"
     assert defaults["skill_lab_judge_model_id"] == "global.openai.gpt-6.1-sol"
     assert defaults["skill_lab_target_model_id"] == "global.anthropic.claude-opus-5-5"
@@ -181,20 +180,7 @@ def test_architect_install_default_follows_settings(settings):
     assert options.model_id == GLM and options.reasoning_effort is None
 
 
-# ── studio canvas fallback / Claude Agent SDK ───────────────────────────────
-
-
-def test_studio_fallback_follows_settings(settings):
-    from app.schemas.agent import AgentSpec
-    from app.services import agent_iam
-
-    flow = {"nodes": [{"id": "a", "type": "agent", "data": {}}], "edges": []}
-    spec = AgentSpec(name="flow-agent", method="studio", code="print(1)", system_prompt="p",
-                     studio_flow=flow)
-    assert agent_iam.studio_node_models(spec) == [
-        ("AWS Bedrock", "global.anthropic.claude-sonnet-5-5")]
-    settings(studio_fallback_model_id=GLM)
-    assert agent_iam.studio_node_models(spec) == [("AWS Bedrock", GLM)]
+# ── Claude Agent SDK ─────────────────────────────────────────────────────────
 
 
 def test_claude_sdk_default_follows_settings(settings):
@@ -434,13 +420,13 @@ def test_deepseek_and_kimi_agents_build_on_every_path(model_id):
                        "data": {"modelProvider": "AWS Bedrock", "modelId": model_id}}]}
     studio = AgentSpec(name="ds-flow", method="studio", code="print(1)", system_prompt="p",
                        studio_flow=flow)
-    assert agent_iam.studio_node_models(studio) == [("AWS Bedrock", model_id)]
+    assert agent_iam.allowed_model_resources(studio, ctx) == resources
 
 
 def test_deepseek_r1_is_refused_for_tool_roles_only(client, restore_settings):
     r1 = "us.deepseek.r1-v1:0"
     for field in ("agent_default_model_id", "assistant_model_id", "actor_model_id",
-                  "architect_model_id", "studio_fallback_model_id"):
+                  "architect_model_id"):
         bad = client.put(f"/api/models/settings/{field}", json={"model_id": r1})
         assert bad.status_code == 400 and "tool use" in bad.text, field
     for field in ("platform_model_id", "judge_model_id", "prompt_opt_default_model_id"):

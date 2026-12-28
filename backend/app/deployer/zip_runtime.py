@@ -423,10 +423,12 @@ def _generate_code(spec: AgentSpec) -> tuple[str, str]:
         # harness conversion: the bundle's main.py is already the entrypoint
         # (config-bundle contract grafted at convert time)
         return spec.code_bundle["main.py"], "harness export bundle"
-    if spec.method == "studio" and spec.code:
+    if spec.method == "studio":
+        from app.services.studio_agents import require_code
         from app.templates.studio_agent import adapt_studio_code
 
-        return adapt_studio_code(spec.code), "studio artifact (adapted)"
+        require_code(spec)  # never the generic template below in its place
+        return adapt_studio_code(spec.code or ""), "studio artifact (adapted)"
     if spec.protocol == "a2a":
         from app.templates.strands_a2a_agent import render_a2a_main_py
 

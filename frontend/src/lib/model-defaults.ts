@@ -27,7 +27,6 @@ export const STATIC_MODEL_DEFAULTS: Readonly<ModelDefaults> = Object.freeze({
   assistant_model_id: "global.openai.gpt-6.1-sol",
   architect_model_id: "global.openai.gpt-6-astra",
   actor_model_id: "global.openai.gpt-6-luna",
-  studio_fallback_model_id: "global.anthropic.claude-sonnet-5-5",
   claude_sdk_model_id: "global.anthropic.claude-sonnet-5-5",
   greenlight_steward_model_id: "global.openai.gpt-6.1-sol",
   agent_default_model_id: "global.moonshotai.kimi-k3",

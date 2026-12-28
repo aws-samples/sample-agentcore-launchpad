@@ -46,6 +46,7 @@ _PINNED_RE = re.compile(
     re.VERBOSE,
 )
 
+_BARE_RE = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,\s-]+\])?")
 _COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -134,6 +135,26 @@ def assert_all_pinned(entries: list[str]) -> None:
         f"installs the same thing: {listed} {'is' if len(loose) == 1 else 'are'} "
         f"not pinned — {REQUIRED_FORM}"
     )
+
+
+def pin_to_platform(entries: list[str], platform: list[str]) -> list[str]:
+    """Bare ``name[extras]`` entries pinned to the version the platform itself installs.
+
+    A build takes both lists, so a bare entry for a project the platform pins could never
+    resolve to anything else: writing the pin down changes no build. Entries with a
+    specifier, a marker or a project the platform does not pin are returned as they are.
+    """
+    versions = {
+        _canonical(match["name"]): match["version"]
+        for match in (_PINNED_RE.match(_strip_marker(line)) for line in platform)
+        if match and "*" not in match["version"]
+    }
+    out: list[str] = []
+    for entry in entries:
+        bare = _is_safe_requirement_line(entry) and _BARE_RE.fullmatch(entry.strip())
+        version = versions.get(_canonical(bare["name"])) if bare else None
+        out.append(f"{entry.strip()}=={version}" if version else entry)
+    return out
 
 
 # ---------------------------------------------------------------------------

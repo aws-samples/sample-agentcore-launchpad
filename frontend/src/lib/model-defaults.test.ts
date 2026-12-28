@@ -40,7 +40,6 @@ const CONFIGURED: ModelDefaults = {
   assistant_model_id: "global.zai.glm-5.3",
   agent_default_model_id: "us.amazon.nova-pro-v1:0",
   claude_sdk_model_id: "global.anthropic.claude-sonnet-4-6",
-  studio_fallback_model_id: "us.amazon.nova-lite-v1:0",
 };
 
 afterEach(() => {

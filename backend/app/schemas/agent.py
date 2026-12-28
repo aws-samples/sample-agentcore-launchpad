@@ -11,7 +11,7 @@ from app.core.config import Settings, get_settings
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.delegation import Delegation, check_delegation
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
-from app.schemas.requirements import assert_all_pinned, assert_plain_ranges
+from app.schemas.requirements import assert_all_pinned, assert_plain_ranges, pin_to_platform
 from app.schemas.runtime_config import (
     DEFAULT_CPU_ARCHITECTURE,
     RUNTIME_CONFIG_METHODS,
@@ -699,7 +699,9 @@ ByocPythonVersion = Literal["PYTHON_3_10", "PYTHON_3_11", "PYTHON_3_12", "PYTHON
 # in the execution role's bedrock:InvokeModel statement, so the bound is an IAM
 # policy-size sanity cap, not a model catalogue.
 BYOC_ALLOWED_MODELS_MAX = 20
-INFERENCE_PROFILE_PREFIXES = ("global.", "us.", "eu.", "apac.", "us-gov.")
+INFERENCE_PROFILE_PREFIXES = (
+    "global.", "us.", "eu.", "apac.", "us-gov.", "jp.", "au.", "ca.",
+)
 _BYOC_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]*$")
 _BYOC_MODEL_ARN_RE = re.compile(
     r"^arn:aws(?:-cn|-us-gov)?:bedrock:[a-z0-9-]+:(?P<account>\d{12})?:"
@@ -994,6 +996,12 @@ class AgentSpec(BaseModel):
     # the graph {nodes, edges, graphMode} of an agent built on the retired Strands Studio
     # canvas: kept as stored, and read to scope the execution role to the nodes' models
     studio_flow: dict[str, Any] | None = None
+    # studio only: exact Bedrock model ids its stored code calls but does not show
+    # (services/studio_agents.models), granted beside the ones that can be read from it
+    allowed_models: list[str] | None = Field(
+        default=None, min_length=1, max_length=BYOC_ALLOWED_MODELS_MAX,
+        exclude_if=lambda v: v is None,
+    )
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     guardrail: GuardrailConfig = Field(default_factory=GuardrailConfig)
     env: dict[str, str] = Field(default_factory=dict)
@@ -1430,6 +1438,38 @@ class AgentSpec(BaseModel):
                 raise ValueError(
                     f"allowed_tools entry {pattern!r} must match '*' or '@?name(/tool)?'"
                 )
+        return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _studio_requirements(cls, data: Any) -> Any:
+        """The Studio canvas stored a bare ``strands-agents[openai]`` and left its version
+        to the platform's own strands-agents pin. Stored specs, snapshots and bundles
+        still carry it, so it is written down here, where every one of them is read."""
+        if not isinstance(data, dict) or data.get("method") != "studio":
+            return data
+        entries = data.get("requirements")
+        if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+            return data
+        from app.templates.strands_agent import base_requirements  # imports this module
+
+        return {**data, "requirements": pin_to_platform(entries, base_requirements())}
+
+    @model_validator(mode="after")
+    def _allowed_models_shape(self) -> "AgentSpec":
+        if self.allowed_models is None:
+            return self
+        if self.method != "studio":
+            raise ValueError(
+                "allowed_models applies to existing studio agents only — byoc has its own "
+                "byoc.allowed_models"
+            )
+        cleaned = list(dict.fromkeys(model_id.strip() for model_id in self.allowed_models))
+        for model_id in cleaned:
+            _, target = byoc_model_target(model_id)
+            if "." not in target:
+                raise ValueError(f"allowed_models: {model_id!r} is not a Bedrock model id")
+        self.allowed_models = cleaned
         return self
 
     @model_validator(mode="after")

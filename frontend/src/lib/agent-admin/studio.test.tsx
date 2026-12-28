@@ -15,7 +15,7 @@ import { StudioAgentSettings } from "../../v2/pages/agents/StudioAgentSettings";
 import { hostedGroups } from "../../v3/nav";
 import type { AgentInfo } from "../api";
 import { editPath } from "./edit";
-import { isRetiredStudioLink, retiredStudioTarget, studioKeyNames, studioRedeploySpec } from "./studio";
+import { isRetiredStudioLink, modelIds, retiredStudioTarget, studioBlocked, studioKeyNames, studioRedeployBody } from "./studio";
 
 vi.mock("../../auth/auth-context", async (load) => ({
   ...(await load<object>()),
@@ -93,7 +93,7 @@ describe("no entrance is left", () => {
     const strings = (node: unknown, path = ""): [string, string][] =>
       typeof node === "string" ? [[path, node]] :
         Object.entries(node as object).flatMap(([k, v]) => strings(v, path ? `${path}.${k}` : k));
-    const allowed = /^(studioRetired\.|topbar\.labGuideTitle$|apiErrors\.agent\.(studio_retired|inbound_auth_unsupported)$|evalPage\.newRun\.sub$|canaryPage\.candidateCode|v2\.pipelines\.ac\.method\.studio$|v2\.usage\.source\.|v2\.budgets\.turnEstimateHint$|v[23]\.models\.role\.studio_fallback_model_id\.|v3\.agent\.editMenu\.studio$)/;
+    const allowed = /^(studioRetired\.|topbar\.labGuideTitle$|apiErrors\.agent\.(studio_\w+|not_studio|inbound_auth_unsupported)$|evalPage\.newRun\.sub$|canaryPage\.candidateCode|v2\.pipelines\.ac\.method\.studio$|v2\.usage\.source\.|v2\.budgets\.turnEstimateHint$|v3\.agent\.editMenu\.studio$)/;
     for (const tree of [en, zh]) {
       const left = strings(tree).filter(([key, text]) => /studio/i.test(text) && !allowed.test(key));
       expect(left).toEqual([]);
@@ -101,21 +101,24 @@ describe("no entrance is left", () => {
   });
 });
 
-describe("studioRedeploySpec", () => {
-  it("sends the stored spec as it is when nothing was changed", () => {
-    expect(studioRedeploySpec(SPEC)).toEqual(SPEC);
-    expect(studioRedeploySpec(SPEC, { keys: { OPENAI_API_KEY: "  " } })).toEqual(SPEC);
-  });
-
-  it("changes only the network, and public is an explicit null", () => {
-    expect(studioRedeploySpec(SPEC, { networkId: "np-2" })).toEqual({ ...SPEC, network: { profile_id: "np-2" } });
-    expect(studioRedeploySpec(SPEC, { networkId: "" })).toEqual({ ...SPEC, network: null });
-  });
-
-  it("rotates a key and keeps the rest of env", () => {
-    expect(studioRedeploySpec(SPEC, { keys: { OPENAI_API_KEY: " new " } })).toEqual({
-      ...SPEC, env: { OPENAI_API_KEY: "new", OTHER: "x" },
+describe("studioRedeployBody", () => {
+  it("names only what changes, never the stored code or flow", () => {
+    expect(studioRedeployBody()).toEqual({});
+    expect(studioRedeployBody({ keys: { OPENAI_API_KEY: "  " }, models: " " })).toEqual({});
+    expect(studioRedeployBody({ networkId: "np-2", keys: { OPENAI_API_KEY: " new " }, models: "a.b, c.d\na.b" })).toEqual({
+      network: { profile_id: "np-2" }, provider_keys: { OPENAI_API_KEY: "new" }, allowed_models: ["a.b", "c.d"],
     });
+    expect(studioRedeployBody({ networkId: "" })).toEqual({ network: null });
+    expect(modelIds("a.b，c.d")).toEqual(["a.b", "c.d"]);
+  });
+
+  it("is blocked without code, and until unread models are named", () => {
+    const view = { has_code: true, models: [], mantle: false, unresolved: [] as string[] };
+    expect(studioBlocked(view, "")).toBeNull();
+    expect(studioBlocked(undefined, "")).toBeNull();
+    expect(studioBlocked({ ...view, has_code: false }, "a.b")).toBe("noCode");
+    expect(studioBlocked({ ...view, unresolved: ["line 2"] }, " ")).toBe("models");
+    expect(studioBlocked({ ...view, unresolved: ["line 2"] }, "a.b")).toBeNull();
   });
 });
 
@@ -153,6 +156,26 @@ describe("a Studio agent's settings page", () => {
       expect(html).toContain(`data-testid="${id}"`);
     }
     expect(html).not.toContain('value="old"');
+  });
+
+  const submit = (html: string) => html.match(/<button[^>]*data-testid="v2-studio-redeploy-submit"[^>]*>/)?.[0] ?? "";
+  const view = { has_code: true, models: ["global.anthropic.claude-sonnet-5"], mantle: false, unresolved: [] };
+
+  it("shows the models the role will allow", async () => {
+    const html = await render("en", { studio: view });
+    expect(html).toContain("global.anthropic.claude-sonnet-5");
+    expect(html).not.toContain("v2-studio-models-input");
+    expect(submit(html)).not.toMatch(/ disabled/);
+  });
+
+  it("asks for models it could not read, and says why it will not publish without code", async () => {
+    const unread = await render("en", { studio: { ...view, unresolved: ["line 2: an Agent names no model"] } });
+    expect(unread).toContain("v2-studio-models-input");
+    expect(unread).toContain("line 2: an Agent names no model");
+    expect(submit(unread)).toMatch(/ disabled/);
+    const empty = await render("zh-CN", { studio: { ...view, has_code: false, models: [] } });
+    expect(empty).toContain("没有保存代码，不能重新部署");
+    expect(submit(empty)).toMatch(/ disabled/);
   });
 
   it("locks the settings while a deploy runs and says so when no code is stored", async () => {

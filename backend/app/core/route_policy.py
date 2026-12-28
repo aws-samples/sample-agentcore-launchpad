@@ -166,6 +166,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/agents/{agent_id}/snapshots/{seq}"): MEMBER,
     ("POST", "/api/agents/{agent_id}/snapshots/{seq}/rollback"): PERM_AGENT_DEPLOY,
     ("POST", "/api/agents/{agent_id}/inbound-auth"): PERM_AGENT_DEPLOY,
+    ("POST", "/api/agents/{agent_id}/studio-redeploy"): PERM_AGENT_DEPLOY,
     ("POST", "/api/agents/{agent_id}/invoke"): PERM_PROJECT_USE,  # parity with Chat
     ("GET", "/api/jobs/{job_id}"): MEMBER,
     # ---- system-managed presets: status is a ledger read; install/repair and
@@ -1040,6 +1041,7 @@ PROD_PROTECTED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/agents/{agent_id}"),
         ("POST", "/api/agents/{agent_id}/convert"),
         ("POST", "/api/agents/{agent_id}/redeploy"),  # edit = redeploy
+        ("POST", "/api/agents/{agent_id}/studio-redeploy"),
         # adopting the AWS console's prompt re-publishes through the same path
         ("POST", "/api/agents/{agent_id}/prompt-drift/adopt"),
         ("POST", "/api/agents/{agent_id}/inbound-auth"),  # re-publishes the runtime

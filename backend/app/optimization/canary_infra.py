@@ -23,6 +23,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.deployer.environment import runtime_environment
 from app.deployer.filesystem import filesystem_configurations
 from app.deployer.network import spec_vpc
@@ -38,7 +40,7 @@ from app.deployer.zip_runtime import (
     write_bundle_files,
 )
 from app.schemas.agent import AgentSpec
-from app.services import agent_iam
+from app.services import agent_iam, studio_agents
 from app.services.agentcore import runtime as rt
 from app.services.workspace import WorkspaceContext
 
@@ -165,9 +167,22 @@ def _granted_agents(spec: dict[str, Any]) -> tuple[Any, list[tuple[Any, ...]]]:
     return allow, tools
 
 
+def added_studio_models(agent: Any, spec: AgentSpec | dict[str, Any]) -> list[str]:
+    """The models a Studio candidate's code calls beyond the running agent's; [] for any
+    other method, and when either spec no longer parses (the build says why)."""
+    live = getattr(agent, "spec", None) or {}
+    if live.get("method") != studio_agents.METHOD:
+        return []
+    try:
+        candidate = spec if isinstance(spec, AgentSpec) else AgentSpec.model_validate(spec)
+        return studio_agents.added_models(AgentSpec.model_validate(live), candidate)
+    except ValidationError:
+        return []
+
+
 def changed_agent_grants(agent: Any, spec: AgentSpec | dict[str, Any]) -> str | None:
-    """What ``spec`` changes in the agent grants of ``agent``'s execution role — "the
-    delegation allow-list" or "the Agent tools' targets" — or None when nothing.
+    """What ``spec`` changes in the grants of ``agent``'s execution role — "the delegation
+    allow-list", "the Agent tools' targets" or "the models its code calls" — or None.
 
     A candidate keeps production's execution role, which grants exactly production's
     Delegation allow-list and Agent tools. The console's candidate edit (prompt / tool
@@ -180,6 +195,8 @@ def changed_agent_grants(agent: Any, spec: AgentSpec | dict[str, Any]) -> str | 
         return "the delegation allow-list"
     if tools != live_tools:
         return "the Agent tools' targets"
+    if added_studio_models(agent, spec):
+        return "the models its code calls"
     return None
 
 
