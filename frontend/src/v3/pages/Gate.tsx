@@ -183,9 +183,15 @@ export function V3Gate() {
   }, [agentId, active, setParams]);
 
   const [nonce, setNonce] = useState(0);
-  const [busy, setBusy] = useState(false);
-  // a sign-off or rollback of this page that has not ended: AWS can take minutes
-  const [moving, setMoving] = useState(false);
+  // the agent a request runs for: the picker stays usable, and what belongs to one agent
+  // must not show on another
+  const [busyFor, setBusyFor] = useState<string | null>(null);
+  const busy = busyFor === agentId;
+  // … and that of a sign-off or rollback that has not ended: AWS can take minutes
+  const [movingFor, setMovingFor] = useState<string | null>(null);
+  const moving = movingFor === agentId;
+  const shown = useRef(agentId);
+  shown.current = agentId;
   // sign / block / rollback each go through a dialog with a note, as in V2: a
   // block or rollback must say why, and the reason is recorded against the release
   const [deciding, setDeciding] = useState<"sign" | "block" | "rollback" | null>(null);
@@ -220,23 +226,26 @@ export function V3Gate() {
   const nextStep = useNextStep();
   useEffect(() => setFailure(null), [agentId]);
   const act = (fn: () => Promise<unknown>, ok: string, note?: NextStepNote) => {
-    setBusy(true);
+    const id = agentId;
+    setBusyFor(id);
     setFailure(null);
     nextStep.clear();
     fn()
       .then(() => {
+        if (shown.current !== id) return; // its own page says it when it is opened again
         if (note) nextStep.show(note);
         else toast("ok", t(ok));
         setNonce((n) => n + 1);
       })
-      .catch((err: unknown) => setFailure(err))
-      .finally(() => setBusy(false));
+      .catch((err: unknown) => { if (shown.current === id) setFailure(err); })
+      .finally(() => setBusyFor((now) => (now === id ? null : now)));
   };
 
   const move = (fn: (requestId: string) => Promise<unknown>, ok: string, note?: NextStepNote) => {
-    setMoving(true);
+    const id = agentId;
+    setMovingFor(id);
     // read again also when it failed: the reason can be that the page was out of date
-    act(() => settleMove(agentId, fn).finally(() => { setMoving(false); setNonce((n) => n + 1); }), ok, note);
+    act(() => settleMove(id, fn).finally(() => { setMovingFor((now) => (now === id ? null : now)); setNonce((n) => n + 1); }), ok, note);
   };
   const operation = release.data?.operation ?? null;
   const underWay = moving || operation?.status === "running";
