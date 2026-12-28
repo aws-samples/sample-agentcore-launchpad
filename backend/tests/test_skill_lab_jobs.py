@@ -1301,7 +1301,8 @@ def _results_of(lab, content: bytes):
 def test_results_are_the_same_wherever_a_read_ends(lab, monkeypatch, chunk, indent):
     monkeypatch.setattr(artifacts, "_JSON_CHUNK_CHARS", chunk)
     rows = [{"id": f"任务{i}", "hard": 1, "response": 'a "]}, [{" b' * i} for i in range(5)]
-    content = json.dumps([*rows, 12345, None, [1, 2]], ensure_ascii=False, indent=indent)
+    content = json.dumps([*rows, 12345, None, [1, 2], 1.25, -2.5e-07, True],
+                         ensure_ascii=False, indent=indent)
     shown = _results_of(lab, f" \n{content}\n ".encode()).json()["rows"]
     assert [(r["id"], r["response"]) for r in shown] == [(r["id"], r["response"]) for r in rows]
 

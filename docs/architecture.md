@@ -7173,7 +7173,9 @@ the entries; nothing is deleted).
 archive, the total size of its files (a sparse file counts with its full size), the number
 of files and directories, and `result.json`, which carries the reply and the transcript. The
 archive goes to disk in pieces, never into memory, and its entries are counted as they are
-listed, so one over a limit is not unpacked. A task over a limit scores 0 with the reason;
+listed, so one over a limit is not unpacked. A directory that is only in the name of a file
+counts too. The size of the archive's headers is limited, headers for the whole archive are
+refused, and the archive is read in a process of its own that may take 512 MB of memory. A task over a limit scores 0 with the reason;
 the other tasks go on. A reply above 256K characters is kept with its middle left out, and
 the row, the judge and the training see it that way.
 

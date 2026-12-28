@@ -362,7 +362,7 @@ class Settings(BaseSettings):
     # The ceiling of the first is the largest file the job's process may write.
     skill_lab_max_output_mb: int = Field(default=512, ge=1, le=1024)
     skill_lab_max_output_files: int = Field(default=20_000, ge=1, le=200_000)
-    skill_lab_max_reply_mb: int = Field(default=32, ge=1, le=256)
+    skill_lab_max_reply_mb: int = Field(default=8, ge=1, le=256)
     # Free space jobs leave on the disk of data/, which also has the ledger. Twice the
     # default output limit.
     skill_lab_min_free_disk_mb: int = Field(default=1024, ge=0)

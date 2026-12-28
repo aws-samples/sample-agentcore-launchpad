@@ -13,6 +13,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tarfile
 import time
@@ -33,9 +34,15 @@ USAGE = {"input_tokens": 11, "cache_creation_input_tokens": 0, "cache_read_input
          "output_tokens": 7}
 RAW = json.dumps({"type": "result", "result": "done", "usage": USAGE})
 
+# The free disk space, in every process of the job.
+FREE_SPACE = '''
+import shutil, types
+shutil.disk_usage = lambda path: types.SimpleNamespace(free={free})
+'''
+
 DRIVER = '''
-import importlib.abc, importlib.machinery, importlib.util, io, os, runpy, shutil, sys, tarfile
-import time, types
+import importlib.abc, importlib.machinery, importlib.util, io, os, runpy, sys, tarfile
+import atexit, resource, time, types
 from unittest import mock
 
 VENDOR, SCRIPT, HERE = {vendor!r}, {script!r}, {here!r}
@@ -96,10 +103,16 @@ class AWS:
         return {{"output": {{"message": {{"role": "assistant", "content": [{{"text": text}}]}}}},
                 "stopReason": "end_turn", "usage": {{"inputTokens": 1, "outputTokens": 1}}}}
 
+def peak():
+    own = [line for line in open("/proc/self/status") if line.startswith("VmHWM")][0]
+    unpacking = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    note("peak_mb.txt", "%d" % (max(int(own.split()[1]), unpacking) // 1024))
+
+atexit.register(peak)
 boto3.client = lambda *args, **kwargs: AWS()
+os.environ["PYTHONPATH"] = os.path.join(HERE, "site")  # for the process that unpacks
 if os.path.exists(os.path.join(HERE, "free")):
-    free = int(open(os.path.join(HERE, "free")).read())
-    shutil.disk_usage = lambda path: types.SimpleNamespace(free=free)
+    runpy.run_path(os.path.join(HERE, "site", "sitecustomize.py"))
 print("child python", sys.version.split()[0], flush=True)
 runpy.run_path(SCRIPT, run_name="__main__")
 '''
@@ -171,15 +184,21 @@ def sandbox(lab, tmp_path, monkeypatch):  # noqa: F811
         answer(members)
         return finish(start("taskgen" if taskgen else "eval", **options))
 
+    def set_free(free):
+        (here / "free").touch()
+        (here / "site").mkdir()
+        (here / "site" / "sitecustomize.py").write_text(FREE_SPACE.format(free=free))
+
     return SimpleNamespace(
-        run=run, start=start, finish=finish, answer=answer, outside=outside, here=here)
+        set_free=set_free, run=run, start=start, finish=finish, answer=answer,
+        outside=outside, here=here)
 
 
-def _archive(members) -> bytes:
+def _archive(members, **options) -> bytes:
     """`members`: (name, bytes) for a file, (name, None) for a directory, (name, tar type,
     link target), or a TarInfo and its bytes."""
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+    with tarfile.open(fileobj=buffer, mode="w:gz", **options) as tar:
         for name, *entry in [("work", None), *members]:
             info = name if isinstance(name, tarfile.TarInfo) else tarfile.TarInfo(name)
             info.mode = info.mode if info is name else 0o755
@@ -318,8 +337,17 @@ OVER_LIMIT = {
         _archive([(_info("work/f", pax_headers={"comment": "x" * (3 * MIB // 2)}), b"")]),
         "headers are too large"),
     "headers in sum": lambda: (
-        _archive([(_info(f"work/{i}", pax_headers={"comment": "x" * 700_000}), b"")
+        _archive([(_info(f"work/{i}", pax_headers={"comment": "x" * 50_000}), b"")
                   for i in range(2)]), "headers are too large"),
+    "header for all entries": lambda: (
+        _archive([("work/f", b"")], pax_headers={"comment": "x"}), "headers for the whole archive"),
+    "directories in a name": lambda: (_archive([("work/a/b/c/d/f", b"")]),
+                                      "more than 5 files and directories"),
+    "long name": lambda: (_archive([("work/" + "x" * 256, b"")]), "(name too long)"),
+    "not an archive": lambda: (b"plain text", "cannot be read (BadGzipFile)"),
+    "cut archive": lambda: (_archive([("work/f", NOISE[:9999])])[:-5000], "cannot be read"),
+    "file as a directory": lambda: (
+        _archive([("work/f", b""), ("work/f/g", b"")]), "could not be unpacked ("),
     "sparse parts": lambda: (  # 6 empty parts
         _archive([(_sparse("work/f", 1)[0], b"6\n" + b"0\n0\n" * 6 + bytes(486))]),
         "more than 5 files and directories"),
@@ -339,6 +367,7 @@ def test_a_task_over_a_limit_fails_alone(lab, sandbox, case):  # noqa: F811
         task_ids=("first", "big", "last"), max_output_mb=1, max_output_files=5))
     assert reason in ran.rows["big"]["error"]
     assert "the sandbox output was refused" in ran.rows["big"]["error"]
+    assert str(sandbox.here.parent) not in ran.rows["big"]["error"]  # no path of the host
     assert (ran.rows["big"]["hard"], ran.rows["big"]["score_valid"]) == (0, True)
     assert [ran.rows[i]["hard"] for i in ("first", "last")] == [1, 1]
     assert ran.job["status"] == "succeeded" and not ran.staging
@@ -346,6 +375,46 @@ def test_a_task_over_a_limit_fails_alone(lab, sandbox, case):  # noqa: F811
     if case == "archive":  # its size is known before it is downloaded
         assert sum(map(int, (sandbox.here / "reads.txt").read_text().split())) < MIB
     _reply_is_kept(ran, "big")
+
+
+def _many_keys(size: int) -> dict[str, str]:
+    """Headers of about this size that take the most memory: many short ones."""
+    return {f"{i:x}": "" for i in range(size // 9)}
+
+
+@pytest.mark.parametrize("case", ["for all entries", "of each entry"])
+def test_headers_do_not_take_much_memory(lab, sandbox, case):  # noqa: F811
+    """A few hundred KB used to take from 500 MB to several GB, by the number of entries."""
+    names = [f"work/{i}" for i in range(150)]
+    archive = (
+        _archive([(name, b"") for name in names], pax_headers=_many_keys(900_000))
+        if case == "for all entries" else
+        _archive([(_info(n, pax_headers=_many_keys(900_000)), b"") for n in names[:12]]))
+    assert len(archive) < 3 * MIB
+    sandbox.answer([("work/report.md", b"fine")])
+    sandbox.answer(question="ask big", archive=archive)
+    ran = sandbox.finish(sandbox.start(task_ids=("big", "other")))
+    assert "headers" in ran.rows["big"]["error"] and ran.rows["other"]["hard"] == 1
+    assert int((sandbox.here / "peak_mb.txt").read_text()) < 250
+
+
+def test_the_process_that_unpacks_has_a_memory_limit(tmp_path):
+    """Behind the other limits: whatever an archive makes `tarfile` do."""
+    (tmp_path / "a.tgz").write_bytes(_archive([(f"work/{i}", b"") for i in range(20_000)]))
+    (tmp_path / "tree").mkdir()
+    program = (
+        "import resource, sys; sys.path.insert(0, sys.argv[1]); import vendored_cli as v\n"
+        "used = int(open('/proc/self/statm').read().split()[0]) * resource.getpagesize()\n"
+        "v._UNPACK_MEMORY_BYTES = used + 8 * v.MIB\n"
+        "sys.exit(v._unpack(*sys.argv[2:]))")
+    ran = subprocess.run(
+        [PYTHON, "-c", program, str(runner.VENDORED_CLI.parent), str(tmp_path / "a.tgz"),
+         str(tmp_path / "tree")],
+        capture_output=True, text=True, timeout=60, env={
+            "SKILL_LAB_MAX_OUTPUT_MB": "1", "SKILL_LAB_MAX_OUTPUT_FILES": "30000",
+            "SKILL_LAB_MIN_FREE_DISK_MB": "0"})
+    assert ran.returncode == 1, ran.stderr
+    assert "takes too much memory" in json.loads(ran.stdout)["reason"]
 
 
 def test_one_entry_cannot_have_the_headers_of_all(lab, sandbox):  # noqa: F811
@@ -406,7 +475,7 @@ def test_a_job_is_refused_without_enough_disk(lab, sandbox, monkeypatch):  # noq
 @pytest.mark.parametrize("free,ran_agent", [(99 * MIB, False), (100 * MIB + 5000, True)])
 def test_a_task_does_not_fill_the_disk(lab, sandbox, free, ran_agent):  # noqa: F811
     """Too little before the agent runs, or for what it sent back."""
-    (sandbox.here / "free").write_text(str(free))
+    sandbox.set_free(free)
     ran = sandbox.run([("work/f", bytes(MIB))], min_free_disk_mb=100)
     (row,) = ran.rows.values()
     assert "not enough free disk space" in row["error"]

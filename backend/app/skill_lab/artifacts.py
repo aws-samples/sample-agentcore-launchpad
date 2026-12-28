@@ -284,7 +284,9 @@ def _json_array(handle: TextIO, name: str) -> Iterator[Any]:
             rest = text[end:].lstrip()
         except ValueError:
             rest = ""
-        if not rest:  # the text ends inside the item, or before what follows it
+        # The text ends inside the item (a number may look complete), or before what
+        # follows it. Text that is wrong gets here too, and is read to its end.
+        if rest[:1] not in (",", "]"):
             if len(text) > JSON_CAP:
                 raise _too_large(name)
             more = handle.read(max(_JSON_CHUNK_CHARS, len(text)))
@@ -296,8 +298,6 @@ def _json_array(handle: TextIO, name: str) -> Iterator[Any]:
         if rest[0] == "]":
             text = rest
             break
-        if rest[0] != ",":
-            raise ValueError("no comma between two items")
         text, first = rest[1:].lstrip(), False
     text = text[1:] or handle.read(_JSON_CHUNK_CHARS)
     while text:

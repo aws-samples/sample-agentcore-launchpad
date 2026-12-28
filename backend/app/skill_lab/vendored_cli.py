@@ -1,5 +1,8 @@
 """Runs a vendored Skill Lab script: `python vendored_cli.py <script> [args…]`.
 
+Also `python vendored_cli.py --unpack <archive> <directory>`, which it starts itself to read
+an archive from a sandbox in a process of its own.
+
 `runner` starts every vendored CLI that receives sandbox output through this file, in
 the Skill Lab venv, and `tasksets` the validator. It replaces a few vendored functions as
 their modules are imported (`_PATCHES`), so the vendored tree stays as it is and the result
@@ -25,23 +28,32 @@ import importlib.abc
 import importlib.machinery
 import json
 import os
+import posixpath
 import re
+import resource
 import runpy
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import unicodedata
+import zlib
 from collections.abc import Iterator
 from typing import Any
 
 MIB = 1024 * 1024
 _NAMED_IN_ERROR = 5
 # Bytes of tar headers, long names included: for one entry, and for each entry on average.
-# `tarfile` keeps what it reads there in memory, so this bounds the memory it can take.
-_MAX_HEADER_BYTES = MIB
+# `tarfile` turns them into objects that are many times larger.
+_MAX_HEADER_BYTES = 64 * 1024
 _HEADER_BYTES_PER_FILE = 2048
+_MAX_NAME_BYTES, _MAX_NAME_PART_BYTES = 4096, 255  # what Linux takes
+# For the process that reads an archive, whatever is in it. 200,000 entries, the most the
+# setting allows, take about 110 MB.
+_UNPACK_MEMORY_BYTES = 512 * MIB
+_UNPACK_TIMEOUT_S = 900
 # A reply is a model's answer: 256K characters are about 64,000 tokens. A row of
 # results.json carries it, and up to 2,000 rows have to fit in one file.
 MAX_REPLY_CHARS = 256 * 1024
@@ -53,6 +65,7 @@ MAX_GENERATED_BYTES = 32 * MIB
 _extractall = tarfile.TarFile.extractall
 _task = threading.local()  # what is known about the task this thread runs
 _transcripts = threading.Lock()
+_replies = threading.Lock()
 
 
 def _limit(name: str) -> int:
@@ -98,6 +111,9 @@ def _refused(reason: str) -> tarfile.ExtractError:
 def _refusal(member: tarfile.TarInfo) -> str | None:
     if member.name.startswith("/") or ".." in member.name.split("/"):
         return "unsafe name"
+    name = os.fsencode(member.name)
+    if len(name) > _MAX_NAME_BYTES or max(map(len, name.split(b"/"))) > _MAX_NAME_PART_BYTES:
+        return "name too long"
     if member.issym() or member.islnk():
         return "link"
     return None if member.isreg() or member.isdir() else "special file"
@@ -121,20 +137,36 @@ def extract_plain_files(
 
     The entries are counted as they are listed, so an archive over a limit is not read to
     its end. A sparse file counts with its full size, and once for each part it has data in:
-    a list of those is all in memory, and a small archive can have millions.
+    a list of those is all in memory, and a small archive can have millions. A directory
+    counts also when it has no entry and is only in the name of a file.
     """
     max_files, max_mb = _limit("MAX_OUTPUT_FILES"), _limit("MAX_OUTPUT_MB")
     accepted: list[tarfile.TarInfo] = []
     refused: list[str] = []
+    directories: set[str] = {"", "."}
     count = total = 0
     for member in self if members is None else members:
+        if self.pax_headers:
+            # They apply to every later entry, and `tarfile` gives each a copy.
+            raise _refused("it has headers for the whole archive")
+        member.pax_headers = {}  # already applied to the entry, and large
+        why = _refusal(member)
         count += max(1, len(member.sparse or ()))
+        if why is None:
+            path_in_archive = posixpath.normpath(member.name)
+            if member.isdir():
+                directories.add(path_in_archive)
+            parent = posixpath.dirname(path_in_archive)
+            while parent not in directories and count <= max_files:
+                directories.add(parent)
+                count += 1
+                parent = posixpath.dirname(parent)
         if count > max_files:
             raise _refused(f"it has more than {max_files} files and directories")
         total += abs(member.size)
         if total > max_mb * MIB:
             raise _refused(f"its files are larger than {max_mb} MB in total")
-        if why := _refusal(member):
+        if why:
             refused.append(f"{member.name[:200]!r} ({why})")
         accepted.append(member)
     if refused:
@@ -212,14 +244,11 @@ def _receive(answer: dict[str, Any], work_dir: str) -> None:
         _require_space(size, staging)
         tree = os.path.join(staging, "tree")
         os.mkdir(tree)
-        with open(os.path.join(staging, "out.tar.gz"), "w+b") as packed:
+        archive = os.path.join(staging, "out.tar.gz")
+        with open(archive, "wb") as packed:
             for chunk in _chunks(answer["Body"], max_mb, "its archive"):
                 packed.write(chunk)
-            packed.seek(0)
-            with gzip.GzipFile(fileobj=packed) as unpacked:
-                reader = _BoundedTar(unpacked)
-                with tarfile.open(fileobj=reader, mode="r:") as tar:  # type: ignore[call-overload]
-                    tar.extractall(tree, _listed(tar, reader))
+        _unpack_apart(archive, tree)
         extracted = os.path.join(tree, "work")
         if not os.path.isdir(extracted):
             raise _refused("its archive is missing the 'work' root directory")
@@ -233,6 +262,51 @@ def _receive(answer: dict[str, Any], work_dir: str) -> None:
             os.rename(old, work_dir)
             raise
         shutil.rmtree(old, ignore_errors=True)
+
+
+def _unpack_apart(archive: str, tree: str) -> None:
+    """Unpack in a process of its own, with a limit on its memory: the other tasks of this
+    process and the backend are not affected by what an archive makes `tarfile` do."""
+    try:
+        done = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--unpack", archive, tree],
+            stdout=subprocess.PIPE, timeout=_UNPACK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise _refused("it takes too long to unpack") from None
+    if done.returncode == 0:
+        return
+    try:
+        problem = json.loads(done.stdout)
+    except ValueError:  # it was killed
+        raise _refused("it could not be unpacked") from None
+    if problem["no_space"]:
+        raise OSError(errno.ENOSPC, problem["reason"])
+    raise tarfile.ExtractError(problem["reason"])
+
+
+def _unpack(archive: str, tree: str) -> int:
+    """The body of that process. Says on stdout what is wrong, without a path of the host."""
+    resource.setrlimit(resource.RLIMIT_AS, (_UNPACK_MEMORY_BYTES, _UNPACK_MEMORY_BYTES))
+    no_space = False
+    try:
+        with gzip.open(archive) as unpacked:
+            reader = _BoundedTar(unpacked)  # type: ignore[arg-type]
+            with tarfile.open(fileobj=reader, mode="r:") as tar:  # type: ignore[call-overload]
+                extract_plain_files(tar, tree, _listed(tar, reader))
+        return 0
+    except tarfile.ExtractError as exc:
+        reason = str(exc)
+    except MemoryError:
+        reason = str(_refused("it takes too much memory to read"))
+    except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error, ValueError) as exc:
+        reason = str(_refused(f"its archive cannot be read ({type(exc).__name__})"))
+    except OSError as exc:
+        no_space = exc.errno == errno.ENOSPC
+        reason = exc.strerror if no_space else str(
+            _refused(f"it could not be unpacked ({exc.strerror})"))
+    print(json.dumps({"no_space": no_space, "reason": reason}))
+    return 1
 
 
 def _listed(tar: tarfile.TarFile, reader: _BoundedTar) -> Iterator[tarfile.TarInfo]:
@@ -263,20 +337,22 @@ def _fetch_json(s3: Any, bucket: str, key: str) -> dict[str, Any]:
     body = s3.get_object(Bucket=bucket, Key=key)["Body"]
     name = key.rsplit("/", 1)[-1]
     try:
-        reply = json.loads(b"".join(_chunks(body, _limit("MAX_REPLY_MB"), name)))
-        if not isinstance(reply, dict):
-            raise ValueError("not an object")
+        data = b"".join(_chunks(body, _limit("MAX_REPLY_MB"), name))
+        with _replies:  # JSON can be 25 times as large in memory: one at a time
+            reply = json.loads(data)
+            if not isinstance(reply, dict):
+                raise ValueError("not an object")
+            if name == "result.json":
+                reply = _task.reply = {
+                    "response": _text(reply.get("response"), MAX_REPLY_CHARS),
+                    "raw": _text(reply.get("raw")),
+                    "error": _text(reply.get("error"), _MAX_ERROR_CHARS),
+                }
+            return reply
     except tarfile.ExtractError as exc:
         return {"error": str(exc)}
     except (ValueError, RecursionError):
         return {"error": str(_refused(f"{name} is not a JSON object"))}
-    if name == "result.json":
-        reply = _task.reply = {
-            "response": _text(reply.get("response"), MAX_REPLY_CHARS),
-            "raw": _text(reply.get("raw")),
-            "error": _text(reply.get("error"), _MAX_ERROR_CHARS),
-        }
-    return reply
 
 
 class _S3:
@@ -410,6 +486,8 @@ class _PatchOnImport(importlib.abc.MetaPathFinder):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--unpack":
+        sys.exit(_unpack(*sys.argv[2:]))
     script = sys.argv[1]
     del sys.argv[0]
     sys.path[0] = os.path.dirname(script)  # as `python <script>` would set it
