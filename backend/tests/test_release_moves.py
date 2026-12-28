@@ -255,3 +255,103 @@ def test_all_attempts_together_have_one_limit(monkeypatch):
     with pytest.raises(RuntimeError):
         agent_images.move_endpoint(slower, role_changed=True)
     assert given == [600]  # no time for another
+
+
+# ── what the ledger does not know ───────────────────────────────────────────
+
+
+def candidate(w, agent_id, repository) -> str:
+    """A version that waits for its sign-off, by somebody else than who asks for it."""
+    deployed(w, redeploy(w, agent_id, byoc("mine", uri(repository, "v"))))
+    db = SessionLocal()
+    with project_context(MINE):
+        record = releases.pending_for(db, DEFAULT_WORKSPACE_ID, agent_id)
+        record.gate_report, record.requested_by = {"verdict": "PASS"}, "somebody"
+        record.requested_by_user_id = None
+        version = record.candidate_version
+        db.commit()
+    db.close()
+    return version
+
+
+def aws_moves_it_later(monkeypatch) -> None:
+    real = releases.point_endpoint
+
+    def late(*args, **kwargs):
+        monkeypatch.setattr(releases, "point_endpoint", real)
+        real(*args, **kwargs)
+        raise TimeoutError("still UPDATING")
+
+    monkeypatch.setattr(releases, "point_endpoint", late)
+
+
+def records(w, agent_id) -> list[tuple[str, str]]:
+    return [(r["candidate_version"], r["decision"]) for r in page(w, agent_id)["records"]]
+
+
+@pytest.mark.parametrize("then", ["nothing", "another candidate"])
+def test_a_rollback_goes_one_back_from_a_sign_off_that_was_not_recorded(
+    released, monkeypatch, then,
+):
+    w, agent_id = released  # live serves 4, the one before it is 3
+    assert candidate(w, agent_id, "team/v2") == "5"
+    aws_moves_it_later(monkeypatch)
+    assert post(w, agent_id, "sign", expect_version="5").status_code == 504 and live(w) == "5"
+    if then == "another candidate":
+        candidate(w, agent_id, "team/v3")  # 5 is superseded in the ledger, and serves
+    assert post(w, agent_id, "rollback", expect_version="5").status_code == 200
+    assert live(w) == "4"
+    assert ("5", "rolled_back") in records(w, agent_id)
+    assert ("4", "released") in records(w, agent_id)  # not touched
+    # and on from there as ever
+    assert post(w, agent_id, "rollback", expect_version="4").status_code == 200
+    assert live(w) == "3"
+
+
+def test_the_first_release_can_be_taken_back_too(world, monkeypatch):  # noqa: F811
+    agent_id = gate(world, monkeypatch)  # `live` serves 2, nothing was ever released
+    assert post(world, agent_id, "rollback").json()["code"] == "release.nothing_to_roll_back"
+    candidate(world, agent_id, "team/v2")
+    assert post(world, agent_id, "rollback").json()["code"] == "release.nothing_to_roll_back"
+    aws_moves_it_later(monkeypatch)
+    assert post(world, agent_id, "sign").status_code == 504 and live(world) == "3"
+    assert post(world, agent_id, "rollback").status_code == 200 and live(world) == "2"
+    releases._MOVES.clear()
+
+
+def test_a_sign_off_that_was_not_recorded_can_be_repeated(released, monkeypatch):
+    w, agent_id = released
+    candidate(w, agent_id, "team/v2")
+    aws_moves_it_later(monkeypatch)
+    assert post(w, agent_id, "sign").status_code == 504
+    assert post(w, agent_id, "sign", expect_version="5").status_code == 200
+    assert post(w, agent_id, "rollback", expect_version="5").status_code == 200
+    assert live(w) == "4"
+
+
+def test_a_candidate_that_does_not_serve_changes_nothing_for_a_rollback(released):
+    w, agent_id = released
+    candidate(w, agent_id, "team/v2")
+    assert post(w, agent_id, "rollback").status_code == 200 and live(w) == "3"
+    assert ("5", "pending") in records(w, agent_id)
+
+
+def test_the_online_update_lists_a_move_that_a_restart_would_interrupt(released, monkeypatch):
+    from app.services import system_update
+
+    w, agent_id = released
+    slow = Slow(monkeypatch)
+    answer = in_background(lambda: post(w, agent_id, "rollback"))
+    assert slow.asked.wait(20)
+    db = SessionLocal()
+    try:
+        summary = system_update.inflight_summary(db)
+        assert [i["id"] for i in summary["items"] if i["kind"] == "release_move"] == [agent_id]
+        assert summary["interrupted"] >= 1
+        slow.done.set()
+        assert answer().status_code == 200
+        assert "release_move" not in {
+            i["kind"] for i in system_update.inflight_summary(db)["items"]}
+    finally:
+        slow.done.set()
+        db.close()

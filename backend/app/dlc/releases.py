@@ -175,6 +175,13 @@ def _started(agent_id: str, version: str | None) -> None:
             move["status"], move["version"] = "running", version
 
 
+def running_moves() -> list[dict[str, Any]]:
+    """What a restart of this process would interrupt (`services/system_update.py`)."""
+    with _MOVES_LOCK:
+        return [{"agent_id": agent_id, **move} for agent_id, move in _MOVES.items()
+                if move["status"] == "running"]
+
+
 def move_state(agent_id: str) -> dict[str, Any] | None:
     """The running or last move of the agent's `live` endpoint, for the release page."""
     with _MOVES_LOCK:
@@ -884,18 +891,40 @@ def rollback_version(db: Session, agent: Agent) -> str | None:
     return last.previous_live_version
 
 
+def _last_to_take_back(
+    db: Session, agent: Agent, current: str | None,
+) -> tuple[ReleaseRecord | None, bool]:
+    """The release a rollback takes back, and whether it was never recorded as one: its
+    sign-off waited longer than the request or the process lasted, and AWS moved `live` to the
+    candidate after that. Going by the records alone would skip the version before it."""
+    last = last_released(db, agent.id)
+    if current is None or (last is not None and current == last.candidate_version):
+        return last, False
+    newer = [ReleaseRecord.created_at > last.created_at] if last is not None else []
+    unrecorded = db.scalars(
+        select(ReleaseRecord).where(
+            ReleaseRecord.agent_id == agent.id, ReleaseRecord.candidate_version == current,
+            ReleaseRecord.candidate_endpoint == CANDIDATE,
+            ReleaseRecord.decision.not_in(("released", "rolled_back")),
+            ReleaseRecord.previous_live_version.is_not(None), *newer,
+        ).order_by(ReleaseRecord.created_at.desc())
+    ).first()
+    return (unrecorded, True) if unrecorded is not None else (last, False)
+
+
 def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str = "",
              actor_user_id: str | None = None, expect_version: str | None = None) -> dict:
-    """Re-point `live` at the version it served before the last release. `expect_version`:
-    the live version the caller saw; without it, asking twice goes back twice."""
+    """Re-point `live` at the version it served before the last release, also when that
+    release happened but could not be recorded. `expect_version`: the live version the caller
+    saw; without it, asking twice goes back twice."""
     if getattr(agent, "endpoint_mode", None) != "live":
         raise AppError("release.not_live", "this agent does not serve through a live endpoint",
                        status_code=409, next=[next_step("release.migrate", agent_id=agent.id)])
-    last = last_released(db, agent.id)
+    current = endpoint_version(control, agent, LIVE)
+    last, unrecorded = _last_to_take_back(db, agent, current)
     if last is None or not last.previous_live_version:
         raise AppError("release.nothing_to_roll_back",
                        "no released version with a previous live version", status_code=409)
-    current = endpoint_version(control, agent, LIVE)
     _expect("live version", expect_version, current)
     from app.services import agent_images
     from app.services.workspace import context_for_workspace
@@ -905,6 +934,10 @@ def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str =
         agent, context_for_workspace(agent.workspace_id), control, last.previous_live_version)
     _point_live(control, agent, last.previous_live_version, role_changed=changed)
     last.decision = "rolled_back"
+    if unrecorded:
+        last.decided_by, last.decided_at = actor, _now()
+        last.decided_by_user_id = user_id_for(actor, actor_user_id)
+        last.note = f"{last.note} (served without a recorded sign-off)".strip()[:2000]
     rolled = ReleaseRecord(
         workspace_id=agent.workspace_id, agent_id=agent.id,
         candidate_version=last.previous_live_version, candidate_endpoint=LIVE,
