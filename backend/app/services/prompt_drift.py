@@ -26,6 +26,7 @@ from app.models.ledger import Agent
 from app.schemas.agent import AgentSpec
 from app.services.agent_versions import require_resource
 from app.services.agentcore import harness as harness_api
+from app.services.memory_ownership import with_stored_long_term
 
 IN_SYNC, DRIFTED, UNSUPPORTED = "in_sync", "drifted", "unsupported"
 
@@ -96,6 +97,6 @@ def adopt_spec(control: Any, agent: Agent, aws_version: str) -> tuple[AgentSpec,
     if current["status"] == IN_SYNC:
         raise AppError("agent.prompt_in_sync",
                        "the ledger prompt already matches AWS", status_code=409)
-    spec = AgentSpec(**(agent.spec or {}))
+    spec = AgentSpec(**with_stored_long_term(agent.spec or {}))
     adopted = spec.model_copy(update={"system_prompt": current["aws_prompt"]})
     return AgentSpec(**adopted.model_dump()), current

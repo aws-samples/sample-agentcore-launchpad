@@ -510,6 +510,8 @@ export interface AgentForm {
   allowedTools: string[] | null;
   nativeTools: HarnessNativeTool[];
   longTerm: boolean;
+  /** a converted agent: its code is an exported Harness's, whose memory works like one's */
+  exportedCode?: boolean;
   /** T12 PII protection: off ⇒ the field is omitted from the spec entirely */
   guardrail: "off" | "anonymize" | "block";
   /** "" ⇒ the workspace's shared default memory */
@@ -731,7 +733,7 @@ export const emptyAgentForm = (method: AgentMethod = "harness"): AgentForm => ({
   allowedTools: null,
   nativeTools: method === "harness" ? [...DEFAULT_HARNESS_NATIVE_TOOLS] : [],
   guardrail: "off",
-  longTerm: true,
+  longTerm: false,
   memoryId: "",
   mcpServers: "",
   sessionFs: true,
@@ -869,6 +871,7 @@ export function formFromStoredSpec(
     allowedTools: spec.allowed_tools ?? null,
     nativeTools: method === "harness" ? spec.native_tools ?? [] : [],
     longTerm: spec.memory?.long_term ?? true,
+    exportedCode: !!(spec as { code_bundle?: unknown }).code_bundle,
     guardrail: spec.guardrail?.enabled ? (spec.guardrail.mode ?? "anonymize") : "off",
     memoryId: spec.memory?.memory_id ?? "",
     mcpServers: spec.env?.LAUNCHPAD_MCP_SERVERS ?? "",
@@ -1194,6 +1197,12 @@ export function buildByocSpec(form: AgentForm): AgentSpecInput {
   };
 }
 
+/** A managed Harness, or an agent converted from one, with long-term memory off and no
+ *  memory of its own is deployed without AgentCore Memory (the backend stores the same): it knows a conversation only
+ *  while its Runtime session lives. */
+export const harnessForgets = (form: Pick<AgentForm, "method" | "longTerm" | "memoryId" | "exportedCode">) =>
+  (form.method === "harness" || !!form.exportedCode) && !form.longTerm && !form.memoryId;
+
 export const usesStrandsHarness = (form: AgentForm) =>
   form.method === "zip_runtime" && form.protocol === "http" && !!form.strandsHarness;
 
@@ -1249,7 +1258,7 @@ export function buildOrdinarySpec(form: AgentForm, cat: AgentFormCatalogs): Agen
             : [],
     ...guardrailSpec(form),
     memory: {
-      short_term: true,
+      short_term: !harnessForgets(form),
       long_term: form.longTerm,
       ...(form.memoryId ? { memory_id: form.memoryId } : {}),
     },
@@ -1379,11 +1388,17 @@ export function republishSpec(built: AgentSpecInput, stored: unknown): AgentSpec
   const carried = Object.fromEntries(
     REPUBLISH_CARRIED_FIELDS.flatMap((key) => (source[key] != null ? [[key, source[key]]] : [])),
   );
-  // short-term memory has no form input (a new agent always gets it); an agent
-  // deployed without it must not have memory switched on by an unrelated edit
-  const storedShort = (source.memory as { short_term?: unknown } | undefined)?.short_term;
+  // short-term memory has no form input; an agent deployed without it must not have
+  // memory switched on by an unrelated edit. A Harness's follows its two memory inputs
+  // (`harnessForgets`), so there it is carried only while the stored agent has it off
+  // and neither input changed.
+  const storedMemory = source.memory as { short_term?: unknown; long_term?: boolean; memory_id?: string | null } | undefined;
+  const carryShort = typeof storedMemory?.short_term === "boolean" && (
+    !(built.method === "harness" || source.code_bundle) || (storedMemory.short_term === false
+      && !!storedMemory.long_term === !!built.memory?.long_term
+      && (storedMemory.memory_id || "") === (built.memory?.memory_id || "")));
   const memory =
-    built.memory && typeof storedShort === "boolean" ? { ...built.memory, short_term: storedShort } : built.memory;
+    built.memory && carryShort ? { ...built.memory, short_term: storedMemory!.short_term as boolean } : built.memory;
   const tools = carryToolFields(built.tools, source.tools);
   const env = republishEnv(built, source.env);
   return {

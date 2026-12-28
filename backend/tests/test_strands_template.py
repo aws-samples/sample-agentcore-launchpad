@@ -526,7 +526,7 @@ def test_build_agent_scopes_memory_to_actor_and_session(template_module, monkeyp
     captured = {}
 
     class FakeManager:
-        def __init__(self, config, region_name=None):
+        def __init__(self, config, region_name=None, boto_session=None):
             captured["config"] = config
             captured["region_name"] = region_name
 

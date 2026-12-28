@@ -57,7 +57,7 @@ from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import agent_names, release_gates, skill_paths, studio_agents
+from app.services import agent_names, memory_ownership, release_gates, skill_paths, studio_agents
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
@@ -349,6 +349,13 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
             studio_agents.require_publishable(AgentSpec.model_validate(resolution.spec))
         except Exception as exc:
             raise StageFailed(f"the mapped spec is not valid: {exc}") from exc
+        mapped = memory_ownership.with_stored_long_term(resolution.spec)
+        if memory_ownership.cannot_skip_extraction(mapped) and run.action == ACTION_EXECUTE:
+            # the mapping may point at a memory that extracts, though the source's did not
+            try:
+                memory_ownership.require_spec_memory(db, run.target, mapped)
+            except AppError as exc:
+                raise StageFailed(f"{exc.code}: {exc.message}") from exc
         # the mapping names a Skill of the target workspace: this project's to use there?
         try:
             checked = skill_paths.check(
@@ -576,6 +583,7 @@ def _stage_provision(run: Run) -> pipeline.StageResult:
             actor=(promotion.reviewed_by if promotion else None) or "promotion",
             note=note,
             commit=False,
+            keep_memory=run.action != ACTION_EXECUTE,
         )
         # one commit: the staged agent, its deploy job and the pointer to both, so a crash
         # cannot leave a job the resumed stage would stage a second time
@@ -942,6 +950,7 @@ def _revert_direct(run: Run, failed_stage: str) -> None:
             actor="promotion-executor",
             note=f"revert after failed promotion {run.promotion_id}",
             commit=False,
+            keep_memory=True,
         )
         db.commit()
         job_id = job.id

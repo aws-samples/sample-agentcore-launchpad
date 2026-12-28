@@ -567,6 +567,43 @@ after a rollback.
 Knowledge bases: an existing data source is not changed. A new one can no longer point to one
 of the platform's own buckets.
 
+## Long-term memory off means off
+
+New agents start with long-term memory off, and off now means that no long-term record is
+read or written for the agent. Upgrading changes no running agent: the new behaviour
+starts with the agent's next publish. Records extracted earlier stay in the memory.
+
+| Stored `memory` | From the next publish on |
+|---|---|
+| `long_term: true`, or no `memory.long_term` in an agent opened for editing in the console | Unchanged |
+| `long_term: false`, Strands (HTTP, A2A) or Claude Agent SDK container | The conversation is stored and restored as before. Every event is written with `extractionMode=SKIP`, and no long-term record is read |
+| `long_term: false`, Harness, no `memory_id` | Runs without AgentCore Memory (stored as `short_term: false`). It remembers a conversation while its Runtime session lives, by default until about 15 minutes idle and at most 8 hours, and then forgets the earlier messages without an error. The Memory page has no record; the Chat history is kept |
+| `long_term: false`, Harness, `memory_id` of a memory without long-term strategies | Unchanged: the conversation is stored there |
+| `long_term: false`, Harness, `memory_id` of a memory with long-term strategies | Create and publish answer `422 agent.memory_extracts_long_term`: set `"memory": {"long_term": true}`, or name a memory without strategies |
+
+- **API callers.** An omitted `memory.long_term` is `false`. A `POST /api/agents` for a
+  Harness that names a memory with strategies and omits the field used to succeed and now
+  answers the `422` above.
+- **Rollback of a Harness to an older snapshot** publishes it with the memory it had then;
+  the deploy log says when long-term records are still extracted. The next ordinary publish
+  applies the table. A Strands or Claude Agent SDK agent rolled back to `long_term: false`
+  keeps its memory and writes with `SKIP`.
+- **Agents converted from a Harness** follow the Harness rows, also in a canary. Their code
+  uses the memory the agent names; before, it always used the workspace memory.
+- **Promotion** to another workspace refuses a Harness with long-term memory off whose
+  memory maps to one with strategies. A promotion rollback is not refused.
+- **The execution role** keeps the grant on a memory while a version that uses it can still
+  answer: the version being replaced, the one `live` serves, and the one a release rollback
+  goes back to. The first publish after that removes the grant.
+- **System presets** (the architect, the Greenlight steward) are unchanged. The steward
+  keeps its own memory.
+- **Checked on AWS** (us-west-2, 2026-12-28): a Harness without memory still knew the
+  conversation after 5 and after 9 minutes idle, and answered "unknown" without an error
+  after 17. Events written with `SKIP` gave no record in any of the four namespaces in 17
+  minutes; the same events without it gave records in all four.
+- Launchpad does not set a Harness's idle time. AgentCore's default is 900 seconds
+  (`idleRuntimeSessionTimeout`); a value set on the harness outside Launchpad is kept.
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in

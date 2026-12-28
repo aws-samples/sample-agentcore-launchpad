@@ -28,6 +28,9 @@ import {
 import {
   chatErrorText,
   agentMemoryState,
+  lastMessageAt,
+  memoryIsSessionOnly,
+  useForgotten,
   type AsUserChoice,
   asUserChecked,
   asUserField,
@@ -136,6 +139,7 @@ export function V2Chat() {
   const [sessionId, setSessionId] = useState<string | null>(linkedSession);
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [lastAt, setLastAt] = useState<number | null>(null);
   const sendInFlight = useRef(false);
   const historyRequest = useRef(0);
   const restoredRef = useRef(false);
@@ -244,6 +248,7 @@ export function V2Chat() {
                       : { kind: "error", text: failureText(t, restoredFailure(r.text)) },
         );
       setMessages(restored);
+      setLastAt(lastMessageAt(rows));
       // a latest turn that failed can be retried from here (one with files only says so)
       const user = rows[lastUserIndex(rows.map((r) => ({ kind: r.role })))];
       const last = rows[rows.length - 1];
@@ -277,6 +282,7 @@ export function V2Chat() {
 
   const agent = agents.find((a) => a.id === agentId);
   const memoryState = agentMemoryState(agent);
+  const forgotten = useForgotten(agent, lastAt);
   const jwtAgent = agent?.inbound_auth_mode === "jwt";
   const capability = agent?.attachment_capability;
   const attachmentsEnabled = Boolean(
@@ -494,6 +500,7 @@ export function V2Chat() {
       if (failure && !retrying && (!failure.manual || files.length)) setInput(prompt);
       sendInFlight.current = false;
       setBusy(false);
+      setLastAt(Date.now());
       if (activeSessionId) void refreshMemory(activeSessionId);
       if (agentId) void loadSessions(agentId);
     }
@@ -821,6 +828,9 @@ export function V2Chat() {
               onDecline={declineTool}
               now={turn.now}
             />
+            {forgotten && !busy && messages.length > 0 && (
+              <div data-testid="chat-forgotten"><Alert tone="warn">{t("v2.chat.forgotten")}</Alert></div>
+            )}
             {retrying !== null && (
               <Alert tone="warn">{t("v3.chat.retry.retrying", { n: retrying, total: AUTO_RETRIES })}</Alert>
             )}
@@ -856,6 +866,7 @@ export function V2Chat() {
               onLoadTrace={() => void loadTrace()}
               memory={memory}
               memoryState={memoryState}
+              memoryOffNote={t(memoryIsSessionOnly(agent) ? "v2.chat.memorySessionOnlyNote" : "v2.chat.memoryDisabledNote")}
             />
           </Card>
         </div>

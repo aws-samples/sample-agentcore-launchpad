@@ -80,6 +80,7 @@ import {
   sourceOnMethodSwitch,
   TOOLKITS,
   toolkitToolNames as toolkitTools,
+  harnessForgets,
 } from "../lib/agent-spec";
 import type {
   AgentForm,
@@ -882,7 +883,7 @@ function CreateAgentWizard({ mode, agentId }: { mode: AgentsMode; agentId?: stri
   } | null>(null);
   // the viewed agent's server-owned system identity (details mode only)
   const [detailSystem, setDetailSystem] = useState<AgentInfo["system"]>(null);
-  const [longTerm, setLongTerm] = useState(true);
+  const [longTerm, setLongTerm] = useState(false);
   // per-agent AgentCore Memory pin — "" means the workspace's shared default
   const [memoryId, setMemoryId] = useState("");
   const [memoryOptions, setMemoryOptions] = useState<MemoryResourceRow[]>([]);
@@ -1169,7 +1170,7 @@ const deployLock = !canDeploy
     setSkills([]);
     setAllowedTools(null);
     setNativeTools([...DEFAULT_HARNESS_NATIVE_TOOLS]);
-    setLongTerm(true);
+    setLongTerm(false);
     setMcpServers("");
     setCustomSkills([]);
     setPendingSkills(null);
@@ -1329,7 +1330,10 @@ const deployLock = !canDeploy
   // a converted agent's exported code bakes its prompt and model; the backend refuses
   // changing either on re-publish, so both are read-only while editing one
   // re-publish of an agent deployed without short-term memory (kept off on save)
-  const storedShortOff =
+  // (a Harness's follows its two memory inputs instead)
+  const exportedCode = Boolean((editing?.spec as { code_bundle?: unknown } | undefined)?.code_bundle);
+  const forgets = harnessForgets({ method, longTerm, memoryId, exportedCode });
+  const storedShortOff = method === "harness" || exportedCode ? forgets :
     (editing?.spec as { memory?: { short_term?: boolean } } | undefined)?.memory?.short_term === false;
   const bakedLocked =
     locked || Boolean((editing?.spec as { code_bundle?: unknown } | undefined)?.code_bundle);
@@ -3465,7 +3469,7 @@ const deployLock = !canDeploy
                 {/* short-term memory has no toggle; an agent deployed without it keeps
                     it off on re-publish (republishSpec), and the chip says so */}
                 {storedShortOff ? (
-                  <span className="selchip" title={t("create.configure.memoryShortOffHint")} data-testid="memory-short-off">
+                  <span className="selchip" title={t(forgets ? "v2.agents.wizard.harnessForgets" : "create.configure.memoryShortOffHint")} data-testid="memory-short-off">
                     {t("create.configure.memoryShort")} · {t("create.configure.memoryOff")}
                   </span>
                 ) : (
@@ -3492,7 +3496,7 @@ const deployLock = !canDeploy
                 value={memoryId}
                 onChange={(e) => setMemoryId(e.target.value)}
               >
-                <option value="">{t("create.configure.memoryDefault")}</option>
+                <option value="">{t(forgets ? "v2.agents.wizard.memoryNone" : "create.configure.memoryDefault")}</option>
                 {memoryOptions
                   // only memories this workspace manages may be pinned
                   .filter((m) => m.id && !m.is_default && m.managed)
@@ -3521,6 +3525,11 @@ const deployLock = !canDeploy
               <div className="dim" style={{ fontSize: 11, marginTop: 6 }}>
                 {t("create.configure.memoryResourceHint")}
               </div>
+              {forgets && (
+                <div className="dim" style={{ fontSize: 11, marginTop: 6 }} data-testid="memory-forgets">
+                  {t("v2.agents.wizard.harnessForgets")} {t("v2.agents.wizard.harnessForgetsKeep")}
+                </div>
+              )}
             </div>
             <div className="note">
               <span className="i">[i]</span>

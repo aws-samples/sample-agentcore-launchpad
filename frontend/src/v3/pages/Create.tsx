@@ -18,6 +18,7 @@ import {
   buildAgentSpec,
   defaultModelForMethod,
   emptyAgentForm,
+  harnessForgets,
   randomAgentSlug,
   resolveKb,
   slugFromDisplayName,
@@ -326,11 +327,12 @@ export function V3Create() {
                   {touched && kbError && <small id="v3-kb-error" className="v3-err">{kbError}</small>}
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", color: "var(--v3-text-3)", fontSize: 13 }}>
-                  <span>{t("v3.create.carries")}</span>
+                  {(form.longTerm || form.guardrail !== "off") && <span>{t("v3.create.carries")}</span>}
                   {form.longTerm && <Chip s="info">{t("v3.create.longTerm")}</Chip>}
                   {form.guardrail !== "off" && <Chip s="ok">{t("templates.piiOn")}</Chip>}
-                  <span>· {t("v3.create.carriesHint")}</span>
+                  <span>{form.longTerm || form.guardrail !== "off" ? "· " : ""}{t("v3.create.carriesHint")}</span>
                 </div>
+                {harnessForgets(form) && <div data-testid="v3-create-forgets"><Notice s="wait">{t("v2.agents.wizard.harnessForgets")}</Notice></div>}
                 {error != null && <Notice s="act"><ApiErrorDetail error={error} /></Notice>}
                 <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                   <Btn kind="primary" type="submit" busy={busy} disabled={!canDeploy}

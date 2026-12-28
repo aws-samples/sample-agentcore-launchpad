@@ -30,6 +30,8 @@ ENV_OUTBOUND_AUTH = "LAUNCHPAD_OUTBOUND_AUTH"
 # the same URL on the workload identity (deployer/return_url.py).
 ENV_OAUTH_RETURN_URL = "LAUNCHPAD_OAUTH_RETURN_URL"
 ENV_AGENT_ID = "LAUNCHPAD_AGENT_ID"
+# The variables an exported Harness's own memory code reads (`MEMORY_MEMORY_<id>_ID`)
+EXPORTED_MEMORY_ENV = "MEMORY_MEMORY_"
 # Delegation (ADR-0001/0002): the Registry discover_agents searches, and the isolated
 # project its cards must carry ("" = a shared project, cards without the mark)
 ENV_REGISTRY_ID = "LAUNCHPAD_REGISTRY_ID"
@@ -71,8 +73,16 @@ def runtime_environment(
     # a spec-pinned memory overrides the project's / workspace's default memory
     memory_id = spec.memory.memory_id or project_memory.memory_resources(
         resources, workspace_id).get("memory_id")
-    if (spec.memory.short_term or spec.memory.long_term) and memory_id:
+    use_memory = (spec.memory.short_term or spec.memory.long_term) and memory_id
+    if use_memory:
         environment["LAUNCHPAD_MEMORY_ID"] = str(memory_id)
+    # an exported Harness's code names its memory in its own variable: the agent's
+    # memory, or none (the exported code then runs without a session manager)
+    for key in [k for k in environment if k.startswith(EXPORTED_MEMORY_ENV)]:
+        if use_memory:
+            environment[key] = str(memory_id)
+        else:
+            del environment[key]
     if uses_gateway(spec):
         # Only set what is actually resolved: the generated client treats any
         # missing piece as "no gateway tools" and continues, whereas an empty

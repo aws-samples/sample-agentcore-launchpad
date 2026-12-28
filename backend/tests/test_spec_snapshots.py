@@ -81,7 +81,7 @@ def test_diff_is_field_level_and_human_readable(client):
         "system_prompt": "Be verbose.",
         "model_id": "global.other-model",
         "skills": ["s1"],
-        "memory": {"short_term": False, "long_term": False},
+        "memory": {"short_term": True, "long_term": True},
     })
     diff = client.get(
         f"/api/agents/{agent_id}/snapshots/diff", params={"from_seq": 1, "to_seq": 2}
@@ -92,7 +92,7 @@ def test_diff_is_field_level_and_human_readable(client):
     assert by_field["system_prompt"]["group"] == "prompt"
     assert by_field["model_id"]["group"] == "model"
     assert by_field["skills"]["added"] == ["s1"] and by_field["skills"]["removed"] == []
-    assert by_field["memory.short_term"]["kind"] == "changed"
+    assert by_field["memory.long_term"]["kind"] == "changed"
     assert "name" not in by_field  # unchanged fields are omitted
     assert diff["from"]["seq"] == 1 and diff["to"]["seq"] == 2
     same = client.get(

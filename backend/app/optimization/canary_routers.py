@@ -22,7 +22,14 @@ from app.optimization import canary_harness, canary_infra, canary_service, servi
 from app.optimization.models import RUNTIME_CANARY_STAGES, Experiment, RuntimeCanary
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import AgentSpec
-from app.services import agent_access, creators, skill_paths, studio_agents, visibility
+from app.services import (
+    agent_access,
+    creators,
+    memory_ownership,
+    skill_paths,
+    studio_agents,
+    visibility,
+)
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
 from app.services.harness_convert import graft_config_bundle
@@ -253,7 +260,7 @@ def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
         # the form starts from the code as it is shown
         spec_data["code"] = url_credentials.restore_code(candidate.code, agent.spec or {})
     try:
-        spec = AgentSpec(**spec_data)
+        spec = AgentSpec(**memory_ownership.with_stored_long_term(spec_data))
     except ValidationError as exc:
         raise AppError(
             "canary.candidate_invalid",
@@ -366,6 +373,9 @@ def create_runtime_canary(
     checked = skill_paths.check(db, ws.context, agent.spec or {}, project_id=agent.project_id)
     evaluators, primary = _validate_evaluators(req, ws, db, viewer)
     edited_spec = edited_spec.model_copy(update={"skills": checked.skills})
+    if memory_ownership.cannot_skip_extraction(edited_spec.model_dump()):
+        # a candidate is a publish: it may not name a memory that extracts anyway
+        memory_ownership.require_spec_memory(db, ws.context, edited_spec.model_dump())
     canary_infra.storage_write_check(agent, edited_spec, confirmed=req.confirm_storage,
                                      actor=creator.name)
     row = canary_service.start_canary(

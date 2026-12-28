@@ -129,6 +129,7 @@ def create_deployment(
     commit: bool = True,
     actor: str | None = None,
     note: str | None = None,
+    keep_memory: bool = False,
 ) -> tuple[Deployment, Job]:
     """Create the Deployment (stages pending) + Job rows for one deploy run.
 
@@ -144,7 +145,19 @@ def create_deployment(
 
     Every call also writes a ledger spec snapshot (T18) in the same transaction —
     ``actor`` names who published (default: the agent's owner) and ``note`` is a free
-    label such as "rollback to #2"."""
+    label such as "rollback to #2".
+
+    A Harness with long-term memory off and no memory of its own is stored, and so
+    deployed, without AgentCore Memory (``memory_ownership.without_default_memory``).
+    ``keep_memory`` leaves the spec as it is: a rollback runs an old spec as it ran
+    then. A system preset is never touched: the Greenlight steward stores the same flags
+    and gets its own memory in the deploy job."""
+    if not agent.system_key:
+        spec = memory_ownership.with_stored_long_term(agent.spec or {})
+        if not keep_memory:
+            spec = memory_ownership.without_default_memory(spec)
+        if spec is not agent.spec:
+            agent.spec = spec
     # Only a genuinely new Runtime resource gets the new-agent default. Keep this
     # before the snapshot and out of schema/deploy parsing: old resumed/failed jobs,
     # updates, imports and workers must never silently upgrade or change billing.
@@ -557,7 +570,20 @@ def _execute_deploy_job(job_id: str, *, resume: bool | None = None) -> None:
         from app.services import context_gateway
         context_gateway.guard_gateway_tools(db, ctx.workspace.id, agent.spec or {})
         context_gateway.check_agent(db, agent, ctx.workspace)
-        memory_ownership.require_spec_memory(db, ctx.workspace, agent.spec)
+        extracts = memory_ownership.require_spec_memory(
+            db, ctx.workspace, agent.spec, allow_extraction=True
+        )
+        if not agent.system_key and (
+            extracts
+            or memory_ownership.without_default_memory(agent.spec or {}) is not agent.spec
+        ):
+            _append_log(
+                db, job_id, STAGE_ORDER[0],
+                "long-term memory is off, but this version keeps a memory that has "
+                "long-term strategies: long-term records are still extracted from this "
+                "agent's conversations",
+                level="warning",
+            )
         # the same for the Skill files it packages and lets the role read
         skill_paths.require_known(db, ctx.workspace, agent)
         if agent.system_key:

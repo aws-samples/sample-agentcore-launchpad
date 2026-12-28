@@ -85,6 +85,9 @@ class RoleContext:
     artifacts_bucket: str
     ecr_repo_arn: str
     memory_id: str = ""
+    # memories the agent's versions still in use write to, when the spec being deployed
+    # does not name them (`_memories_in_use`)
+    kept_memory_ids: tuple[str, ...] = ()
     # The OAuth2 credential provider the KB gateway's CLIENT_CREDENTIALS outbound
     # auth uses (bootstrap writes it as `oauth_provider_arn`). Only the
     # system-preset KB path scopes to it; ordinary agents keep the family grant.
@@ -702,13 +705,18 @@ def policy_document(
     # done by folding the agent id into the actor id (see services/memory.py::
     # scoped_actor). A spec that pins its own memory (spec.memory.memory_id) gets
     # the grant scoped to that memory instead.
-    if spec.memory.short_term or spec.memory.long_term:
-        selected_memory = iam_literal(
-            spec.memory.memory_id or ctx.memory_id or "", "memory_id")
-        memory_resource = (
-            f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}:memory/{selected_memory}"
-            if selected_memory else "*"
-        )
+    memory_ids = (
+        [spec.memory.memory_id or ctx.memory_id or ""]
+        if spec.memory.short_term or spec.memory.long_term else []
+    )
+    memory_ids += [m for m in ctx.kept_memory_ids if m not in memory_ids]
+    if memory_ids:
+        memory_resources = [
+            f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}:memory/"
+            + iam_literal(m, "memory_id")
+            if m else "*"
+            for m in memory_ids
+        ]
         memory_actions = [
             "bedrock-agentcore:CreateEvent",
             "bedrock-agentcore:GetEvent",
@@ -727,7 +735,7 @@ def policy_document(
             "Sid": "AgentCoreMemory",
             "Effect": "Allow",
             "Action": memory_actions,
-            "Resource": memory_resource,
+            "Resource": memory_resources if len(memory_resources) > 1 else memory_resources[0],
         })
 
     # ---- identity / workload tokens ----
@@ -1357,6 +1365,8 @@ def provision_execution_role(
 
     if profiles := profile_arns(project_id, spec, workspace, log):
         ctx = replace(ctx, inference_profile_arns=tuple(profiles.values()))
+    if not spec.refund_workshop and (kept := _memories_in_use(agent, ctx)):
+        ctx = replace(ctx, kept_memory_ids=kept)
     boundary = _project_boundary(agent, spec, workspace, iam, log)
     arn = ensure_role(
         iam, agent, spec, ctx, log, boundary=boundary,
@@ -1377,6 +1387,28 @@ def provision_execution_role(
         detail += f" · boundary {boundary.label}"
         _record_isolation_applied(agent, boundary.label)
     return arn, detail
+
+
+def _memories_in_use(agent: Agent, ctx: RoleContext) -> tuple[str, ...]:
+    """The memories the agent's serving and rollback versions use. The role is one for
+    all versions, so a publish that turns memory off (or moves it) would otherwise take it
+    away from a version that still answers. The next publish drops what no version needs."""
+    if getattr(agent, "system_key", None):
+        return ()
+    from app.core.db import SessionLocal
+    from app.dlc.releases import memory_specs_in_use
+
+    db = SessionLocal()
+    try:
+        found = memory_specs_in_use(db, agent)
+    finally:
+        db.close()
+    ids = [
+        ctx.memory_id if memory is None else memory.get("memory_id") or ctx.memory_id
+        for memory in found
+        if memory is None or memory.get("short_term", True) or memory.get("long_term")
+    ]
+    return tuple(dict.fromkeys(m for m in ids if m))
 
 
 class _IamWorkspace:

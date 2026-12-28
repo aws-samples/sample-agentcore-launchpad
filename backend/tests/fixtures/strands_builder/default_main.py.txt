@@ -146,6 +146,7 @@ def _launchpad_mantle_model_class(base):
 # Shared AgentCore Memory (short-term events + long-term strategies), injected
 # by the platform at deploy time.
 MEMORY_ID = os.environ.get("LAUNCHPAD_MEMORY_ID", "")
+MEMORY_LONG_TERM = False
 
 
 def _memory_client():
@@ -155,8 +156,21 @@ def _memory_client():
     )
 
 
+def _memory_session() -> boto3.Session:
+    """The boto3 session this agent's Memory clients come from. With long-term memory
+    off, every event is written with ``extractionMode=SKIP``: it stays in the
+    conversation's short-term history, and no long-term record is extracted from it."""
+    session = boto3.Session(region_name=os.environ.get("AWS_REGION"))
+    if not MEMORY_LONG_TERM:
+        session.events.register(
+            "provide-client-params.bedrock-agentcore.CreateEvent",
+            lambda params, **_: {**params, "extractionMode": "SKIP"},
+        )
+    return session
+
+
 def recall_context(actor_id: str, query: str) -> str:
-    if not MEMORY_ID:
+    if not (MEMORY_ID and MEMORY_LONG_TERM):
         return ""
     lines: list[str] = []
     try:
@@ -192,7 +206,9 @@ def memory_session_manager(
         session_id=session_id,
         batch_size=MEMORY_BATCH_SIZE,
     )
-    return AgentCoreMemorySessionManager(config, region_name=os.environ.get("AWS_REGION"))
+    return AgentCoreMemorySessionManager(
+        config, region_name=os.environ.get("AWS_REGION"), boto_session=_memory_session()
+    )
 
 AGENT_NAME = "snap-default"
 MODEL_ID = "global.anthropic.claude-sonnet-4-5-v1:0"

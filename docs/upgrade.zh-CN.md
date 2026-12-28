@@ -347,6 +347,27 @@ uv run python scripts/check_agent_skill_paths.py
 
 知识库：已有的数据源不受影响；新的数据源不能再指向平台自己的存储桶。
 
+## 关闭长期记忆后真的不记
+
+新建智能体默认不开启长期记忆；关闭后，平台不再为这个智能体读取或写入长期记录。升级本身不会改变正在运行的智能体，新行为从它下一次发布开始。之前已经抽取的记录仍留在记忆资源里。
+
+| 已保存的 `memory` | 下一次发布之后 |
+|---|---|
+| `long_term: true`，或在控制台编辑时没有 `memory.long_term` 字段 | 不变 |
+| `long_term: false`，Strands（HTTP、A2A）或 Claude Agent SDK 容器 | 对话照常保存和恢复。每个事件都带 `extractionMode=SKIP` 写入，也不读取长期记录 |
+| `long_term: false`，Harness，没有 `memory_id` | 不挂载 AgentCore Memory（保存为 `short_term: false`）。Runtime 会话存活期间能接上前文，默认空闲约 15 分钟、最长 8 小时后忘掉前文，不会报错。记忆页没有记录，聊天记录仍保留 |
+| `long_term: false`，Harness，`memory_id` 指向不带长期记忆策略的记忆 | 不变，对话保存在该记忆里 |
+| `long_term: false`，Harness，`memory_id` 指向带长期记忆策略的记忆 | 创建和发布返回 `422 agent.memory_extracts_long_term`：请设置 `"memory": {"long_term": true}`，或改用不带策略的记忆 |
+
+- **API 调用方。** 省略 `memory.long_term` 等于 `false`。`POST /api/agents` 创建 Harness 时，如果指定了带策略的记忆又省略这个字段，以前会成功，现在返回上面的 `422`。
+- **把 Harness 回滚到旧快照**会带上当时的记忆发布；如果仍会产生长期记录，部署日志会写明。之后的下一次普通发布按上表处理。Strands 或 Claude Agent SDK 智能体回滚到 `long_term: false` 的快照时，保留记忆，但以 `SKIP` 写入。
+- **由 Harness 转换来的智能体**按 Harness 的规则处理，金丝雀发布也一样。它的代码使用智能体指定的记忆；以前总是使用工作区记忆。
+- **发布到其他工作区**时，如果 Harness 关闭了长期记忆，而它的记忆映射到带策略的记忆，发布会被拒绝。发布的回滚不会被拒绝。
+- **执行角色**：只要还有版本可能用某个记忆回答，角色就保留对它的授权，包括正在被替换的版本、`live` 端点上的版本，以及发布回滚会退回的版本。之后的第一次发布会收回授权。
+- **系统预置**（架构助手、Greenlight 助手）不变。Greenlight 助手保留自己的专用记忆。
+- **已在 AWS 上验证**（us-west-2，2026-12-28）：不挂载记忆的 Harness 空闲 5 分钟和 9 分钟后仍能接上前文，空闲 17 分钟后回答“不知道”，没有报错。带 `SKIP` 写入的事件在 17 分钟内四个命名空间都没有长期记录；不带 `SKIP` 的同样内容四个都有。
+- Launchpad 不设置 Harness 的空闲时间。AgentCore 的默认值是 900 秒（`idleRuntimeSessionTimeout`）；在 Launchpad 之外给 Harness 设置的值会保留。
+
 ## 新增的可选设置
 
 下面的设置都有默认值，升级时一个都不需要设置。每一项都是 `config/launchpad.yaml` 中的键，或单元环境中加 `LAUNCHPAD_` 前缀的大写名称。自 a7f550d 起新增（`backend/app/core/config.py`）：

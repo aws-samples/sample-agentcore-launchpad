@@ -137,9 +137,9 @@ TEMPLATES: tuple[AgentTemplate, ...] = (
         method="harness",
         system_prompt="",
         knowledge="suggested",
-        # the platform default (`emptyAgentForm`), which the V3 quick form shows as
-        # "deploys with long-term memory": its Full form link must not drop it
-        memory_long_term=True,
+        # the platform default (`emptyAgentForm`), which the V3 quick form deploys with:
+        # its Full form link must not change it
+        memory_long_term=False,
         tags=("blank",),
     ),
 )

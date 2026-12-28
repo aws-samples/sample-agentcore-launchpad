@@ -26,6 +26,7 @@ import {
   filesystemValid,
   formFromStoredSpec,
   gatewaySelectionsValid,
+  harnessForgets,
   inboundValid,
   prefillKbPick,
   republishSpec,
@@ -773,6 +774,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
               </Field>
               {kbField(t("create.configure.kbNote"))}
             </div>
+            {harnessForgets(form) && <div data-testid="v2-agent-forgets-quick"><Alert tone="warn">{t("v2.agents.wizard.harnessForgets")}</Alert></div>}
             <div className="v2-agents-foot">
               <Button size="sm" onClick={() => setFullForm(true)} testId="v2-agent-quick-full">
                 {t("v2.agents.wizard.quick.switchFull")}
@@ -986,7 +988,8 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
           ui={{ ...ui, customSkills }}
           project={edit ? null : project.label}
           inlineKb={kb.inline && form.selectedKbs.includes(kb.inline.kb_id) ? kb.inline : null}
-          shortTermOff={!!form.refundWorkshop || (edit?.spec as { memory?: { short_term?: boolean } } | undefined)?.memory?.short_term === false}
+          shortTermOff={!!form.refundWorkshop || (form.method === "harness" || form.exportedCode ? harnessForgets(form)
+            : (edit?.spec as { memory?: { short_term?: boolean } } | undefined)?.memory?.short_term === false)}
           workspaceDefault={inboundDefault.data?.default ?? null}
           cognitoIssuer={inboundDefault.data?.cognito_issuer ?? null}
         />
