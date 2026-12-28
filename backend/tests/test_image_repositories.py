@@ -28,7 +28,7 @@ from scripts import scope_agent_images as script
 
 from .conftest import client_error, set_default_resources
 from .image_world import REGISTRY, SHARED, ImageWorld, byoc, digest_of, tag_of, uri
-from .skill_world import BUCKET, MINE, OTHER, FakeIam, add_project, agent_row, unique
+from .skill_world import BUCKET, MINE, OTHER, FakeIam, add_project, agent_row, set_agent, unique
 from .test_image_guard import create, deployed, redeploy, run, seed, world  # noqa: F401
 
 OWN = f"{SHARED}/{MINE}"
@@ -326,6 +326,12 @@ def test_the_old_images_can_be_deleted_once_nothing_is_listed(repositories, monk
         assert deployed(w, redeploy(w, ids[name], byoc(name, image))) == uri(OWN, digest)
         assert deployed(w, _inbound(w, ids[name])) == uri(OWN, digest)
     assert create(w, "late", names["by-tag"], project=OTHER).status_code == 404
+    # an agent that moves now names the copy in the project it left; it is copied from there
+    moved = ids["by-tag"]
+    _transfer(w, moved, MINE, OTHER)
+    assert redeploy(w, moved, byoc("by-tag", names["by-tag"]), project=OTHER).status_code == 404
+    assert deployed(w, redeploy(w, moved, byoc("by-tag", uri(OWN, digest)),
+                                project=OTHER)) == uri(f"{SHARED}/{OTHER}", digest)
 
 
 # ── a release that is taken back ─────────────────────────────────────────────
@@ -427,6 +433,88 @@ def test_a_deploy_opens_the_boundary_for_a_version_that_still_serves(gated, monk
                         lambda *a, **k: seen.append(_boundary_repositories()))
     deployed(w, redeploy(w, mine, container("mine")))
     assert seen == [[OWN, SHARED]]
+
+
+def test_a_boundary_the_ledger_only_believes_to_be_open_is_opened_for_a_rollback(
+    gated, monkeypatch,
+):
+    """A deploy notes that the boundary opens and then writes it. It ended in between."""
+    w, mine = gated
+    closed, fails = [True], []
+
+    def write(iam, inp, ws, log=None):
+        if fails:
+            raise TimeoutError("IAM")
+        changed = closed[0] == inp.shared_images
+        closed[0] = not inp.shared_images
+        return SimpleNamespace(changed=changed)
+
+    monkeypatch.setattr(project_iam, "ensure_boundary_policy", write)
+    monkeypatch.setattr(project_iam, "isolated_project", lambda pid: pid == MINE)
+    monkeypatch.setattr(agent_iam, "_project_boundary", lambda *a, **k: None)
+    repos.enable(ctx(), print)
+    _release(w, mine)
+    assert SHARED in w.pull_statement(role("mine", mine)) and closed == [True]
+    slept = len(w.slept)
+    _roll_back(w, mine)
+    assert closed == [False] and len(w.slept) == slept + 1  # the role had it: only the boundary
+    # known to be closed and not to be opened: `live` stays
+    _release(w, mine)
+    _release(w, mine)
+    repos.narrow(ctx(), print)
+    assert closed == [True] and _boundary_repositories() == [OWN]
+    _roll_back(w, mine)
+    live = w.control.runtimes[agent_row(mine).resource_id]["endpoints"]["live"]
+    fails.append(1)
+    refused = w.client_.post(f"/api/agents/{mine}/release/rollback", json={"note": ""},
+                             headers={"X-Project": MINE})
+    assert refused.status_code == 502 and refused.json()["code"] == "release.role_not_updated"
+    assert w.control.runtimes[agent_row(mine).resource_id]["endpoints"]["live"] == live
+    # not known to be closed: a rollback is not held up
+    project_storage.mark_shared_left(MINE, DEFAULT_WORKSPACE_ID, False)
+    _roll_back(w, mine)
+
+
+def test_a_workspace_that_publishes_directly_again_can_be_finished(gated, monkeypatch):
+    """The one release that was signed is no reason to keep the shared repository."""
+    from app.dlc import releases
+
+    w, mine = gated
+    repos.enable(ctx(), print)
+    _release(w, mine)
+    monkeypatch.setattr(releases, "release_mode", lambda workspace: "direct")
+    set_agent(mine, status="active")
+    deployed(w, redeploy(w, mine, container("mine")))
+    repos.narrow(ctx(), print)
+    assert states() == {mine: repos.OWN} and w.pull_statement(role("mine", mine)) == [OWN]
+
+
+def test_an_agent_that_moved_is_finished_without_the_repository_it_came_from(repositories):
+    w = repositories
+    repos.enable(ctx(), print)
+    agent_id, _ = build(w, "mover", project=OTHER)
+    old, theirs = role("mover", agent_id), f"{SHARED}/{OTHER}"
+    _transfer(w, agent_id, OTHER, MINE)
+    db = SessionLocal()
+    with project_context(None):
+        db.query(Job).update({"status": "succeeded"})  # the move tags the agent's resources
+        db.commit()
+    db.close()
+    assert states()[agent_id] == repos.DEPLOY
+    deployed(w, redeploy(w, agent_id, container("mover")))
+    new = role("mover", agent_id)
+    assert new != old and w.pull_statement(new) == [OWN] and w.pull_statement(old) == [theirs]
+    repos.narrow(ctx(), print)
+    assert states()[agent_id] == repos.OWN
+    # going back to the version from before opens nothing: it runs with the role it had
+    assert not agent_iam.allow_version(agent_row(agent_id), ctx(), w.control, "1")
+    assert w.pull_statement(new) == [OWN]
+    left = repos.restore(ctx(), print)
+    assert left == [agent_id] and w.pull_statement(new) == [OWN, SHARED]
+    # and forward again
+    repos.enable(ctx(), print)
+    repos.narrow(ctx(), print)
+    assert w.pull_statement(new) == [OWN] and states()[agent_id] == repos.OWN
 
 
 # ── what stands in the way ───────────────────────────────────────────────────

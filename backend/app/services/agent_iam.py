@@ -269,7 +269,7 @@ def allow_version(
     role of their own that has it."""
     if not agent.resource_id or getattr(agent, "system_key", None):
         return False
-    from app.services import agent_images, image_repositories, project_iam, project_storage
+    from app.services import agent_images, project_storage
 
     try:
         detail = _version_detail(control, agent, version)
@@ -291,10 +291,8 @@ def allow_version(
                 bool(_memories_of_another_project(workspace, [memory_id], agent.project_id)))
         if not needs:
             return False
-        if ref is not None and ref.repository == project_storage.shared_repo(workspace) and (
-                project_iam.has_left_shared_images(str(agent.project_id), workspace.id)):
-            image_repositories.set_boundary(workspace, str(agent.project_id), shared=True,
-                                            log=logger.info)
+        shared = ref is not None and role == role_name_of(agent) and (
+            ref.repository == project_storage.shared_repo(workspace))
         iam = workspace.client("iam")
         documents = {name: iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
                      for name in iam.list_role_policies(RoleName=role)["PolicyNames"]}
@@ -303,7 +301,8 @@ def allow_version(
         logger.warning("agent %s: whether its role has what version %s needs could not be "
                        "checked: %s", agent.id, version, agent_images.error_code(exc))
         return False
-    changed = False
+    changed = shared and _open_boundary(agent, workspace, version)
+    lacks = False
     for sid, (arn, foreign) in needs.items():
         granted = [r for document in documents.values() for s in document["Statement"]
                    if s.get("Sid") == sid for r in _as_list(s["Resource"])]
@@ -323,19 +322,42 @@ def allow_version(
             own["Statement"] += _image_pull_statements([arn])
         else:
             own["Statement"].append(_memory_statement([arn]))
-        changed = True
-    if not changed:
-        return False
+        lacks = True
+    if not lacks:
+        return changed
     try:
         iam.put_role_policy(RoleName=role, PolicyName=capability_policy_name(agent.name),
                             PolicyDocument=json.dumps(own))
     except Exception as exc:
-        raise AppError(
-            "release.role_not_updated",
-            f"the role of this agent lacks what version {version} needs, and could not be "
-            f"changed ({agent_images.error_code(exc)}) — nothing was moved; try again",
-            {"version": version}, status_code=502) from exc
+        raise _role_not_updated(version, exc) from exc
     return True
+
+
+def _role_not_updated(version: str, exc: Exception) -> AppError:
+    from app.services.agent_images import error_code
+
+    return AppError(
+        "release.role_not_updated",
+        f"the role of this agent lacks what version {version} needs, and could not be "
+        f"changed ({error_code(exc)}) — nothing was moved; try again",
+        {"version": version}, status_code=502)
+
+
+def _open_boundary(agent: Agent, workspace: WorkspaceContext, version: str) -> bool:
+    """The boundary of an isolated project allows the shared repository again. Written also
+    when the ledger says that it does: a deploy notes it before it writes the boundary, and
+    may have ended in between. True when it was closed."""
+    from app.services import image_repositories, project_iam
+
+    try:
+        return image_repositories.set_boundary(
+            workspace, str(agent.project_id), shared=True, log=logger.info)
+    except Exception as exc:
+        if project_iam.has_left_shared_images(str(agent.project_id), workspace.id):
+            raise _role_not_updated(version, exc) from exc
+        logger.warning("agent %s: whether the boundary allows the image of version %s could "
+                       "not be checked: %s", agent.id, version, type(exc).__name__)
+        return False
 
 
 def _as_list(value: Any) -> list[Any]:

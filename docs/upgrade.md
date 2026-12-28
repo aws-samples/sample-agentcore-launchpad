@@ -515,11 +515,18 @@ upgrade itself changes nothing here. Repeat them for every workspace.
    ```
 
 **Images from before** stay in `launchpad-agents`, and nothing deletes them. Once no agent is
-listed any more, no role reads them, and an administrator can delete them. Not earlier:
-AgentCore pulls an image again whenever it starts a version, also for a new endpoint or a
-rollback. An agent that names one of these images goes on with the copy that was made when it
-was deployed again. What stops working is a rollback to an older snapshot of the settings that
-names an image nobody deployed since; choose another image there.
+listed any more, no version in use needs them, and an administrator can delete them. Not
+earlier: AgentCore pulls an image again whenever it starts a version, also for a new endpoint
+or a rollback. An agent that names one of these images goes on with the copy that was made
+when it was deployed again. After they are deleted, these need another image, and answer
+`byoc.image_not_available` until they get one:
+
+- a rollback to an older snapshot of the settings that names an image nobody deployed since;
+- after `--restore`, every agent that names a deleted image. Keep the images while you may
+  still go back to an older version.
+
+An agent that moves to another project after its image was deleted has to name the copy in the
+repository of the project it left; it is copied from there.
 
 **Costs.** ECR has no charge per repository, only for storage ($0.10 per GB-month in most
 Regions). Layers are stored once per repository, so each project's base layers count again: for

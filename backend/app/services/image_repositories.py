@@ -271,18 +271,20 @@ def set_boundary(
     """Whether the project's images may still be in the shared repository: in the boundary of
     an isolated project first, then in the ledger, so that a failed write is tried again.
     Opening is never skipped: the ledger may not know that the boundary was closed. False
-    when there was nothing to close."""
+    when it was so already."""
     from app.services import project_iam
 
-    if not shared and project_iam.has_left_shared_images(project_id, workspace.id):
+    left = project_iam.has_left_shared_images(project_id, workspace.id)
+    if not shared and left:
         return False
+    written = None
     if project_iam.isolated_project(project_id):
-        project_iam.ensure_boundary_policy(
+        written = project_iam.ensure_boundary_policy(
             workspace.client("iam"),
             replace(project_iam.inputs_for(project_id, workspace), shared_images=shared),
             workspace.id, log)
     project_storage.mark_shared_left(project_id, workspace.id, not shared)
-    return True
+    return not shared or left or bool(getattr(written, "changed", False))
 
 
 def _leave_shared(workspace: WorkspaceContext, project_id: str, log: Log) -> None:
