@@ -27,6 +27,8 @@ import {
   errorEventFailure,
   failureText,
   isHarnessAgent,
+  lastMessageAt,
+  memoryIsSessionOnly,
   isOutputEvent,
   isStoppedRow,
   isTurnGone,
@@ -53,6 +55,7 @@ import {
   type TurnStatus,
   turnStopReason,
   useChatTurn,
+  useForgotten,
   waitForRetry,
 } from "../../lib/chat";
 import { useStickToBottom } from "../../lib/useStickToBottom";
@@ -151,6 +154,8 @@ export function V3Chat() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [lastAt, setLastAt] = useState<number | null>(null);
+  const forgotten = useForgotten(agent, lastAt);
   const [needsV2, setNeedsV2] = useState(false);
   // chat-streaming S3: the automatic retry under way (`n` of `AUTO_RETRIES`), and
   // the wait before it — the stop button cancels that wait
@@ -233,6 +238,7 @@ export function V3Chat() {
       // a turn still answering is shown up to its user message; the rest is replayed
       const rows = rowsBeforeTurn(history.messages, running);
       setMessages(restoredThread(rows));
+      setLastAt(lastMessageAt(rows));
       setSessionId(sid);
       nav({ agent: agentId, session: sid });
       thread.toBottom(); // an opened conversation starts at its latest turn
@@ -253,6 +259,7 @@ export function V3Chat() {
       await streamTurn({ follow: running.turn_id, session: sid });
     } finally {
       setBusy(false);
+      setLastAt(Date.now());
       void loadSessions(agentId);
     }
   };
@@ -353,6 +360,7 @@ export function V3Chat() {
       // a failure the retry button cannot fix hands the prompt back for editing
       if (failure && !failure.manual && fromComposer) setInput((current) => current || prompt);
       setBusy(false);
+      setLastAt(Date.now());
       if (session) void loadSessions(agentId);
       inputRef.current?.focus();
     }
@@ -735,6 +743,11 @@ export function V3Chat() {
               </div>
             </div>
           )}
+          {forgotten && !busy && messages.length > 0 && (
+            <div className="v3-msg" data-testid="chat-forgotten">
+              <Notice s="wait">{t("v2.chat.forgotten")}</Notice>
+            </div>
+          )}
           {resuming !== null && (
             <div className="v3-msg" data-testid="chat-resuming">
               <Notice s="wait">{t("v3.chat.resume.reconnecting", { n: resuming, total: RESUME_DELAYS_MS.length })}</Notice>
@@ -807,6 +820,7 @@ export function V3Chat() {
           sessionId={sessionId}
           busy={busy || restoring}
           memoryState={agentMemoryState(agent)}
+          memoryOffNote={t(memoryIsSessionOnly(agent) ? "v2.chat.memorySessionOnlyNote" : "v2.chat.memoryDisabledNote")}
         />
       )}
     </div>

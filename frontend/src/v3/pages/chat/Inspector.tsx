@@ -36,6 +36,7 @@ export function Inspector({
   sessionId,
   busy,
   memoryState,
+  memoryOffNote,
 }: {
   tab: InspectTab;
   onTab: (tab: InspectTab) => void;
@@ -46,6 +47,8 @@ export function Inspector({
   sessionId: string | undefined;
   busy: boolean;
   memoryState: AgentMemoryState;
+  /** what "memory off" means for this agent */
+  memoryOffNote: string;
 }) {
   const { t } = useTranslation();
   const [trace, setTrace] = useState<Read<ChatTraceInfo>>(idle);
@@ -135,7 +138,7 @@ export function Inspector({
             {active.error && <Notice s="act">{t("v3.chat.inspect.failed", { msg: active.error })}</Notice>}
             {tab === "trace" ? <TraceBody read={trace} /> : tab === "files" ? (
               <FilesBody read={files} agentId={agentId} editTo={editTo} sessionId={sessionId} />
-            ) : <MemoryBody read={memory} memoryState={memoryState} />}
+            ) : <MemoryBody read={memory} memoryState={memoryState} offNote={memoryOffNote} />}
           </>
         )}
       </div>
@@ -174,10 +177,10 @@ function TraceBody({ read }: { read: Read<ChatTraceInfo> }) {
   );
 }
 
-function MemoryBody({ read, memoryState }: { read: Read<ChatMemorySummary>; memoryState: AgentMemoryState }) {
+function MemoryBody({ read, memoryState, offNote }: { read: Read<ChatMemorySummary>; memoryState: AgentMemoryState; offNote: string }) {
   const { t } = useTranslation();
   if (memoryState === "off") {
-    return <p className="v3-chat-inspect-empty" data-testid="v3-chat-memory-off">{t("v2.chat.memoryDisabledNote")}</p>;
+    return <p className="v3-chat-inspect-empty" data-testid="v3-chat-memory-off">{offNote}</p>;
   }
   const memory = read.data;
   if (!memory) return read.busy ? <Skeleton rows={3} /> : null;

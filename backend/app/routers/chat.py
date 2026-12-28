@@ -796,6 +796,12 @@ def session_memory(
             "actor_id": mem_actor,
         }
     except Exception as exc:
+        flags = (agent.spec or {}).get("memory") or {}
+        if memory_service.is_not_found(exc) and not (
+            flags.get("short_term", True) or flags.get("long_term")
+        ):
+            # an agent without memory never wrote this actor: empty, not an error
+            return {"event_count": 0, "events": [], "records": [], "actor_id": mem_actor}
         if mapped_aws_error(exc):
             raise  # translatable AWS error → 4xx envelope via app.core.errors
         raise AppError(

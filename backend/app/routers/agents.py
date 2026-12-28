@@ -1178,6 +1178,7 @@ def republish_agent(
     actor: str | None = None,
     note: str | None = None,
     viewer: Viewer = Viewer.ALL,
+    allow_extraction: bool = False,
 ) -> dict[str, Any]:
     """The one in-place re-publish: every guard, then an "update"-mode deploy job.
 
@@ -1186,7 +1187,8 @@ def republish_agent(
     that happens to carry an older spec. `actor` / `note` are recorded on the spec
     snapshot the publish writes. ``viewer`` only decides which *newly added* KB /
     memory pins the caller may use; the caller has already checked the agent itself
-    is visible."""
+    is visible. ``allow_extraction`` (a rollback) keeps a pinned memory that extracts
+    long-term records although the spec has them off."""
     _refuse_redeploy(agent)
     if spec.name != agent.name or spec.method != agent.method:
         raise AppError(
@@ -1223,7 +1225,8 @@ def republish_agent(
                 status_code=400,
             )
 
-    return _start_redeploy(db, ws, agent, spec, actor=actor, note=note, viewer=viewer)
+    return _start_redeploy(db, ws, agent, spec, actor=actor, note=note, viewer=viewer,
+                           allow_extraction=allow_extraction)
 
 
 def _server_owned_mcp(spec: AgentSpec, stored: dict[str, Any] | None) -> AgentSpec:
@@ -1276,7 +1279,16 @@ def _start_redeploy(
     actor: str | None = None,
     note: str | None = None,
     viewer: Viewer = Viewer.ALL,
+    allow_extraction: bool = False,
 ) -> dict[str, Any]:
+    if (
+        "long_term" not in spec.memory.model_fields_set and spec.memory.short_term
+        and "long_term" not in ((agent.spec or {}).get("memory") or {})
+    ):
+        # neither names the flag: the stored agent predates it, which means "on"
+        # (`memory_ownership.with_stored_long_term`)
+        spec = spec.model_copy(
+            update={"memory": spec.memory.model_copy(update={"long_term": True})})
     spec = AgentSpec.model_validate(carry_runtime_config(spec.model_dump(), agent.spec or {}))
     # the CPU architecture is fixed at create (AWS cannot change it; never recreated)
     cpu_architecture_gate(context_for_workspace(agent.workspace_id), spec,
@@ -1304,7 +1316,8 @@ def _start_redeploy(
     # a pinned memory must be one this workspace manages and ACTIVE (issue #55) —
     # refused before the stored spec changes, so a refusal leaves the agent as is
     memory_ownership.require_spec_memory(
-        db, context_for_workspace(agent.workspace_id), spec.model_dump()
+        db, context_for_workspace(agent.workspace_id), spec.model_dump(),
+        allow_extraction=allow_extraction,
     )
     # the network gate (design §12.6): a changed network is an ordinary re-publish —
     # the deploy stage sends the new networkConfiguration on the update
@@ -1319,7 +1332,7 @@ def _start_redeploy(
     db.flush()
     deployment, job = create_deployment(
         db, agent, mode="update", actor=actor, note=note,
-        payload_extra=network_extras or None,
+        payload_extra=network_extras or None, keep_memory=allow_extraction,
     )
     start_deploy_async(job.id)
     return {"agent": _agent_out(agent), "job_id": job.id, "deployment_id": deployment.id}
@@ -1418,6 +1431,8 @@ def rollback_agent_snapshot(
         actor=require_identity(request).username,
         note=f"rollback to #{seq}",
         viewer=viewer,
+        # the old spec runs as it ran then; the deploy log says what it extracts
+        allow_extraction=True,
     )
 
 

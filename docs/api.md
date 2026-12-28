@@ -1277,6 +1277,20 @@ managed and `ACTIVE`: `POST /api/agents`, re-publish and convert refuse it with
 re-checks before any stage. The Chat memory rail answers
 `409 agent.memory_not_managed` for a legacy spec pinning an unmanaged id.
 
+**Long-term memory off.** `memory.long_term` defaults to `false`, and then no long-term
+record is read or written for the agent. A Harness's turns are written by AgentCore, which
+cannot skip extraction, so for `method: harness`:
+
+- without `memory.memory_id` the agent gets no memory, and the stored spec answers
+  `short_term: false`;
+- a `memory.memory_id` without long-term strategies is used as is;
+- a `memory.memory_id` with long-term strategies answers
+  `422 agent.memory_extracts_long_term` on create, re-publish and inbound-auth change. Set
+  `"memory": {"long_term": true}`, or name a memory without strategies. A snapshot rollback
+  is not refused.
+
+See [upgrade.md](upgrade.md#long-term-memory-off-means-off) for existing agents.
+
 Every list route accepts and returns `next_token` (AWS pages at 100 items) and
 accepts `max_results` (clamped to 100) — nothing is capped silently. Namespace
 resolution order on `/records` and `/records/search`: an explicit `namespace`

@@ -17,6 +17,7 @@ import {
   buildAgentSpec,
   defaultModelForMethod,
   emptyAgentForm,
+  harnessForgets,
   randomAgentSlug,
   resolveKb,
   slugFromDisplayName,
@@ -323,6 +324,7 @@ export function V3Create() {
                   {form.guardrail !== "off" && <Chip s="ok">{t("templates.piiOn")}</Chip>}
                   <span>{form.longTerm || form.guardrail !== "off" ? "· " : ""}{t("v3.create.carriesHint")}</span>
                 </div>
+                {harnessForgets(form) && <div data-testid="v3-create-forgets"><Notice s="wait">{t("v2.agents.wizard.harnessForgets")}</Notice></div>}
                 {error != null && <Notice s="act"><ApiErrorDetail error={error} /></Notice>}
                 <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                   <Btn kind="primary" type="submit" busy={busy} disabled={!canDeploy}

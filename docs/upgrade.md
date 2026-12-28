@@ -369,6 +369,33 @@ a time: back up, rehearse, upgrade and verify the first one, let it run, and onl
 move to the next. A rehearsal per host is cheap (well under a second of `init_db` on
 the workshop ledgers) and catches data that only that ledger holds.
 
+## Long-term memory off means off
+
+New agents start with long-term memory off, and off now means that no long-term record is
+read or written for the agent. Upgrading changes no running agent: the new behaviour
+starts with the agent's next publish. Records extracted earlier stay in the memory.
+
+| Stored `memory` | From the next publish on |
+|---|---|
+| `long_term: true`, or no `memory.long_term` in an agent opened for editing in the console | Unchanged |
+| `long_term: false`, Strands (HTTP, A2A) or Claude Agent SDK container | The conversation is stored and restored as before. Every event is written with `extractionMode=SKIP`, and no long-term record is read |
+| `long_term: false`, Harness, no `memory_id` | Runs without AgentCore Memory (stored as `short_term: false`). It remembers a conversation while its Runtime session lives, by default until about 15 minutes idle and at most 8 hours, and then forgets the earlier messages without an error. The Memory page has no record; the Chat history is kept |
+| `long_term: false`, Harness, `memory_id` of a memory without long-term strategies | Unchanged: the conversation is stored there |
+| `long_term: false`, Harness, `memory_id` of a memory with long-term strategies | Create and publish answer `422 agent.memory_extracts_long_term`: set `"memory": {"long_term": true}`, or name a memory without strategies |
+
+- **API callers.** An omitted `memory.long_term` is `false`. A `POST /api/agents` for a
+  Harness that names a memory with strategies and omits the field used to succeed and now
+  answers the `422` above.
+- **Rollback to an older snapshot** publishes that spec as it ran then, with its memory; the
+  deploy log says when long-term records are still extracted. The next ordinary publish
+  applies the table.
+- **Agents converted from a Harness** follow the Harness rows. Their code uses the memory
+  the agent names; before, it always used the workspace memory.
+- **System presets** (the architect, the Greenlight steward) are unchanged. The steward
+  keeps its own memory.
+- Launchpad does not set a Harness's idle time. AgentCore's default is 900 seconds
+  (`idleRuntimeSessionTimeout`); a value set on the harness outside Launchpad is kept.
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in

@@ -5300,8 +5300,23 @@ Memories created here become selectable per agent: the Create wizard stores the
 pick as `spec.memory.memory_id`, which overrides the workspace default across
 the deployers (`LAUNCHPAD_MEMORY_ID` env / harness `agentCoreMemoryConfiguration`),
 the IAM grant, and the platform's read-back paths (Chat memory rail,
-observability transcripts). `None` keeps the shared bootstrap memory, so every
-pre-existing spec is unaffected.
+observability transcripts). `None` keeps the shared bootstrap memory, except for a
+Harness with long-term memory off (next paragraph).
+
+**`long_term: false` leaves no long-term record.** The default memory's strategies extract
+from every event written to it. The generated runtimes (Strands HTTP and A2A, Claude Agent
+SDK) write each event with `extractionMode=SKIP`, through a parameter hook on their Memory
+session (`_memory_session` in the templates), and skip the long-term reads. A Harness's
+events are written by AgentCore, whose Harness APIs have no such switch. So
+`create_deployment` stores a Harness that has the flag off and pins no memory with both
+flags off (`memory_ownership.without_default_memory`), and the deploy sends
+`memory: {"disabled": {}}` and grants no memory. A pinned memory that has strategies is
+refused (`agent.memory_extracts_long_term`). Rollbacks pass `keep_memory` and run the old
+spec as it was; system presets are left alone, since the Greenlight steward stores the same
+flags and gets its own memory in the deploy job. Without memory a Harness knows a
+conversation only while its Runtime session lives (900 s idle by default). The Chat pages
+say so (`useForgotten` in `lib/chat.ts`), and the thread and the transcript come from the
+ChatMessage ledger, or for an evaluation run from the runtime's content logs.
 
 **Ownership, not the account, bounds what a spec may pin** (issue #55). The spoke
 role holds `bedrock-agentcore:*` on `*`, so any memory in the account — another

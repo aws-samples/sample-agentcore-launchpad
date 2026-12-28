@@ -267,7 +267,7 @@ def test_a2a_card_context_skips_memory_but_real_context_keeps_it(tmp_path: Path,
     import bedrock_agentcore.memory.integrations.strands.session_manager as memory_module
 
     class FakeSessionManager:
-        def __init__(self, config, *, region_name):
+        def __init__(self, config, *, region_name, boto_session):
             self.config = config
             self.region_name = region_name
 

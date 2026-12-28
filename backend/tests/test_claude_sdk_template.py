@@ -407,7 +407,7 @@ def _install_fake_memory_manager(module, monkeypatch):
     sessions: list[tuple[str, str, FakeMemorySession]] = []
 
     class FakeMemoryManager:
-        def __init__(self, memory_id, region_name=None):
+        def __init__(self, memory_id, region_name=None, boto3_session=None):
             assert memory_id == "memory-123"
             assert region_name == "us-west-2"
 

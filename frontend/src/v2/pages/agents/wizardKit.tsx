@@ -7,6 +7,7 @@ import {
   type AttachableKb,
   type AttachableMcp,
   type AttachableSkill,
+  harnessForgets,
   skillNameFromPath,
   toggle,
 } from "../../../lib/agent-spec";
@@ -415,18 +416,25 @@ export function MemoryCard({ form, set, cat, err, loop, note }: SectionProps & {
   return (
     <Card title={t(loop ? "v2.agents.wizard.memory" : "v2.agents.wizard.memoryOnly")}>
       <div className="v2-form cols-2">
-        <Field label={t("v2.agents.wizard.longTerm")} hint={t("v2.agents.wizard.longTermHint")}>
+        <Field label={t("v2.agents.wizard.longTerm")} hint={harnessForgets(form) ? undefined : t("v2.agents.wizard.longTermHint")}>
           <label className="v2-check">
             <input type="checkbox" checked={form.longTerm} onChange={(e) => set({ longTerm: e.target.checked })} data-testid="v2-agent-long-term" />
             {t("v2.agents.wizard.longTermOn")}
           </label>
+          {harnessForgets(form) && (
+            <div data-testid="v2-agent-forgets">
+              <Alert tone="warn">
+                {t("v2.agents.wizard.harnessForgets")} {t("v2.agents.wizard.harnessForgetsKeep")}
+              </Alert>
+            </div>
+          )}
         </Field>
         <Field label={<HintLabel term="memory">{t("v2.agents.wizard.memoryResource")}</HintLabel>} hint={t("create.configure.memoryResourceHint")}>
           <Select
             value={form.memoryId}
             onChange={(v) => set({ memoryId: v })}
             testId="v2-agent-memory"
-            placeholder={t("v2.agents.wizard.memoryDefault")}
+            placeholder={t(harnessForgets(form) ? "v2.agents.wizard.memoryNone" : "v2.agents.wizard.memoryDefault")}
             options={[
               ...options.map((m) => ({
                 value: m.id ?? "",
