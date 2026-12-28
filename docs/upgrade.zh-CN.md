@@ -72,7 +72,7 @@ df -h .                                        # 空闲磁盘（见下文）
 ```
 
 - **磁盘。** 升级需要空间存放台账备份（与 `data/launchpad.db` 一样大）、新的 Python 包、`node_modules` 和新的 `dist`。请保留几 GB 空闲；在线更新在空闲空间低于 `LAUNCHPAD_UPDATE_MIN_FREE_GB`（默认 3）时拒绝准备。
-- **进行中的任务。** 重启会中断后台任务：尚未开始批处理的评测运行、Skill Lab 作业、架构助手正在进行的对话轮次、运行中的数据流水线。部署和工作区引导会从检查点继续。`scripts/inflight.py` 以只读方式读取台账，列出每一项以及重启对它的影响。退出码 `0`（没有任务）或 `2`（只有可续跑的任务）：继续。退出码 `3`：有任务会失败或被清除，请等待后重新运行，或者知情后重启，并告知相关人员需要重新提交哪些任务。各结果的含义见 [agent-runbook-prod.md](agent-runbook-prod.md#update-recipe-verified-sequence)。在线更新会要求同样的确认（见下文）。
+- **进行中的任务。** 重启会中断后台任务：尚未开始批处理的评测运行、Skill Lab 作业、架构助手正在进行的对话轮次、运行中的数据流水线。部署和工作区引导会从检查点继续。`scripts/inflight.py` 以只读方式读取台账，列出每一项以及重启对它的影响。退出码 `0`（没有任务）或 `2`（只有可续跑的任务）：继续。退出码 `3`：有任务会失败或被清除，请等待后重新运行，或者知情后重启，并告知相关人员需要重新提交哪些任务。各结果的含义见 [agent-runbook-prod.md](agent-runbook-prod.md#update-recipe-verified-sequence)。在线更新会要求同样的确认（见下文）。`inflight.py` 看不到正在进行的签核、发布回滚和首次切换到 `live`（可能要几分钟），因为只有后端进程知道；在线更新会列出它们。请先确认没有人在做这些操作。如果被中断，请查看生产版本，然后重复同一个操作。
 - **工具链。** `uv` ≥ 0.8、Node.js ≥ 20，与 [setup.zh-CN.md](setup.zh-CN.md#前置条件) 一致。后端需要 Python ≥ 3.12，由 `uv` 提供。另请检查 `git --version`：低于 2.37 时，升级后从 git 导入技能会被拒绝，除非 git 走代理。
 - **网络。** 主机需要能访问 git 远端、PyPI 和 npm 源。前端锁文件还会从 `https://cdn.sheetjs.com` 下载 `xlsx`，如果出站流量受限，请放行该地址。
 
@@ -82,7 +82,7 @@ df -h .                                        # 空闲磁盘（见下文）
 (cd backend && uv run python scripts/ledger_backup.py); echo "backup exit=$?"   # 不是 0 就停下
 ```
 
-`ledger_backup.py` 用 SQLite 的在线备份 API 复制正在使用的台账，后端运行时也安全（直接 `cp` 正在使用的文件则不安全）。它写出 `data/launchpad.db.bak-<UTC YYYYmmdd-HHMMSS>`，对副本运行 `PRAGMA integrity_check`，并打印路径、大小以及 `agents` / `jobs` / `eval_runs` 的行数。退出码 `0` = 已写出并校验通过；`1` = 没有备份；`2` = 副本未通过完整性检查（保留为 `….corrupt`），弄清原因之前不要继续。
+`ledger_backup.py` 用 SQLite 的在线备份 API 复制正在使用的台账，后端运行时也安全（直接 `cp` 正在使用的文件则不安全）。它写出 `data/launchpad.db.bak-<UTC YYYYmmdd-HHMMSS>`，对副本运行 `PRAGMA integrity_check`，并打印路径、大小以及 `agents` / `jobs` / `eval_runs` 的行数。退出码 `0` = 已写出并校验通过；`1` = 没有备份；`2` = 副本未通过完整性检查（保留为 `….corrupt`），弄清原因之前不要继续。副本只有属主能读（权限 600，`upgrade.sh` 放在旁边的配置副本也一样）。旧版本留下的备份可能对主机上所有用户可读，请执行一次 `chmod 600 data/launchpad.db.bak-*`。
 
 - **没有该脚本的旧版本**可以用系统自带的 `python3` 运行新版本中的脚本（带 `--db` 时不需要虚拟环境）：
 

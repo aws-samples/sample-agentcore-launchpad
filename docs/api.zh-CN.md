@@ -1288,6 +1288,8 @@ AWS Dataset，各有不可变版本。样本出处记录在 `metadata.dlc`（`ca
 | `POST` | `/api/agents/{id}/release/rollback` | `release.sign` —— 把 `live` 指回上一个版本 → 返回新状态。不删除任何东西 |
 | `GET` | `/api/release-records?agent_id=` · `/api/release-records/{id}` | 决策历史，每条记录带它的放行报告与出处 |
 
+`migrate`、`sign`、`rollback` 会等到 AWS 开始服务该版本才应答：平台版本 V1 几秒，V2 约 200 秒，最长 11 分钟。代理可能先放弃等待，后端会继续执行，结果见 `GET /api/agents/{id}/release` 的 `operation`：`{action, version, status: running|succeeded|failed, request_id, started_at, finished_at, error}`，是正在进行的切换，或一小时内的最后一次，否则为 null。三个请求都可以带 `request_id`（最长 64 个字符），`operation` 会原样返回。`sign` 和 `rollback` 可以带 `expect_version`，即做决定时看到的候选版本或生产版本；如果已经变了，返回 `409 release.changed_meanwhile`。不带时，发送两次回滚就会回滚两次。进行中再次请求返回 `409 release.in_progress`。
+
 **豁免**是明知未达门限仍放行。它需要理由、具名风险责任人、失效日期（≤ 30 天）和第二个人审批，
 红线直接拒绝（`409 waiver.redline`）。放行报告会统计某条判据被豁免过几次——超过一次就是标准本身
 的问题，不是例外。

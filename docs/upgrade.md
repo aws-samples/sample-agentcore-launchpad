@@ -108,6 +108,10 @@ df -h .                                        # free disk (see below)
   restart knowingly and tell the owners what to re-submit. The table of outcomes is
   in [agent-runbook-prod.md](agent-runbook-prod.md#update-recipe-verified-sequence).
   The online update asks for the same acknowledgement (see below).
+  `inflight.py` cannot see a sign-off, a rollback of a release or a first move to `live` that is
+  under way, which can take minutes: only the backend knows (the online update lists them). Ask
+  that nobody starts one. If one was interrupted, look at the live version and repeat the same
+  action.
 - **Toolchain.** `uv` ≥ 0.8 and Node.js ≥ 20, as in
   [setup.md](setup.md#prerequisites--前置条件). The backend requires Python ≥ 3.12;
   `uv` provides it. Check `git --version` too: below 2.37, imports of Skills from git are
@@ -127,7 +131,10 @@ safe while the backend is serving (a plain `cp` of the live file is not). It wri
 `data/launchpad.db.bak-<UTC YYYYmmdd-HHMMSS>`, runs `PRAGMA integrity_check` on the
 copy and prints its path, size and the `agents` / `jobs` / `eval_runs` row counts.
 Exit `0` = written and verified; `1` = no backup; `2` = the copy failed the integrity
-check (kept as `….corrupt`) — do not continue until you understand why.
+check (kept as `….corrupt`) — do not continue until you understand why. Only its owner can
+read the copy (mode 600, also of the configuration that `upgrade.sh` puts next to it). Copies
+from earlier versions can be readable for every user of the host: run
+`chmod 600 data/launchpad.db.bak-*` once.
 
 - **A version that predates the script** can run the new version's copy with the
   system `python3` (with `--db` the script needs no virtual environment):

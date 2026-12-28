@@ -137,6 +137,8 @@ def copy_ledger(src: Path, dst: Path) -> None:
     """Consistent copy with SQLite's online backup API; the source is opened read-only."""
     if not src.is_file():
         raise BackfillError(f"no ledger at {src}")
+    # accounts and password hashes are in it: a new copy is its owner's alone from the start
+    os.close(os.open(dst, os.O_WRONLY | os.O_CREAT, 0o600))
     source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True)
     try:
         target = sqlite3.connect(dst)

@@ -76,7 +76,7 @@ def _snapshot(db, agent, version, spec, seq):
 def ep(monkeypatch):
     endpoints = {"live": "2"}
 
-    def point(control, agent, name, version):
+    def point(control, agent, name, version, **_):
         endpoints[name] = str(version)
         return {}
 
@@ -222,6 +222,13 @@ def test_a_reclassified_storage_shows_as_a_data_class_change(db, ep):
     changes = releases.record_out(record)["storage"]["changes"]
     assert [(c["change"], c["from_data_class"], c["data_class"], c["requires_ack"])
             for c in changes] == [("data_class", "reference", "shared_state", True)]
+
+    # also where `live` came back to v2: that record does not know the class
+    db.add(ReleaseRecord(workspace_id=WS, agent_id=agent.id, candidate_version="2",
+                         candidate_endpoint="live", decision="rolled_back",
+                         requested_by="dev1"))
+    db.commit()
+    assert releases.storage_evidence(db, record, agent)["changes"] == changes
 
 
 def test_the_gate_report_carries_the_storage_evidence(db, ep, monkeypatch):

@@ -1824,7 +1824,7 @@ is the evidence rather than a waiver.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/agents/{id}/release` | `{release_mode, state, criteria_set, pending, records, waivers}`. `state` carries `endpoint_mode`, the live/candidate versions read from AWS, and `gateable` + `gateable_reason` |
+| `GET` | `/api/agents/{id}/release` | `{release_mode, state, operation, criteria_set, pending, records, waivers}`. `state` carries `endpoint_mode`, the live/candidate versions read from AWS, and `gateable` + `gateable_reason`. `operation` is the running move of `live` by one of the three requests below, or for an hour the last one: `{action, version, status: running\|succeeded\|failed, request_id, started_at, finished_at, error}`, else null |
 | `POST` | `/api/agents/{id}/release/migrate` | `release.sign` — create `live` at the current version and move production onto it. What production serves is a release decision, so the engineer who builds the agent may not do it. `409 release.not_gateable` names why (A2A, a system preset, nothing deployed yet) |
 | `POST` | `/api/agents/{id}/release/evaluate` | `eval.run` — `{repeats?, confirm_cost?}` → 202. Queues the regression **and** holdout runs against `candidate`, priced first: `409 run.cost_over_limit` / `run.cost_confirm_required` carry the estimate, so the spend guard refuses before a session is spent |
 | `GET` | `/api/agents/{id}/release/gate` | `{status: evaluating\|decided, report, record}`. The report is `{verdict, criteria: [...], redline_violations, invalid, gate_failures, waived, provenance, order}`; each row carries its measured rate with a Wilson interval, `threshold_inside_ci` (the sample cannot decide), the denominator and `trend` against the previous release |
@@ -1832,6 +1832,14 @@ is the evidence rather than a waiver.
 | `POST` | `/api/agents/{id}/release/block` | `release.sign` — the candidate stays off production, with the reason on the record |
 | `POST` | `/api/agents/{id}/release/rollback` | `release.sign` — re-point `live` at the previous version → the new state. Nothing is deleted |
 | `GET` | `/api/release-records?agent_id=` · `/api/release-records/{id}` | The decision history, each record with its gate report and provenance |
+
+`migrate`, `sign` and `rollback` answer when AWS serves the version: seconds on platform V1,
+about 200 seconds on V2, up to 11 minutes. A proxy may give up earlier; the backend goes on,
+and `operation` says how it ends. All three take an optional `request_id` (at most 64
+characters) that `operation` repeats. `sign` and `rollback` take an optional `expect_version`,
+the candidate or the live version the decision was made on: `409 release.changed_meanwhile`
+when it is another one by then. Without it, sending a rollback twice goes back twice. A second
+request while one runs is `409 release.in_progress`.
 
 A **waiver** is a gate missed on purpose. It needs a reason, a named risk owner, an
 expiry (≤ 30 days) and a second person, and a red line is refused outright

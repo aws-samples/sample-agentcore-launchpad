@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -354,3 +355,52 @@ def test_db_flag_runs_without_the_backend_on_the_path(tmp_path, interpreter):
     assert proc.returncode == 0, proc.stderr
     assert "integrity_check: ok" in proc.stdout
     assert len(_backups(tmp_path)) == 1
+
+
+@pytest.fixture
+def open_umask():
+    """As a login shell has it; the service's unit may be stricter."""
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_only_the_owner_can_read_a_copy_from_its_first_byte_on(
+    cli, tmp_path, monkeypatch, open_umask,
+):
+    ledger = _ledger(tmp_path / "launchpad.db")
+    seen, real = [], sqlite3.connect
+
+    def connect(target, *args, **kwargs):
+        if str(target).endswith(".partial"):
+            seen.append((_mode(Path(target)), Path(target).stat().st_size))
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(cli.sqlite3, "connect", connect)
+    assert cli.main(["--db", str(ledger)]) == cli.EXIT_OK
+    assert seen[0] == (0o600, 0)  # before anything is in it
+    [copy] = _backups(tmp_path)
+    assert _mode(copy) == 0o600 and _mode(ledger) == 0o644
+
+
+def test_a_copy_that_fails_its_check_is_private_too(cli, tmp_path, monkeypatch, open_umask):
+    ledger = _ledger(tmp_path / "launchpad.db")
+    monkeypatch.setattr(cli, "inspect_copy", lambda path: (["broken"], {}))
+    assert cli.main(["--db", str(ledger)]) == cli.EXIT_CORRUPT
+    [copy] = tmp_path.glob("*.corrupt")
+    assert _mode(copy) == 0o600
+
+
+def test_a_directory_that_cannot_be_written_is_no_backup(cli, tmp_path, monkeypatch, capsys):
+    ledger = _ledger(tmp_path / "launchpad.db")
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(cli.os, "open", denied)
+    assert cli.main(["--db", str(ledger)]) == cli.EXIT_FAILED
+    assert "cannot write" in capsys.readouterr().err and not _backups(tmp_path)

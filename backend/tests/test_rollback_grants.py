@@ -234,7 +234,7 @@ def test_a_harness_gets_its_memory_back(gated, monkeypatch):
     live = [("3", [])]
     monkeypatch.setattr(releases, "endpoint_version", lambda *a: live[-1][0])
     monkeypatch.setattr(releases, "point_endpoint",
-                        lambda c, a, name, v: live.append((v, memories(w, role))))
+                        lambda c, a, name, v, **_: live.append((v, memories(w, role))))
     roll_back(w, agent_id)
     roll_back(w, agent_id)
     assert live[1:] == [("2", []), ("1", [DEFAULT])]

@@ -329,6 +329,74 @@ def test_rollback_pins_live_restores_the_list_and_repoints_the_target(aws, endpo
     assert ("delete", "live") in endpoints
 
 
+def _plan(agent_id: str) -> str:
+    """The version a rollback would go to, or the code it is refused with."""
+    db = SessionLocal()
+    try:
+        return mcp_servers.plan_rollback(db, db.get(Agent, agent_id), None).id
+    except AppError as exc:
+        return exc.code
+    finally:
+        db.close()
+
+
+def _set_operation(agent_id: str, operation: dict) -> None:
+    db = SessionLocal()
+    with project_context(None):
+        db.get(McpServerState, agent_id).operation = operation
+        db.commit()
+    db.close()
+
+
+@pytest.mark.parametrize("error", [
+    TimeoutError("still UPDATING after 600s"), KeyError("something unforeseen")])
+def test_a_rollback_that_ends_in_any_error_can_be_asked_for_again(
+    aws, endpoints, monkeypatch, error,
+):
+    agent_id = _two_versions(aws)
+    _repointable(aws)
+    review_id, real = _plan(agent_id), rt.ensure_runtime_endpoint
+
+    def fails(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(rt, "ensure_runtime_endpoint", fails)
+    operation = mcp_servers.run_rollback(ws_ctx(RESOURCES), agent_id, review_id, actor="ops")
+    assert operation["status"] == "failed" and type(error).__name__ in operation["error"]
+    assert _state(agent_id).operation == operation and operation["completed_at"]
+    assert _state(agent_id).qualifier == "DEFAULT"  # nothing says that it moved
+    monkeypatch.setattr(rt, "ensure_runtime_endpoint", real)
+    assert _plan(agent_id) == review_id
+    operation = mcp_servers.run_rollback(ws_ctx(RESOURCES), agent_id, review_id, actor="ops")
+    assert operation["status"] == "succeeded" and _state(agent_id).live_version == "1"
+
+
+def test_a_restart_ends_the_operations_of_the_process_before(aws):
+    agent_id = _two_versions(aws)
+    review_id = _plan(agent_id)
+    started = datetime.now(UTC).isoformat()
+    _set_operation(agent_id, {"kind": "rollback", "status": "running", "started_at": started})
+    assert _plan(agent_id) == "mcp.operation_in_flight"
+    assert mcp_servers.clear_interrupted_operations() == [agent_id]
+    seen = _state(agent_id).operation
+    assert (seen["status"], seen["started_at"]) == ("failed", started)
+    assert "restart" in seen["error"] and _plan(agent_id) == review_id
+    assert mcp_servers.clear_interrupted_operations() == []
+
+
+def test_an_operation_does_not_run_forever(aws):
+    """Its thread could not write how it ended, and nothing was restarted."""
+    agent_id = _two_versions(aws)
+    review_id = _plan(agent_id)
+    for minutes, answer in ((19, "mcp.operation_in_flight"), (21, review_id)):
+        _set_operation(agent_id, {
+            "kind": "rollback", "status": "running",
+            "started_at": (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat()})
+        assert _plan(agent_id) == answer
+    _set_operation(agent_id, {"kind": "rollback", "status": "running"})  # no time at all
+    assert _plan(agent_id) == review_id
+
+
 def test_rollback_needs_an_earlier_approved_version(aws):
     agent_id = _registered(aws)
     db = SessionLocal()

@@ -171,7 +171,8 @@ made=$(printf '%s\n' "$out" | sed -n 's/^backup: *//p' | tail -1)
 BACKUP="$made-preupgrade-${PREV:0:8}"
 as_owner mv "$made" "$BACKUP" || die "cannot rename $made"
 for extra in "$REPO/config/launchpad.yaml" "$DATA_DIR/sso-secret.key"; do
-  [ -f "$extra" ] && as_owner cp -a "$extra" "$BACKUP.$(basename "$extra")"
+  # install creates the copy with this mode: nobody else can read it at any moment
+  [ -f "$extra" ] && as_owner install -p -m 600 "$extra" "$BACKUP.$(basename "$extra")"
 done
 say "ledger backed up and verified: $BACKUP"
 

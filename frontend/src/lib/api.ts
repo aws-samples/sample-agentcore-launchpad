@@ -8670,6 +8670,12 @@ const dlcTask = (taskId: string, rest = ""): string =>
 const dlcAgent = (agentId: string, rest = ""): string =>
   `/api/agents/${encodeURIComponent(agentId)}${rest}`;
 
+/** What goes with a move of `live` (`lib/releaseMove.ts`). */
+export interface ReleaseMoveSent {
+  request_id: string;
+  expect_version: string | null;
+}
+
 export const dlcApi = {
   /* criteria sets */
   listSets: (params?: { kind?: "template" | "agent"; agentId?: string }) => {
@@ -8810,28 +8816,34 @@ export const dlcApi = {
   /* the release gate */
   release: (agentId: string) => request<ReleaseState>(dlcAgent(agentId, "/release")),
   /** Move the agent onto named `live` / `candidate` endpoints so a gate can hold. */
-  migrateRelease: (agentId: string) =>
-    request<ReleaseState>(dlcAgent(agentId, "/release/migrate"), { method: "POST" }),
+  migrateRelease: (agentId: string, requestId: string) =>
+    request<ReleaseState>(dlcAgent(agentId, "/release/migrate"), {
+      method: "POST",
+      body: JSON.stringify({ request_id: requestId }),
+    }),
   evaluateRelease: (agentId: string, body: { repeats?: number; confirm_cost?: boolean }) =>
     request<ReleaseState>(dlcAgent(agentId, "/release/evaluate"), {
       method: "POST",
       body: JSON.stringify(body),
     }),
   gate: (agentId: string) => request<GateResponse>(dlcAgent(agentId, "/release/gate")),
-  signRelease: (agentId: string, note: string) =>
+  /** `sent.expect_version`: the candidate on the page; another one by now is refused */
+  signRelease: (agentId: string, note: string, sent: ReleaseMoveSent) =>
     request<ReleaseState>(dlcAgent(agentId, "/release/sign"), {
       method: "POST",
-      body: JSON.stringify({ note }),
+      body: JSON.stringify({ note, ...sent }),
     }),
   blockRelease: (agentId: string, note: string) =>
     request<ReleaseState>(dlcAgent(agentId, "/release/block"), {
       method: "POST",
       body: JSON.stringify({ note }),
     }),
-  rollback: (agentId: string, note: string) =>
+  /** `sent.expect_version`: the live version on the page. Asking again after a lost answer
+   *  is then refused instead of going back one release more. */
+  rollback: (agentId: string, note: string, sent: ReleaseMoveSent) =>
     request<ReleaseState & { rolled_back_to?: string | null }>(dlcAgent(agentId, "/release/rollback"), {
       method: "POST",
-      body: JSON.stringify({ note }),
+      body: JSON.stringify({ note, ...sent }),
     }),
   releaseRecords: (agentId: string) =>
     request<{ records: ReleaseRecord[] }>(

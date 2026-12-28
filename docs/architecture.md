@@ -7152,7 +7152,12 @@ or it bypasses the gate. With the workspace policy
 `release_mode="gated"`, `pipeline._finish` calls `releases.after_deploy`, which points
 `candidate` at the new version and opens a `ReleaseRecord`; `live` is untouched. Signing
 (`release.sign`, signer ≠ requester) re-points `live`; rollback re-points it to the
-previous version. Nothing is deleted. `POST /api/agents/{id}/release/migrate` moves an
+previous version. Nothing is deleted. Moving `live` takes minutes on platform V2, inside the
+request, which a proxy may not wait for: `releases.moving` allows one move per agent and keeps
+its outcome in the process for an hour, and `lib/releaseMove.ts` follows it when the answer is
+lost. After a change of the role a rollback waits a minute and tries a failed move twice more,
+all within ten minutes (`agent_images.move_endpoint`; IAM answers are inconsistent for up to
+42 seconds, measured). `POST /api/agents/{id}/release/migrate` moves an
 agent onto named endpoints, and carries `release.sign`: what production serves is a
 release decision, not a build step.
 

@@ -180,6 +180,7 @@ def test_rehearsal_migrates_a_copy_and_only_reads_the_ledger(tmp_path, rehearse,
     out_path = tmp_path / "rehearsed.db"
 
     assert rehearse.main([str(path), "--out", str(out_path)]) == rehearse.EXIT_OK
+    assert out_path.stat().st_mode & 0o777 == 0o600  # it stays, and is a whole ledger
 
     out = capsys.readouterr().out
     assert "projects marker before: absent" in out

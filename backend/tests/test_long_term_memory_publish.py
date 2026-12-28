@@ -191,7 +191,7 @@ def test_a_rolled_back_release_serves_with_its_memory_again(ledger, gated, monke
     _publish(gated, OFF, "2")
     _sign(gated)
     monkeypatch.setattr(releases, "endpoint_version", lambda *a: "2")
-    monkeypatch.setattr(releases, "point_endpoint", lambda *a: {})
+    monkeypatch.setattr(releases, "point_endpoint", lambda *a, **k: {})
     db = SessionLocal()
     releases.rollback(db, db.get(Agent, gated), None, actor="ops")
     db.commit()

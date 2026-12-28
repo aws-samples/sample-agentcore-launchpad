@@ -25,11 +25,14 @@ production needs the runner's confirmation, recorded on the record.
 from __future__ import annotations
 
 import logging
+import threading
 import time as _time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.core.actor import same_actor, user_id_for
@@ -97,20 +100,125 @@ def gateable(agent: Agent) -> tuple[bool, str | None]:
 # ── endpoints ──────────────────────────────────────────────────────────────────
 
 
-def point_endpoint(control: Any, agent: Agent, name: str, version: str) -> dict[str, Any]:
-    """Create or re-point a named endpoint at `version` and wait until it serves it."""
+def point_endpoint(control: Any, agent: Agent, name: str, version: str, *,
+                   timeout_s: int = 600) -> dict[str, Any]:
+    """Create or re-point a named endpoint at `version` and wait until it serves it: seconds
+    on platform V1, minutes on V2, which prepares a snapshot of the version first."""
     if agent.method == "harness":
         from app.services.agentcore import harness as hc
 
         return hc.ensure_harness_endpoint(
             control, agent.resource_id, name, str(version),
-            description=f"Launchpad {name}",
+            description=f"Launchpad {name}", timeout_s=timeout_s,
         )
     from app.services.agentcore import runtime as rt
 
     return rt.ensure_runtime_endpoint(
-        control, runtime_id=agent.resource_id, endpoint_name=name, version=str(version)
+        control, runtime_id=agent.resource_id, endpoint_name=name, version=str(version),
+        timeout_s=timeout_s,
     )
+
+
+# ── one move of `live` at a time, and how it ended ─────────────────────────────
+#
+# A sign-off, a rollback and the first `live` endpoint wait for AWS inside the request, which
+# can outlast a proxy in front of the console: its user gets a gateway timeout while the move
+# goes on. So the running move, and for an hour the last one, can be asked for, and a second
+# request for the same agent is refused meanwhile. Kept by the process that does the move: a
+# restart ends the wait anyway, and doing it again then completes the ledger.
+
+_MOVES: dict[str, dict[str, Any]] = {}
+_MOVES_LOCK = threading.Lock()
+MOVE_SHOWN_FOR = timedelta(hours=1)
+
+
+@contextmanager
+def moving(agent_id: str, action: str, request_id: str | None = None) -> Iterator[None]:
+    """Around one such request, its commit included."""
+    with _MOVES_LOCK:
+        running = _MOVES.get(agent_id)
+        if running and running["status"] in ("checking", "running"):
+            raise AppError(
+                "release.in_progress",
+                "the live endpoint of this agent is being moved already — wait until that is "
+                "done", {"action": running["action"], "version": running["version"]},
+                status_code=409)
+        earlier = running
+        move = _MOVES[agent_id] = {
+            "action": action, "version": None, "status": "checking", "request_id": request_id,
+            "started_at": _now(), "finished_at": None, "error": None}
+    failed: BaseException | None = None
+    try:
+        yield
+    except BaseException as exc:
+        failed = exc
+        raise
+    finally:
+        with _MOVES_LOCK:
+            if move["status"] == "checking":  # refused before AWS was asked for anything
+                _MOVES.pop(agent_id)
+                if earlier:
+                    _MOVES[agent_id] = earlier
+            else:
+                move["status"] = "succeeded" if failed is None else "failed"
+                move["finished_at"] = _now()
+                if failed is not None:
+                    move["error"] = {
+                        "code": getattr(failed, "code", None) or type(failed).__name__,
+                        "message": str(getattr(failed, "message", None) or failed)[:500]}
+
+
+def _started(agent_id: str, version: str | None) -> None:
+    with _MOVES_LOCK:
+        move = _MOVES.get(agent_id)
+        if move and move["status"] == "checking":  # none when it is not a request
+            move["status"], move["version"] = "running", version
+
+
+def running_moves() -> list[dict[str, Any]]:
+    """What a restart of this process would interrupt (`services/system_update.py`)."""
+    with _MOVES_LOCK:
+        return [{"agent_id": agent_id, **move} for agent_id, move in _MOVES.items()
+                if move["status"] == "running"]
+
+
+def move_state(agent_id: str) -> dict[str, Any] | None:
+    """The running or last move of the agent's `live` endpoint, for the release page."""
+    with _MOVES_LOCK:
+        move = _MOVES.get(agent_id)
+        if move is None or move["status"] == "checking" or (
+                move["finished_at"] and _now() - move["finished_at"] > MOVE_SHOWN_FOR):
+            return None
+        return {**move, **{k: move[k].isoformat() if move[k] else None
+                           for k in ("started_at", "finished_at")}}
+
+
+def _point_live(control: Any, agent: Agent, version: str, *, role_changed: bool = False) -> None:
+    from app.services.agent_images import move_endpoint
+
+    try:
+        move_endpoint(lambda seconds: point_endpoint(
+            control, agent, LIVE, version, timeout_s=seconds), role_changed=role_changed)
+    except TimeoutError as exc:
+        raise AppError(
+            "release.endpoint_slow",
+            f"AWS has not finished moving the live endpoint to version {version}; it may still "
+            "do so. Look at the live version in a few minutes, and repeat this then",
+            {"version": version}, status_code=504) from exc
+    except RuntimeError as exc:
+        raise AppError(
+            "release.endpoint_failed",
+            f"the live endpoint could not be moved to version {version}: {exc}",
+            {"version": version}, status_code=502) from exc
+
+
+def _expect(what: str, shown: str | None, actual: str | None) -> None:
+    """The caller decided on what a page showed; it may have changed since."""
+    if shown is not None and str(shown) != str(actual or ""):
+        raise AppError(
+            "release.changed_meanwhile",
+            f"the {what} is version {actual or '?'} now, not {shown} — reload the page and "
+            "decide again", {"shown": shown, "actual": actual}, status_code=409)
 
 
 def endpoint_version(control: Any, agent: Agent, name: str) -> str | None:
@@ -142,7 +250,8 @@ def migrate_agent(db: Session, agent: Agent, control: Any, *, actor: str) -> Age
     if agent.status != "active":
         raise AppError("release.not_active", "migrate an active agent", status_code=409,
                        next=[next_step("agent.open", agent_id=agent.id)])
-    point_endpoint(control, agent, LIVE, agent.version)
+    _started(agent.id, agent.version)
+    _point_live(control, agent, agent.version)
     agent.endpoint_mode = "live"
     record_audit_event(workspace_id=agent.workspace_id, actor=actor,
                        action="release.migrate_live", target=agent.id, db=db)
@@ -316,32 +425,42 @@ def version_spec(db: Session, agent: Agent, version: str | None) -> dict[str, An
 def live_version(db: Session, agent: Agent) -> str | None:
     """The version `live` serves, as the ledger records it (`endpoint_version` asks AWS).
     A direct publish moves `live` and leaves no record; a gated one opens a record and
-    leaves `live` where it was until the record is released."""
+    leaves `live` where it was until the record is released. That can be after a rollback
+    that is newer than the record, so a release counts from when it was signed."""
     from app.models.ledger import SpecSnapshot
 
-    record = db.scalars(select(ReleaseRecord).where(
-        ReleaseRecord.agent_id == agent.id).order_by(ReleaseRecord.created_at.desc())).first()
-    if record is None:
+    since = case((ReleaseRecord.decision == "released", ReleaseRecord.decided_at),
+                 else_=ReleaseRecord.created_at)
+    newest = db.execute(select(ReleaseRecord, since).where(
+        ReleaseRecord.agent_id == agent.id).order_by(since.desc())).first()
+    if newest is None:
         return agent.version
+    record, moved = newest
     published = db.scalars(select(SpecSnapshot.created_at).where(
         SpecSnapshot.agent_id == agent.id, SpecSnapshot.aws_version == str(agent.version or ""),
     ).order_by(SpecSnapshot.seq.desc())).first()
-    if published is not None and _aware(published) > _aware(record.created_at):
+    if published is not None and _aware(published) > _aware(moved):
         return agent.version
     if record.decision == "released" or record.candidate_endpoint == LIVE:
         return record.candidate_version
     return record.previous_live_version or agent.version
 
 
+def versions_to_keep(db: Session, agent: Agent) -> set[str]:
+    """The versions the agent's role must go on working for: the one `live` serves, and the
+    one `rollback` would point it back at. For what a role reads (memory) and pulls (images)."""
+    if getattr(agent, "endpoint_mode", None) != LIVE:
+        return set()
+    return {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+
+
 def memory_specs_in_use(db: Session, agent: Agent) -> dict[str, dict[str, Any] | None]:
     """The `memory` of every version a publish must not cut off, by version: the one being
-    replaced (sessions stay on it, and it keeps serving when the publish fails), the one
-    `live` serves, and the one `rollback` would point `live` back at. None: not recorded."""
+    replaced (sessions stay on it, and it keeps serving when the publish fails), and those of
+    `versions_to_keep`. None: not recorded."""
     from app.models.ledger import SpecSnapshot
 
-    versions = {str(agent.version)} if agent.version else set()
-    if getattr(agent, "endpoint_mode", None) == LIVE:
-        versions |= {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+    versions = versions_to_keep(db, agent) | ({str(agent.version)} if agent.version else set())
     out: dict[str, dict[str, Any] | None] = {}
     for version in sorted(versions):
         snap = db.scalars(select(SpecSnapshot).where(
@@ -367,6 +486,7 @@ def _live_mounts(db: Session, record: ReleaseRecord, agent: Agent) -> list[dict]
         ReleaseRecord.agent_id == agent.id,
         ReleaseRecord.candidate_version == str(record.previous_live_version),
         ReleaseRecord.decision.in_(("released", "rolled_back")),
+        ReleaseRecord.candidate_endpoint != LIVE,  # the record of a rollback has no evidence
     ).order_by(ReleaseRecord.created_at.desc())).first()
     then = _attachment(signed, STORAGE_EVIDENCE) if signed is not None else None
     classes = {m["mount_path"]: m.get("data_class") for m in (then or {}).get("candidate") or []}
@@ -700,9 +820,11 @@ def evaluate(db: Session, record: ReleaseRecord) -> dict[str, Any]:
 
 def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, actor: str,
          note: str = "", actor_user_id: str | None = None,
-         storage_ack: bool = False) -> ReleaseRecord:
+         storage_ack: bool = False, expect_version: str | None = None) -> ReleaseRecord:
     """Release the candidate. A storage change that needs sign-off (§8.1) needs
-    `storage_ack`: 409 `release.storage_ack_required` otherwise, with the changes."""
+    `storage_ack`: 409 `release.storage_ack_required` otherwise, with the changes.
+    `expect_version`: the candidate the signer saw."""
+    _expect("candidate", expect_version, record.candidate_version)
     report = record.gate_report or {}
     if report.get("verdict") != "PASS":
         raise AppError("release.gate_not_passed",
@@ -716,6 +838,12 @@ def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, acto
     if same_actor(record.requested_by, record.requested_by_user_id, actor, actor_user_id):
         raise AppError("release.self_sign", "the requester cannot sign their own release",
                        status_code=409, needs="perm:release.sign")
+    # `live` may have moved since the candidate was deployed. Kept before the move, which can
+    # outlast this request; where `live` is at the candidate already, this repeats a sign-off
+    current = endpoint_version(control, agent, LIVE)
+    if current and current not in (record.candidate_version, record.previous_live_version):
+        record.previous_live_version = current
+        db.commit()
     storage = refresh_storage(db, record, agent)
     if storage["requires_ack"]:
         if not storage_ack:
@@ -728,7 +856,8 @@ def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, acto
             )
         storage["acknowledged_by"], storage["acknowledged_at"] = actor, _now().isoformat()
         _set_attachment(record, STORAGE_EVIDENCE, storage)
-    point_endpoint(control, agent, LIVE, record.candidate_version)
+    _started(agent.id, record.candidate_version)
+    _point_live(control, agent, record.candidate_version)
     record.decision = "released"
     record.decided_by = actor
     record.decided_by_user_id = actor_user_id
@@ -773,30 +902,60 @@ def rollback_version(db: Session, agent: Agent) -> str | None:
     version needs. None once something was published past the gate since the last release:
     that release may be long ago, and going back over it gives the role what it needs first
     (`agent_images.before_rollback`)."""
-    last = last_released(db, agent.id)
-    if last is None or live_version(db, agent) != last.candidate_version:
+    current = live_version(db, agent)
+    last, _ = _last_to_take_back(db, agent, current)
+    if last is None or current != last.candidate_version:
         return None
     return last.previous_live_version
 
 
+def _last_to_take_back(
+    db: Session, agent: Agent, current: str | None,
+) -> tuple[ReleaseRecord | None, bool]:
+    """The release a rollback takes back, and whether it was never recorded as one: its
+    sign-off waited longer than the request or the process lasted, and AWS moved `live` to the
+    candidate after that. Going by the records alone would skip the version before it."""
+    last = last_released(db, agent.id)
+    if current is None or (last is not None and current == last.candidate_version):
+        return last, False
+    newer = [ReleaseRecord.created_at > last.created_at] if last is not None else []
+    unrecorded = db.scalars(
+        select(ReleaseRecord).where(
+            ReleaseRecord.agent_id == agent.id, ReleaseRecord.candidate_version == current,
+            ReleaseRecord.candidate_endpoint == CANDIDATE,
+            ReleaseRecord.decision.not_in(("released", "rolled_back")),
+            ReleaseRecord.previous_live_version.is_not(None), *newer,
+        ).order_by(ReleaseRecord.created_at.desc())
+    ).first()
+    return (unrecorded, True) if unrecorded is not None else (last, False)
+
+
 def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str = "",
-             actor_user_id: str | None = None) -> dict:
-    """Re-point `live` at the version it served before the last release."""
+             actor_user_id: str | None = None, expect_version: str | None = None) -> dict:
+    """Re-point `live` at the version it served before the last release, also when that
+    release happened but could not be recorded. `expect_version`: the live version the caller
+    saw; without it, asking twice goes back twice."""
     if getattr(agent, "endpoint_mode", None) != "live":
         raise AppError("release.not_live", "this agent does not serve through a live endpoint",
                        status_code=409, next=[next_step("release.migrate", agent_id=agent.id)])
-    last = last_released(db, agent.id)
+    current = endpoint_version(control, agent, LIVE)
+    last, unrecorded = _last_to_take_back(db, agent, current)
     if last is None or not last.previous_live_version:
         raise AppError("release.nothing_to_roll_back",
                        "no released version with a previous live version", status_code=409)
-    current = endpoint_version(control, agent, LIVE)
+    _expect("live version", expect_version, current)
     from app.services import agent_images
     from app.services.workspace import context_for_workspace
 
-    agent_images.before_rollback(agent, context_for_workspace(agent.workspace_id), control,
-                                 last.previous_live_version)
-    point_endpoint(control, agent, LIVE, last.previous_live_version)
+    _started(agent.id, last.previous_live_version)
+    changed = agent_images.before_rollback(
+        agent, context_for_workspace(agent.workspace_id), control, last.previous_live_version)
+    _point_live(control, agent, last.previous_live_version, role_changed=changed)
     last.decision = "rolled_back"
+    if unrecorded:
+        last.decided_by, last.decided_at = actor, _now()
+        last.decided_by_user_id = user_id_for(actor, actor_user_id)
+        last.note = f"{last.note} (served without a recorded sign-off)".strip()[:2000]
     rolled = ReleaseRecord(
         workspace_id=agent.workspace_id, agent_id=agent.id,
         candidate_version=last.previous_live_version, candidate_endpoint=LIVE,
@@ -809,6 +968,9 @@ def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str =
         rollback_target={"from_release": last.id},
     )
     db.add(rolled)
+    waiting = pending_for(db, agent.workspace_id, agent.id)
+    if waiting is not None:  # its page shows what it replaces, and what a rollback returns to
+        waiting.previous_live_version = last.previous_live_version
     record_audit_event(workspace_id=agent.workspace_id, actor=actor,
                        action="release.rollback", target=agent.id, db=db)
     db.flush()

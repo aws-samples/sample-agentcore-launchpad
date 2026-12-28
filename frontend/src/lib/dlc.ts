@@ -1,3 +1,4 @@
+import type { ReleaseMove } from "./releaseMove";
 /**
  * Agent-DLC wire types — the criteria table (判据), the golden set, judge
  * calibration, the release gate, waivers, admission and the drift watch.
@@ -592,6 +593,8 @@ export interface ReleaseState {
   agent_id: string;
   release_mode: "direct" | "gated";
   state: LiveState;
+  /** absent from an older backend */
+  operation?: ReleaseMove | null;
   criteria_set: CriteriaSet | null;
   pending: ReleaseRecord | null;
   records: ReleaseRecord[];

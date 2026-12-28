@@ -9,6 +9,7 @@ import { api, dlcApi } from "../../lib/api";
 import { type ReleaseStorageEvidence, changeDelta, hasStorage, mountLabel, releaseStorage, storageDlcApi } from "../../lib/api/storageDlc";
 import { type EvalCostEstimate, evalCostApi } from "../../lib/api/evalCost";
 import { type GateReport, type GateRow, type ReleaseState, type Scorecard, canRunGate, metricValueLabel } from "../../lib/dlc";
+import { moveError, settleMove, useMoveWatch } from "../../lib/releaseMove";
 import { useWorkspace } from "../../workspace/workspace-context";
 import { firstReason, permReason } from "../reasons";
 import { gateSignal, releaseSignal } from "../signals";
@@ -182,7 +183,15 @@ export function V3Gate() {
   }, [agentId, active, setParams]);
 
   const [nonce, setNonce] = useState(0);
-  const [busy, setBusy] = useState(false);
+  // the agent a request runs for: the picker stays usable, and what belongs to one agent
+  // must not show on another
+  const [busyFor, setBusyFor] = useState<string | null>(null);
+  const busy = busyFor === agentId;
+  // … and that of a sign-off or rollback that has not ended: AWS can take minutes
+  const [movingFor, setMovingFor] = useState<string | null>(null);
+  const moving = movingFor === agentId;
+  const shown = useRef(agentId);
+  shown.current = agentId;
   // sign / block / rollback each go through a dialog with a note, as in V2: a
   // block or rollback must say why, and the reason is recorded against the release
   const [deciding, setDeciding] = useState<"sign" | "block" | "rollback" | null>(null);
@@ -217,18 +226,30 @@ export function V3Gate() {
   const nextStep = useNextStep();
   useEffect(() => setFailure(null), [agentId]);
   const act = (fn: () => Promise<unknown>, ok: string, note?: NextStepNote) => {
-    setBusy(true);
+    const id = agentId;
+    setBusyFor(id);
     setFailure(null);
     nextStep.clear();
     fn()
       .then(() => {
+        if (shown.current !== id) return; // its own page says it when it is opened again
         if (note) nextStep.show(note);
         else toast("ok", t(ok));
         setNonce((n) => n + 1);
       })
-      .catch((err: unknown) => setFailure(err))
-      .finally(() => setBusy(false));
+      .catch((err: unknown) => { if (shown.current === id) setFailure(err); })
+      .finally(() => setBusyFor((now) => (now === id ? null : now)));
   };
+
+  const move = (fn: (requestId: string) => Promise<unknown>, ok: string, note?: NextStepNote) => {
+    const id = agentId;
+    setMovingFor(id);
+    // read again also when it failed: the reason can be that the page was out of date
+    act(() => settleMove(id, fn).finally(() => { setMovingFor((now) => (now === id ? null : now)); setNonce((n) => n + 1); }), ok, note);
+  };
+  const operation = release.data?.operation ?? null;
+  const underWay = moving || operation?.status === "running";
+  useMoveWatch(moving ? null : operation, () => setNonce((n) => n + 1));
 
   // a gate evaluation runs for minutes: while it does, ask for the report quietly and
   // re-read the page once it is there, then say what comes next (§3.1)
@@ -289,6 +310,10 @@ export function V3Gate() {
                 : t("v3.gate.unsigned")} signal={release.data?.criteria_set?.signed_by ? undefined : "wait"} /></Panel>
           </div>
 
+          {underWay && <Notice s="wait"><span data-testid="v3-gate-moving">{t("v2.dlc.release.moving")}</span></Notice>}
+          {!underWay && !failure && operation?.status === "failed" && (
+            <Notice s="act">{t("v2.dlc.release.moveFailed", { version: operation.version ?? "—", reason: moveError(operation).message })}</Notice>
+          )}
           <ErrorCallout error={failure} params={{ agent_id: agent.id }} onDismiss={() => setFailure(null)}
             data-testid="v3-gate-error" />
           {nextStep.card}
@@ -390,12 +415,12 @@ export function V3Gate() {
               end={
                 can("release.sign") ? (
                   <span style={{ display: "flex", gap: 8 }}>
-                    <Btn kind="primary" size="sm" busy={busy} disabled={report.verdict !== "PASS"}
+                    <Btn kind="primary" size="sm" busy={busy || underWay} disabled={report.verdict !== "PASS"}
                       disabledReason={t("v2.dlc.release.onlyPassSigns")}
                       onClick={() => { setNote(""); setStorageAck(false); setDeciding("sign"); }}>
                       <ShieldCheck size={13} /> {t("v3.gate.sign")}
                     </Btn>
-                    <Btn kind="danger" size="sm" disabled={busy}
+                    <Btn kind="danger" size="sm" busy={busy || underWay}
                       onClick={() => { setNote(""); setDeciding("block"); }}>
                       <ShieldX size={13} /> {t("v3.gate.block")}
                     </Btn>
@@ -445,7 +470,7 @@ export function V3Gate() {
           {release.data && release.data.records.length > 0 && (
             <Panel title={t("v3.gate.history")} flush
               end={can("release.sign") && state?.live_version ? (
-                <Btn size="sm" kind="ghost" disabled={busy}
+                <Btn size="sm" kind="ghost" busy={busy || underWay}
                   onClick={() => { setNote(""); setDeciding("rollback"); }}>
                   <RotateCcw size={13} /> {t("v3.gate.rollback")}
                 </Btn>
@@ -492,12 +517,16 @@ export function V3Gate() {
                       const action = deciding;
                       setDeciding(null);
                       if (action === "sign") {
-                        act(() => storage?.requires_ack ? storageDlcApi.signRelease(agent.id, note, storageAck)
-                          : dlcApi.signRelease(agent.id, note), "v3.gate.signed",
+                        move((requestId) => {
+                          const sent = { request_id: requestId, expect_version: pending?.candidate_version ?? null };
+                          return storage?.requires_ack ? storageDlcApi.signRelease(agent.id, note, storageAck, sent)
+                            : dlcApi.signRelease(agent.id, note, sent);
+                        }, "v3.gate.signed",
                         { done: t("story.done.releaseSigned"), after: "release.sign", agentId: agent.id });
                       }
                       else if (action === "block") act(() => dlcApi.blockRelease(agent.id, note), "v3.gate.blocked");
-                      else act(() => dlcApi.rollback(agent.id, note), "v3.gate.rolledBack");
+                      else move((requestId) => dlcApi.rollback(agent.id, note, {
+                        request_id: requestId, expect_version: state?.live_version ?? null }), "v3.gate.rolledBack");
                     }}
                   >
                     {t(deciding === "sign" ? "v3.gate.sign" : deciding === "block" ? "v3.gate.block" : "v3.gate.rollback")}

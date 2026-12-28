@@ -47,11 +47,12 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
+from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError, is_not_found
@@ -78,6 +79,9 @@ QUALIFIER = "DEFAULT"
 # the named endpoint a rollback pins (the same name Agent-DLC's releases use)
 LIVE = "live"
 TARGET_TIMEOUT_S = 300
+# A rollback waits a minute for its role, ten for the endpoint and five for the target. One
+# that says it runs for longer has ended without being able to say so
+OPERATION_MAX = timedelta(minutes=20)
 # consecutive failed health checks before the check counts as an alert
 HEALTH_ALERT_AFTER = 3
 
@@ -835,6 +839,35 @@ def health_candidates(db: Any) -> list[Agent]:
 # ── rollback (§15.8) ───────────────────────────────────────────────────────────
 
 
+def operation_running(operation: dict[str, Any] | None) -> bool:
+    if (operation or {}).get("status") != "running":
+        return False
+    try:
+        started = datetime.fromisoformat(str(operation["started_at"]))
+    except (KeyError, ValueError):
+        return False
+    return datetime.now(UTC) - started < OPERATION_MAX
+
+
+def clear_interrupted_operations() -> list[str]:
+    """At startup: the thread of an operation that still says "running" died with the process
+    before. AWS may have finished what it was asked for; doing it again completes the rest."""
+    db = SessionLocal()
+    cleared = []
+    try:
+        with project_context(None):
+            for row in db.scalars(select(McpServerState)):
+                if (row.operation or {}).get("status") == "running":
+                    row.operation = {
+                        **row.operation, "status": "failed", "completed_at": _iso_now(),
+                        "error": "interrupted by a restart of the console — start it again"}
+                    cleared.append(row.agent_id)
+            db.commit()
+    finally:
+        db.close()
+    return cleared
+
+
 def plan_rollback(db: Any, agent: Agent, version: str | None) -> McpToolReview:
     """The approved review a rollback returns to: ``version``'s, else the newest
     approved version other than the one the target serves now. 409 when none."""
@@ -858,7 +891,7 @@ def plan_rollback(db: Any, agent: Agent, version: str | None) -> McpToolReview:
     if chosen.version == serving:
         raise AppError("mcp.rollback_noop", f"the target already serves version {serving}",
                        {"version": serving}, status_code=409)
-    if row is not None and (row.operation or {}).get("status") == "running":
+    if row is not None and operation_running(row.operation):
         raise AppError("mcp.operation_in_flight",
                        f"a {row.operation.get('kind')} of this server is still running",
                        {"operation": row.operation}, status_code=409)
@@ -893,9 +926,11 @@ def run_rollback(
             raise RuntimeError("the MCP server has no OAuth2 provider — re-deploy it")
         from app.services import agent_images
 
-        agent_images.before_rollback(agent, workspace, control_client(workspace), version)
-        rt.ensure_runtime_endpoint(control_client(workspace), runtime_id=agent.resource_id,
-                                   endpoint_name=LIVE, version=version)
+        changed = agent_images.before_rollback(
+            agent, workspace, control_client(workspace), version)
+        agent_images.move_endpoint(lambda seconds: rt.ensure_runtime_endpoint(
+            control_client(workspace), runtime_id=agent.resource_id, endpoint_name=LIVE,
+            version=version, timeout_s=seconds), role_changed=changed)
         with project_context(agent.project_id):
             db = SessionLocal()
             try:
@@ -919,7 +954,9 @@ def run_rollback(
                 "the target is withheld and a review is open"))
         else:
             operation.update(status="succeeded", target_id=target_id)
-    except (AppError, ClientError, BotoCoreError, RuntimeError) as exc:
+    except Exception as exc:  # noqa: BLE001 — also a wait that took too long
+        if not isinstance(exc, (AppError, ClientError, BotoCoreError, RuntimeError, TimeoutError)):
+            logger.exception("agent %s: MCP rollback failed", agent_id)
         operation.update(status="failed", error=(
             f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:2000]))
     operation["completed_at"] = _iso_now()
@@ -995,7 +1032,9 @@ def start_scaffold(
             failed = next((r for r in results if r["status"] != "succeeded"), None)
             operation.update(results=results, status="failed" if failed else "succeeded",
                              error=failed["error"] if failed else None)
-        except (AppError, ClientError, BotoCoreError, RuntimeError) as exc:
+        except Exception as exc:  # noqa: BLE001 — whatever it is, the operation is over
+            if not isinstance(exc, (AppError, ClientError, BotoCoreError, RuntimeError)):
+                logger.exception("agent %s: MCP scaffold failed", agent.id)
             operation.update(status="failed", error=(
                 f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:2000]))
         operation["completed_at"] = _iso_now()

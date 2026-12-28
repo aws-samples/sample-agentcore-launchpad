@@ -215,6 +215,7 @@ def test_criteria_sign_without_ids_behaves_as_before(db):
 
 def test_release_sign_compares_ids(db, monkeypatch):
     monkeypatch.setattr(release_svc, "point_endpoint", lambda *a, **k: {})
+    monkeypatch.setattr(release_svc, "endpoint_version", lambda *a: "1")
     # no mounts on either version: no storage sign-off needed (storage-mounts §8.1)
     monkeypatch.setattr(release_svc, "storage_evidence",
                         lambda *a, **k: {"changes": [], "requires_ack": False})

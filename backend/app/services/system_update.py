@@ -765,7 +765,7 @@ def _inflight(db: Session) -> list[dict[str, Any]]:
     from app.services import inflight
 
     with project_context(None):
-        items = inflight.collect_inflight(db)
+        items = inflight.collect_inflight(db) + inflight.release_moves()
     return [i.to_dict() for i in items if i.kind != inflight.SYSTEM_UPDATE_PREPARE]
 
 
