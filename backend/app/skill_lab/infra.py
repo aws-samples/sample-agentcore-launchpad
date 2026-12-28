@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import DATA_DIR, get_settings
-from app.services import workspace_iam
+from app.services import project_storage, workspace_iam
 from app.services.agent_iam import retry_iam_propagation
 from app.services.agentcore import runtime as rt
 from app.services.workspace import WorkspaceContext
@@ -67,9 +67,12 @@ def worker_policy(workspace: WorkspaceContext, scope: str) -> dict[str, Any]:
             "artifacts_bucket/ecr_repo(_uri) missing from the resource map — "
             "run the base bootstrap first"
         )
-    ecr_repo_arn = (
-        f"arn:{workspace.partition}:ecr:{workspace.region}:{workspace.account_id}:repository/{repo}"
-    )
+    ecr_repo_arns = [
+        f"arn:{workspace.partition}:ecr:{workspace.region}:{workspace.account_id}:repository/{name}"
+        for name in project_storage.platform_repos(workspace, project_storage.SKILL_LAB_REPO)
+    ]
+    # one repository as before: the policy is compared with what the role has
+    ecr_repo_arn = ecr_repo_arns if len(ecr_repo_arns) > 1 else ecr_repo_arns[0]
     if scope == SCOPE_SESSION:
         return workspace_iam.skill_lab_worker_role_policy(
             bucket, ecr_repo_arn, workspace.account_id, workspace.region,

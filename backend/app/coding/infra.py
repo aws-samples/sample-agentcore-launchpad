@@ -26,7 +26,7 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.core.errors import is_not_found
-from app.services import workspace_iam
+from app.services import project_storage, workspace_iam
 from app.services.agent_iam import retry_iam_propagation
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
@@ -91,11 +91,12 @@ def runtime_environment(image_tag: str, models: list[str]) -> dict[str, str]:
     }
 
 
-def _ecr_repo_arn(workspace: WorkspaceContext) -> str:
-    repo = str(workspace.resources.get("ecr_repo") or "")
-    if not repo:
+def _ecr_repo_arn(workspace: WorkspaceContext) -> str | list[str]:
+    if not workspace.resources.get("ecr_repo"):
         raise RuntimeError("ecr_repo missing from the resource map — run the base bootstrap first")
-    return f"arn:aws:ecr:{workspace.region}:{workspace.account_id}:repository/{repo}"
+    arns = [f"arn:aws:ecr:{workspace.region}:{workspace.account_id}:repository/{repo}"
+            for repo in project_storage.platform_repos(workspace, project_storage.CODING_REPO)]
+    return arns if len(arns) > 1 else arns[0]
 
 
 def ensure_role(

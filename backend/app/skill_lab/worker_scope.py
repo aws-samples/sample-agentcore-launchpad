@@ -98,9 +98,9 @@ def blockers(workspace: WorkspaceContext, detail: dict[str, Any]) -> list[str]:
         found.append(f"jobs are queued or running: {', '.join(busy)}")
     if detail.get("status") != "READY":
         found.append(f"the worker runtime is {detail.get('status')}, not READY")
-    digest = _image_uri(detail).rpartition("@")[2]
+    image, _, digest = _image_uri(detail).rpartition("@")
     images = workspace.client("ecr").describe_images(
-        repositoryName=str(workspace.resources.get("ecr_repo") or ""),
+        repositoryName=image.partition("/")[2] or str(workspace.resources.get("ecr_repo") or ""),
         imageIds=[{"imageDigest": digest}],
     )["imageDetails"]
     if images[0]["imagePushedAt"] < CODEX_ON_BEDROCK_RUNTIME:
@@ -142,11 +142,18 @@ def _saved(workspace: WorkspaceContext) -> Path:
 
 def _policy_from_before(workspace: WorkspaceContext) -> dict[str, Any]:
     """What `apply` found on the role, which may have been edited by hand; what the
-    platform writes if that was not saved here."""
+    platform writes if that was not saved here. The worker's image can have moved since
+    (`services/image_repositories.py`): the repositories are those it is in now."""
     path = _saved(workspace)
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return infra.worker_policy(workspace, infra.SCOPE_PREFIX)
+    platform = infra.worker_policy(workspace, infra.SCOPE_PREFIX)
+    if not path.is_file():
+        return platform
+    document = json.loads(path.read_text(encoding="utf-8"))
+    (now,) = [s for s in platform["Statement"] if s["Sid"] == "EcrPull"]
+    for statement in document["Statement"]:
+        if statement.get("Sid") == "EcrPull":
+            statement["Resource"] = now["Resource"]
+    return document
 
 
 def _put_back(workspace: WorkspaceContext) -> None:

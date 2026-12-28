@@ -156,7 +156,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "6"
+          Value: "7"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
       Policies:
@@ -181,6 +181,7 @@ Resources:
                   - iam:DeleteRole
                   - iam:DeleteRolePolicy
                   - iam:GetRole
+                  - iam:GetRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListRoleTags
                   - iam:PutRolePolicy
@@ -392,9 +393,8 @@ Resources:
               # (projects design §10.10): made by the project's provisioning run
               # with the shared repository's scan setting and the project's tags
               # (CreateRepository with tags= is also authorized as TagResource).
-              # CodeBuild pushes into it under its own role; nothing here writes
-              # an image. Not in the prod template: a receive-only account builds
-              # nothing, and promoted images land in the shared repository.
+              # CodeBuild pushes into it under its own role; this role writes an
+              # image only through EcrArtifactCopy below.
               - Sid: EcrProjectRepositories
                 Effect: Allow
                 Action:
@@ -413,8 +413,11 @@ Resources:
               # read the manifest and layers from the SOURCE workspace, upload
               # missing layers and put the manifest into the TARGET. This account
               # can be either end (a dev workspace is a source, a staging
-              # workspace a target), so both halves are granted, on the one
-              # repository Launchpad uses. The prod template
+              # workspace a target), so both halves are granted, on the shared
+              # repository and those below it: one per project, where the
+              # operator separated them (scripts/scope_agent_images.py), and
+              # an image is then copied inside this registry too. The prod
+              # template
               # (launchpad-workspace-role-prod.yaml) keeps only the receiving
               # half.
               - Sid: EcrArtifactCopy
@@ -428,7 +431,8 @@ Resources:
                   - ecr:PutImage
                   - ecr:UploadLayerPart
                 Resource:
-                  Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents"
+                  - Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents"
+                  - Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents/*"
 
               # validate-access calls DescribeRepositories without naming one,
               # which IAM evaluates against every repository in the account.
@@ -443,10 +447,13 @@ Resources:
               # it with DescribeImages before CreateAgentRuntime and refuses other
               # accounts / public registries). Read-only; the agent's own
               # execution role receives the pull grant, scoped to that repository.
+              # ListTagsForResource: a repository tagged launchpad:project for
+              # another project is refused (services/agent_images.py).
               - Sid: EcrDescribeImagesForByoc
                 Effect: Allow
                 Action:
                   - ecr:DescribeImages
+                  - ecr:ListTagsForResource
                 Resource:
                   Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/*"
 

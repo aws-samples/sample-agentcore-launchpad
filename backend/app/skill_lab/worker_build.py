@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import REPO_ROOT, get_settings
-from app.services import ecr
+from app.services import ecr, project_storage
 from app.services.agentcore import codebuild as cb
 from app.services.workspace import WorkspaceContext
 
@@ -139,14 +139,15 @@ def ensure_worker_image(
     """
     bucket = str(workspace.resources.get("artifacts_bucket") or "")
     project = str(workspace.resources.get("codebuild_project") or "")
-    repo = str(workspace.resources.get("ecr_repo") or "")
-    repo_uri = str(workspace.resources.get("ecr_repo_uri") or "")
-    if not (bucket and project and repo and repo_uri):
+    shared_uri = str(workspace.resources.get("ecr_repo_uri") or "")
+    if not (bucket and project and workspace.resources.get("ecr_repo") and shared_uri):
         raise RuntimeError(
             "artifacts_bucket/codebuild_project/ecr_repo(_uri) missing from the "
             "resource map — run the base bootstrap first"
         )
-    registry = repo_uri.split("/", 1)[0]
+    registry = shared_uri.split("/", 1)[0]
+    repo = project_storage.platform_repo(workspace, project_storage.SKILL_LAB_REPO)
+    repo_uri = f"{registry}/{repo}"
     tag = image_tag()
     ecr_client = workspace.client("ecr")
 

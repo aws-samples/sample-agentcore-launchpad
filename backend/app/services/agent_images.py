@@ -319,11 +319,17 @@ def check_spec(
 def pulled_from(workspace: WorkspaceContext, ref: ImageRef, project_id: str | None) -> str:
     """The repository a checked image is deployed from, and the only one its agent's role is
     given for it. Of the platform's repositories these are the shared one and the project's
-    own; the others are another project's, or another installation's."""
+    own; the others are another project's, or another installation's. Where every project has
+    its own (`project_storage.per_project`), the shared one still holds images of all of them,
+    and it is not given to a role either."""
     shared = project_storage.shared_repo(workspace)
-    if not in_platform_repository(workspace, ref) or ref.repository in (
-            shared, f"{shared}/{project_id}"):
+    own = f"{shared}/{project_id}"
+    if not in_platform_repository(workspace, ref) or ref.repository == own:
         return ref.repository
+    if project_id and project_storage.per_project(workspace):
+        return own
+    if ref.repository == shared:
+        return shared
     return project_storage.ecr_repo(workspace, project_id)
 
 
@@ -388,6 +394,7 @@ def adopt(
         return image
     from app.services import artifact_copy
 
+    project_storage.ensure_build_repo(workspace, project_id, log)
     client = workspace.client("ecr")
     try:
         status = artifact_copy.copy_image(

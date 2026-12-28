@@ -448,7 +448,8 @@ the session, all log groups but the worker's own, `logs:DescribeLogGroups` and
 `logs:DescribeLogStreams`, X-Ray and CloudWatch metrics, and Bedrock Mantle. What it keeps:
 any Bedrock model, and pulling images from the shared ECR repository. **That repository has
 the images of all agents of the workspace, with the code of other projects in them**, and
-their tags follow from the agents' names.
+their tags follow from the agents' names. To take that away too, give the worker a repository
+of its own: [One image repository per project](#one-image-repository-per-project), step 5.
 
 **Bootstrap never narrows an existing role.** `make bootstrap` rebuilds the worker image
 after this upgrade because a vendored file changed; that is not needed for these steps.
@@ -460,6 +461,100 @@ change; old transfer objects under `skill-lab/exec-jobs/` expire after seven day
 otherwise every job fails there. If the older version is already running, run `--restore`
 from a checkout of this one. That version's own bootstrap brings the jobs back too, but
 leaves the role marked as narrowed; `--restore` corrects the mark.
+
+## One image repository per project
+
+Optional, and worth doing in a workspace that several projects share. AgentCore pulls an
+agent's image with the agent's own role, and ECR has no permission per tag. While all images
+are in `launchpad-agents`, the code of an agent that was built from an image can therefore pull
+the images of every other project. After these steps it reaches only its own project's. The
+upgrade itself changes nothing here. Repeat them for every workspace.
+
+1. **Upgrade and restart the backend**, and let the first start finish. In a workspace of
+   another account, update its role stack from `infra/spoke/` first. The console shows such a
+   stack as outdated until then. That is a notice: it changes no permission, and nothing but
+   these steps needs the update.
+2. **Look**, from `backend/`. This writes nothing. It lists the agents that run an image, what
+   each one needs, and what stands in the way:
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default
+   ```
+
+3. **Switch over.** This creates one repository per project and sends new builds, releases and
+   brought images there. Agents that run are not touched. Nobody should deploy meanwhile. It
+   stops when the role that builds images cannot be updated, because every build would fail
+   afterwards; if that role may push to `launchpad-agents/*` already, add
+   `--build-role-checked`.
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --apply
+   ```
+
+4. **Deploy each listed agent again**, from the console; its owner can do it. An agent with a
+   release gate has to be signed as well. Then take the shared repository from the roles, and
+   repeat until nothing is listed. An agent whose last release can still be taken back to a
+   version in the shared repository keeps it until the release after that:
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --narrow
+   ```
+
+   An agent listed as having no role of its own is moved with `scripts/migrate_agent_roles.py`
+   first; until then it keeps the shared execution role, which reads the shared repository.
+5. **Move the platform's own runtimes**, if the workspace has them. Both run code that is not
+   the platform's. The image is copied, not built again, and the runtime is updated, which
+   takes about 5 minutes: the script waits a minute until AWS has seen the change of the role,
+   and tries again when it is refused for that reason. No job or turn may be running. In the role only the repository
+   changes: whether the Skill Lab worker is
+   [narrowed](#skill-lab-narrow-the-worker-role) stays as it is, and the two scripts can be
+   run in any order.
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --platform skill-lab
+   uv run python scripts/scope_agent_images.py --workspace default --platform coding
+   ```
+
+**Images from before** stay in `launchpad-agents`, and nothing deletes them. Once no agent is
+listed any more, no version in use needs them, and an administrator can delete them. Not
+earlier: AgentCore pulls an image again whenever it starts a version, also for a new endpoint
+or a rollback. An agent that names one of these images goes on with the copy that was made
+when it was deployed again. After they are deleted, these need another image, and answer
+`byoc.image_not_available` until they get one:
+
+- a rollback to an older snapshot of the settings that names an image nobody deployed since;
+- after `--restore`, every agent that names a deleted image. Keep the images while you may
+  still go back to an older version.
+
+An agent that moves to another project after its image was deleted has to name the copy in the
+repository of the project it left; it is copied from there.
+
+**Costs.** ECR has no charge per repository, only for storage ($0.10 per GB-month in most
+Regions). Layers are stored once per repository, so each project's base layers count again: for
+a base of 0.5 GB, about $0.05 a month per project. The old images cost what they cost now until
+they are deleted.
+
+**A workspace that only receives releases** cannot copy an image inside its own registry. An
+agent there that still names an image of `launchpad-agents` has to be released again.
+
+**After an interruption or a failure**, run the same step again; it completes what is missing.
+A step that failed says so and ends with exit code 1.
+
+**Rollback.** Do this before going back to an older version, which builds into the shared
+repository and writes the roles of ordinary projects for it only:
+
+1. Run the script with `--restore`. It sends new builds back, lets the roles that pull from
+   their project's repository and every boundary use the shared repository again, and moves the
+   platform's runtimes back, about 5 minutes each. An agent that never had an image in either
+   gets no new permission. If something failed, run it again until it says `done`.
+2. It lists the agents that still run a version from their project's repository. Deploy them
+   again **with this version**, and sign the release where there is a gate. This version keeps
+   both repositories in the role while that goes on; the older one would not. Repeat until none
+   is listed.
+3. Now go back to the older version. No repository is deleted, and the inline policy
+   `launchpad-agent-builder`, which `--apply` put on the role of the CodeBuild project, stays:
+   CodeBuild may go on pushing to `launchpad-agents/*`. The CDK stack grants the same in a
+   policy of its own. Where the role has that one, you can delete the inline policy.
 
 ## Several instances or Regions
 
@@ -649,13 +744,20 @@ deploy it again, or delete it. `in_use_earlier` goes on working; look at who pus
 there is a gate.
 
 **An agent that is moved to another project** keeps serving. If its image is in the repository
-of the project it came from, or it uses a memory of that project, the next deploy gives its new versions a role of their own, whose
-name ends in `-2`; the version from before keeps its role and can still be started and rolled
-back to. Nothing has to be done. Both roles are deleted with the agent.
+of the project it came from, or it uses a memory of that project, the next deploy gives its new
+versions a role of their own, whose name ends in `-2`; the version from before keeps its role
+and can still be started and rolled back to. Nothing has to be done. Both roles are deleted
+with the agent. Moving an agent therefore hands over what its earlier versions can reach: the
+new project can go back to such a version, which still reads the images and the memory of the
+project it came from, and which an isolated project's permissions boundary does not limit.
+Move an agent only to a project that may have that, and deploy it again soon.
 
 **A rollback of a release is refused** when the role lacks what that version needs and cannot
 be given it: `release.role_not_updated` (try again) or `release.version_of_another_project`
-(roll back the settings instead). `live` stays where it is.
+(roll back the settings instead). `live` stays where it is. In a workspace of another account
+the role can only be read once its role stack is at template version 7 (`infra/spoke/`). Until
+then a rollback over several releases goes ahead without giving anything back, and the backend
+log says so.
 
 In a workspace of another account, the `launchpad:project` tag of your own repositories is only
 read once its role may do so; until then such a repository is open to every project, as before.

@@ -183,7 +183,7 @@ class Check:
         worker = rt.get_runtime(control, str(ws.resources["skill_lab_worker_runtime_id"]))
         image = worker["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"]
         repository = (f"arn:{ws.partition}:ecr:{ws.region}:{ws.account_id}:repository/"
-                      f"{ws.resources['ecr_repo']}")
+                      f"{image.partition('/')[2].partition('@')[0].partition(':')[0]}")
         worker_role = self.role(
             "worker",
             workspace_iam.service_trust_policy("bedrock-agentcore.amazonaws.com", ws.account_id),

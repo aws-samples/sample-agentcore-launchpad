@@ -71,7 +71,7 @@ def test_there_is_no_build_permission_at_all(prod):
     assert "bedrock-agentcore.amazonaws.com" in services
 
 
-def test_ecr_is_receive_only_and_one_repository(prod):
+def test_ecr_is_receive_only_and_the_platforms_repositories(prod):
     ecr = {a for a in _actions(prod) if a.startswith("ecr:")}
     assert "ecr:PutImage" in ecr and "ecr:UploadLayerPart" in ecr
     # reading layers OUT of this account is the source half of a copy
@@ -86,7 +86,8 @@ def test_ecr_is_receive_only_and_one_repository(prod):
             assert statement["Action"] == ["ecr:DescribeRepositories"]
             continue
         assert resource != "*"
-        assert resource["Fn::Sub"].endswith("repository/launchpad-agents"), statement["Sid"]
+        assert [r["Fn::Sub"].partition(":repository/")[2] for r in resource] == [
+            "launchpad-agents", "launchpad-agents/*"], statement["Sid"]
     assert "EcrDescribeImagesForByoc" not in {s["Sid"] for s in _statements(prod)}
 
 

@@ -1009,8 +1009,25 @@ gives them to a Docker build only when the buildspec passes
 The tag that is pushed comes from the platform, and builds share no cache. The platform's own
 Dockerfiles keep their recipe.
 
-**What this does not close.** The execution role of a built agent still pulls from the whole
-shared repository, because AgentCore pulls with that role and ECR has no permission per tag.
+**One repository per project.** All this is about what gets deployed. What a running agent can
+read is up to its role: AgentCore pulls the image with the agent's own execution role, and ECR
+authorizes a repository, not a tag. As long as projects share `launchpad-agents`, a role that
+pulls one image of it can pull them all. `services/image_repositories.py` turns a workspace
+over, one step at a time, run by an operator
+(`backend/scripts/scope_agent_images.py`; [upgrade.md](upgrade.md), "One image repository per
+project"; [ADR-0007](adr/0007-one-image-repository-per-project.md)):
+
+- The resource map says `image_repositories: per_project`. Builds, releases and brought images
+  then go to `launchpad-agents/<project>`, made with the project's first build. A brought image
+  that is still in the shared repository is copied, by digest, and deployed from the copy, so
+  naming one does not give the role that repository.
+- A role gets the repository of the version being deployed and those of the versions that serve
+  or that a rollback goes to (`agent_iam._with_image_repositories`), so the shared one drops out
+  by itself in time, or with `--narrow` as soon as no such version is in it. The boundary of an
+  isolated project follows when none of its agents needs it.
+- The Skill Lab worker and the coding runtime run other people's code with roles that pull
+  images as well. They move to `launchpad-agents/platform/…` (`--platform`), which changes the
+  repositories in their roles and nothing else.
 
 **Telemetry.** Observability and evaluation read the spans an agent exports to
 `aws/spans`, which AgentCore Runtime does only under the ADOT
@@ -7300,7 +7317,8 @@ the session id in the credentials it gives a session, on platform version V2 onl
 sandbox therefore cannot read, list, replace or answer for another task, of the same job
 or of another project's. Its other permissions are any Bedrock model, writing to the
 worker's own log groups, and pulling images from the shared ECR repository, which has the
-images, and so the code, of all agents of the workspace. The backend stops the sessions a
+images, and so the code, of all agents of the workspace (unless the worker has
+a repository of its own, [ADR-0007](adr/0007-one-image-repository-per-project.md)). The backend stops the sessions a
 cancelled or interrupted job leaves behind, and tries again after a restart if it could
 not. A caller chooses the session id it invokes a runtime with, so agent roles with a grant
 on `runtime/*` have a Deny on the worker (`NoPlatformRuntimes`), and the worker may not list

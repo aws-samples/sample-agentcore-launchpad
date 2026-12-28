@@ -217,8 +217,9 @@ def test_the_role_pushes_images_only_through_the_artifact_copy_statement(
     """CodeBuild builds and pushes, under a role of its own that this stack lets
     the hub create. The hub itself only reads back the digest and scan findings —
     except for a PROMOTED image (roadmap T24), which it copies by digest through
-    the ECR API. That grant lives in one named, single-repository statement so an
-    ECR write anywhere else is still an unexplained widening."""
+    the ECR API. That grant lives in one named statement for the platform's own
+    repositories (the shared one, and one per project below it) so an ECR write anywhere
+    else is still an unexplained widening."""
     by_sid = {s["Sid"]: s for s in statements}
     writes = {"ecr:CompleteLayerUpload", "ecr:InitiateLayerUpload", "ecr:PutImage",
               "ecr:UploadLayerPart"}
@@ -227,9 +228,8 @@ def test_the_role_pushes_images_only_through_the_artifact_copy_statement(
         assert not pushed or statement["Sid"] == "EcrArtifactCopy", statement["Sid"]
     copy = by_sid["EcrArtifactCopy"]
     assert set(copy["Action"]) >= writes | {"ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"}
-    assert copy["Resource"] != "*" and copy["Resource"]["Fn::Sub"].endswith(
-        "repository/launchpad-agents"
-    )
+    assert [r["Fn::Sub"].partition(":repository/")[2] for r in copy["Resource"]] == [
+        "launchpad-agents", "launchpad-agents/*"]
     assert "ecr:GetAuthorizationToken" not in {
         a for s in statements for a in s["Action"]
     }

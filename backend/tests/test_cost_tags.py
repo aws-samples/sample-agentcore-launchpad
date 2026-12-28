@@ -344,6 +344,14 @@ def _job(job_id: str) -> Job:
 
 def test_the_backfill_tags_every_resource_and_reports_coverage():
     ids = _world()
+    second = "launchpad-agent-svc-moved-2"  # the agent moved here from another project
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            db.get(Agent, ids["runtime"]).execution_roles = [second]
+            db.commit()
+    finally:
+        db.close()
     db = SessionLocal()
     try:
         job_id = ct.start_backfill(db, ADMIN, WS).id
@@ -363,7 +371,9 @@ def test_the_backfill_tags_every_resource_and_reports_coverage():
     assert tagged["runtime_endpoint:arn:rt/rt-1/runtime-endpoint/live"] == agent_tags
     assert tagged["harness:arn:harness/h-1"]["launchpad:agent-id"] == ids["harness"]
     assert "runtime:arn:rt/theirs" not in keys  # a discovered runtime is not ours
-    assert any(k.startswith("iam_role:launchpad-agent-svc-") for k in tagged)
+    roles = [k for k in tagged if k.startswith("iam_role:launchpad-agent-svc-")]
+    assert f"iam_role:{second}" in roles and len(roles) == 2
+    assert all(tagged[role] == agent_tags for role in roles)
     mem = f"memory:arn:aws:bedrock-agentcore:{REGION}:{ACCT}:memory/team_mem-1"
     assert tagged[mem]["launchpad:project"] == "alpha" and "launchpad:agent-id" not in tagged[mem]
     assert tagged["secret:gh"]["launchpad:project"] == "alpha"

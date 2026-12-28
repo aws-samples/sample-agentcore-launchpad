@@ -176,7 +176,7 @@ whether the account can **build**.
 | Use for | `dev`, `staging`, any workspace where members create agents | a `prod` workspace that only **receives** releases |
 | Builds (CodeBuild) | yes | no: no `codebuild:*`, no PassRole to CodeBuild |
 | ECR | create/describe, plus both halves of an artifact copy | create/describe, plus the **receiving** half only (`PutImage`, layer upload); no read-out of layers, no `GetAuthorizationToken` |
-| BYOC image from any repo in the account | yes | no: images arrive by promotion into `launchpad-agents` |
+| BYOC image from any repo in the account | yes | no: images arrive by promotion into `launchpad-agents`, or the project's repository below it |
 | Artifact deletion (`s3:DeleteObject`) | yes | no: released artifacts are the rollback and audit record |
 | Session output files cleanup (`s3:DeleteObject` on `launchpad-agent-files-*`) | yes | no: an agent delete cannot remove its output folder here (logged, best-effort); the bucket's 30-day expiry removes it |
 

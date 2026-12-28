@@ -271,11 +271,61 @@ sudo systemctl start launchpad-backend
 
 **中途断掉之后**（例如主机宕机），再查看一次：脚本能从角色本身看出停在哪一步。`--apply` 从那里继续，`--restore` 退回。
 
-角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups` 和 `logs:DescribeLogStreams`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。**这个仓库里有该工作区所有 Agent 的镜像，包含其他项目的代码**，镜像标签可以由 Agent 名称推出。
+角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups` 和 `logs:DescribeLogStreams`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。**这个仓库里有该工作区所有 Agent 的镜像，包含其他项目的代码**，镜像标签可以由 Agent 名称推出。要连这一项也去掉，请给 worker 单独的镜像库，见[每个项目一个镜像库](#每个项目一个镜像库)第 5 步。
 
 **引导不会收窄已有的角色。** 升级后 `make bootstrap` 会重建 worker 镜像，因为有一个内置文件变了；上面的步骤不需要重建。**进行中的作业**和以往一样会被重启中断；训练作业可以续跑，续跑时使用新的存放方式。已完成的作业存在后端主机上，不受影响；`skill-lab/exec-jobs/` 下的旧传输文件七天后过期。
 
 **回滚。** 退回旧版本之前，先用 `--restore` 运行脚本，否则旧版本上的作业会全部失败。如果旧版本已经在运行，从本版本的检出目录运行 `--restore`。旧版本自己的引导也能让作业恢复，但角色上仍留着“已收窄”的标记，`--restore` 会更正它。
+
+## 每个项目一个镜像库
+
+可选；如果一个工作区由多个项目共用，建议执行。AgentCore 用 Agent 自己的角色拉取镜像，而 ECR 不支持按标签授权。只要所有镜像都放在 `launchpad-agents` 里，由镜像部署的 Agent，其代码就能拉取其他任何项目的镜像。完成下面的步骤后，它只能拉取本项目的镜像。升级本身不改动这部分。每个工作区都要各做一遍。
+
+1. **升级并重启后端**，等首次启动完成。如果工作区在其他账号，请先用 `infra/spoke/` 更新它的角色堆栈。更新之前控制台会显示该堆栈已过期。这只是提示，不会改动任何权限；除了这里的步骤，没有别的功能需要这次更新。
+2. **先查看**，在 `backend/` 下运行。这一步不写任何东西，只列出由镜像部署的 Agent、每个 Agent 还需要做什么，以及有什么阻碍：
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default
+   ```
+
+3. **切换。** 为每个项目创建一个镜像库，之后新的构建、发布和自带镜像都进入那里。正在运行的 Agent 不受影响。期间请不要部署。如果无法更新负责构建镜像的角色，它会停下，因为那样切换后所有构建都会失败；如果该角色本来就能推送到 `launchpad-agents/*`，加上 `--build-role-checked`。
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --apply
+   ```
+
+4. **把列出的每个 Agent 重新部署一次**，在控制台操作即可，由 Agent 的负责人完成。有发布闸门的 Agent 还需要签核。然后从角色中去掉共享镜像库，重复执行，直到不再列出任何 Agent。如果某个 Agent 的上一次发布还能撤回到共享镜像库里的版本，它会保留该镜像库，直到再下一次发布：
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --narrow
+   ```
+
+   如果列出的 Agent 没有自己的角色，请先用 `scripts/migrate_agent_roles.py` 处理；在此之前它一直使用共享执行角色，而那个角色能读共享镜像库。
+5. **移动平台自有的 Runtime**（如果工作区有）。这两个 Runtime 运行的都不是平台自己的代码。镜像是复制过去的，不会重新构建；随后更新 Runtime，约 5 分钟：脚本会先等一分钟，让 AWS 看到角色的变化；如果仍因此被拒绝，会再试。期间不能有正在运行的作业或对话。角色里只改镜像库这一项：Skill Lab worker 是否已[收窄](#skill-lab收窄-worker-角色)保持不变，两个脚本可以按任意顺序执行。
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --platform skill-lab
+   uv run python scripts/scope_agent_images.py --workspace default --platform coding
+   ```
+
+**以前的镜像**留在 `launchpad-agents` 里，任何步骤都不会删除它们。不再列出任何 Agent 之后，就没有在用的版本需要它们，管理员可以删除。不要提前删除：AgentCore 每次启动一个版本都可能重新拉取镜像，新建端点和回滚时也一样。填写了这些镜像地址的 Agent，会继续使用重新部署时复制的那份。删除之后，下面两种情况需要换一个镜像，在此之前会返回 `byoc.image_not_available`：
+
+- 回滚到更早的设置快照，而快照里的镜像此后没有再部署过；
+- 执行 `--restore` 之后，所有填写了已删除镜像的 Agent。如果还可能退回旧版本，请先保留这些镜像。
+
+镜像删除之后再把 Agent 移到另一个项目时，要改填原项目镜像库里的那份副本，部署时会从那里复制过来。
+
+**费用。** ECR 不按镜像库数量收费，只收存储费（多数区域为每 GB 每月 0.10 美元）。镜像层在每个镜像库里各存一份，所以每个项目的基础层会再算一次：基础层为 0.5 GB 时，每个项目每月约 0.05 美元。旧镜像在删除之前仍按现在的方式计费。
+
+**只接收发布的工作区**不能在自己的镜像仓库内部复制镜像。那里如果还有 Agent 填写的是 `launchpad-agents` 中的镜像，需要重新发布。
+
+**中途断掉或失败之后**，把同一步再运行一次，它会补完剩下的部分。失败的步骤会写明原因，退出码为 1。
+
+**回滚。** 旧版本会构建到共享镜像库，并且只给普通项目的角色写入共享镜像库，所以退回之前要先做：
+
+1. 用 `--restore` 运行脚本。它会让新的构建回到共享镜像库，把共享镜像库重新加入正在使用项目镜像库的角色和每个权限边界，并把平台自有的 Runtime 移回去，每个约 5 分钟。从来没有用过这两类镜像库的 Agent 不会得到新权限。如果有步骤失败，再运行一次，直到显示 `done`。
+2. 它会列出仍在运行项目镜像库中版本的 Agent。用**本版本**重新部署它们，有发布闸门的还要签核。这期间本版本会在角色里同时保留两个镜像库，旧版本不会。重复执行，直到不再列出。
+3. 然后再退回旧版本。不会删除任何镜像库。`--apply` 加在 CodeBuild 项目角色上的内联策略 `launchpad-agent-builder` 也会保留：CodeBuild 仍能推送到 `launchpad-agents/*`。CDK 堆栈在它自己的策略里给了同样的权限；如果角色上有那一份，可以删除这条内联策略。
 
 ## 多实例与多区域
 
@@ -387,9 +437,9 @@ uv run python scripts/check_agent_images.py
 
 它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。退出码 0 表示没有需要查看的。对列出的每个 Agent：换一个镜像后重新部署，或删除该 Agent。`in_use_earlier` 可以继续使用，请确认镜像是谁推送的。`foreign_repository` 重新部署一次即可，有发布闸门的还要签核。
 
-**被移到另一个项目的 Agent** 会继续服务。如果它的镜像在原项目的镜像库里，或使用了原项目的记忆，下一次部署会给新版本一个单独的角色，名称以 `-2` 结尾；之前的版本保留原来的角色，仍能启动，也能回滚回去。不需要做任何操作。两个角色都随 Agent 一起删除。
+**被移到另一个项目的 Agent** 会继续服务。如果它的镜像在原项目的镜像库里，或使用了原项目的记忆，下一次部署会给新版本一个单独的角色，名称以 `-2` 结尾；之前的版本保留原来的角色，仍能启动，也能回滚回去。不需要做任何操作。两个角色都随 Agent 一起删除。所以移动 Agent 也就交出了它旧版本能访问的内容：新项目可以回滚到这样的版本，它仍能读取原项目的镜像和记忆，也不受隔离项目权限边界的限制。请只移动给可以接触这些内容的项目，并尽快重新部署。
 
-**发布回滚会被拒绝**，如果角色缺少目标版本需要的权限、又补不上：`release.role_not_updated`（请重试）或 `release.version_of_another_project`（请改为回滚设置）。`live` 保持不动。
+**发布回滚会被拒绝**，如果角色缺少目标版本需要的权限、又补不上：`release.role_not_updated`（请重试）或 `release.version_of_another_project`（请改为回滚设置）。`live` 保持不动。在其他账号的工作区里，要等角色堆栈更新到第 7 版模板（`infra/spoke/`）才能读取角色；在此之前，连续回滚多个发布时会直接切换，不补权限，后端日志会写明。
 
 在其他账号的工作区里，只有当工作区角色获得权限后，才会读取你自己镜像库的 `launchpad:project` 标签；在此之前，这类镜像库和以前一样对所有项目开放。
 

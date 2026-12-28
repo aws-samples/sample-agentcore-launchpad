@@ -620,7 +620,11 @@ V2 和 V3 的 Agent 详情都会显示存储的平台版本，V1 会标注"即�
 
 **用户自己写的 Dockerfile 先构建，后登录 ECR**（`deployer/byoc_buildspec.yml`）。Dockerfile 里提到的每个镜像（`FROM`、`COPY --from`、`RUN --mount=from=`、`# syntax=`）都由 Docker 用客户端当前的登录去拉取，而构建角色能读所有项目的镜像。因此使用私有基础镜像时，构建会以 `byoc.private_base_image` 结束。`RUN` 步骤拿不到构建角色的凭证：只有 buildspec 主动传入 `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` 时，[CodeBuild](https://docs.aws.amazon.com/codebuild/latest/userguide/troubleshooting.html#troubleshooting-versions) 才会把凭证交给 Docker 构建；`RUN --network=host` 需要单独的[授权](https://docs.docker.com/reference/dockerfile/#run---network)，这里没有给。推送的标签由平台决定，各次构建之间不共享缓存。平台自己的 Dockerfile 沿用原来的构建配方。
 
-**还没有解决的部分。** 由平台构建镜像的 Agent，其执行角色仍能拉取整个共享镜像库，因为 AgentCore 用这个角色拉镜像，而 ECR 不支持按标签授权。
+**每个项目一个镜像库。** 以上管的是能部署什么。运行中的 Agent 能读到什么，取决于它的角色：AgentCore 用 Agent 自己的执行角色拉镜像，而 ECR 只能按镜像库授权，不能按标签。只要各项目共用 `launchpad-agents`，能拉其中一个镜像的角色就能拉全部。`services/image_repositories.py` 可以把一个工作区分步切换过去，由运维人员执行（`backend/scripts/scope_agent_images.py`；见 [upgrade.zh-CN.md](upgrade.zh-CN.md) 的“每个项目一个镜像库”和 [ADR-0007](adr/0007-one-image-repository-per-project.md)）：
+
+- 资源表里写入 `image_repositories: per_project`。之后构建、发布和自带镜像都进入 `launchpad-agents/<project>`，该镜像库在项目第一次构建时创建。仍在共享镜像库里的自带镜像会按摘要复制一份，并从副本部署，所以填写这样的地址不会让角色得到共享镜像库。
+- 角色得到的是正在部署的版本所用的镜像库，以及正在服务的版本和下一次回滚会回到的版本所用的镜像库（`agent_iam._with_image_repositories`）。因此共享镜像库迟早会自动去掉；一旦没有这样的版本，也可以用 `--narrow` 立即去掉。隔离项目的权限边界会在项目内没有 Agent 需要它之后跟着收窄。
+- Skill Lab worker 和编码 Runtime 也在运行别人的代码，它们的角色同样能拉镜像。它们会移到 `launchpad-agents/platform/…`（`--platform`），角色里只改镜像库这一项。
 
 **安全模型。** 开发者无需任何 IAM:他们把 zip 交给持有 `perm:agents.deploy`
 控制台权限的人(上传接口使用同一权限)。每个 Agent 拥有独立的最小权限执行角色
@@ -3306,7 +3310,7 @@ workspace 只会把 Skill Lab 显示为未开通——worker 的 resource key �
 `${aws:AgentCoreRuntimeSourceSid}/`：AgentCore 会把会话 id 写进发给该会话的凭证，仅限平台版本 V2。
 因此沙箱不能读取、列举、替换别的任务的文件，也不能替别的任务返回结果，无论它属于同一个作业还是别的项目。
 角色的其他权限是：调用任意 Bedrock 模型、写 worker 自己的日志组、从共享 ECR 仓库拉取镜像（其中有该工作区所有 Agent
-的镜像，也就包含它们的代码）。会话 id 由调用方指定，因此授权范围是 `runtime/*` 的 Agent 角色都带有针对 worker 的拒绝语句
+的镜像，也就包含它们的代码；给 worker 单独的镜像库后就没有了，见 [ADR-0007](adr/0007-one-image-repository-per-project.md)）。会话 id 由调用方指定，因此授权范围是 `runtime/*` 的 Agent 角色都带有针对 worker 的拒绝语句
 （`NoPlatformRuntimes`），worker 也不能列出日志流，因为日志流名称里带有会话 id。
 `backend/scripts/check_skill_lab_sandbox.py` 可以在真实 AWS 上验证这几点。
 作业被取消或中断后，后端会停掉它留下的会话。升级前就有的角色仍能访问整个 `skill-lab/` 前缀，直到运维人员运行

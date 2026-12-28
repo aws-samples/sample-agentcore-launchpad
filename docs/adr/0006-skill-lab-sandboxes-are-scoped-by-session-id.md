@@ -16,7 +16,8 @@ credentials of a session on platform version V2
   at all, so an existing role is narrowed only by an operator, with a script that moves
   the runtime, checks both directions with a real session and undoes a failed change.
 - The credentials a sandbox could copy out stay valid until they expire, for its own
-  task's files, any Bedrock model, the worker's log groups and image pulls. A job reads
+  task's files, any Bedrock model, the worker's log groups and image pulls
+  ([ADR-0007](0007-one-image-repository-per-project.md) limits these to the worker's own image). A job reads
   its result once, so changing those files later has no effect.
 - The session id is an address as well: whoever may invoke the worker and names a running
   session gets into its sandbox. Agent roles that may invoke every runtime therefore have a

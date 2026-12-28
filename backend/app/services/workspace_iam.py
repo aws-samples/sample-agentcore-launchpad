@@ -264,7 +264,7 @@ def execution_role_policy(
 
 def skill_lab_worker_prefix_policy(
     artifacts_bucket: str,
-    ecr_repo_arn: str,
+    ecr_repo_arn: str | list[str],
     account_id: str,
     s3_prefix: str = "skill-lab/",
 ) -> dict[str, Any]:
@@ -359,7 +359,7 @@ def skill_lab_worker_prefix_policy(
 
 def skill_lab_worker_role_policy(
     artifacts_bucket: str,
-    ecr_repo_arn: str,
+    ecr_repo_arn: str | list[str],
     account_id: str,
     region: str,
     *,
@@ -463,7 +463,7 @@ def coding_runtime_bedrock_resources(
 
 
 def coding_runtime_role_policy(
-    account_id: str, region: str, ecr_repo_arn: str, models: list[str]
+    account_id: str, region: str, ecr_repo_arn: str | list[str], models: list[str]
 ) -> dict[str, Any]:
     """Execution role of the platform coding runtime (app/coding).
 
