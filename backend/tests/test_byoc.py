@@ -930,6 +930,9 @@ class StubRuntimeControl:
         return {"agentRuntimeId": agentRuntimeId, "agentRuntimeArn": "arn:rt-1",
                 "agentRuntimeVersion": "1", "status": "READY"}
 
+    def list_agent_runtime_endpoints(self, **_):
+        return {"runtimeEndpoints": []}
+
     def delete_agent_runtime(self, agentRuntimeId):
         self.deleted.append(agentRuntimeId)
 
@@ -1083,7 +1086,8 @@ def test_resumed_deploy_reconciles_the_per_agent_role(monkeypatch, mode, kind):
         return {"imageDetails": [{"imageDigest": digest}]}
 
     _client_router(monkeypatch, {
-        "iam": iam, "ecr": SimpleNamespace(describe_images=describe_images)})
+        "iam": iam, "ecr": SimpleNamespace(describe_images=describe_images),
+        "bedrock-agentcore-control": stub})
     monkeypatch.setattr(byoc_dep, "control_client", lambda _ws: stub)
     monkeypatch.setattr(
         byoc_dep, "get_settings", lambda: SimpleNamespace(per_agent_execution_roles=True),
@@ -1114,7 +1118,7 @@ def test_resumed_deploy_reconciles_the_per_agent_role(monkeypatch, mode, kind):
     assert len(iam.roles) == 1
     assert any(call.startswith("get_role:") for call in iam.calls)
     if kind == "container_image":  # what generate resolved, not what the tag is now
-        assert looked_up == [{"imageDigest": digest}]
+        assert looked_up and all(asked == {"imageDigest": digest} for asked in looked_up)
         assert payload["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"] == (
             image.replace(":v1", f"@{digest}"))
 

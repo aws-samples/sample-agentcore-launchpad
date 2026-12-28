@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import REPO_ROOT, get_settings
+from app.core.ecr_images import parse as parse_image
 from app.core.errors import AppError, NotFoundError, cleanup_error, is_not_found
 from app.core.runtime_target import machine, pip_platform_args
 from app.deployer import model_profile
@@ -76,9 +77,8 @@ from app.services.requirements_txt import (
 from app.services.workspace import WorkspaceContext
 
 from .container import (
-    _image_ref,
-    _recorded_digest_uri,
     build_and_push_image,
+    built_image_uri,
     platform_buildspec_path,
 )
 from .zip_runtime import _compile_lock, sanitize_runtime_name
@@ -307,6 +307,7 @@ def _brought_image(
         db = ctx.session()
         try:
             image = agent_images.check(db, ctx.workspace, ref, project_id=agent.project_id)
+            image = agent_images.adopt(db, ctx.workspace, image, agent.project_id, ctx.log)
         finally:
             db.close()
         ctx.scratch["brought_image"] = image
@@ -625,7 +626,9 @@ def _stage_package(ctx: StageContext, agent: Agent) -> StageResult:
 def _stage_provision(ctx: StageContext, agent: Agent, iam_client: Any = None) -> StageResult:
     spec = AgentSpec(**agent.spec)
     role_arn, detail = agent_iam.provision_execution_role(
-        agent, spec, get_settings(), ctx.workspace, ctx.log, iam=iam_client
+        agent, spec, get_settings(), ctx.workspace, ctx.log, iam=iam_client,
+        image=(None if runs_on_code_runtime(spec)
+               else parse_image(_container_uri(ctx, agent, _config(spec)))),
     )
     ctx.scratch["execution_role_arn"] = role_arn
     return StageResult(detail=detail)
@@ -641,14 +644,7 @@ def _adot_launcher(row: Agent) -> bool:
 def _container_uri(ctx: StageContext, agent: Agent, cfg: ByocConfig) -> str:
     if cfg.artifact_kind == "container_image":
         return _brought_image(ctx, agent, cfg).uri
-    registry, repo, tag = _image_ref(ctx.workspace, agent)
-    return (
-        ctx.scratch.get("image_uri")
-        or _recorded_digest_uri(ctx, registry, repo)
-        # only reached when the digest record is gone; the tag is mutable, so
-        # this is a fallback, not a path to rely on
-        or f"{registry}/{repo}:{tag}"
-    )
+    return built_image_uri(ctx, agent)
 
 
 def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:

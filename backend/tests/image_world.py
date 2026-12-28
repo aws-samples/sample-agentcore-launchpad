@@ -26,6 +26,7 @@ class FakeEcr:
         self.tags: dict[str, dict[str, str]] = {}  # repository → its resource tags
         self.deny: set[str] = set()  # operations
         self.asked: list[tuple[str, dict[str, str]]] = []
+        self.copied: list[tuple[str, str, str]] = []  # (from, to, digest)
 
     def push(self, repository: str, tag: str | None, content: str = "",
              pushed: datetime | None = None) -> str:
@@ -81,6 +82,21 @@ class FakeEcr:
                              '{"os": "linux", "architecture": "arm64"}}]}',
             "imageManifestMediaType": "application/vnd.oci.image.index.v1+json"}]}
 
+    def copy(self, src: Any, dst: Any, *, src_repo: str, dst_repo: str, digest: str,
+             tag: str | None = None, **_: Any) -> str:
+        """`artifact_copy.copy_image`, which `test_artifact_copy.py` tests layer by layer."""
+        self._allow("BatchGetImage")
+        self.copied.append((src_repo, dst_repo, digest))
+        if (dst_repo, digest) in self.images:
+            return "already_present"
+        found = self.images[(src_repo, digest)]
+        self.tags.setdefault(dst_repo, {})
+        self.images[(dst_repo, digest)] = {**found, "tags": {tag} if tag else set()}
+        return "copied"
+
+    def delete(self, repository: str, digest: str) -> None:
+        del self.images[(repository, digest)]
+
     def batch_delete_image(self, repositoryName: str, imageIds: list[dict]) -> dict:
         for image_id in imageIds:
             for image in self.of(repositoryName):
@@ -95,6 +111,8 @@ class FakeControl:
         self.runtimes: dict[str, dict[str, Any]] = {}
         self.deployed: list[str] = []  # every containerUri AgentCore was given
         self.fail_reads = False
+        self.moving: dict[str, str] = {}  # endpoint → the version it is moving to
+        self.on_start: Any = None
 
     def add(self, runtime_id: str, uri: str, **endpoints: str) -> None:
         self.runtimes[runtime_id] = {
@@ -139,8 +157,31 @@ class FakeControl:
         if self.fail_reads:
             raise client_error("ThrottlingException", operation="ListAgentRuntimeEndpoints")
         return {"runtimeEndpoints": [
-            {"name": name, "liveVersion": version, "status": "READY"}
+            {"name": name, "liveVersion": version, "status": "READY",
+             **({"targetVersion": self.moving[name]} if name in self.moving else {})}
             for name, version in self.runtimes[agentRuntimeId]["endpoints"].items()]}
+
+    def get_agent_runtime_endpoint(self, agentRuntimeId: str, endpointName: str,
+                                   ) -> dict[str, Any]:
+        endpoints = self.runtimes[agentRuntimeId]["endpoints"]
+        if endpointName not in endpoints:
+            raise client_error("ResourceNotFoundException")
+        return {"name": endpointName, "status": "READY", "liveVersion": endpoints[endpointName],
+                "targetVersion": endpoints[endpointName]}
+
+    def create_agent_runtime_endpoint(self, agentRuntimeId: str, name: str,
+                                      agentRuntimeVersion: str, **_: Any) -> dict[str, Any]:
+        if name in self.runtimes[agentRuntimeId]["endpoints"]:
+            raise type("ConflictException", (Exception,), {})
+        return self.update_agent_runtime_endpoint(agentRuntimeId, name, agentRuntimeVersion)
+
+    def update_agent_runtime_endpoint(self, agentRuntimeId: str, endpointName: str,
+                                      agentRuntimeVersion: str, **_: Any) -> dict[str, Any]:
+        """AgentCore starts the version now: it pulls its image with the role."""
+        self.runtimes[agentRuntimeId]["endpoints"][endpointName] = agentRuntimeVersion
+        if self.on_start is not None:
+            self.on_start(self._answer(agentRuntimeId, agentRuntimeVersion))
+        return {"status": "UPDATING"}
 
 
 class ImageWorld(World):
@@ -155,7 +196,7 @@ class ImageWorld(World):
     def built(self, name: str, project: str, *, version: int = 1, repository: str = SHARED,
               digest_recorded: bool = True, status: str = "active",
               created: datetime | None = None, pushed: datetime | None = None,
-              content: str = "") -> tuple[str, str]:
+              content: str = "", **fields: Any) -> tuple[str, str]:
         """An agent whose image CodeBuild pushed as ``<name>-v<version>``: (agent id,
         digest). ``digest_recorded=False``: built before digests were kept."""
         name = unique(name)
@@ -165,7 +206,8 @@ class ImageWorld(World):
             with project_context(project):
                 agent = Agent(workspace_id=DEFAULT_WORKSPACE_ID, name=name, method="container",
                               status=status, project_id=project, version=str(version),
-                              spec={"name": name, "method": "container", "system_prompt": "x"})
+                              spec={"name": name, "method": "container", "system_prompt": "x"},
+                              **fields)
                 if created:
                     agent.created_at = created
                 db.add(agent)
@@ -177,6 +219,21 @@ class ImageWorld(World):
                 return agent.id, digest
         finally:
             db.close()
+
+    def starts_only_what_the_role_pulls(self) -> list[str]:
+        """From now on a version whose image its role may not pull does not start. The
+        images that were started."""
+        started: list[str] = []
+
+        def start(detail: dict[str, Any]) -> None:
+            image = detail["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"]
+            repository = image.partition("/")[2].partition("@")[0].partition(":")[0]
+            role = detail["roleArn"].rpartition("/")[2]
+            assert repository in self.pull_statement(role), f"{role} may not pull {repository}"
+            started.append(image)
+
+        self.control.on_start = start
+        return started
 
     def pull_statement(self, role: str) -> list[str]:
         """The repositories a role may pull from."""

@@ -93,10 +93,13 @@ class RoleContext:
     # auth uses (bootstrap writes it as `oauth_provider_arn`). Only the
     # system-preset KB path scopes to it; ordinary agents keep the family grant.
     oauth_provider_arn: str = ""
-    # repositories the role pulls from besides `ecr_repo_arn`: those of the versions the
-    # runtime still serves (`_with_image_repositories`), or, where that is not known, the
-    # shared one, which may hold an isolated project's earlier builds (projects §10.10)
+    # the shared repository next to an isolated project's own `ecr_repo_arn`: it may hold
+    # the agent's earlier builds (projects §10.10). Only without the next two
     extra_ecr_repo_arns: tuple[str, ...] = ()
+    # set by `_with_image_repositories` for a deploy: the repository of the image that is
+    # deployed, and those of the versions that are in use
+    image_repo_arn: str = ""
+    serving_ecr_repo_arns: tuple[str, ...] | None = None
     # the project's application inference profiles standing in for the spec's model
     # (§10.8, `deployer/model_profile.py`): granted next to the model's own resources
     inference_profile_arns: tuple[str, ...] = ()
@@ -144,41 +147,119 @@ def role_context(workspace: WorkspaceContext, project_id: str | None = None) -> 
     )
 
 
-def _repository_arn(ctx: RoleContext, image: Any) -> str:
-    ref = image if isinstance(image, ecr_images.ImageRef) else ecr_images.parse(image)
-    if ref is None:
-        raise AppError("agent.iam_value_invalid",
-                       "image_uri cannot be used in a role policy: it is not one ECR image",
-                       {"field": "image_uri"}, status_code=422)
+def _repository_arn(ctx: RoleContext, ref: ecr_images.ImageRef) -> str:
     return (f"arn:{ctx.partition}:ecr:{ctx.region}:{ctx.account_id}:repository/"
-            f"{ref.repository}")
+            f"{iam_literal(ref.repository, 'ecr_repo')}")
 
 
 def _with_image_repositories(
     ctx: RoleContext, agent: Agent, spec: AgentSpec, workspace: WorkspaceContext,
-    log: Callable[[str], None],
+    image: ecr_images.ImageRef | None,
 ) -> RoleContext:
-    """Besides the repository of the version being deployed, the role pulls from those of
-    the versions the runtime's endpoints serve, and no other: a `live` endpoint stays on an
-    earlier version until its release is signed, and AgentCore pulls with this role whenever
-    it starts one. A runtime that cannot be read keeps what `role_context` gives."""
-    if not pulls_image(spec):
+    """The repositories the role pulls from: that of ``image``, which is being deployed, and
+    those of the versions that serve or that the release gate can roll back to. AgentCore
+    pulls with this role whenever it starts a version, so a repository goes only when no such
+    version is in it. A runtime whose versions cannot be read stops the deploy: nothing has
+    been changed yet, and a guess would either take a repository from a version in use or
+    leave one that is not needed."""
+    if not (pulls_image(spec) or spec.method == "byoc"):
         return ctx
-    found: list[ecr_images.ImageRef] = []
+    found = []
     if agent.resource_id:
         from app.services import agent_images
         from app.services.agentcore.client import control_client
 
         try:
-            found = agent_images.in_use(control_client(workspace), agent.resource_id)
-        except Exception as exc:  # noqa: BLE001 — the wider grant keeps every version going
-            log(f"the versions in use could not be read ({type(exc).__name__}) — the role "
-                "keeps the repositories it is given by default")
-            brought = spec.byoc is not None and spec.byoc.artifact_kind == "container_image"
-            return replace(ctx, extra_ecr_repo_arns=()) if brought else ctx
-    return replace(ctx, extra_ecr_repo_arns=tuple(dict.fromkeys(
+            found = agent_images.in_use(control_client(workspace), agent.resource_id,
+                                        *agent_images.rollback_versions(agent))
+        except Exception as exc:
+            raise RuntimeError(
+                "the versions this agent serves could not be read, so its role was left as it "
+                f"is ({agent_images.error_code(exc)}) — deploy it again") from exc
+    serving = tuple(dict.fromkeys(
         _repository_arn(ctx, ref) for ref in found
-        if (ref.account_id, ref.region) == (ctx.account_id, ctx.region))))
+        if (ref.account_id, ref.region) == (ctx.account_id, ctx.region)))
+    return replace(ctx, serving_ecr_repo_arns=serving,
+                   image_repo_arn=_repository_arn(ctx, image) if image else "")
+
+
+def _pull_repositories(ctx: RoleContext, spec: AgentSpec) -> list[str]:
+    extra = (ctx.extra_ecr_repo_arns if ctx.serving_ecr_repo_arns is None
+             else ctx.serving_ecr_repo_arns)
+    if not pulls_image(spec):
+        # code now, but a version that serves may still be an image
+        return list(ctx.serving_ecr_repo_arns or ())
+    first = ctx.image_repo_arn
+    if not first:
+        if spec.byoc is not None and spec.byoc.artifact_kind == "container_image":
+            # never from the address in the spec: that is what somebody asked for
+            raise AppError("agent.iam_value_invalid",
+                           "image_uri cannot be used in a role policy before it was looked up",
+                           {"field": "image_uri"}, status_code=422)
+        first = ctx.ecr_repo_arn
+    return list(dict.fromkeys([first, *extra]))
+
+
+def _image_pull_statements(repo_arns: list[str]) -> list[dict[str, Any]]:
+    return [{
+        "Sid": "EcrPull",
+        "Effect": "Allow",
+        "Action": ["ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"],
+        "Resource": repo_arns,
+    }, {
+        # UNSCOPABLE: ecr:GetAuthorizationToken takes no resource by design.
+        "Sid": "EcrAuth",
+        "Effect": "Allow",
+        "Action": ["ecr:GetAuthorizationToken"],
+        "Resource": "*",
+    }]
+
+
+def allow_image_of_version(
+    agent: Agent, workspace: WorkspaceContext, control: Any, version: str,
+) -> bool:
+    """Before an endpoint goes back to an earlier version: its role pulls from the
+    repository of that version again. True when the role was changed. Never raises: a
+    rollback is not held up by a role that cannot be read, and that has the repository in
+    every ordinary case (`_with_image_repositories`)."""
+    if agent.method not in ("container", "byoc") or not agent.resource_id:
+        return False
+    from app.services import agent_images
+    from app.services.agentcore import runtime as rt
+
+    role = role_name_for(agent.name, agent.id)
+    try:
+        detail = rt.get_runtime(control, agent.resource_id, version=version)
+        ref = ecr_images.parse(((detail.get("agentRuntimeArtifact") or {}).get(
+            "containerConfiguration") or {}).get("containerUri"))
+        if ref is None or str(detail.get("roleArn") or "").rsplit("/", 1)[-1] != role:
+            return False
+        arn = (f"arn:{workspace.partition}:ecr:{ref.region}:{ref.account_id}:repository/"
+               f"{ref.repository}")
+        iam = workspace.client("iam")
+        documents = {name: iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
+                     for name in iam.list_role_policies(RoleName=role)["PolicyNames"]}
+        for name, document in documents.items():
+            for statement in document["Statement"]:
+                if statement.get("Sid") != "EcrPull":
+                    continue
+                granted = statement["Resource"]
+                granted = [granted] if isinstance(granted, str) else granted
+                if arn in granted:
+                    return False
+                statement["Resource"] = [*granted, arn]
+                iam.put_role_policy(RoleName=role, PolicyName=name,
+                                    PolicyDocument=json.dumps(document))
+                return True
+        name = capability_policy_name(agent.name)
+        documents[name]["Statement"] += _image_pull_statements([arn])
+        iam.put_role_policy(RoleName=role, PolicyName=name,
+                            PolicyDocument=json.dumps(documents[name]))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("agent %s: whether its role may pull version %s could not be checked: %s",
+                       agent.id, version, agent_images.error_code(exc))
+        return False
 
 
 def pulls_image(spec: AgentSpec) -> bool:
@@ -908,27 +989,8 @@ def policy_document(
         })
 
     # ---- container image pull ----
-    byoc_kind = spec.byoc.artifact_kind if spec.byoc else None
-    if pulls_image(spec):
-        # a brought image is pulled from the repository it is in, a built one from the
-        # platform's
-        repo_arn = ctx.ecr_repo_arn
-        if byoc_kind == "container_image":
-            repo_arn = _repository_arn(ctx, spec.byoc.image_uri)
-        repo_arns = list(dict.fromkeys([repo_arn, *ctx.extra_ecr_repo_arns]))
-        statements.append({
-            "Sid": "EcrPull",
-            "Effect": "Allow",
-            "Action": ["ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"],
-            "Resource": repo_arns,
-        })
-        statements.append({
-            # UNSCOPABLE: ecr:GetAuthorizationToken takes no resource by design.
-            "Sid": "EcrAuth",
-            "Effect": "Allow",
-            "Action": ["ecr:GetAuthorizationToken"],
-            "Resource": "*",
-        })
+    if repo_arns := _pull_repositories(ctx, spec):
+        statements += _image_pull_statements(repo_arns)
 
     # ---- VPC-mode harness: the managed image comes from private ECR ----
     # On the public network a harness pulls its managed container from ECR Public;
@@ -1368,8 +1430,10 @@ def provision_execution_role(
     log: Callable[[str], None] = lambda _m: None,
     iam: Any = None,
     pin_role: Callable[[str], None] | None = None,
+    image: ecr_images.ImageRef | None = None,
 ) -> tuple[str, str]:
-    """The provision-stage entry point shared by all three deployers.
+    """The provision-stage entry point shared by all three deployers. ``image`` is the one
+    this job deploys, as it was looked up or built.
 
     Returns `(role_arn, detail)`. Falls back to the shared role when per-agent roles
     are switched off, so the two paths differ in one place rather than three.
@@ -1400,7 +1464,7 @@ def provision_execution_role(
         iam = workspace.client("iam")
     project_id = getattr(agent, "project_id", None)
     ctx = _with_image_repositories(role_context(workspace, project_id), agent, spec,
-                                   workspace, log)
+                                   workspace, image)
     from app.deployer.model_profile import profile_arns
 
     if profiles := profile_arns(project_id, spec, workspace, log):

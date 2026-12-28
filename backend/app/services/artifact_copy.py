@@ -53,6 +53,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
+from app.core.ecr_images import ImageRef
 from app.core.errors import AppError
 from app.services import byoc_uploads
 from app.services.workspace import WorkspaceContext
@@ -280,9 +281,14 @@ def copy_container_image(
     source: WorkspaceContext,
     target: WorkspaceContext,
     *,
+    image: ImageRef | None = None,
     read_layer: LayerReader = default_layer_reader,
 ) -> CopyResult:
+    """``image``: the brought image as it was checked (`agent_images.check`), in place of
+    the address the bundle has."""
     repo, digest = _source_repo_and_digest(artifact, source)
+    if image is not None and digest:
+        repo, digest = image.repository, str(image.digest)
     if not digest.startswith("sha256:"):
         raise AppError(
             "promotion.artifact_missing",
@@ -394,6 +400,7 @@ def copy_artifact(
     source: WorkspaceContext,
     target: WorkspaceContext,
     *,
+    image: ImageRef | None = None,
     read_layer: LayerReader = default_layer_reader,
 ) -> CopyResult:
     """Copy the bundle's tested artifact into `target`.
@@ -404,7 +411,8 @@ def copy_artifact(
     """
     artifact = bundle.artifact or {}
     if artifact.get("image_digest") or artifact.get("image_uri"):
-        return copy_container_image(artifact, source, target, read_layer=read_layer)
+        return copy_container_image(artifact, source, target, image=image,
+                                    read_layer=read_layer)
     if artifact.get("upload_id"):
         return copy_source_archive(artifact, source, target)
     if bundle.method == "harness":

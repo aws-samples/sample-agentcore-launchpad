@@ -19,6 +19,8 @@ One line per agent: workspace id, agent id, reasons. No names, no image addresse
     other_repository    its repository is tagged `launchpad:project` for another project
     serves_other        the settings are fine, but an endpoint of its runtime still serves such
                         an image
+    foreign_repository  an endpoint serves the project's own image, but from the repository of
+                        another project, which its role can read as a whole
     in_use_earlier      pushed by hand to a platform repository and in use before the upgrade:
                         it goes on, because nothing says that it is another project's. Look at
                         who pushed it
@@ -27,9 +29,10 @@ One line per agent: workspace id, agent id, reasons. No names, no image addresse
                         repository, so a project named there is not checked
     image_unreadable / runtime_unreadable    could not be checked: run it again
 
-The first four are refused at the next deploy. Until then the running version stays as it is:
-give the agent an image of its own project, or one in a repository of your own, and deploy it
-again, or delete it. What a Dockerfile was built FROM cannot be seen from here.
+The first four are refused at the next deploy; `foreign_repository` is put right by it. Until
+then the running version stays as it is: give the agent an image of its own project, or one in
+a repository of your own, and deploy it again, or delete it. What a Dockerfile was built FROM
+cannot be seen from here.
 
 Exit code: 0 nothing to look at, 1 at least one agent listed (notes alone do not count),
 2 something could not be checked.
@@ -55,8 +58,8 @@ from app.services.workspace import WorkspaceContext, context_for_workspace
 NOTES = {"image_gone", "tags_unreadable"}
 UNCHECKED = {"image_unreadable", "runtime_unreadable"}
 ORDER = ("image_invalid", "other_project", "unknown_image", "other_repository", "serves_other",
-         "in_use_earlier", "image_unreadable", "runtime_unreadable", "image_gone",
-         "tags_unreadable")
+         "foreign_repository", "in_use_earlier", "image_unreadable", "runtime_unreadable",
+         "image_gone", "tags_unreadable")
 _OWNER = {agent_images.OTHER_PROJECT: "other_project", agent_images.UNKNOWN: "unknown_image",
           agent_images.IN_USE_EARLIER: "in_use_earlier"}
 _ERRORS = {"byoc.image_invalid": "image_invalid", "byoc.image_not_available": "image_gone"}
@@ -102,6 +105,9 @@ def agent_reasons(db: Any, workspace: WorkspaceContext, agent: Agent) -> set[str
             if reasons & _REFUSED:
                 found.add("serves_other")
             found |= reasons & UNCHECKED
+            if any(agent_images.pulled_from(workspace, ref, agent.project_id) != ref.repository
+                   for ref in serving) and "serves_other" not in found:
+                found.add("foreign_repository")
     return {reason for reason in found if reason}
 
 

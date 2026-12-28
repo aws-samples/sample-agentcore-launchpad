@@ -637,6 +637,7 @@ uv run python scripts/check_agent_images.py
 It changes nothing, and prints workspace ids, agent ids and reasons only (`--help` explains
 them). Exit code 0 means nothing to look at. For each agent it lists: give it another image and
 deploy it again, or delete it. `in_use_earlier` goes on working; look at who pushed the image.
+`foreign_repository` is put right by deploying the agent again.
 
 In a workspace of another account, the `launchpad:project` tag of your own repositories is only
 read once its role may do so; until then such a repository is open to every project, as before.

@@ -763,21 +763,31 @@ def block(db: Session, record: ReleaseRecord, *, actor: str, note: str,
     return record
 
 
+def last_released(db: Session, agent_id: str) -> ReleaseRecord | None:
+    """The release a rollback takes back; the next one, once that is rolled back."""
+    return db.scalars(
+        select(ReleaseRecord).where(
+            ReleaseRecord.agent_id == agent_id, ReleaseRecord.decision == "released",
+        ).order_by(ReleaseRecord.decided_at.desc())
+    ).first()
+
+
 def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str = "",
              actor_user_id: str | None = None) -> dict:
     """Re-point `live` at the version it served before the last release."""
     if getattr(agent, "endpoint_mode", None) != "live":
         raise AppError("release.not_live", "this agent does not serve through a live endpoint",
                        status_code=409, next=[next_step("release.migrate", agent_id=agent.id)])
-    last = db.scalars(
-        select(ReleaseRecord).where(
-            ReleaseRecord.agent_id == agent.id, ReleaseRecord.decision == "released",
-        ).order_by(ReleaseRecord.decided_at.desc())
-    ).first()
+    last = last_released(db, agent.id)
     if last is None or not last.previous_live_version:
         raise AppError("release.nothing_to_roll_back",
                        "no released version with a previous live version", status_code=409)
     current = endpoint_version(control, agent, LIVE)
+    from app.services import agent_images
+    from app.services.workspace import context_for_workspace
+
+    agent_images.before_rollback(agent, context_for_workspace(agent.workspace_id), control,
+                                 last.previous_live_version)
     point_endpoint(control, agent, LIVE, last.previous_live_version)
     last.decision = "rolled_back"
     rolled = ReleaseRecord(

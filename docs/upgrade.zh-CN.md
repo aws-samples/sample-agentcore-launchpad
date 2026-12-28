@@ -385,7 +385,7 @@ Agent 只能用所属项目有权使用的镜像部署（见 [architecture.zh-CN
 uv run python scripts/check_agent_images.py
 ```
 
-它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。退出码 0 表示没有需要查看的。对列出的每个 Agent：换一个镜像后重新部署，或删除该 Agent。`in_use_earlier` 可以继续使用，请确认镜像是谁推送的。
+它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。退出码 0 表示没有需要查看的。对列出的每个 Agent：换一个镜像后重新部署，或删除该 Agent。`in_use_earlier` 可以继续使用，请确认镜像是谁推送的。`foreign_repository` 重新部署一次即可。
 
 在其他账号的工作区里，只有当工作区角色获得权限后，才会读取你自己镜像库的 `launchpad:project` 标签；在此之前，这类镜像库和以前一样对所有项目开放。
 

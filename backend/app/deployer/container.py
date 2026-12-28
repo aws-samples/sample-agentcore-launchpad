@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import get_settings
+from app.core.ecr_images import parse as parse_image
 from app.core.errors import cleanup_error, is_not_found
 from app.deployer import model_profile
 from app.deployer.environment import runtime_environment
@@ -234,16 +235,32 @@ def _vpc(spec: AgentSpec, workspace_id: str | None = None) -> dict | None:
 def _stage_provision(ctx: StageContext, agent: Agent, iam_client: Any = None) -> StageResult:
     spec = AgentSpec(**agent.spec)
     role_arn, detail = agent_iam.provision_execution_role(
-        agent, spec, get_settings(), ctx.workspace, ctx.log, iam=iam_client
+        agent, spec, get_settings(), ctx.workspace, ctx.log, iam=iam_client,
+        image=parse_image(built_image_uri(ctx, agent)),
     )
     ctx.scratch["execution_role_arn"] = role_arn
     return StageResult(detail=detail)
 
 
-def _recorded_digest_uri(ctx: StageContext, registry: str, repo: str) -> str | None:
+def built_image_uri(ctx: StageContext, agent: Agent) -> str:
+    """The image this job built: what the role is given and what is deployed."""
+    registry, repo, tag = _image_ref(ctx.workspace, agent)
+    return (
+        ctx.scratch.get("image_uri")
+        or _recorded_digest_uri(ctx, registry, agent)
+        # Only reached for a deployment created before digests were recorded; the tag is
+        # mutable, so this is a fallback, not a path to rely on.
+        or f"{registry}/{repo}:{tag}"
+    )
+
+
+def _recorded_digest_uri(ctx: StageContext, registry: str, agent: Agent) -> str | None:
     """`registry/repo@sha256:…` from the Deployment row, for a resumed job whose
-    package stage already ran and left nothing in scratch."""
+    package stage already ran and left nothing in scratch. The repository new builds go to
+    can have changed since (a project's own became ready): it is the one that has the
+    digest."""
     from app.models.ledger import Deployment
+    from app.services.artifact_copy import image_present
 
     db = ctx.session()
     try:
@@ -251,7 +268,14 @@ def _recorded_digest_uri(ctx: StageContext, registry: str, repo: str) -> str | N
         digest = row.image_digest if row is not None else None
     finally:
         db.close()
-    return f"{registry}/{repo}@{digest}" if digest else None
+    if not digest:
+        return None
+    repos = project_storage.ecr_repos(ctx.workspace, getattr(agent, "project_id", None))
+    repo = repos[0]
+    if len(repos) > 1:
+        ecr_client = ctx.workspace.client("ecr")
+        repo = next((r for r in repos if image_present(ecr_client, r, digest)), repo)
+    return f"{registry}/{repo}@{digest}"
 
 
 def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
@@ -273,7 +297,6 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
         )
 
         def _kwargs() -> dict:
-            registry, repo, tag = _image_ref(workspace, row)
             spec = AgentSpec(**row.spec)
             environment = with_mounts_env(
                 runtime_environment(spec, workspace.resources, agent_id=agent.id,
@@ -281,12 +304,7 @@ def _stage_deploy(ctx: StageContext, agent: Agent) -> StageResult:
             )
             environment.update(model_env)
             return {
-                "container_uri": ctx.scratch.get("image_uri")
-                or _recorded_digest_uri(ctx, registry, repo)
-                # Only reached for a deployment created before digests were
-                # recorded; the tag is mutable, so this is a fallback, not a path
-                # to rely on.
-                or f"{registry}/{repo}:{tag}",
+                "container_uri": built_image_uri(ctx, row),
                 "role_arn": ctx.scratch.get("execution_role_arn")
                 or workspace.resources.get("execution_role_arn", ""),
                 "environment": environment,

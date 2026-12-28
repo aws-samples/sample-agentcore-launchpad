@@ -166,7 +166,7 @@ identical to the CDK role so the two can be diffed statement by statement.
 | `AgentCoreMemory` | memory enabled | the memory singleton |
 | `AgentCoreWorkloadIdentity`, `IdentityVaultSecrets` | a gateway/MCP tool or KBs | — |
 | `AgentCoreCodeInterpreter` / `AgentCoreBrowser` | that builtin is attached | — |
-| `EcrPull` / `EcrAuth` | the runtime starts from an image | the repository of the image being deployed, and those of the versions its endpoints still serve |
+| `EcrPull` / `EcrAuth` | the runtime starts from an image | the repository of the image being deployed, and those of the versions its endpoints serve or its release gate can go back to |
 | `SkillBundle*` | skills attached | **this agent's** prefixes |
 | `ManagedKbRetrieval` | KBs attached | **the attached** KB ARNs |
 | `A2AInvokePeerRuntimes` | `protocol == "a2a"` | account runtimes |
@@ -972,6 +972,11 @@ deploy:
   (`launchpad-agents/<project>`) is that project's. The `project_images` table adds what a
   release copied into the workspace and what an administrator moved along with an agent.
   Anything else is refused, also when nothing is known about it.
+  What this proves is whose the **content** is. A role can only be given a whole repository,
+  so the image is deployed from the shared one or the project's own (`pulled_from`). An image
+  of the project that lies elsewhere, for example in the repository of the isolated project an
+  agent was moved out of, is copied by digest first (`adopt`). The copy is found again when
+  the other repository no longer has it.
 - *In any other repository?* It is the account owner's, so it is open to every project, unless
   its `launchpad:project` resource tag names another one. Tag a repository to keep it for one
   project. The tag is read in workspaces with several projects; where the workspace's role may
@@ -980,8 +985,9 @@ deploy:
 A refusal is `404 byoc.image_not_available` with one wording, whether the image is another
 project's, unknown or missing; a failed read is `502 byoc.image_unreadable`, never a pass.
 
-An address is resolved once per deploy job. The check, the CPU-architecture check and
-AgentCore get the same digest, so a tag that moves in between changes nothing, and a resumed
+An address is resolved once per deploy job. The check, the CPU-architecture check, the role
+and AgentCore get the same pair of repository and digest, and none of them reads the address
+again, so a tag that moves in between changes nothing, and a resumed
 job goes on with the digest its generate stage stamped. The spec keeps the tag as it was
 written: the next deploy follows it. `check_spec` runs at create, re-publish, rollback,
 inbound-auth switch, an accepted recommendation, isolation migration and before a release
@@ -1022,7 +1028,11 @@ on `aws/spans`; an inconclusive probe lets the run start).
 `perm:agents.deploy` console permission (uploads carry the same permission).
 Each agent gets its own least-privilege execution role (`services/agent_iam.py`);
 BYOC container kinds additionally get `ecr:BatchGetImage`/`GetDownloadUrlForLayer`
-scoped to the image's repository, and to those of the versions its endpoints still serve. The role's `bedrock:InvokeModel` statement
+scoped to the image's repository, and to those of the versions its endpoints serve or a
+rollback goes to next (`agent_images.rollback_versions`: the release gate, the tool review of
+an MCP server). AgentCore pulls whenever it starts a version, so a repository goes only when
+no such version is in it; if the versions cannot be read, the deploy stops and the role stays
+as it is. A rollback further back gives the role that version's repository first. The role's `bedrock:InvokeModel` statement
 covers exactly `spec.byoc.allowed_models` (1–20 ids; absent ⇒ `[spec.model_id]`)
 — the union of each entry's foundation-model + inference-profile ARNs, deduped,
 never a model wildcard. Literal IDs, foundation-model ARNs and system

@@ -593,6 +593,37 @@ def test_the_artifact_copy_is_called_when_the_bundle_has_one(admin, world, monke
     assert row.execution["artifact_copy"]["status"] == "copied"
 
 
+def test_the_image_that_was_checked_is_the_one_that_is_copied(monkeypatch):
+    """Not the address in the bundle, read a second time."""
+    from types import SimpleNamespace
+
+    from app.core.ecr_images import parse
+    from app.services import agent_images, artifact_copy
+    from tests.conftest import resolved_image, ws_ctx
+
+    digest = "sha256:" + "a" * 64
+    registry = "111122223333.dkr.ecr.us-west-2.amazonaws.com"
+    checked = resolved_image(f"{registry}/checked:v1", digest)
+    monkeypatch.setattr(agent_images, "check", lambda *a, **k: checked)
+    monkeypatch.setattr(promotion_exec, "context_for_workspace", lambda _id: ws_ctx({}))
+    copied = []
+
+    def copy(bundle, source, target, *, image=None):
+        copied.append(image)
+        return artifact_copy.CopyResult(kind="container_image", status="copied",
+                                        target_artifact={})
+
+    monkeypatch.setattr(artifact_copy, "copy_artifact", copy)
+    monkeypatch.setattr(promotion_exec, "_execution", lambda _id: {})
+    monkeypatch.setattr(promotion_exec, "_patch_execution", lambda *a, **k: None)
+    bundle = SimpleNamespace(method="byoc", artifact={
+        "artifact_kind": "container_image", "image_uri": f"{registry}/named@{digest}"})
+    promotion_exec._stage_copy(SimpleNamespace(
+        bundle=lambda db: bundle, source_id="s", target_id="t", target=None, project_id="p",
+        promotion_id="1", log=lambda m: None))
+    assert copied == [parse(f"{registry}/checked@{digest}")]
+
+
 def test_a_copy_refusal_stops_the_run_before_anything_is_created(admin, world, monkeypatch):
     from app.services import artifact_copy
 

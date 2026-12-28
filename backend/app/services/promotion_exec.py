@@ -437,16 +437,17 @@ def _stage_copy(run: Run) -> pipeline.StageResult:
         source = context_for_workspace(run.source_id)
         # an image the agent brought is a name from its spec; one it built was recorded by
         # the build. Copied to the target, it is this project's there too.
+        image = None
         try:
             if uri := artifact.get("image_uri"):
                 ref = agent_images.read(source, uri)
                 if artifact.get("image_digest"):
                     ref = agent_images.read(source, ref.at(artifact["image_digest"]).uri)
-                agent_images.check(db, source, ref, project_id=run.project_id)
+                image = agent_images.check(db, source, ref, project_id=run.project_id).ref
         except AppError as exc:
             raise StageFailed(exc.message) from exc
         # the T24 service reads only bundle.artifact / .method; the row is passed as is
-        result = artifact_copy.copy_artifact(bundle, source, run.target)
+        result = artifact_copy.copy_artifact(bundle, source, run.target, image=image)
         if digest := (getattr(result, "target_artifact", None) or {}).get("image_digest"):
             agent_images.remember(db, run.target_id, run.project_id, [digest], PROMOTED)
             db.commit()

@@ -9,13 +9,18 @@ tags follow the agents' names. So, before anything uses an address:
 * in a repository of the platform, the image has to be this project's (`_owner`): an agent of
   the project built it, or a row of `project_images` gives it to the project. What nothing is
   known about is refused;
+  Its **content** is then the project's, and the content is all that is taken from the
+  address: the agent is deployed from the shared repository or the project's own
+  (`pulled_from`), never from another project's, because a role can only be given a whole
+  repository. An image that is somewhere else is copied first (`adopt`);
 * any other repository is the account owner's. It is open to every project, unless its
   `launchpad:project` tag names another one — the tag the permissions boundary of an isolated
   project already reads.
 
 **An address is resolved once.** `resolve` asks ECR for the digest behind it and all tags of
-that digest; the check, the CPU-architecture check and AgentCore get that `Image`, so what
-was checked is what is deployed, also when the tag moves in between.
+that digest. The check, the CPU-architecture check, the role and AgentCore all get that one
+`Image`, a repository and a digest; none of them reads the address again, so what was checked
+is what is granted and deployed, also when the tag moves in between.
 
 `check_spec` runs wherever a spec is saved. The deploy job checks again (`deployer/byoc.py`),
 whatever started it. A refusal never says whether the image exists or whose it is.
@@ -23,6 +28,7 @@ whatever started it. A refusal never says whether the image exists or whose it i
 
 import logging
 import re
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -33,10 +39,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.ecr_images import ImageRef, parse
-from app.core.errors import AppError, NotFoundError, aws_error_code
+from app.core.errors import AppError, NotFoundError, aws_error_code, is_not_found
 from app.core.project_scope import current_project, project_context
 from app.models.ledger import Agent, Deployment, SpecSnapshot
-from app.models.project_image import EARLIER, MOVED, ProjectImage
+from app.models.project_image import COPIED, EARLIER, MOVED, ProjectImage
 from app.services import project_storage
 from app.services.workspace import WorkspaceContext
 
@@ -54,6 +60,9 @@ _MISSING = frozenset({"ImageNotFoundException", "RepositoryNotFoundException",
 _DENIED = frozenset({"AccessDenied", "AccessDeniedException"})
 # the clock of ECR against the one that stamped the agent
 _SKEW = timedelta(minutes=5)
+# until IAM has a changed role everywhere
+ROLE_CHANGE_S = 10
+_sleep = time.sleep  # injectable in tests
 
 # whose an image of a platform repository is
 OWN = "own"
@@ -62,7 +71,7 @@ IN_USE_EARLIER = "in_use_earlier"  # allowed; only a row from the upgrade says s
 UNKNOWN = "unknown"
 
 
-def _code(exc: Exception) -> str:
+def error_code(exc: Exception) -> str:
     return (aws_error_code(exc) if isinstance(exc, ClientError) else "") or type(exc).__name__
 
 
@@ -122,7 +131,7 @@ def resolve(workspace: WorkspaceContext, uri: Any, ecr: Any = None) -> Image:
         found = client.describe_images(
             repositoryName=ref.repository, imageIds=[ref.image_id]).get("imageDetails") or []
     except Exception as exc:  # noqa: BLE001 — sorted by its code
-        code = _code(exc)
+        code = error_code(exc)
         if code in _MISSING:
             raise not_available(ref) from exc
         raise AppError(
@@ -187,7 +196,7 @@ def _rows(db: Session, workspace_id: str, project_id: str | None) -> dict[str, s
     for reference, source in db.execute(select(
             ProjectImage.reference, ProjectImage.source).where(
                 ProjectImage.workspace_id == workspace_id,
-                ProjectImage.project_id == project_id)):
+                ProjectImage.project_id == project_id, ProjectImage.source != COPIED)):
         out.setdefault(reference, set()).add(source)
     return out
 
@@ -203,7 +212,7 @@ def owner(
         rows = _rows(db, workspace.id, project_id)
         if rows.get(image.digest, set()) - {EARLIER}:
             return OWN
-        if image.ref.repository in {f"{root}/{project_id}" for root in roots}:
+        if image.ref.repository == f"{project_storage.shared_repo(workspace)}/{project_id}":
             return OWN
         if builders := _builders(db, image.digest):
             return OWN if project_id in builders else OTHER_PROJECT
@@ -234,7 +243,7 @@ def _another_projects_repository(
     try:
         tags = ecr.list_tags_for_resource(resourceArn=arn).get("tags") or []
     except Exception as exc:  # noqa: BLE001 — sorted by its code
-        code = _code(exc)
+        code = error_code(exc)
         if code in _DENIED:
             return None
         raise AppError(
@@ -255,7 +264,12 @@ def check(
     answer. Nothing is written."""
     pid = project_id or current_project()
     client = ecr or workspace.client("ecr")
-    image = resolve(workspace, uri, client)
+    try:
+        image = resolve(workspace, uri, client)
+    except NotFoundError:
+        image = _copy_of(db, workspace, read(workspace, uri), pid, client)
+        if image is None:
+            raise
     if in_platform_repository(workspace, image.ref):
         if owner(db, workspace, image, pid) not in (OWN, IN_USE_EARLIER):
             raise not_available(image.named)
@@ -288,26 +302,145 @@ def check_spec(
         check(db, workspace, uri, project_id=project_id)
 
 
+# ── where a brought image is deployed from ───────────────────────────────────
+
+
+def pulled_from(workspace: WorkspaceContext, ref: ImageRef, project_id: str | None) -> str:
+    """The repository a checked image is deployed from, and the only one its agent's role is
+    given for it. Of the platform's repositories these are the shared one and the project's
+    own; the others are another project's, or another installation's."""
+    shared = project_storage.shared_repo(workspace)
+    if not in_platform_repository(workspace, ref) or ref.repository in (
+            shared, f"{shared}/{project_id}"):
+        return ref.repository
+    return project_storage.ecr_repo(workspace, project_id)
+
+
+def _named_as(ref: ImageRef) -> str:
+    return f"{ref.repository}:{ref.tag}"
+
+
+def _copy_of(
+    db: Session, workspace: WorkspaceContext, ref: ImageRef, project_id: str | None, ecr: Any,
+) -> Image | None:
+    """The copy `adopt` made of an image that is gone from the repository it is named in."""
+    home = pulled_from(workspace, ref, project_id)
+    if home == ref.repository:
+        return None
+    digest = ref.digest
+    if digest is None:
+        with project_context(None):
+            digest = db.scalars(select(ProjectImage.digest).where(
+                ProjectImage.workspace_id == workspace.id,
+                ProjectImage.project_id == project_id, ProjectImage.source == COPIED,
+                ProjectImage.reference == _named_as(ref))).first()
+    if digest is None:
+        return None
+    try:
+        return replace(resolve(workspace, replace(ref, repository=home).at(digest), ecr),
+                       named=ref)
+    except NotFoundError:
+        return None
+
+
+def adopt(
+    db: Session, workspace: WorkspaceContext, image: Image, project_id: str | None, log: Any,
+) -> Image:
+    """The checked image in the repository `pulled_from` says, copied there when it is not."""
+    home = pulled_from(workspace, image.ref, project_id)
+    if home == image.ref.repository:
+        return image
+    from app.services import artifact_copy
+
+    client = workspace.client("ecr")
+    try:
+        status = artifact_copy.copy_image(
+            client, client, src_repo=image.ref.repository, dst_repo=home, digest=image.digest,
+            tag=f"brought-{image.digest.removeprefix('sha256:')[:12]}")
+    except ClientError as exc:
+        raise AppError(
+            "byoc.image_unreadable",
+            f"image {image.named.uri} could not be copied to {home} ({error_code(exc)}) — the "
+            "workspace's role may not read or write there; use an image that is there already, "
+            "or release the agent again",
+            {"image": image.named.uri, "reason": error_code(exc)}, status_code=502,
+        ) from exc
+    log(f"image {image.digest[:19]}… {status} in {home}")
+    if image.named.tag:
+        with project_context(None):
+            row = db.scalars(select(ProjectImage).where(
+                ProjectImage.workspace_id == workspace.id,
+                ProjectImage.project_id == project_id, ProjectImage.source == COPIED,
+                ProjectImage.reference == _named_as(image.named))).first()
+            if row is not None:
+                row.digest = image.digest
+            elif project_id is not None:
+                db.add(ProjectImage(
+                    workspace_id=workspace.id, project_id=project_id, source=COPIED,
+                    reference=_named_as(image.named), digest=image.digest))
+            db.commit()
+    return replace(image, ref=replace(image.ref, repository=home))
+
+
 # ── what a role has to pull ──────────────────────────────────────────────────
 
 
-def in_use(control_client: Any, runtime_id: str) -> list[ImageRef]:
-    """The images of the versions a runtime's endpoints serve, or are moving to."""
+def in_use(control_client: Any, runtime_id: str, *also: str | None) -> list[ImageRef]:
+    """The images of the versions a runtime's endpoints serve or are moving to, and of the
+    versions ``also``: AgentCore pulls again whenever it starts one."""
     from app.services.agentcore import runtime as rt
 
     versions: dict[str, None] = {}
-    for endpoint in rt.list_runtime_endpoints(control_client, runtime_id):
-        for key in ("liveVersion", "targetVersion"):
-            if endpoint.get(key):
-                versions[str(endpoint[key])] = None
+    try:
+        for endpoint in rt.list_runtime_endpoints(control_client, runtime_id):
+            for key in ("liveVersion", "targetVersion"):
+                if endpoint.get(key):
+                    versions[str(endpoint[key])] = None
+    except Exception as exc:  # noqa: BLE001 — a runtime that is gone serves nothing
+        if not is_not_found(exc):
+            raise
+    versions.update({str(version): None for version in also if version})
     found: dict[ImageRef, None] = {}
     for version in versions:
-        artifact = rt.get_runtime(
-            control_client, runtime_id, version=version).get("agentRuntimeArtifact") or {}
+        try:
+            detail = rt.get_runtime(control_client, runtime_id, version=version)
+        except Exception as exc:  # noqa: BLE001
+            if is_not_found(exc):
+                continue
+            raise
+        artifact = detail.get("agentRuntimeArtifact") or {}
         ref = parse((artifact.get("containerConfiguration") or {}).get("containerUri"))
         if ref is not None:
             found[ref] = None
     return list(found)
+
+
+def rollback_versions(agent: Any) -> list[str]:
+    """The versions a rollback goes to next: of the release gate, and of an MCP server's tool
+    review. Going back further gives the repository back first (`before_rollback`)."""
+    from app.core.db import SessionLocal
+    from app.dlc.releases import last_released
+    from app.services import mcp_reviews
+
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            released = last_released(db, agent.id)
+            found = [released.previous_live_version] if released is not None else []
+            if (agent.spec or {}).get("protocol") == "mcp":
+                # the newest two: one of them can be the one that serves
+                found += [r.version for r in mcp_reviews.approved_versions(db, agent.id)[:2]]
+    finally:
+        db.close()
+    return [str(version) for version in found if version]
+
+
+def before_rollback(agent: Any, workspace: WorkspaceContext, control: Any, version: str) -> None:
+    """An endpoint is about to go back to ``version``: its image can be pulled again."""
+    from app.services import agent_iam
+
+    if agent_iam.allow_image_of_version(agent, workspace, control, version):
+        _sleep(ROLE_CHANGE_S)
 
 
 # ── who else may use an image ────────────────────────────────────────────────

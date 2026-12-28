@@ -63,9 +63,12 @@ def world(client, monkeypatch):
     from app.routers import agents as agents_router
 
     monkeypatch.setattr(agents_router, "start_deploy_async", lambda job_id: None)
-    from app.services import cost_tags
+    from app.services import artifact_copy, cost_tags
 
     monkeypatch.setattr(cost_tags, "tag_quietly", lambda *a, **k: None)
+    monkeypatch.setattr(artifact_copy, "copy_image", w.ecr.copy)
+    monkeypatch.setattr(agent_images, "_sleep", lambda s: w.slept.append(s))
+    w.slept = []
     # nothing after the runtime is of interest
     monkeypatch.setitem(pipeline.get_method("byoc"), "register",
                         lambda ctx, agent: pipeline.StageResult(skipped=True))
@@ -447,8 +450,8 @@ def test_an_image_a_release_copied_deploys_again_in_the_target(world):
     refused(create(world, "asks-2", image, project=OTHER))
 
 
-def _move(w, agent_id, to):
-    response = w.client_.post(f"/api/projects/{MINE}/transfer", json={
+def _move(w, agent_id, to, *, out_of=MINE):
+    response = w.client_.post(f"/api/projects/{out_of}/transfer", json={
         "kind": "agent", "resource_id": agent_id, "to_project_id": to})
     assert response.status_code == 200, response.text
 
@@ -476,6 +479,84 @@ def test_a_move_goes_on_when_ecr_does_not_answer(world):
     world.ecr.deny.add("DescribeImages")
     _move(world, runner, OTHER)
     assert agent_row(runner).project_id == OTHER and rows() == set()
+
+
+# ── the repository an image is taken from ────────────────────────────────────
+
+
+@pytest.mark.parametrize("own_repository", [False, True])
+def test_an_agent_that_moved_does_not_open_the_repository_it_was_built_in(
+    world, monkeypatch, own_repository,
+):
+    """Its image is the project's now; the repository it lies in is still the other's."""
+    theirs = f"{SHARED}/{OTHER}"
+    home = SHARED
+    if own_repository:
+        monkeypatch.setattr(project_storage, "isolated", lambda pid: True)
+        home = _own_repository(MINE)
+    builder, digest = world.built("builder", OTHER, repository=theirs)
+    _, secret = world.built("secret", OTHER, repository=theirs)
+    refused(create(world, "early", uri(theirs, digest)))
+    _move(world, builder, MINE, out_of=OTHER)
+    for name, reference in (("asks", digest), ("asks-2", tag_of("builder"))):
+        assert deployed(world, create(world, name, uri(theirs, reference))) == uri(home, digest)
+        assert world.pull_statement(_role(name)) == [home]
+    refused(create(world, "asks-3", uri(theirs, secret)))
+    assert world.ecr.copied == [(theirs, home, digest)] * 2
+
+
+def test_the_project_an_agent_left_does_not_reach_where_it_went(world, monkeypatch):
+    """What an agent built stays usable for the project it leaves, by its content."""
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: pid == OTHER)
+    builder, digest = world.built("builder", MINE)
+    _move(world, builder, OTHER)
+    theirs = _own_repository(OTHER)
+    world.ecr.copy(None, None, src_repo=SHARED, dst_repo=theirs, digest=digest)
+    assert deployed(world, create(world, "asks", uri(theirs, digest))) == uri(SHARED, digest)
+    assert world.pull_statement(_role("asks")) == [SHARED]
+
+
+def test_the_repositories_of_another_installation_are_not_given_to_a_role(world):
+    """`launchpad-agents` in an account where this console uses another name."""
+    set_default_resources({"ecr_repo": "team-images", "artifacts_bucket": BUCKET})
+    _, digest = world.built("builder", MINE)
+    assert deployed(world, create(world, "asks", uri(SHARED, digest))) == uri(
+        "team-images", digest)
+    assert world.pull_statement(_role("asks")) == ["team-images"]
+    # nor is a project of the same name there this one
+    world.ecr.push(f"{SHARED}/{MINE}", "v1")
+    refused(create(world, "asks-2", uri(f"{SHARED}/{MINE}", "v1")))
+
+
+def test_a_copied_image_deploys_after_the_other_repository_lost_it(world):
+    theirs = f"{SHARED}/{OTHER}"
+    builder, digest = world.built("builder", OTHER, repository=theirs)
+    _move(world, builder, MINE, out_of=OTHER)
+    by_tag, by_digest = uri(theirs, tag_of("builder")), uri(theirs, digest)
+    for name, image in (("tag", by_tag), ("digest", by_digest)):
+        deployed(world, create(world, name, image))
+    world.ecr.delete(theirs, digest)
+    for name, image in (("tag", by_tag), ("digest", by_digest)):
+        assert deployed(world, redeploy(world, _id(name), byoc(name, image))) == uri(
+            SHARED, digest)
+    # the row says what was copied, and gives nothing to anybody: not to another project, and
+    # not to this one for what the tag names later
+    give(MINE, f"{SHARED}:copied-once", "copied")
+    world.ecr.push(SHARED, "copied-once", "pushed by somebody")
+    refused(create(world, "asks", uri(SHARED, "copied-once")))
+    refused(create(world, "asks", by_tag, project=OTHER))
+    assert not any(source == "copied" and reference.startswith("sha256:")
+                   for _, reference, source in rows())
+
+
+def test_a_copy_that_is_refused_stops_the_job(world):
+    theirs = f"{SHARED}/{OTHER}"
+    builder, digest = world.built("builder", OTHER, repository=theirs)
+    _move(world, builder, MINE, out_of=OTHER)
+    world.ecr.deny.add("BatchGetImage")
+    job = run(create(world, "asks", uri(theirs, digest)))
+    assert job.status == "failed" and "could not be copied" in job.error
+    assert world.control.deployed == [] and world.iam.policies == {}
 
 
 # ── agents from before the check ─────────────────────────────────────────────
@@ -566,9 +647,17 @@ def _own_repository(project) -> str:
     return f"{SHARED}/{project}"
 
 
+def provision(w, agent, image, **spec):
+    agent_iam.provision_execution_role(
+        agent, AgentSpec(**{"name": "mine", "method": "container", "system_prompt": "x", **spec}),
+        SimpleNamespace(per_agent_execution_roles=True),
+        context_for_workspace(DEFAULT_WORKSPACE_ID), iam=w.iam,
+        image=ecr_images.parse(image) if image else None)
+    return w.pull_statement(agent_iam.role_name_for("mine", agent.id))
+
+
 @pytest.mark.parametrize("serving,granted", [
-    (None, []), ([SHARED], [SHARED]), (["team/old"], ["team/old"]), ("own", []),
-    ("unreadable", [SHARED])])
+    (None, []), ([SHARED], [SHARED]), (["team/old"], ["team/old"]), ("own", [])])
 def test_a_role_pulls_from_what_is_deployed_and_what_still_serves(
     world, monkeypatch, serving, granted,
 ):
@@ -582,17 +671,11 @@ def test_a_role_pulls_from_what_is_deployed_and_what_still_serves(
     if serving:
         agent.resource_id = "mine-1"
         world.control.add("mine-1", uri(own, "mine-v2"))
-        if serving == "unreadable":
-            world.control.fail_reads = True
-        elif serving != "own":
+        if serving != "own":
             versions = world.control.runtimes["mine-1"]
             versions["versions"]["0"] = world.control._version(uri(serving[0], "mine-v1"))
             versions["endpoints"]["live"] = "0"
-    agent_iam.provision_execution_role(
-        agent, AgentSpec(name="mine", method="container", system_prompt="x"),
-        SimpleNamespace(per_agent_execution_roles=True),
-        context_for_workspace(DEFAULT_WORKSPACE_ID), iam=world.iam)
-    assert world.pull_statement(agent_iam.role_name_for("mine", agent.id)) == [own, *granted]
+    assert provision(world, agent, uri(own, "mine-v3")) == [own, *granted]
 
 
 def test_a_brought_image_leaves_the_repository_of_the_live_version_in_the_role(world):
@@ -606,6 +689,206 @@ def test_a_brought_image_leaves_the_repository_of_the_live_version_in_the_role(w
     set_agent(agent_id, status="active")
     deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/new", "v2"))))
     assert world.pull_statement(role) == ["team/new"]
+
+
+def test_versions_that_cannot_be_read_stop_the_deploy_and_leave_the_role(world):
+    """A guess would take the repository from the version that serves."""
+    world.ecr.push("team/old", "v1")
+    world.ecr.push("team/new", "v2")
+    agent_id = seed(world, "mine", uri("team/old", "v1"))
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/old", "v1"))))
+    role = agent_iam.role_name_for(unique("mine"), agent_id)
+    before = world.pull_statement(role)
+    world.control.fail_reads = True
+    job = run(redeploy(world, agent_id, byoc("mine", uri("team/new", "v2"))))
+    assert job.status == "failed" and "deploy it again" in job.error
+    assert world.pull_statement(role) == before == ["team/old"]
+    world.control.fail_reads = False
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/new", "v2"))))
+    assert world.pull_statement(role) == ["team/new", "team/old"]
+
+
+def test_a_runtime_that_is_gone_or_a_version_that_is_serves_nothing(world, monkeypatch):
+    from .conftest import client_error
+
+    def gone(**_):
+        raise client_error("ResourceNotFoundException")
+
+    world.control.add("mine-1", uri("team/old", "v1"))
+    monkeypatch.setattr(world.control, "get_agent_runtime", gone)
+    assert agent_images.in_use(world.control, "mine-1", "7") == []
+    monkeypatch.setattr(world.control, "list_agent_runtime_endpoints", gone)
+    assert agent_images.in_use(world.control, "mine-1") == []
+
+
+def test_the_version_an_endpoint_is_moving_to_is_in_use(world):
+    world.control.add("mine-1", uri("team/old", "v1"), live="1")
+    world.control.runtimes["mine-1"]["versions"]["2"] = world.control._version(
+        uri("team/next", "v2"))
+    world.control.moving["live"] = "2"
+    assert {r.repository for r in agent_images.in_use(world.control, "mine-1")} == {
+        "team/old", "team/next"}
+
+
+def test_an_agent_that_becomes_a_code_package_keeps_the_image_that_still_serves(world):
+    agent = SimpleNamespace(id="b" * 32, name="mine", project_id=MINE, resource_id="mine-1",
+                            workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="byoc")
+    world.control.add("mine-1", uri(SHARED, "mine-v1"), live="1")
+    code = {"method": "byoc", "byoc": {"artifact_kind": "code_zip", "upload_id": "u1"}}
+    assert provision(world, agent, None, **code) == [SHARED]
+    agent.resource_id = None  # and without one, a code package pulls nothing
+    assert provision(world, agent, None, **code) == []
+
+
+def test_a_role_is_never_written_from_the_address_in_the_settings(world):
+    agent = SimpleNamespace(id="c" * 32, name="mine", project_id=MINE, resource_id=None,
+                            workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="byoc")
+    asked = byoc("mine", uri(f"{SHARED}/{OTHER}", "v1"))
+    with pytest.raises(AppError) as err:
+        provision(world, agent, None, **asked)
+    assert err.value.code == "agent.iam_value_invalid"
+    assert not any(world.iam.policies.values())
+    assert provision(world, agent, uri(SHARED, digest_of("x")), **asked) == [SHARED]
+
+
+# ── going back ───────────────────────────────────────────────────────────────
+
+
+def gate(w, monkeypatch, *, versions=("team/v1", "team/v2", "team/v3")) -> str:
+    """An agent behind a release gate; each version has its own repository: (agent id)."""
+    from app.dlc import releases
+
+    monkeypatch.setattr(releases, "release_mode", lambda workspace: "gated")
+    for repository in versions:
+        w.ecr.push(repository, "v")
+    agent_id = seed(w, "mine", uri(versions[0], "v"), serves=uri(versions[0], "v"))
+    deployed(w, redeploy(w, agent_id, byoc("mine", uri(versions[0], "v"))))  # its own role
+    set_agent(agent_id, endpoint_mode="live")
+    w.control.runtimes["mine-1"]["endpoints"]["live"] = "2"
+    return agent_id
+
+
+def release(w, agent_id, repository) -> None:
+    """Deploy the version, sign it."""
+    from app.dlc import releases
+
+    deployed(w, redeploy(w, agent_id, byoc("mine", uri(repository, "v"))))
+    db = SessionLocal()
+    try:
+        with project_context(MINE):
+            record = releases.pending_for(db, DEFAULT_WORKSPACE_ID, agent_id)
+            record.gate_report = {"verdict": "PASS"}
+            releases.sign(db, record, db.get(Agent, agent_id), w.control, actor="signer")
+            db.commit()
+    finally:
+        db.close()
+
+
+def roll_back(w, agent_id) -> str:
+    response = w.client_.post(f"/api/agents/{agent_id}/release/rollback", json={"note": ""},
+                              headers={"X-Project": MINE})
+    assert response.status_code == 200, response.text
+    return response.json()["live_version"]
+
+
+def test_a_release_can_be_taken_back_after_the_next_deploy(world, monkeypatch):
+    agent_id = gate(world, monkeypatch)
+    release(world, agent_id, "team/v2")
+    # live serves v2 now, and going back means v1
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v3", "v"))))
+    role = agent_iam.role_name_for(unique("mine"), agent_id)
+    assert world.pull_statement(role) == ["team/v3", "team/v2", "team/v1"]
+    started = world.starts_only_what_the_role_pulls()
+    assert roll_back(world, agent_id) == "2"
+    assert started == [uri("team/v1", digest_of("team/v1:v"))] and world.slept == []
+
+
+def test_going_back_twice_gives_the_repository_back_first(world, monkeypatch):
+    agent_id = gate(world, monkeypatch)
+    release(world, agent_id, "team/v2")
+    release(world, agent_id, "team/v3")
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v3", "v"))))
+    role = agent_iam.role_name_for(unique("mine"), agent_id)
+    assert world.pull_statement(role) == ["team/v3", "team/v2"]  # what the next one needs
+    started = world.starts_only_what_the_role_pulls()
+    roll_back(world, agent_id)
+    assert world.slept == []
+    roll_back(world, agent_id)
+    assert [image.partition("/")[2].partition("@")[0] for image in started] == [
+        "team/v2", "team/v1"]
+    assert "team/v1" in world.pull_statement(role)
+    assert world.slept == [agent_images.ROLE_CHANGE_S]
+
+
+def test_a_rollback_is_not_held_up_by_a_role_that_cannot_be_read(world, monkeypatch, caplog):
+    from .conftest import client_error
+
+    agent_id = gate(world, monkeypatch)
+    release(world, agent_id, "team/v2")
+
+    def denied(**_):
+        raise client_error("AccessDenied")
+
+    monkeypatch.setattr(world.iam, "get_role_policy", denied)
+    assert roll_back(world, agent_id) == "2"
+    assert "could not be checked: AccessDenied" in caplog.text
+
+
+def test_a_role_without_any_image_gets_one_back_for_a_rollback(world):
+    """The version that serves is code, the one to go back to is an image."""
+    agent = SimpleNamespace(id="d" * 32, name="mine", project_id=MINE, resource_id=None,
+                            workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="byoc")
+    code = {"method": "byoc", "byoc": {"artifact_kind": "code_zip", "upload_id": "u1"}}
+    assert provision(world, agent, None, **code) == []
+    role = agent_iam.role_name_for("mine", agent.id)
+    world.control.add("mine-1", uri(SHARED, "mine-v1"))
+    world.control.runtimes["mine-1"]["versions"]["1"]["roleArn"] = f"arn:aws:iam::1:role/{role}"
+    agent.resource_id = "mine-1"
+    ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
+    assert agent_iam.allow_image_of_version(agent, ctx, world.control, "1")
+    assert world.pull_statement(role) == [SHARED]
+    assert not agent_iam.allow_image_of_version(agent, ctx, world.control, "1")  # it has it
+
+
+def test_an_mcp_server_goes_back_to_a_version_it_can_pull(world, monkeypatch):
+    from app.models.mcp_review import McpToolReview
+    from app.services import mcp_servers
+
+    world.control.add("mcp-1", uri("team/v1", "v"))
+    for n in (2, 3):
+        world.control.runtimes["mcp-1"]["versions"][str(n)] = world.control._version(
+            uri(f"team/v{n}", "v"))
+    world.control.runtimes["mcp-1"]["endpoints"]["DEFAULT"] = "3"
+    agent_id = seed(world, "mcp", uri("team/v3", "v"), resource_id="mcp-1")
+    world.control.runtimes["mcp-1"]["versions"]["3"] = world.control._version(
+        uri("team/v3", "v"))
+    row = agent_row(agent_id).spec
+    set_agent(agent_id, spec={**row, "protocol": "mcp", "mcp": {
+        "target_name": "t", "provider_arn": "arn:p"}})
+    db = SessionLocal()
+    try:
+        with project_context(MINE):
+            now = datetime.now(UTC)
+            reviews = [McpToolReview(
+                workspace_id=DEFAULT_WORKSPACE_ID, agent_id=agent_id, version=str(n), tools=[],
+                tools_hash="h", status="approved", created_at=now + timedelta(minutes=n))
+                for n in (1, 2, 3)]
+            db.add_all(reviews)
+            db.commit()
+            oldest = reviews[0].id
+    finally:
+        db.close()
+    agent = agent_row(agent_id)
+    assert set(agent_images.rollback_versions(agent)) == {"2", "3"}
+    asked = []
+    monkeypatch.setattr(agent_images, "before_rollback",
+                        lambda a, ws, control, version: asked.append((a.id, version)))
+    monkeypatch.setattr(mcp_servers.rt, "ensure_runtime_endpoint",
+                        lambda *a, **k: asked.append("moved"))
+    monkeypatch.setattr(mcp_servers, "ensure_target", lambda *a, **k: ("t-1", "ok"))
+    mcp_servers.run_rollback(context_for_workspace(DEFAULT_WORKSPACE_ID), agent_id, oldest,
+                             actor="a")
+    assert asked == [(agent_id, "1"), "moved"]
 
 
 @pytest.mark.parametrize("repository", ["x*", "x?", "x${aws:userid}", "*", "a/*"])
@@ -641,6 +924,21 @@ def _twist(rng, text):
     ])
 
 
+def through_the_job(w, body, project=MINE) -> tuple[str, list[str]]:
+    """What the stages of a deploy job do with an image: (the address AgentCore is given,
+    the repositories the role may pull from)."""
+    ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
+    agent = SimpleNamespace(id="e" * 32, name="asks", project_id=project, resource_id=None,
+                            workspace_id=ctx.id, spec=AgentSpec(**body).model_dump(),
+                            method="byoc", system_key=None)
+    stage = SimpleNamespace(scratch={}, workspace=ctx, session=SessionLocal,
+                            log=lambda m: None)
+    byoc_method._stage_provision(stage, agent, iam_client=w.iam)
+    cfg = byoc_method._config(AgentSpec(**agent.spec))
+    return (byoc_method._container_uri(stage, agent, cfg),
+            w.pull_statement(agent_iam.role_name_for("asks", agent.id)))
+
+
 @pytest.mark.parametrize("seed_", range(6))
 def test_for_any_way_to_write_an_address_one_image_is_checked_granted_and_deployed(
     world, seed_,
@@ -654,7 +952,6 @@ def test_for_any_way_to_write_an_address_one_image_is_checked_granted_and_deploy
     right = [uri(SHARED, tag_of("mine")), uri(SHARED, mine), uri(SHARED, tag_of("theirs")),
              uri(SHARED, theirs), uri("team/my-app", "v1"), uri("team/my-app", own)]
     ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
-    role_ctx = agent_iam.role_context(ctx)
     accepted = 0
     db = SessionLocal()
     try:
@@ -677,18 +974,91 @@ def test_for_any_way_to_write_an_address_one_image_is_checked_granted_and_deploy
                     assert uri(repository, reference) == text
             accepted += 1
             assert image.uri in allowed and image.named.uri == text
-            built = AgentSpec(**byoc("asks", text))
-            (pull,) = [s for s in agent_iam.policy_document(built, role_ctx)["Statement"]
-                       if s.get("Sid") == "EcrPull"]
-            assert pull["Resource"] == [
-                f"arn:aws:ecr:us-west-2:111122223333:repository/{image.ref.repository}"]
-            stage = SimpleNamespace(scratch={}, workspace=ctx, session=SessionLocal,
-                                    log=lambda m: None)
-            agent = SimpleNamespace(project_id=MINE)
-            assert byoc_method._container_uri(stage, agent, built.byoc) == image.uri
+            assert through_the_job(world, byoc("asks", text)) == (
+                image.uri, [image.ref.repository])
     finally:
         db.close()
     assert accepted > 50
+
+
+@pytest.mark.parametrize("seed_", range(8))
+def test_for_any_repository_and_digest_the_same_pair_is_checked_granted_and_deployed(
+    world, monkeypatch, seed_,
+):
+    """Images of every kind in repositories of every kind, named by tag or digest. What is
+    deployed is a pair of a repository that may be given to this project and a digest whose
+    content is the project's; the role gets exactly that repository."""
+    rng = random.Random(1000 + seed_)
+    isolated = bool(seed_ % 2)  # with a repository of its own, or without
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: isolated)
+    own, theirs = f"{SHARED}/{MINE}", f"{SHARED}/{OTHER}"
+    if isolated:
+        _own_repository(MINE)
+    home = own if isolated else SHARED
+    _, mine = world.built("mine", MINE, content="mine", repository=theirs)
+    world.built("theirs", OTHER, content="theirs", repository=theirs)
+    world.built("both-a", OTHER, content="both", repository=theirs)
+    world.built("both-b", MINE, content="both", repository=SHARED)
+    give(MINE, digest_of("moved"), MOVED)
+    give(MINE, digest_of("released"), PROMOTED)
+    give(MINE, f"{SHARED}:hand", EARLIER)
+    contents = ["mine", "theirs", "both", "moved", "released", "nobody's"]
+    allowed = {digest_of(c) for c in ("mine", "both", "moved", "released")}
+    places = [SHARED, own, theirs, f"{SHARED}/platform/x", "team/plain", "team/theirs"]
+    for place in places:
+        world.ecr.tags.setdefault(place, {})
+    world.ecr.tags["team/theirs"]["launchpad:project"] = OTHER
+    outcomes = set()
+    for _ in range(120):
+        place, content = rng.choice(places), rng.choice(contents)
+        tag = f"t{rng.randrange(4)}"
+        if rng.random() < 0.7:
+            world.ecr.push(place, tag, content)
+        named = uri(place, rng.choice([tag, digest_of(content)]))
+        found = world.ecr._find(place, ecr_images.parse(named).image_id)
+        platform = place.startswith(SHARED)
+        may = found is not None and (
+            place == own or found["digest"] in allowed if platform else place != "team/theirs")
+        if found is None and place not in (SHARED, own) and platform:
+            continue  # a copy made earlier may answer: tested above
+        try:
+            got, granted = through_the_job(world, byoc("asks", named))
+        except AppError as exc:
+            assert not may and exc.code == "byoc.image_not_available", named
+            outcomes.add("refused")
+            continue
+        assert may, named
+        ref = ecr_images.parse(got)
+        assert ref.digest == found["digest"] and granted == [ref.repository]
+        assert ref.repository == (place if place in (SHARED, own) or not platform else home)
+        assert (ref.repository, ref.digest) in world.ecr.images  # AgentCore finds it there
+        outcomes.add("moved" if ref.repository != place else "as named")
+    assert outcomes == {"refused", "moved", "as named"}
+
+
+def test_a_resumed_build_is_deployed_from_the_repository_it_was_pushed_to(world, monkeypatch):
+    """The project's own repository became ready while the job was interrupted."""
+    from app.deployer import container as container_method
+
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: True)
+    agent_id, digest = world.built("mine", MINE)
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            deployment = db.scalars(select(Deployment.id).where(
+                Deployment.agent_id == agent_id)).one()
+    finally:
+        db.close()
+    stage = SimpleNamespace(scratch={}, workspace=context_for_workspace(DEFAULT_WORKSPACE_ID),
+                            session=SessionLocal, log=lambda m: None, deployment_id=deployment)
+    own = _own_repository(MINE)
+    world.ecr.tags[own] = {}
+    agent = agent_row(agent_id)
+    assert container_method.built_image_uri(stage, agent) == uri(SHARED, digest)
+    container_method._stage_provision(stage, agent, iam_client=world.iam)
+    assert world.pull_statement(agent_iam.role_name_for(agent.name, agent.id)) == [SHARED]
+    world.ecr.push(own, None, f"{SHARED}:{tag_of('mine')}")
+    assert container_method.built_image_uri(stage, agent) == uri(own, digest)
 
 
 @pytest.mark.parametrize("seed_", range(2))
@@ -842,13 +1212,16 @@ def test_the_check_lists_ids_and_reasons_only(world):
         "theirs": uri(SHARED, tag_of("theirs")), "hand": uri(SHARED, "by-hand"),
         "tagged": uri("team/theirs", "v1"), "gone": uri("team/plain", "v0"),
         "serves": uri(SHARED, own), "deleted": uri(SHARED, tag_of("theirs")),
-        "inside": uri(f"{SHARED}/{OTHER}", "v1"),
+        "inside": uri(f"{SHARED}/{OTHER}", "v1"), "reaches": uri(SHARED, own),
     }
     ids = {}
     for name, image in images.items():
         ids[name] = seed(world, name, image, resource_id=name, status=(
             "deleted" if name == "deleted" else "active"))
         world.control.add(name, uri(SHARED, tag_of("theirs")) if name == "serves" else image)
+    # deployed from there before it was refused: its role reads the whole repository
+    world.ecr.copy(None, None, src_repo=SHARED, dst_repo=f"{SHARED}/{OTHER}", digest=own)
+    world.control.add("reaches", uri(f"{SHARED}/{OTHER}", own))
     backfill()
     ids["later"] = seed(world, "later", uri(SHARED, "later"), resource_id="later")
     world.control.add("later", uri(SHARED, "later"))
@@ -860,8 +1233,8 @@ def test_the_check_lists_ids_and_reasons_only(world):
         ids["theirs"]: "other_project", ids["inside"]: "other_project",
         ids["hand"]: "in_use_earlier",
         ids["tagged"]: "other_repository", ids["gone"]: "image_gone",
-        ids["serves"]: "serves_other", ids["later"]: "unknown_image",
-        ids["broken"]: "runtime_unreadable"}
+        ids["serves"]: "serves_other", ids["reaches"]: "foreign_repository",
+        ids["later"]: "unknown_image", ids["broken"]: "runtime_unreadable"}
     text = "\n".join(lines)
     assert not any(word in text for word in ("dkr.ecr", "by-hand", "team/", unique("theirs")))
     assert rows() == before and world.control.deployed == []
