@@ -7158,14 +7158,37 @@ resource keys are deliberately optional.
 
 **What comes back from a microVM** is an archive that the subprocess extracts on the
 backend host. `skill_lab/vendored_cli.py` starts every vendored script that does this
+(it replaces a few vendored functions as they are imported, without a patch in the vendored tree)
 and accepts plain files and directories only, on any supported Python: a link, a hard
 link, a special file or a file name that leads out of the task's directory refuses the
 archive before anything is written. This includes links inside the task's directory, also
 in the `.agents`, `.claude`, `.codex` and `.git` directories that scoring otherwise skips.
-An evaluation or training task then scores 0 and its row says which entries were refused;
-its output, reply, transcript and token usage are not kept. A task generation job fails with
-the same message. The rule applies to archives as they arrive: what is already in a job's
-directory is not checked again, also not when a training job resumes.
+An evaluation or training task then scores 0 and its row says which entries were refused.
+Its output is not kept; the agent's reply, transcript and token usage are. A task generation
+job fails with the same message and keeps the transcript. A training job resumes only if its
+`out/` has nothing but plain files and directories (`400 skill_lab.job_not_resumable` names
+the entries; nothing is deleted).
+
+**Limits on what comes back** (`skill_lab_max_*`, see [setup.md](setup.md#skill-lab)): the
+archive, the total size of its files (a sparse file counts with its full size), the number
+of files and directories, and `result.json`, which carries the reply and the transcript. The
+archive goes to disk in pieces, never into memory, and its entries are counted as they are
+listed, so one over a limit is not unpacked. A task over a limit scores 0 with the reason;
+the other tasks go on. A reply above 256K characters is kept with its middle left out, and
+the row, the judge and the training see it that way.
+
+**Free disk space.** Archives are unpacked one at a time per host, in the job's directory,
+so each is measured against the space that is really left. Below `skill_lab_min_free_disk_mb`
+a new or resumed job is refused (`507 skill_lab.disk_low`) and a running job does not start
+its next agent run. A task that fails for this reason is `score_valid: false`: it says nothing
+about the Skill.
+
+**Task ids** name directories. An id of a new task starts with a letter or digit and has only
+letters and digits of any script, `.`, `_` and `-`; this also holds for generated ids. An id
+that a task set already has is refused only where it does harm or cannot work: `.`, `..`,
+separators, control characters, names the evaluation uses itself (`claude_raw.txt`,
+`….agentcore-old`) and names too long for a directory. Such a task set cannot be saved or run
+until the task is renamed; any other old id keeps working.
 
 **Console surface** (`/skill-lab`, `?view=tasksets|eval|train`): task sets
 (train/val/test splits, row-level validation with the vendored validator's own
@@ -7196,7 +7219,8 @@ and a refresh that fails keeps the last successful load on screen labelled with
 its time instead of clearing it. Every response is checked against the job, path
 and request generation it was issued for, so a slow answer for a previous job,
 directory or file cannot land on the current selection (including after the
-viewer was closed). `.md` artifacts get a Preview/Source toggle: Preview is the
+viewer was closed). The results routes read `results.json` one row at a time; a row, or
+another result file, above 32 MiB is `413 skill_lab.results_too_large`. `.md` artifacts get a Preview/Source toggle: Preview is the
 Chat renderer stack (GFM tables, fenced-code highlighting, no `rehype-raw` — HTML
 in the artifact is inert) with a stricter link policy in
 `skillLab/ArtifactMarkdown.tsx` — relative links resolve from the current file's

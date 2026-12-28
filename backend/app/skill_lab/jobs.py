@@ -888,6 +888,17 @@ def resume_job(db: Session, workspace_id: str, workspace: Any, job_id: str) -> d
             "the job's config.yaml is gone — submit a new training job",
             status_code=400,
         )
+    # The trainer opens what is in out/ by path. New archives cannot put a link there, but
+    # a job from before that rule may have one.
+    if links := artifacts.not_plain(job_id):
+        more = f" and {len(links) - 5} more" if len(links) > 5 else ""
+        raise AppError(
+            "skill_lab.job_not_resumable",
+            "the job's out/ directory has entries that are not plain files or directories: "
+            f"{', '.join(links[:5])}{more}. Resuming could read or write outside the job through "
+            "them. Nothing was deleted — submit a new training job",
+            status_code=400,
+        )
     row.status = "queued"
     row.cancel_requested = False
     row.error = None
@@ -1054,6 +1065,11 @@ def _run_job(job_id: str, command: list[str]) -> None:
     try:
         workspace = context_for_workspace(workspace_id)
         env = runner.build_job_env(workspace, effort=effort)
+        # Where archives from the sandbox are unpacked: on the disk they end up on. A killed
+        # process leaves its archive there.
+        staging = artifacts.job_dir(job_id) / "staging"
+        shutil.rmtree(staging, ignore_errors=True)
+        env["SKILL_LAB_STAGING_DIR"] = str(staging)
         _set_status(job_id, status="running", started_at=datetime.now(UTC), queue_position=0)
         log_path = artifacts.job_dir(job_id) / "log.txt"
         with open(log_path, "ab") as log_file:
@@ -1066,6 +1082,7 @@ def _run_job(job_id: str, command: list[str]) -> None:
             if _cancel_requested(job_id):
                 kill_process_group(proc)
             returncode = proc.wait()
+        shutil.rmtree(staging, ignore_errors=True)
     except Exception as exc:  # noqa: BLE001 — status carries the failure
         logger.exception("skill-lab job %s crashed before/at spawn", job_id)
         _set_status(
@@ -1171,6 +1188,7 @@ def sweep_interrupted_jobs() -> None:
                 )
             )
             row.finished_at = datetime.now(UTC)
+            shutil.rmtree(artifacts.job_dir(row.id) / "staging", ignore_errors=True)
         if rows:
             db.commit()
             logger.info("skill-lab: swept %d interrupted job(s)", len(rows))

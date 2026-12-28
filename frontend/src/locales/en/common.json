@@ -2302,7 +2302,7 @@
       },
       "err": {
         "idRequired": "id is required",
-        "idUnsafe": "id must be filesystem-safe (no '/', '\\' or '..') because it names the task work_dir",
+        "idUnsafe": "id names the task's directory: start with a letter or digit, then only letters, digits, '.', '_' and '-' (no '..')",
         "idDuplicate": "duplicate id '{{id}}' in this split",
         "questionRequired": "question is required",
         "rubricRequired": "rubric is required",
@@ -2385,6 +2385,8 @@
     "skill_lab.taskset_not_found": "Task set not found",
     "skill_lab.not_provisioned": "The Skill Lab is not provisioned on this host — run `make bootstrap`.",
     "skill_lab.validator_error": "The task validator failed to run.",
+    "skill_lab.disk_low": "The backend host does not have enough free disk space for a Skill Lab job. Ask an administrator to free some, then submit it again.",
+    "skill_lab.results_too_large": "This result file is too large to show. Download it from the job's artifacts.",
     "skill_lab.asset_upload_empty": "Choose at least one task input file.",
     "skill_lab.asset_limit_exceeded": "The task input file count or total size exceeds the allowed limit.",
     "skill_lab.asset_too_large": "A task input file exceeds the 25 MiB limit.",

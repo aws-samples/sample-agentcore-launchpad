@@ -155,6 +155,9 @@ export const EXAMPLE_TASKS = `[
 /** Accepted extensions for per-task input files and taskgen attachments. */
 export const TASK_ASSET_ACCEPT = ".xlsx,.pdf,.png,.jpg,.jpeg,.webp,.md,.txt,.csv";
 
+/** An id for a new task. One the task set already has may have other characters. */
+const NEW_TASK_ID = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u;
+
 /** Client-side mirror of the vendored validator: per split, draft key → message. */
 export function mirrorTaskErrors(drafts: Drafts, t: TFunction): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
@@ -164,7 +167,10 @@ export function mirrorTaskErrors(drafts: Drafts, t: TFunction): Record<string, R
     for (const draft of list) {
       const id = draft.id.trim();
       if (!id) errors[draft.key] = t("skillLab.tasksets.err.idRequired");
-      else if (id.includes("/") || id.includes("\\") || id.includes(".."))
+      else if (
+        id === "." || id.includes("/") || id.includes("\\") || id.includes("..") ||
+        (!NEW_TASK_ID.test(id) && draft.id !== draft.original?.id)
+      )
         errors[draft.key] = t("skillLab.tasksets.err.idUnsafe");
       else if (seen.has(id)) errors[draft.key] = t("skillLab.tasksets.err.idDuplicate", { id });
       else if (!draft.question.trim()) errors[draft.key] = t("skillLab.tasksets.err.questionRequired");

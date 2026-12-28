@@ -815,6 +815,16 @@ def test_unknown_request_fields_and_oversized_selections_are_refused(lab):
     assert response.status_code == 422 and response.json()["code"] == "validation.invalid_request"
 
 
+def test_a_generated_file_over_the_cap_is_not_read(lab, monkeypatch):
+    job = _finished_generation(lab, params={"count": 2})
+    url = f"/api/skill-lab/jobs/{job['id']}/results"
+    assert lab.get(url).json()["count"] == 2
+    monkeypatch.setattr(artifacts, "JSON_CAP", 50)
+    refused = lab.get(url)
+    assert (refused.status_code, refused.json()["code"]) == (413, "skill_lab.results_too_large")
+    assert _import(lab, job["id"], {"name": "big"}).status_code == 413
+
+
 def test_edited_import_of_an_unsafe_id_is_refused_by_the_validator(lab):
     """The loader's own rules still apply to edited fields: nothing bypasses the
     validator subprocess, and a failure there also writes nothing."""
