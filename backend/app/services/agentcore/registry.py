@@ -14,6 +14,8 @@ import time
 from typing import Any
 from urllib.parse import quote
 
+from app.core.errors import NotFoundError
+
 A2A_SCHEMA_VERSION = "0.3.0"
 # Platform-owned A2A AgentCard ``version``. The runtime template (Strands
 # ``A2AServer(version=...)``) and the registry record (``build_a2a_card``) both
@@ -590,10 +592,24 @@ def wrap_descriptors_for_update(
     }
 
 
+_BARE_RECORD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def is_bare_record_id(value: Any) -> bool:
+    """The API also takes a record's ARN as its id. Who may use a record is looked up by
+    the bare id, so an id from a request has to be one: a single spelling per record. (The
+    exact length is the service's to check.)"""
+    return isinstance(value, str) and _BARE_RECORD_ID.fullmatch(value) is not None
+
+
 def get_record(client: Any, registry_id: str, record_id: str) -> dict[str, Any]:
-    return normalize_record(
+    record = normalize_record(
         client.get_registry_record(registryId=registry_id, recordId=record_id)
     )
+    # What was checked for the caller is the id that was asked for.
+    if str(record.get("recordId") or record_id).rsplit("/", 1)[-1] != record_id.rsplit("/", 1)[-1]:
+        raise NotFoundError("aws.not_found", "registry record not found")
+    return record
 
 
 _NOT_FOUND_ERRORS = frozenset({"ResourceNotFoundException", "NotFoundException"})
@@ -615,7 +631,9 @@ def find_record_by_id(client: Any, registry_id: str, record_id: str) -> dict[str
     try:
         return get_record(client, registry_id, record_id)
     except Exception as exc:  # noqa: BLE001 - narrowed immediately below
-        if _error_code(exc) in _NOT_FOUND_ERRORS | {"ValidationException"}:
+        if isinstance(exc, NotFoundError) or (
+            _error_code(exc) in _NOT_FOUND_ERRORS | {"ValidationException"}
+        ):
             return None
         raise
 

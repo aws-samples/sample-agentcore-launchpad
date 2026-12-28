@@ -18,15 +18,19 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError
 
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
+from app.core.errors import NotFoundError
 from app.core.project_scope import project_context
 from app.models.ledger import ResourceCreator
 from app.routers import registry
 from app.services import creators, workspace_iam
+from app.services.agentcore import registry as agentcore_registry
 from app.services.workspace import WorkspaceContext
 from app.skill_lab import artifacts, infra, jobs, runner, sessions, worker_scope
 from app.skill_lab.models import SkillLabJob
+from app.system_agents import skill_registry
 from tests.conftest import TEST_PROJECT
 from tests.test_projects_eval_optimization_skilllab import _project
 from tests.test_skill_lab_jobs import _submit, _taskset, _wait, lab  # noqa: F401
@@ -416,6 +420,70 @@ def test_a_killed_training_job_resumes_in_new_sandboxes(lab, sandbox, stops):  #
     assert sessions.live(job_id) == [] and artifacts.not_plain(job_id) == []
 
 
+def _conflict(code="RetryableConflictException"):
+    return ClientError({"Error": {"Code": code}}, "StopRuntimeSession")
+
+
+def test_a_session_that_is_starting_is_stopped_a_little_later(lab, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sessions, "RETRY_INTERVAL_S", 0.01)
+    answers = {"a": [_conflict(), _conflict(), {}], "b": [_conflict("ResourceNotFoundException")]}
+
+    def stop(runtimeSessionId, **_kw):
+        answer = answers[runtimeSessionId].pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(sessions, "data_client", lambda _ws, **_kw: SimpleNamespace(
+        stop_runtime_session=stop))
+    directory = sessions.live_dir("job_x")
+    directory.mkdir(parents=True)
+    for name in answers:
+        (directory / name).touch()
+    sessions.stop(WORKSPACE, "job_x", ["a", "b"], print)
+    assert answers == {"a": [], "b": []} and sessions.live("job_x") == []
+
+
+def test_a_session_that_cannot_be_stopped_is_tried_again(lab, monkeypatch):  # noqa: F811
+    """All at once and with a time limit, since the job's place in the queue is taken."""
+    monkeypatch.setattr(sessions, "STOP_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(sessions, "RETRY_INTERVAL_S", 0.1)
+    working = False
+    stopped = []
+
+    def stop(runtimeSessionId, **_kw):
+        if not working:
+            time.sleep(0.2)
+            raise _conflict()
+        stopped.append(runtimeSessionId)
+        return {}
+
+    monkeypatch.setattr(sessions, "data_client", lambda _ws, **_kw: SimpleNamespace(
+        stop_runtime_session=stop))
+    db = SessionLocal()
+    row = SkillLabJob(workspace_id=DEFAULT_WORKSPACE_ID, type="eval", status="cancelled",
+                      taskset_id="ts")
+    db.add(row)
+    db.commit()
+    job_id = row.id
+    db.close()
+    names = [f"s{i}" for i in range(8)]
+    sessions.live_dir(job_id).mkdir(parents=True)
+    for name in [*names, "old"]:
+        (sessions.live_dir(job_id) / name).touch()
+    os.utime(sessions.live_dir(job_id) / "old", (0, 0))
+    started = time.monotonic()
+    jobs._stop_sessions(DEFAULT_WORKSPACE_ID, job_id, names)
+    assert time.monotonic() - started < 1.5
+    assert sessions.live(job_id) == ["old", *names]
+    working = True
+    jobs.sweep_interrupted_jobs()  # the next start of the backend
+    for thread in threading.enumerate():
+        if thread.name.startswith("skill-lab-stop-"):
+            thread.join(10)
+    assert sorted(stopped) == names and sessions.live(job_id) == []
+
+
 # ── which policy bootstrap writes ──────────────────────────────────────────────
 
 
@@ -647,21 +715,79 @@ def test_another_projects_skill_is_a_missing_record(lab, alphas_skill, body):  #
     assert not artifacts.JOBS_DIR.exists() or not list(artifacts.JOBS_DIR.iterdir())
 
 
+ARN = "arn:aws:bedrock-agentcore:us-west-2:111122223333:registry/abcdefABCDEF/record/"
+
+
+@pytest.mark.parametrize("kind", ["eval", "train", "taskgen"])
+@pytest.mark.parametrize("source", [
+    {"record_id": ARN + "rec-alpha"},
+    {"record_id": ["rec-alpha"]},
+    {"record_id": {"rec-alpha": 1}},
+    {"record_id": "rec-alpha "},
+    {"record_id": "rec-1", "record_ids": [ARN + "rec-alpha"]},
+    {"record_ids": {"rec-alpha": 1}},
+    {"record_ids": "rec-alpha"},
+    {"record_ids": [["rec-alpha"]]},
+], ids=repr)
+def test_a_record_has_one_spelling(lab, alphas_skill, kind, source):  # noqa: F811
+    """The check compares ids. AWS takes an ARN too, and iterating a mapping gives its keys."""
+    answer = _submit(lab, _taskset(lab, ["a"]) if kind != "taskgen" else None, type=kind,
+                     skill_source={"kind": "registry", **source})
+    assert (answer.status_code, answer.json()["code"]) == (
+        422, "skill_lab.bad_params"), answer.text
+    assert lab.get("/api/skill-lab/jobs").json() == []
+
+
+def test_only_checked_values_reach_the_service(lab, alphas_skill, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(jobs, "submit_taskgen_job",
+                        lambda *_a, skill_source, **_k: seen.append(skill_source) or {"id": "x"})
+    for source in (
+        {"kind": "registry", "record_ids": ["rec-1", "rec-2"], "staging_id": "s", "path": "p"},
+        {"kind": "other", "record_id": alphas_skill},
+        {"kind": ["registry"], "record_id": alphas_skill},
+    ):
+        assert _submit(lab, None, type="taskgen", skill_source=source).status_code == 201
+    assert seen == [{"kind": "registry", "record_ids": ["rec-1", "rec-2"]}, {}, {}]
+
+
+@pytest.mark.parametrize("record_id", ["rec-alpha", ARN + "rec-alpha"])
 def test_a_job_does_not_publish_onto_another_projects_skill(
-    lab, alphas_skill, monkeypatch  # noqa: F811
+    lab, alphas_skill, monkeypatch, record_id  # noqa: F811
 ):
     monkeypatch.setattr(jobs, "publish_job", lambda *_a, **_k: pytest.fail("reached"))
     db = SessionLocal()
     row = SkillLabJob(workspace_id=DEFAULT_WORKSPACE_ID, type="train", status="succeeded",
                       taskset_id="ts", skill_source={"kind": "registry",
-                                                     "record_id": alphas_skill})
+                                                     "record_id": record_id})
     with project_context(TEST_PROJECT):
         db.add(row)
         db.commit()
         job_id = row.id
     db.close()
     answer = lab.post(f"/api/skill-lab/jobs/{job_id}/publish", json={})
-    assert (answer.status_code, answer.json()["code"]) == (404, "aws.not_found"), answer.text
+    assert (answer.status_code, answer.json()["code"]) in (
+        (404, "aws.not_found"), (422, "skill_lab.bad_params")), answer.text
+
+
+def test_an_answer_about_another_record_is_not_used():
+    client = SimpleNamespace(get_registry_record=lambda **_kw: {
+        "recordId": "rec-alpha", "recordType": "SKILL", "status": "APPROVED"})
+    assert agentcore_registry.get_record(client, "reg", "rec-alpha")["recordId"] == "rec-alpha"
+    assert agentcore_registry.get_record(client, "reg", ARN + "rec-alpha")
+    with pytest.raises(NotFoundError):
+        agentcore_registry.get_record(client, "reg", "REC-ALPHA")
+    assert agentcore_registry.find_record_by_id(client, "reg", "REC-ALPHA") is None
+
+
+def test_a_system_skill_is_protected_under_its_arn_too(monkeypatch):
+    seen = []
+    monkeypatch.setattr(skill_registry, "_registry_of", lambda _ws: "reg")
+    monkeypatch.setattr(skill_registry, "protected_record",
+                        lambda _db, _ws, _reg, record_id: seen.append(record_id))
+    skill_registry.refuse_protected_mutation(
+        SimpleNamespace(id="default"), ARN + "rec-system", "edit")
+    assert seen == ["rec-system"]
 
 
 @pytest.mark.parametrize("bound", [
@@ -675,4 +801,8 @@ def test_an_upload_belongs_to_the_project_it_was_inspected_in(
                      skill_source={"kind": "upload", "staging_id": "stg", "index": 0})
     assert (answer.status_code, answer.json()["code"]) == (410, "registry.staging_expired")
     assert lab.get("/api/skill-lab/jobs").json() == []
+    # the other way to use an upload without registering it
+    answer = lab.post("/api/agent-skills/import", json={
+        "staging_id": "stg", "selections": [{"index": 0}]})
+    assert (answer.status_code, answer.json()["code"]) == (410, "registry.staging_expired")
 

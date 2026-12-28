@@ -39,6 +39,7 @@ from app.services import project_quotas, registry_sync
 from app.services import registry_console as console
 from app.services import skill_ingest as si
 from app.services.agent_access import agent_in
+from app.services.agentcore.registry import is_bare_record_id
 from app.services.invoke import invoke_agent_text, upstream_invoke_error
 from app.services.memory import scoped_actor
 from app.services.skill_ingest import (
@@ -123,8 +124,8 @@ def _foreign_skill_ids(db: Any, workspace_id: str, pid: str) -> set[str]:
 
 def _require_record_visible(ws: WorkspaceScope, viewer: Viewer, record_id: str) -> None:
     """A hidden (or another project's) agent's A2A record answers like a missing
-    record — before AWS."""
-    if record_id in _hidden_record_ids(ws, viewer):
+    record — before AWS. So does an id that is not a bare one: the lookup would miss it."""
+    if not is_bare_record_id(record_id) or record_id in _hidden_record_ids(ws, viewer):
         raise NotFoundError("aws.not_found", "registry record not found")
 
 
@@ -1056,7 +1057,7 @@ def registered_address(ws: WorkspaceScope, viewer: Viewer, tool: Any) -> str | N
 
     ``record_id`` names the record. A page loaded before it was sent names the server only."""
     record_id = tool.config.get("record_id")
-    if record_id is not None and not isinstance(record_id, str):
+    if record_id and not is_bare_record_id(record_id):
         return None
     if record_id:
         ids = [record_id]

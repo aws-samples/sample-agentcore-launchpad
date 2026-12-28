@@ -237,7 +237,9 @@ def refuse_protected_mutation(
     """
     db = SessionLocal()
     try:
-        row = protected_record(db, workspace.id, _registry_of(workspace), record_id)
+        # the last part: an ARN names the same record
+        row = protected_record(
+            db, workspace.id, _registry_of(workspace), record_id.rsplit("/", 1)[-1])
     finally:
         db.close()
     if row is None:

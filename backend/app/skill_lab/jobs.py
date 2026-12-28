@@ -1204,15 +1204,17 @@ def sweep_interrupted_jobs() -> None:
             )
             row.finished_at = datetime.now(UTC)
             shutil.rmtree(artifacts.job_dir(row.id) / "staging", ignore_errors=True)
-            # Listed now, stopped in the background: startup does not wait for AWS, and a
-            # job resumed meanwhile keeps its new sessions.
-            if left := sessions.live(row.id):
-                threading.Thread(
-                    target=_stop_sessions, args=(row.workspace_id or "", row.id, left),
-                    daemon=True, name=f"skill-lab-stop-{row.id}",
-                ).start()
         if rows:
             db.commit()
             logger.info("skill-lab: swept %d interrupted job(s)", len(rows))
+        # Of these jobs, and of earlier ones whose sessions could not be stopped. Listed
+        # now, stopped in the background: startup does not wait for AWS, and a job resumed
+        # meanwhile keeps its new sessions.
+        for job_id, left in sessions.left_behind().items():
+            if row := db.get(SkillLabJob, job_id):
+                threading.Thread(
+                    target=_stop_sessions, args=(row.workspace_id or "", job_id, left),
+                    daemon=True, name=f"skill-lab-stop-{job_id}",
+                ).start()
     finally:
         db.close()
