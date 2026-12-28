@@ -56,8 +56,16 @@ from app.core.project_scope import project_context
 from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
+from app.models.project_image import PROMOTED
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import agent_names, memory_ownership, release_gates, skill_paths, studio_agents
+from app.services import (
+    agent_images,
+    agent_names,
+    memory_ownership,
+    release_gates,
+    skill_paths,
+    studio_agents,
+)
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
@@ -426,10 +434,22 @@ def _stage_copy(run: Run) -> pipeline.StageResult:
             return pipeline.StageResult(
                 skipped=True, detail="no stored artifact: the target builds from the frozen spec"
             )
+        source = context_for_workspace(run.source_id)
+        # an image the agent brought is a name from its spec; one it built was recorded by
+        # the build. Copied to the target, it is this project's there too.
+        try:
+            if uri := artifact.get("image_uri"):
+                ref = agent_images.read(source, uri)
+                if artifact.get("image_digest"):
+                    ref = agent_images.read(source, ref.at(artifact["image_digest"]).uri)
+                agent_images.check(db, source, ref, project_id=run.project_id)
+        except AppError as exc:
+            raise StageFailed(exc.message) from exc
         # the T24 service reads only bundle.artifact / .method; the row is passed as is
-        result = artifact_copy.copy_artifact(
-            bundle, context_for_workspace(run.source_id), run.target
-        )
+        result = artifact_copy.copy_artifact(bundle, source, run.target)
+        if digest := (getattr(result, "target_artifact", None) or {}).get("image_digest"):
+            agent_images.remember(db, run.target_id, run.project_id, [digest], PROMOTED)
+            db.commit()
     finally:
         db.close()
     for step in getattr(result, "steps", None) or []:

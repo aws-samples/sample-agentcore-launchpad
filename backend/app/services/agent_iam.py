@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from app.core import ecr_images
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.iam_literals import iam_literal
 from app.core.regions import partition_for_region
@@ -92,8 +93,9 @@ class RoleContext:
     # auth uses (bootstrap writes it as `oauth_provider_arn`). Only the
     # system-preset KB path scopes to it; ordinary agents keep the family grant.
     oauth_provider_arn: str = ""
-    # an isolated project's repository holds the agent's new images; the shared one
-    # may still hold its earlier builds (projects design §10.10)
+    # repositories the role pulls from besides `ecr_repo_arn`: those of the versions the
+    # runtime still serves (`_with_image_repositories`), or, where that is not known, the
+    # shared one, which may hold an isolated project's earlier builds (projects §10.10)
     extra_ecr_repo_arns: tuple[str, ...] = ()
     # the project's application inference profiles standing in for the spec's model
     # (§10.8, `deployer/model_profile.py`): granted next to the model's own resources
@@ -129,6 +131,7 @@ def role_context(workspace: WorkspaceContext, project_id: str | None = None) -> 
         repos = project_storage.ecr_repos(workspace, project_id)
     else:
         repos = [resources.get("ecr_repo", "launchpad-agents")]
+    repos = [iam_literal(str(repo), "ecr_repo") for repo in repos]
     return RoleContext(
         account_id=workspace.account_id,
         region=workspace.region,
@@ -139,6 +142,55 @@ def role_context(workspace: WorkspaceContext, project_id: str | None = None) -> 
         extra_ecr_repo_arns=tuple(f"{base}/{repo}" for repo in repos[1:]),
         registry_arn=resources.get("registry_arn", ""),
     )
+
+
+def _repository_arn(ctx: RoleContext, image: Any) -> str:
+    ref = image if isinstance(image, ecr_images.ImageRef) else ecr_images.parse(image)
+    if ref is None:
+        raise AppError("agent.iam_value_invalid",
+                       "image_uri cannot be used in a role policy: it is not one ECR image",
+                       {"field": "image_uri"}, status_code=422)
+    return (f"arn:{ctx.partition}:ecr:{ctx.region}:{ctx.account_id}:repository/"
+            f"{ref.repository}")
+
+
+def _with_image_repositories(
+    ctx: RoleContext, agent: Agent, spec: AgentSpec, workspace: WorkspaceContext,
+    log: Callable[[str], None],
+) -> RoleContext:
+    """Besides the repository of the version being deployed, the role pulls from those of
+    the versions the runtime's endpoints serve, and no other: a `live` endpoint stays on an
+    earlier version until its release is signed, and AgentCore pulls with this role whenever
+    it starts one. A runtime that cannot be read keeps what `role_context` gives."""
+    if not pulls_image(spec):
+        return ctx
+    found: list[ecr_images.ImageRef] = []
+    if agent.resource_id:
+        from app.services import agent_images
+        from app.services.agentcore.client import control_client
+
+        try:
+            found = agent_images.in_use(control_client(workspace), agent.resource_id)
+        except Exception as exc:  # noqa: BLE001 — the wider grant keeps every version going
+            log(f"the versions in use could not be read ({type(exc).__name__}) — the role "
+                "keeps the repositories it is given by default")
+            brought = spec.byoc is not None and spec.byoc.artifact_kind == "container_image"
+            return replace(ctx, extra_ecr_repo_arns=()) if brought else ctx
+    return replace(ctx, extra_ecr_repo_arns=tuple(dict.fromkeys(
+        _repository_arn(ctx, ref) for ref in found
+        if (ref.account_id, ref.region) == (ctx.account_id, ctx.region))))
+
+
+def pulls_image(spec: AgentSpec) -> bool:
+    """Whether the agent's runtime is started from a container image."""
+    kind = spec.byoc.artifact_kind if spec.byoc else None
+    # a Node stdio MCP server is built on the Node bridge base
+    node_stdio = (
+        kind == "code_zip" and spec.mcp is not None
+        and spec.mcp.stdio_wrapper is not None and spec.mcp.stdio_wrapper.base == "node"
+    )
+    return spec.method == "container" or node_stdio or kind in (
+        "container_source", "container_image")
 
 
 def oauth_provider_name(provider_arn: str) -> str:
@@ -857,26 +909,13 @@ def policy_document(
 
     # ---- container image pull ----
     byoc_kind = spec.byoc.artifact_kind if spec.byoc else None
-    # a Node stdio MCP server is built into the shared repo on the Node bridge base
-    node_stdio = (
-        byoc_kind == "code_zip" and spec.mcp is not None
-        and spec.mcp.stdio_wrapper is not None and spec.mcp.stdio_wrapper.base == "node"
-    )
-    if (spec.method == "container" or node_stdio
-            or byoc_kind in ("container_source", "container_image")):
-        # byoc container_image may name any repo in this account; scope to it
-        # rather than the shared launchpad-agents repo
-        if byoc_kind == "container_image" and spec.byoc and spec.byoc.image_uri:
-            repo_name = spec.byoc.image_uri.split(".amazonaws.com/", 1)[1]
-            repo_name = iam_literal(repo_name.split("@", 1)[0].rsplit(":", 1)[0], "image_uri")
-            repo_arn = (
-                f"arn:{ctx.partition}:ecr:{ctx.region}:{ctx.account_id}:repository/{repo_name}"
-            )
-        else:
-            repo_arn = ctx.ecr_repo_arn
-        repo_arns = [repo_arn]
-        if byoc_kind != "container_image":
-            repo_arns += [arn for arn in ctx.extra_ecr_repo_arns if arn != repo_arn]
+    if pulls_image(spec):
+        # a brought image is pulled from the repository it is in, a built one from the
+        # platform's
+        repo_arn = ctx.ecr_repo_arn
+        if byoc_kind == "container_image":
+            repo_arn = _repository_arn(ctx, spec.byoc.image_uri)
+        repo_arns = list(dict.fromkeys([repo_arn, *ctx.extra_ecr_repo_arns]))
         statements.append({
             "Sid": "EcrPull",
             "Effect": "Allow",
@@ -1360,7 +1399,8 @@ def provision_execution_role(
     if iam is None:
         iam = workspace.client("iam")
     project_id = getattr(agent, "project_id", None)
-    ctx = role_context(workspace, project_id)
+    ctx = _with_image_repositories(role_context(workspace, project_id), agent, spec,
+                                   workspace, log)
     from app.deployer.model_profile import profile_arns
 
     if profiles := profile_arns(project_id, spec, workspace, log):

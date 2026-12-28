@@ -616,6 +616,79 @@ def test_the_copied_coordinates_are_overlaid_on_a_byoc_spec():
     assert promotion_exec.overlay_target_artifact({"a": 1}, {"upload_id": "x"}) == {"a": 1}
 
 
+@pytest.mark.parametrize("brought_from", ["the project's agent", "a repository of one's own"])
+def test_a_release_takes_only_an_image_of_its_project_and_the_target_can_deploy_it_again(
+    admin, world, monkeypatch, brought_from,
+):
+    """A brought image, by digest: checked in the source, copied, then the project's own in
+    the target, for this deploy and for every later one."""
+    from app.core.project_scope import project_context
+    from app.deployer import byoc
+    from app.models.projects import Project
+    from app.services import artifact_copy, aws_clients
+    from app.services.workspace import context_for_workspace
+    from tests.image_world import SHARED, ImageWorld, uri
+
+    images = ImageWorld()
+    monkeypatch.setattr(aws_clients, "get_session", lambda *a, **k: images)
+    aws_clients.reset_cache()
+    db = SessionLocal()
+    try:
+        db.add(Project(id="alpha", name="A", status="active", department_id="dept-test"))
+        db.commit()
+    finally:
+        db.close()
+    source = SHARED
+    if brought_from == "the project's agent":
+        _, mine = images.built("builder", TEST_PROJECT)
+    else:  # in the target nothing but the release says whose it is
+        source, mine = "team/my-app", images.ecr.push("team/my-app", "v1", "app")
+        assert images.ecr.push(SHARED, "promoted-0123456789ab", "app") == mine
+    _, theirs = images.built("theirs", "alpha")
+    copied = []
+    monkeypatch.setattr(artifact_copy, "copy_image",
+                        lambda *a, digest, **k: copied.append(digest) or "copied")
+    given = []
+
+    def deploy(ctx, agent):
+        given.append(byoc._container_uri(ctx, agent, byoc._config(byoc.AgentSpec(**agent.spec))))
+        return pipeline._METHODS["harness"]["deploy"](ctx, agent)
+
+    monkeypatch.setitem(pipeline._METHODS, "byoc",
+                        {"generate": byoc._stage_generate, "deploy": deploy})
+
+    def release(digest, repository=SHARED):
+        image = {"artifact_kind": "container_image", "image_uri": uri(repository, digest)}
+        promotion_id = seed_promotion(seed_bundle(
+            method="byoc", artifact=image, extra={"byoc": image, "memory": {
+                "short_term": False, "long_term": False}}))
+        assert execute(admin, promotion_id).status_code == 202
+        return promotion_row(promotion_id)
+
+    row = release(theirs)
+    assert row.status == "failed" and "not available in this project" in row.error
+    assert copied == [] and target_agent() is None
+    row = release(mine, source)
+    assert row.status == "succeeded", row.error
+    target = f"444455556677.dkr.ecr.us-west-1.amazonaws.com/{SHARED}@{mine}"
+    assert copied == [mine] and given == [target]
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            agent = target_agent()
+            assert agent.spec["byoc"]["image_uri"] == target
+            _, job = pipeline.create_deployment(db, db.get(Agent, agent.id), mode="update")
+            job_id = job.id
+        with project_context("alpha"), pytest.raises(AppError):
+            from app.services import agent_images
+
+            agent_images.check(db, context_for_workspace(TARGET["id"]), target)
+    finally:
+        db.close()
+    pipeline.execute_deploy_job(job_id)
+    assert given == [target, target]
+
+
 # ── the canary path ──────────────────────────────────────────────────────────────
 
 

@@ -601,13 +601,29 @@ V2 和 V3 的 Agent 详情都会显示存储的平台版本，V1 会标注"即�
 | `artifact_kind` | 输入 | 到 Runtime 的路径 |
 |---|---|---|
 | `code_zip` | Python 源码 zip(经 `POST /api/agents/uploads` 暂存) | S3 → `CreateAgentRuntime(codeConfiguration)`,使用成员选择的 Python 版本与入口文件;平台把 zip 内的 `requirements.txt` 按 linux/aarch64 解析进包内(带 hash 锁定,只装 wheel——不执行任何用户代码) |
-| `container_source` | 含 Dockerfile 的 zip | 共享的 `launchpad-agent-builder` CodeBuild 项目(ARM64)→ ECR `launchpad-agents:{name}-v{version}` → `containerConfiguration`,含与容器方式相同的 digest 固定与镜像扫描闸门 |
-| `container_image` | 现有镜像 URI | 用 `ecr.describe_images` 核验——必须位于本工作区的账户+区域;公共镜像仓库与其他账户会被拒绝——然后按原样部署 |
+| `container_source` | 含 Dockerfile 的 zip | 共享的 `launchpad-agent-builder` CodeBuild 项目(ARM64)→ ECR `launchpad-agents:{name}-v{version}` → `containerConfiguration`,含与容器方式相同的 digest 固定与镜像扫描闸门。基础镜像必须是公共镜像(见下文) |
+| `container_image` | 现有镜像 URI | 用 `ecr.describe_images` 解析为 digest 并检查(见下文)——必须位于本工作区的账户+区域;公共镜像仓库与其他账户会被拒绝——然后按该 digest 原样部署 |
+
+**spec 里的镜像地址只是一个待查的名字。** 平台镜像库（`launchpad-agents` 及其下的所有镜像库）存放着所有项目以及平台自有 Runtime 的镜像，标签跟着 Agent 名走。项目能部署哪些镜像，由 `services/agent_images.py` 决定：
+
+- *它是不是本工作区的一个镜像？* `core/ecr_images.parse` 只接受 ECR 自己给出的写法：本工作区的账号和区域、一个镜像库，以及标签**或** `sha256:` 摘要。没有标签、两者都有、带端口、大写、前后有空格或换行，都会被拒绝（`422 byoc.image_invalid`）。
+- *在平台镜像库里，它是不是本项目的？* 先查出摘要和它的所有标签。本项目的 Agent 构建过它（`Deployment.image_digest`，只有构建会写入），就是本项目的；对于还没有记录摘要时的旧镜像，则要求它的标签全部以本项目 Agent 的名字命名。隔离项目的镜像库（`launchpad-agents/<project>`）属于该项目。`project_images` 表补充记录两类镜像：发布时复制到本工作区的，以及管理员移动 Agent 时随之带过来的。其余一律拒绝，查不到任何信息的也拒绝。
+- *在其他镜像库里呢？* 那是账号所有者自己的，对所有项目开放；只有当镜像库的资源标签 `launchpad:project` 写明属于其他项目时才拒绝。想让某个镜像库只给一个项目用，就给它打上这个标签。只有在包含多个项目的工作区才会读取该标签；如果工作区角色没有读取权限（`ecr:ListTagsForResource`），部署日志会说明，镜像照常接受。
+
+拒绝时返回 `404 byoc.image_not_available`，无论镜像属于其他项目、查不到还是不存在，措辞都相同；读取失败返回 `502 byoc.image_unreadable`，不会当作通过。
+
+每个部署作业只解析一次地址。归属检查、CPU 架构检查和 AgentCore 拿到的是同一个摘要，所以标签中途移动没有影响；中断后继续的作业沿用 generate 阶段写入的摘要。spec 里保留的仍是原来的标签，下一次部署会跟随它。`check_spec` 在创建、重新发布、回滚、切换入站认证、采纳推荐、隔离迁移以及发布复制镜像之前运行；部署作业会再查一次，与由谁启动无关。
+
+升级时会填充一次该表，登记那些手工推送到平台镜像库、并且已有 Agent 在用的镜像。如果有证据表明镜像由其他项目构建，这种登记不起作用，所以升级前用过别人的镜像并不会让它变成自己的。`scripts/check_agent_images.py` 会列出需要查看的 Agent。
+
+**用户自己写的 Dockerfile 先构建，后登录 ECR**（`deployer/byoc_buildspec.yml`）。Dockerfile 里提到的每个镜像（`FROM`、`COPY --from`、`RUN --mount=from=`、`# syntax=`）都由 Docker 用客户端当前的登录去拉取，而构建角色能读所有项目的镜像。因此使用私有基础镜像时，构建会以 `byoc.private_base_image` 结束。`RUN` 步骤拿不到构建角色的凭证：只有 buildspec 主动传入 `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` 时，[CodeBuild](https://docs.aws.amazon.com/codebuild/latest/userguide/troubleshooting.html#troubleshooting-versions) 才会把凭证交给 Docker 构建；`RUN --network=host` 需要单独的[授权](https://docs.docker.com/reference/dockerfile/#run---network)，这里没有给。推送的标签由平台决定，各次构建之间不共享缓存。平台自己的 Dockerfile 沿用原来的构建配方。
+
+**还没有解决的部分。** 由平台构建镜像的 Agent，其执行角色仍能拉取整个共享镜像库，因为 AgentCore 用这个角色拉镜像，而 ECR 不支持按标签授权。
 
 **安全模型。** 开发者无需任何 IAM:他们把 zip 交给持有 `perm:agents.deploy`
 控制台权限的人(上传接口使用同一权限)。每个 Agent 拥有独立的最小权限执行角色
 (`services/agent_iam.py`);BYOC 容器类型额外获得按镜像仓库收敛的
-`ecr:BatchGetImage`/`GetDownloadUrlForLayer`。角色的 `bedrock:InvokeModel`
+`ecr:BatchGetImage`/`GetDownloadUrlForLayer`(所部署镜像的仓库,以及各端点仍在服务的版本所用的仓库)。角色的 `bedrock:InvokeModel`
 语句精确覆盖 `spec.byoc.allowed_models`(1–20 个 ID;缺省 ⇒ `[spec.model_id]`)
 ——即每个条目的基础模型 + 推理配置文件 ARN 的并集,去重,绝不使用通配符。第
 `[0]` 个条目是主模型(= `spec.model_id`);部署器把它以环境变量 `MODEL_ID`、完整

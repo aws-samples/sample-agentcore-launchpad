@@ -13,7 +13,7 @@ from app.models.ledger import Agent
 from app.optimization import canary_infra
 from app.schemas.agent import AgentSpec
 from app.services.agentcore import runtime as rt
-from tests.conftest import ws_ctx
+from tests.conftest import resolved_image, ws_ctx
 from tests.test_runtime_config import BASELINE, CONSUMPTION, ShapeControl, spec_input
 
 ROLE = "arn:aws:iam::111122223333:role/agent-exec"
@@ -108,6 +108,9 @@ def stage_fixture(monkeypatch, case, config, *, mode="update", resource=True, fa
                        workspace=ws_ctx(RESOURCES), scratch={
                            "mode": mode, "execution_role_arn": ROLE,
                            "s3_bucket": "billing-artifacts", "s3_key": "agent/package.zip",
+                           "brought_image": resolved_image(
+                               "111122223333.dkr.ecr.us-west-2.amazonaws.com/agents:latest"
+                           ),
                            "image_uri": (
                                "111122223333.dkr.ecr.us-west-2.amazonaws.com/agents:latest"
                            ),

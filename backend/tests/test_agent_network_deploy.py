@@ -28,7 +28,7 @@ from app.services import network_enforcement as enforcement
 from app.services import network_profiles as service
 from app.services.agentcore import harness as hc
 from app.services.agentcore import runtime as rt
-from tests.conftest import TEST_PROJECT, client_error, ws_ctx
+from tests.conftest import TEST_PROJECT, client_error, resolved_image, ws_ctx
 from tests.test_network_profile_check import BODY, SG, SUBNETS, FakeEc2, _vpc
 from tests.test_project_scope import (
     _login,
@@ -201,6 +201,7 @@ def test_byoc_deploy_places_both_artifact_kinds(monkeypatch, kind):
     agent_id, dep_id = _mk_agent(spec)
     ctx = _stage_ctx(agent_id, dep_id, ws_ctx(RESOURCES))
     ctx.scratch.update({"s3_bucket": "bkt", "s3_key": "k.zip",
+                        "brought_image": resolved_image(ECR_IMAGE),
                         "execution_role_arn": "arn:agent-role"})
     byoc_dep._stage_deploy(ctx, _get_agent(agent_id))
     assert stub.created_with["networkConfiguration"] == VPC_CONFIG

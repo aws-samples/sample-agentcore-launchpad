@@ -55,6 +55,7 @@ from app.services import (
     agent_files,
     agent_iam,
     agent_identity,
+    agent_images,
     agent_names,
     agent_project,
     agent_source,
@@ -569,6 +570,8 @@ def start_create(
     _refuse_new_context_layer(spec, None)
     checked = skill_paths.check(db, ws.context, spec, project_id=project_id, creating=True)
     spec = spec.model_copy(update={"skills": checked.skills})
+    # a brought image is one the project may use; the deploy job checks it again
+    agent_images.check_spec(db, ws.context, spec, project_id=project_id)
     _validate_tool_auth(db, spec, ws)
     # an Agent Context exists ACTIVE here and the agent gets its own role (Q14, Q16)
     from app.services import context_gateway
@@ -867,18 +870,20 @@ async def upload_byoc_artifact(
 @router.get("/agents/byoc/image-platforms")
 def byoc_image_platforms(
     image_uri: Annotated[str, Query(min_length=1, max_length=1024)],
+    db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     """What a brought ECR image runs on, so the wizard can preselect (and warn about)
     the agent's CPU architecture: ``{readable, platforms, cpu_architectures, error}``.
-    An image this workspace cannot read — or a URI that is not a private ECR image in
-    the workspace's account and Region — is ``readable: false`` with the reason, never
-    an error (the deploy's generate stage is what refuses a bad URI)."""
+    An image this workspace cannot read, one the project may not use, or a URI that is
+    not a private ECR image in the workspace's account and Region is ``readable: false``
+    with the reason, never an error (saving the agent is what refuses it)."""
     try:
-        return byoc_method.image_architecture_report(ws.context, image_uri)
-    except RuntimeError as exc:
+        image = agent_images.check(db, ws.context, image_uri)
+    except AppError as exc:
         return {"readable": False, "platforms": [], "cpu_architectures": [],
-                "error": str(exc)}
+                "error": exc.message}
+    return byoc_method.image_architecture_report(ws.context, image)
 
 
 @router.get("/agents/uploads/{upload_id}")
@@ -1464,6 +1469,8 @@ def _start_redeploy(
     checked = skill_paths.check(db, context_for_workspace(agent.workspace_id), spec,
                                 project_id=agent.project_id)
     spec = spec.model_copy(update={"skills": checked.skills})
+    agent_images.check_spec(db, context_for_workspace(agent.workspace_id), spec,
+                            project_id=agent.project_id)
     _validate_tool_auth(db, spec, ws)
     from app.services import context_gateway
     spec = context_gateway.bind(

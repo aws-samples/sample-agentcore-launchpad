@@ -31,7 +31,7 @@ from app.services import mount_policy
 from app.services.agentcore import harness as hc
 from app.services.agentcore import runtime as rt
 
-from .conftest import ws_ctx
+from .conftest import resolved_image, ws_ctx
 
 S3_AP = "arn:aws:s3files:us-west-2:111122223333:file-system/fs-abc/access-point/ap-1"
 EFS_AP = "arn:aws:elasticfilesystem:us-west-2:111122223333:access-point/fsap-0123"
@@ -316,6 +316,7 @@ def _byoc_deploy(monkeypatch, spec: AgentSpec):
     agent_id, dep_id = _mk_agent(spec)
     ctx = _stage_ctx(agent_id, dep_id, ws_ctx(RESOURCES))
     ctx.scratch.update({"s3_bucket": "bkt", "s3_key": "k.zip",
+                        "brought_image": resolved_image(ECR_IMAGE),
                         "execution_role_arn": "arn:agent-role"})
     byoc_dep._stage_deploy(ctx, _get_agent(agent_id))
     return stub.created_with
@@ -363,7 +364,8 @@ def test_mcp_server_keeps_its_vpc_and_mounts(monkeypatch, kind):
     monkeypatch.setattr(byoc_dep, "control_client", lambda _ws=None: stub)
     agent_id, dep_id = _mk_agent(AgentSpec(**spec.model_dump()))
     ctx = _stage_ctx(agent_id, dep_id, ws_ctx(RESOURCES))
-    ctx.scratch.update({"s3_bucket": "bkt", "s3_key": "k", "execution_role_arn": "arn:r"})
+    ctx.scratch.update({"s3_bucket": "bkt", "s3_key": "k", "execution_role_arn": "arn:r",
+                        "brought_image": resolved_image(ECR_IMAGE)})
     byoc_dep._stage_deploy(ctx, _get_agent(agent_id))
     sent = stub.created_with
     assert sent["protocolConfiguration"] == {"serverProtocol": "MCP"}

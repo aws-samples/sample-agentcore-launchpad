@@ -5,7 +5,7 @@
     package   → code_zip: download → safe-extract → verify entrypoint →
                 resolve requirements.txt for linux/aarch64 → zip → S3
                 container_source: download → verify Dockerfile → CodeBuild → ECR
-                container_image: verify the image exists in this account+region
+                container_image: nothing — generate resolved the image to a digest
     provision → per-agent least-privilege IAM execution role
     deploy    → CreateAgentRuntime (codeConfiguration or containerConfiguration)
                 + poll READY; re-publish → UpdateAgentRuntime (new version)
@@ -26,6 +26,7 @@ bundle directory* (wheels are unpacked, never imported or run).
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -51,9 +52,17 @@ from app.deployer.pipeline import StageContext, StageResult, register_method
 from app.deployer.return_url import RETURN_URL_WARNING, register_return_url_stage
 from app.deployer.runtime_config import runtime_config_kwargs
 from app.models.ledger import Agent
-from app.schemas.agent import AgentSpec, ByocConfig, McpStdioWrapper, parse_ecr_image_uri
+from app.schemas.agent import AgentSpec, ByocConfig, McpStdioWrapper
 from app.schemas.runtime_config import cpu_architecture_of
-from app.services import agent_iam, byoc_uploads, cost_tags, ecr, mcp_servers, project_storage
+from app.services import (
+    agent_iam,
+    agent_images,
+    byoc_uploads,
+    cost_tags,
+    ecr,
+    mcp_servers,
+    project_storage,
+)
 from app.services import inbound_auth as inbound_auth_service
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
@@ -85,6 +94,17 @@ def package_key(agent: Agent) -> str:
     return project_storage.artifact_key(
         getattr(agent, "project_id", None), PACKAGE_KEY_TMPL.format(name=agent.name)
     )
+
+# the recipe for a Dockerfile a member wrote; its exit code for an image it may not pull
+MEMBER_BUILDSPEC = Path(__file__).with_name("byoc_buildspec.yml")
+PRIVATE_BASE_IMAGE_EXIT = re.compile(r"exit status 78\b")
+# a job's error is shown as it is, in either language of the console
+PRIVATE_BASE_IMAGE = (
+    "the Dockerfile uses an image of a private ECR repository, which a build cannot pull. "
+    "Use a public base image, or ask an administrator. "
+    "Dockerfile 使用了私有 ECR 镜像库中的镜像，构建时无法拉取。"
+    "请改用公共基础镜像，或联系管理员处理。"
+)
 
 # the stdio → streamable-HTTP bridge (§15.5); copied into wrapped bundles
 STDIO_BRIDGE_DIR = REPO_ROOT / "samples" / "mcp_stdio_bridge"
@@ -206,20 +226,20 @@ def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
     wrapper = _check_stdio_wrapper(spec)
 
     if cfg.artifact_kind == "container_image":
-        digest, pushed_at = describe_image(ctx.workspace, cfg.image_uri or "")
-        check_image_architecture(ctx.workspace, cfg.image_uri or "",
-                                 agent_cpu_architecture(agent), ctx.log)
+        image = _brought_image(ctx, agent, cfg, resumed=False)
+        digest = image.digest
+        check_image_architecture(ctx.workspace, image, agent_cpu_architecture(agent), ctx.log)
         provenance = {
             "sha256": digest,
             "size_bytes": 0,
             "original_filename": cfg.image_uri or "",
             "uploaded_by": "",
-            "uploaded_at": pushed_at,
+            "uploaded_at": image.pushed_at.isoformat() if image.pushed_at else "",
         }
         _stamp_provenance(ctx, agent, provenance)
         if spec.protocol == "mcp":
             _stamp_mcp_inbound(ctx, agent)
-        ctx.log(f"ECR image verified · {cfg.image_uri} · {digest}")
+        ctx.log(f"ECR image verified · {image.named.uri} · {digest}")
         return StageResult(detail=f"container_image · {digest[:19]}…")
 
     manifest = byoc_uploads.get_manifest(ctx.workspace, cfg.upload_id or "")
@@ -273,35 +293,38 @@ def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
     )
 
 
-def _image_ref_of(workspace: WorkspaceContext, image_uri: str) -> tuple[str, dict[str, str]]:
-    """``(repository, imageIds entry)`` of a private ECR image URI in THIS
-    account+region — refuses other accounts/regions."""
-    parsed = parse_ecr_image_uri(image_uri)
-    if parsed is None:
-        raise RuntimeError(f"'{image_uri}' is not a private ECR image URI")
-    account_id, region = parsed
-    if account_id != workspace.account_id or region != workspace.region:
-        raise RuntimeError(
-            f"image {image_uri} lives in {account_id}/{region}; this workspace "
-            f"deploys from {workspace.account_id}/{workspace.region} only"
-        )
-    rest = image_uri.split(".amazonaws.com/", 1)[1]
-    if "@sha256:" in rest:
-        repo, _, ref = rest.partition("@")
-        return repo, {"imageDigest": ref}
-    repo, _, ref = rest.rpartition(":")
-    return repo, {"imageTag": ref}
+def _brought_image(
+    ctx: StageContext, agent: Agent, cfg: ByocConfig, *, resumed: bool = True,
+) -> agent_images.Image:
+    """The image this job deploys, resolved and checked once (`services/agent_images.py`):
+    the generate stage does it for the address in the spec. A resumed job, which skips that
+    stage, checks the digest it stamped, so the tag is not followed again."""
+    image = ctx.scratch.get("brought_image") if resumed else None
+    if image is None:
+        ref = agent_images.read(ctx.workspace, cfg.image_uri)
+        if resumed and cfg.provenance is not None and cfg.provenance.sha256:
+            ref = agent_images.read(ctx.workspace, ref.at(cfg.provenance.sha256).uri)
+        db = ctx.session()
+        try:
+            image = agent_images.check(db, ctx.workspace, ref, project_id=agent.project_id)
+        finally:
+            db.close()
+        ctx.scratch["brought_image"] = image
+        if image.tag_unread:
+            ctx.log(f"the tags of repository {image.ref.repository} could not be read, so a "
+                    "project named there was not checked")
+    return image
 
 
 def image_architecture_report(
-    workspace: WorkspaceContext, image_uri: str, ecr_client: Any = None
+    workspace: WorkspaceContext, image: agent_images.Image, ecr_client: Any = None
 ) -> dict[str, Any]:
     """What a brought image runs on: ``{readable, platforms, cpu_architectures,
     error}``. An unreadable image (no ECR read on that repository — a spoke workspace
     reads only the Launchpad repositories) is ``readable: False``, never an error."""
-    repo, image_id = _image_ref_of(workspace, image_uri)
     try:
-        platforms = ecr.image_platforms(ecr_client or workspace.client("ecr"), repo, image_id)
+        platforms = ecr.image_platforms(ecr_client or workspace.client("ecr"),
+                                        image.ref.repository, image.ref.image_id)
     except ecr.ImagePlatformUnreadable as exc:
         return {"readable": False, "platforms": [], "cpu_architectures": [],
                 "error": str(exc)}
@@ -310,13 +333,13 @@ def image_architecture_report(
 
 
 def check_image_architecture(
-    workspace: WorkspaceContext, image_uri: str, cpu_architecture: str,
+    workspace: WorkspaceContext, image: agent_images.Image, cpu_architecture: str,
     log: Callable[[str], None] | None = None, ecr_client: Any = None,
 ) -> dict[str, Any]:
     """Refuse a brought image that cannot run on the agent's CPU architecture (409
     ``byoc.image_architecture_mismatch``). An image whose platform cannot be read only
     logs a warning: the Runtime then reports a mismatch at invoke as a generic 424."""
-    report = image_architecture_report(workspace, image_uri, ecr_client)
+    report = image_architecture_report(workspace, image, ecr_client)
     if not report["readable"]:
         if log:
             log(f"warning: could not read the image's CPU architecture ({report['error']}) "
@@ -325,7 +348,7 @@ def check_image_architecture(
     if cpu_architecture not in report["cpu_architectures"]:
         raise AppError(
             "byoc.image_architecture_mismatch",
-            f"image {image_uri} is built for {', '.join(report['platforms'])}; the agent "
+            f"image {image.named.uri} is built for {', '.join(report['platforms'])}; the agent "
             f"runs on {cpu_architecture} (linux/{ecr.IMAGE_ARCH[cpu_architecture]}) — "
             "choose the matching CPU architecture or push an image for it",
             {"platforms": report["platforms"], "cpu_architecture": cpu_architecture},
@@ -334,22 +357,6 @@ def check_image_architecture(
     if log:
         log(f"image platforms {', '.join(report['platforms'])} · runs on {cpu_architecture}")
     return report
-
-
-def describe_image(
-    workspace: WorkspaceContext, image_uri: str, ecr_client: Any = None
-) -> tuple[str, str]:
-    """(imageDigest, imagePushedAt ISO) of a private ECR image in THIS
-    account+region — refuses other accounts/regions and missing images."""
-    repo, image_id = _image_ref_of(workspace, image_uri)
-    client = ecr_client or workspace.client("ecr")
-    detail = client.describe_images(repositoryName=repo, imageIds=[image_id])
-    images = detail.get("imageDetails", [])
-    if not images:
-        raise RuntimeError(f"image {image_uri} not found in ECR")
-    pushed = images[0].get("imagePushedAt")
-    pushed_at = pushed.isoformat() if hasattr(pushed, "isoformat") else str(pushed or "")
-    return images[0].get("imageDigest", ""), pushed_at
 
 
 def resolve_requirements_into(
@@ -577,13 +584,21 @@ def _build_container_source(
         )
     # CodeBuild reads buildspec.yml from the source zip; the platform owns the
     # build recipe, so this overwrites any buildspec the member uploaded —
-    # their Dockerfile is the only build input they control.
+    # their Dockerfile is the only build input they control. This recipe builds before it
+    # logs in to ECR: a base image is pulled with whatever login there is, and the build
+    # role reads the images of every project.
     if (src_root / "buildspec.yml").exists():
         ctx.log("upload carries its own buildspec.yml — replaced by the platform's")
-    shutil.copy2(platform_buildspec_path(), src_root / "buildspec.yml")
+    shutil.copy2(MEMBER_BUILDSPEC, src_root / "buildspec.yml")
     archive = shutil.make_archive(str(build_dir / "context_src"), "zip", src_root)
     cpu = agent_cpu_architecture(agent)
-    tag, mins = build_and_push_image(ctx, agent, archive, cpu_architecture=cpu)
+    try:
+        tag, mins = build_and_push_image(ctx, agent, archive, cpu_architecture=cpu)
+    except RuntimeError as exc:
+        if PRIVATE_BASE_IMAGE_EXIT.search(str(exc)):
+            raise AppError("byoc.private_base_image", PRIVATE_BASE_IMAGE,
+                           status_code=409) from exc
+        raise
     digest = ctx.scratch["image_digest"]
     return StageResult(
         detail=f"codebuild · {_arch_label(cpu)} · {mins:.1f}m → :{tag} @ {digest[:19]}…"
@@ -595,8 +610,7 @@ def _stage_package(ctx: StageContext, agent: Agent) -> StageResult:
     cfg = _config(spec)
     wrapper = _check_stdio_wrapper(spec)
     if cfg.artifact_kind == "container_image":
-        # nothing to build — deploy pins the URI the generate stage verified
-        ctx.scratch["image_uri"] = cfg.image_uri
+        # nothing to build — deploy takes the digest the generate stage resolved
         return StageResult(skipped=True, detail="existing image — no build")
     bucket = ctx.workspace.resources.get("artifacts_bucket")
     if not bucket:
@@ -626,7 +640,7 @@ def _adot_launcher(row: Agent) -> bool:
 
 def _container_uri(ctx: StageContext, agent: Agent, cfg: ByocConfig) -> str:
     if cfg.artifact_kind == "container_image":
-        return cfg.image_uri or ""
+        return _brought_image(ctx, agent, cfg).uri
     registry, repo, tag = _image_ref(ctx.workspace, agent)
     return (
         ctx.scratch.get("image_uri")

@@ -604,6 +604,46 @@ starts with the agent's next publish. Records extracted earlier stay in the memo
 - Launchpad does not set a Harness's idle time. AgentCore's default is 900 seconds
   (`idleRuntimeSessionTimeout`); a value set on the harness outside Launchpad is kept.
 
+## Container images of agents are checked
+
+An agent can only be deployed from an image its project may use (see
+[architecture.md](architecture.md), "An image in a spec is a name to look up"). Agents keep
+running, and nothing in AWS changes at the upgrade. Images your own agents built, images in
+repositories of your own, and images a release copied deploy and roll back as before. The first
+start records images that were pushed by hand to `launchpad-agents` and are in use. Start a
+single backend process for it: a new table is created then.
+
+What may need you:
+
+- **An image of another project, or one nothing is known about, in `launchpad-agents`** is
+  refused at the next deploy with `byoc.image_not_available`. Push your own images to a
+  repository of your own.
+- **A repository tagged `launchpad:project` for another project** is refused too. Repositories
+  without the tag stay open to every project.
+- **A Dockerfile that starts from a private ECR image** no longer builds
+  (`byoc.private_base_image`). Use a public base image (`docker.io`, `public.ecr.aws`). If the
+  base has to stay private, an administrator can build the image outside Launchpad, push it to
+  a repository of your own, and the agent can bring it as an existing image. Agents that are
+  already deployed are not affected.
+- **An address with spaces around it, or with a tag and a digest,** is refused when the agent
+  is saved.
+
+After the upgrade, list the agents to look at, from `backend/` with the backend's environment:
+
+```bash
+uv run python scripts/check_agent_images.py
+```
+
+It changes nothing, and prints workspace ids, agent ids and reasons only (`--help` explains
+them). Exit code 0 means nothing to look at. For each agent it lists: give it another image and
+deploy it again, or delete it. `in_use_earlier` goes on working; look at who pushed the image.
+
+In a workspace of another account, the `launchpad:project` tag of your own repositories is only
+read once its role may do so; until then such a repository is open to every project, as before.
+
+A backend that goes back to an older version ignores the new table. An image a release copied
+while the older version ran has to be released again after the next upgrade.
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in
@@ -652,6 +692,8 @@ sign-on, cost tags, network profiles and storage are configured on their
 | Every Skill Lab task fails after going back to an older version, with `produced no result.json` | The worker role is narrowed and the older backend does not use it that way. Run `scope_skill_lab_worker.py --restore`; see [Skill Lab: narrow the worker role](#skill-lab-narrow-the-worker-role). |
 | Saving an agent answers `agent.hidden_credentials`, or a tool's or an MCP record's URL shows `https://***@…` | The user name and password in such a URL are no longer shown; the deployed agent still uses them. Saving keeps them while the URL stays as it is or only its path or query changes; otherwise, for a new agent and for a canvas (Studio) agent, enter the complete URL. **Redeploy** agents with a REST tool: until then the running version writes the tool's complete URL into its runtime log when a call fails, and into the default description the model sees. Release bundles and project exports made after the upgrade do not contain them either. |
 | Deploying or rolling back an agent answers `agent.skill_path_invalid`, `agent.skill_not_found` or `agent.skill_other_project` | A Skill entry is not one Skill of this workspace, or not one this project may use. The running version is not affected. Open the agent, remove the Skill, and pick it from the list or upload it again. See [Skills of agents are checked](#skills-of-agents-are-checked). |
+| Saving, deploying or rolling back a BYOC agent answers `byoc.image_not_available` or `byoc.image_invalid` | The image is not one this project may use, does not exist, or the address is not exactly one ECR image. The running version is not affected. See [Container images of agents are checked](#container-images-of-agents-are-checked). |
+| A Dockerfile build fails with "the Dockerfile uses an image of a private ECR repository" | Private base images cannot be used in a build. Use a public one; see [Container images of agents are checked](#container-images-of-agents-are-checked). |
 | `curl /api/auth/status` reports the old `version.sha` | The process was not restarted, or it runs from another checkout: check `WorkingDirectory` with `systemctl cat launchpad-backend`. |
 
 ## Reference: the 2026-10-16 upgrade
