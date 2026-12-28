@@ -8,6 +8,8 @@ Nothing here proves a policy is sufficient. Only a live invoke does. See
 implement.md's final section.
 """
 
+import dataclasses
+
 import pytest
 
 from app.schemas.agent import AgentSpec
@@ -486,6 +488,24 @@ class TestA2A:
 
     def test_an_http_agent_may_not(self):
         assert "A2AInvokePeerRuntimes" not in _sids(_spec(protocol="http"))
+
+    @pytest.mark.parametrize("spec", [
+        {"protocol": "a2a"}, {"delegation": {"allow": []}},
+    ])
+    def test_a_grant_on_all_runtimes_leaves_out_the_platforms(self, spec):
+        """A caller that names a running session gets into its sandbox."""
+        from app.coding.infra import RUNTIME_NAME
+        from app.skill_lab.infra import WORKER_RUNTIME_NAME
+
+        ctx = dataclasses.replace(
+            CTX, registry_arn="arn:aws:bedrock-agentcore:us-west-2:123456789012:registry/r")
+        document = agent_iam.policy_document(_spec(**spec), ctx)
+        denied = next(s for s in document["Statement"] if s["Effect"] == "Deny")
+        assert denied["Action"] == ["bedrock-agentcore:InvokeAgentRuntime*"]
+        assert denied["Resource"] == [
+            f"arn:aws:bedrock-agentcore:us-west-2:123456789012:runtime/{name}-*"
+            for name in (WORKER_RUNTIME_NAME, RUNTIME_NAME)]
+        assert "NoPlatformRuntimes" not in _sids(_spec(protocol="http"))
 
 
 class TestTelemetry:

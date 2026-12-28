@@ -377,7 +377,8 @@ def skill_lab_worker_role_policy(
       on V1 — the variable has no value and the statement grants nothing.
     * Logs: the worker's own log groups, so a Skill cannot write into the logs that
       other agents are observed and evaluated by. No X-Ray or CloudWatch metrics for
-      the same reason; the image has no instrumentation that would send any.
+      the same reason; the image has no instrumentation that would send any. No
+      DescribeLogStreams either: the names contain the ids of other jobs' sessions.
     * Bedrock: any model, since the model id is a per-job input. No Mantle: codex in
       the image uses the bedrock-runtime provider.
     * ECR: pulling the shared repository, which AgentCore does with this role.
@@ -410,7 +411,6 @@ def skill_lab_worker_role_policy(
                     "logs:CreateLogGroup",
                     "logs:CreateLogStream",
                     "logs:PutLogEvents",
-                    "logs:DescribeLogStreams",
                 ],
                 "Resource": [log_group, f"{log_group}:log-stream:*"],
             },

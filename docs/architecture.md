@@ -170,6 +170,7 @@ identical to the CDK role so the two can be diffed statement by statement.
 | `SkillBundle*` | skills attached | **this agent's** prefixes |
 | `ManagedKbRetrieval` | KBs attached | **the attached** KB ARNs |
 | `A2AInvokePeerRuntimes` | `protocol == "a2a"` | account runtimes |
+| `NoPlatformRuntimes` (Deny) | a grant on all account runtimes | the Skill Lab worker and the coding runtime |
 | `DelegationDiscover`, `DelegationInvoke*` | `delegation` set | the workspace registry; the allow-list's ARNs, or account runtimes and harnesses when it is empty (see [Delegation](#delegation-agentspecdelegation)) |
 | `Telemetry` | always | the runtime log groups |
 | BYO-mount policy | mounts configured | **this agent's** access points |
@@ -7162,9 +7163,14 @@ runner puts a task's files under `skill-lab/exec-jobs/<session id>/`, and the ro
 read and write only `${aws:AgentCoreRuntimeSourceSid}/` below that prefix: AgentCore puts
 the session id in the credentials it gives a session, on platform version V2 only. A
 sandbox therefore cannot read, list, replace or answer for another task, of the same job
-or of another project's. Its other permissions are any Bedrock model, the worker's own
-log groups, and pulling images from the shared ECR repository. The backend stops the
-sessions a cancelled or interrupted job leaves behind. A role from before this version
+or of another project's. Its other permissions are any Bedrock model, writing to the
+worker's own log groups, and pulling images from the shared ECR repository, which has the
+images, and so the code, of all agents of the workspace. The backend stops the sessions a
+cancelled or interrupted job leaves behind, and tries again after a restart if it could
+not. A caller chooses the session id it invokes a runtime with, so agent roles with a grant
+on `runtime/*` have a Deny on the worker (`NoPlatformRuntimes`), and the worker may not list
+log streams, whose names have session ids in them.
+`backend/scripts/check_skill_lab_sandbox.py` checks these points on real AWS. A role from before this version
 keeps access to the whole `skill-lab/` prefix until an operator runs
 `backend/scripts/scope_skill_lab_worker.py --apply`
 ([upgrade.md](upgrade.md#skill-lab-narrow-the-worker-role),

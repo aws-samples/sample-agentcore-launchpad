@@ -1909,7 +1909,7 @@ created_at, updated_at, role_arn}`；从不返回 `external_id`。删除或清�
 | `GET` | `/api/agents/discovery` | member | project | `{region, runtimes[…], harnesses[…], harness_scan_error}`：Workspace 账号中的 Runtime 与 Harness，被管理的标出管理它的 Agent；其他项目管理的 runtime 只显示“已被管理”。没有 Agent 管理的 runtime 只对持有 `agents.import` 的调用者列出 |
 | `POST` | `/api/agents/discovery/import` | `perm:agents.import` | project | 请求体 `{runtime_ids[], harness_ids[], project_id?}` → 按类型分桶的结果（已导入、已被管理、失败）。导入的 Agent 属于请求所在的业务项目（见下文）。受 prod 保护 |
 | `GET` | `/api/agents/eligible-projects?permission=agents.deploy` | member | workspace | `{projects[{id, name, department_id, department_name, is_workspace_default, is_default}], default_project_allowed}`：调用者持有 `permission`（`agents.deploy` / `agents.import` / `agents.convert`，否则 `422 agent.project_permission_invalid`）的业务项目（`active`、非 `default`、有部门）；管理员看到全部。智能体项目开关打开时（`default_project_allowed: true`，见 `/api/settings/agent-projects`），只要调用者在工作空间的 `default` 项目里持有 `permission`，该项目也会列出（`is_default: true`，`department_id: null`）。供创建表单的项目选择器使用 |
-| `POST` | `/api/agent-skills/import` | `perm:agents.deploy` | project | 请求体 `{staging_id, selections[]}` → 部署向导可挂载的 `{name, path}` 条目（上传到按请求划分的 S3 前缀）。单项失败不中止整批。受 prod 保护 |
+| `POST` | `/api/agent-skills/import` | `perm:agents.deploy` | project | 请求体 `{staging_id, selections[]}` → 部署向导可挂载的 `{name, path}` 条目（上传到按请求划分的 S3 前缀）。单项失败不中止整批。上传是在别的 Workspace 或项目里检查的时，同样返回 `410 registry.staging_expired`。受 prod 保护 |
 | `GET` | `/api/agents/{agent_id}/snapshots` | member | project | `{snapshots[…]}`：台账中的 spec 快照，最新在前，不含 spec |
 | `GET` | `/api/agents/{agent_id}/snapshots/{seq}` | member | project | 单个快照，含 `spec` |
 | `GET` | `/api/agents/{agent_id}/snapshots/diff?from_seq=&to_seq=` | member | project | `{from, to, changes[…]}`：两个快照 spec 的字段级差异 |
@@ -2174,7 +2174,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `DELETE` | `/api/skill-lab/tasksets/{taskset_id}` | `perm:project.write` | project | `{ok: true}` |
 | `POST` | `/api/skill-lab/task-assets` | `perm:project.write` | project | multipart `files[]` → `201 {assets[…]}`：暂存的任务附件 |
 | `GET` | `/api/skill-lab/jobs?type=` | member | project | `[任务]` |
-| `POST` | `/api/skill-lab/jobs` | `perm:project.write` | project | 请求体 `{type: eval\|train\|taskgen, skill_source, taskset_id, split?, target_split?, attachments?, params?}` → `201` 任务。`params.effort`（`low\|medium\|high\|xhigh\|max`，留空取 `skill_lab_target_effort`，默认 `high`）设定两种 CLI 下被测 / 生成模型的推理强度；`none` 会被拒绝。`422 skill_lab.bad_params`；任务 id 无法用作目录名时返回 `422 skill_lab.taskset_invalid`；`507 skill_lab.disk_low`；技能记录属于别的项目或对调用者隐藏时 `404 aws.not_found`；上传的技能是在别的 Workspace 或项目里检查的时 `410 registry.staging_expired` |
+| `POST` | `/api/skill-lab/jobs` | `perm:project.write` | project | 请求体 `{type: eval\|train\|taskgen, skill_source, taskset_id, split?, target_split?, attachments?, params?}` → `201` 任务。`params.effort`（`low\|medium\|high\|xhigh\|max`，留空取 `skill_lab_target_effort`，默认 `high`）设定两种 CLI 下被测 / 生成模型的推理强度；`none` 会被拒绝。`422 skill_lab.bad_params`；任务 id 无法用作目录名时返回 `422 skill_lab.taskset_invalid`；`507 skill_lab.disk_low`；`record_id` 不是单纯的记录 id（例如 ARN）、`record_ids` 不是列表时，同样返回 `422 skill_lab.bad_params`；技能记录属于别的项目或对调用者隐藏时 `404 aws.not_found`；上传的技能是在别的 Workspace 或项目里检查的时 `410 registry.staging_expired` |
 | `GET` | `/api/skill-lab/jobs/{job_id}` | member | project | 单个任务 |
 | `GET` | `/api/skill-lab/jobs/{job_id}/log?offset=` | member | project | 从 `offset` 起的任务日志 |
 | `GET` | `/api/skill-lab/jobs/{job_id}/diff` | member | project | 训练任务的技能版本差异。`404 skill_lab.results_pending` |

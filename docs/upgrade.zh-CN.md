@@ -232,26 +232,36 @@ sudo systemctl start launchpad-backend
 只适用于已经有 Skill Lab worker 的安装；新安装一开始就是收窄的。完成之前，沙箱里的技能代码可以读取和修改该工作区所有 Skill Lab 作业的文件，包括别的项目的。升级本身不改动任何 AWS 权限。每个有 worker 的工作区都要做第 2、3 步。
 
 1. **升级并重启后端。** 新后端同时兼容新旧角色和新旧 worker 镜像。只要还有旧版后端在用，就不要继续：它配上新角色后，所有作业都会失败。
-2. **先查看**，在 `backend/` 下运行。这一步不写任何东西，只以 diff 形式打印两份策略，并列出阻碍（正在进行的作业、2026-09-26 之前的 worker 镜像）：
+2. **重新部署能调用账号内所有 runtime 的 Agent**：A2A Agent，以及启用了委派但没有白名单的 Agent。AgentCore 会把调用方带进它所指定的会话，也就是正在运行的那个沙箱。这个版本写出的角色排除了 Skill Lab worker 和编码 runtime；角色在部署 Agent 时写入。
+3. **先查看**，在 `backend/` 下运行。这一步不写任何东西，只打印角色的状态、现有策略与收窄策略的 diff、下面的确认清单，以及阻碍（正在进行的作业、2026-09-26 之前的 worker 镜像）：
 
    ```bash
    uv run python scripts/scope_skill_lab_worker.py --workspace default
    ```
 
-3. **执行。** 这一步会改动 AWS 权限，使用运行引导的凭证即可。平台版本为 V1 的 worker 会先迁到 V2，这是收窄角色的前提，需要几分钟。
+4. **逐项确认。**
+   - 后端运行的是这个版本，没有旧版后端在用。脚本看不出这一点。
+   - 脚本从后端自己的检出目录运行：它从那份台账读取正在进行的作业，路径会打印出来。
+   - 完成之前没有人提交 Skill Lab 作业，并且在 `tmux` 或 `screen` 里运行。
+   - 平台版本为 V1 的 worker 会迁到 V2，需要几分钟；检查失败时不会退回 V1。
+   - diff 的起点是你预期的策略。如果手工改过，脚本会把它保存到 `data/skill-lab/worker-role/`，需要放回时原样放回。
+5. **执行。** 这一步会改动 AWS 权限，使用运行引导的凭证即可。
 
    ```bash
    uv run python scripts/scope_skill_lab_worker.py --workspace default --apply
    ```
 
-   随后它让一个真实的 worker 会话分别写自己的文件和别的会话的文件，不调用模型。如果前者被拒绝或后者没被拒绝，就把旧策略放回去并报错。
-4. **各跑一个小评估**，覆盖你使用的每种 CLI（`claude` 和 `codex`），并确认 worker 的日志组仍有新日志。
+   它让一个真实的 worker 会话分别访问自己的文件和别的会话的文件，不调用模型，直到连续三次都是“自己的允许、别人的拒绝”。如果五分钟内做不到，或脚本被中止，就放回原来的策略并报告失败。
+6. **几分钟后再运行一次 `--apply`。** 它会重新检查一遍。
+7. **各跑一个小评估**，覆盖你使用的每种 CLI（`claude` 和 `codex`），并确认 worker 的日志组仍有新日志。
 
-角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。
+**中途断掉之后**（例如主机宕机），再查看一次：脚本能从角色本身看出停在哪一步。`--apply` 从那里继续，`--restore` 退回。
+
+角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups` 和 `logs:DescribeLogStreams`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。**这个仓库里有该工作区所有 Agent 的镜像，包含其他项目的代码**，镜像标签可以由 Agent 名称推出。
 
 **引导不会收窄已有的角色。** 升级后 `make bootstrap` 会重建 worker 镜像，因为有一个内置文件变了；上面的步骤不需要重建。**进行中的作业**和以往一样会被重启中断；训练作业可以续跑，续跑时使用新的存放方式。已完成的作业存在后端主机上，不受影响；`skill-lab/exec-jobs/` 下的旧传输文件七天后过期。
 
-**回滚。** 退回旧版本之前，先用 `--restore` 运行脚本，否则旧版本上的作业会全部失败。如果旧版本已经在运行，从本版本的检出目录运行 `--restore`，或运行旧版本自己的引导，就能恢复。
+**回滚。** 退回旧版本之前，先用 `--restore` 运行脚本，否则旧版本上的作业会全部失败。如果旧版本已经在运行，从本版本的检出目录运行 `--restore`。旧版本自己的引导也能让作业恢复，但角色上仍留着“已收窄”的标记，`--restore` 会更正它。
 
 ## 多实例与多区域
 

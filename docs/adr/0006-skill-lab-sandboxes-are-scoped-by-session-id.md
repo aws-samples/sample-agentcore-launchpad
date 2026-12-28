@@ -18,6 +18,11 @@ credentials of a session on platform version V2
 - The credentials a sandbox could copy out stay valid until they expire, for its own
   task's files, any Bedrock model, the worker's log groups and image pulls. A job reads
   its result once, so changing those files later has no effect.
+- The session id is an address as well: whoever may invoke the worker and names a running
+  session gets into its sandbox. Agent roles that may invoke every runtime therefore have a
+  Deny on the worker, and the worker role may not list log streams, which have the ids in
+  their names. Pinning each session to a user id (V2) would close it for every caller, but
+  the backend would need `InvokeAgentRuntimeForUser` on the worker.
 - A change to where the runner puts its files must keep the session id as the first
   segment after `skill-lab/exec-jobs/`.
 

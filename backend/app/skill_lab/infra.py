@@ -104,7 +104,43 @@ def role_scope(workspace: WorkspaceContext) -> str:
         if existing and not is_v2(rt.get_runtime(client, existing["agentRuntimeId"])):
             return SCOPE_PREFIX
         return SCOPE_SESSION
-    return SCOPE_SESSION if tags.get(SCOPE_TAG) == SCOPE_SESSION else SCOPE_PREFIX
+    if tags.get(SCOPE_TAG) != SCOPE_SESSION:
+        return SCOPE_PREFIX
+    try:
+        document = role_document(workspace)
+    except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
+        if "AccessDenied" not in f"{type(exc).__name__}{exc}":
+            raise
+        return SCOPE_SESSION  # a workspace role may read the tag only
+    # An older version's bootstrap writes its policy and leaves the tag.
+    return SCOPE_PREFIX if document and reaches_every_job(document) else SCOPE_SESSION
+
+
+def role_document(workspace: WorkspaceContext) -> dict[str, Any] | None:
+    """The policy the worker role really has; None if it has none under our name."""
+    try:
+        return workspace.client("iam").get_role_policy(
+            RoleName=role_name(workspace), PolicyName=POLICY_NAME
+        )["PolicyDocument"]
+    except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
+        if "NoSuchEntity" in f"{type(exc).__name__}{exc}":
+            return None
+        raise
+
+
+def reaches_every_job(document: dict[str, Any]) -> bool:
+    """Whether a policy allows S3 beyond one session's own objects. Not a comparison with
+    `worker_policy`: that may change with a version, and a narrow role stays narrow."""
+    for statement in document["Statement"]:
+        actions, resources = (
+            [value] if isinstance(value, str) else value
+            for value in (statement.get("Action", []), statement.get("Resource", []))
+        )
+        if statement.get("Effect") == "Allow" and any(
+            action == "*" or action.startswith("s3:") for action in actions
+        ) and not all("${aws:AgentCoreRuntimeSourceSid}/" in resource for resource in resources):
+            return True
+    return False
 
 
 def ensure_worker_role(

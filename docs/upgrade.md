@@ -372,31 +372,51 @@ permission. Repeat steps 2 and 3 for every workspace with a worker.
 1. **Upgrade and restart the backend.** It works with the old and the new role and with
    the old and the new worker image. Do not go on while an older backend is still in use:
    with the new role it would lose every job.
-2. **Look**, from `backend/`. This writes nothing; it prints both policies as a diff and
-   what stands in the way (jobs in progress, a worker image from before 2026-09-26):
+2. **Redeploy the agents that may invoke every runtime of the account**: A2A agents, and
+   agents with Delegation and no allow-list. AgentCore puts a caller into the running
+   sandbox whose session id it names. Roles written by this version leave out the Skill Lab
+   worker and the coding runtime; a role is written when its agent is deployed.
+3. **Look**, from `backend/`. This writes nothing. It prints the state of the role, the
+   policy it has now against the narrow one, the checklist below, and what stands in the
+   way (jobs in progress, a worker image from before 2026-09-26):
 
    ```bash
    uv run python scripts/scope_skill_lab_worker.py --workspace default
    ```
 
-3. **Apply.** This changes AWS permissions; the credentials that run the bootstrap are
-   enough. A worker on platform version V1 is moved to V2 first, which the narrow role
-   needs and which takes several minutes.
+4. **Go through the checklist.**
+   - The backend runs this version, and no older one is in use. The script cannot see it.
+   - The script runs from the backend's own checkout: it reads the jobs in progress from
+     that ledger. Its path is printed.
+   - Nobody submits a Skill Lab job until it is done, and it runs in `tmux` or `screen`.
+   - A worker on platform version V1 is moved to V2, which takes several minutes and is
+     not undone if the check fails.
+   - The diff starts from the policy you expect. If it was edited by hand, the script saves
+     it under `data/skill-lab/worker-role/` and puts exactly that back.
+5. **Apply.** This changes AWS permissions; the credentials that run the bootstrap are
+   enough.
 
    ```bash
    uv run python scripts/scope_skill_lab_worker.py --workspace default --apply
    ```
 
-   It then has a real worker session write its own files and another session's, without
-   calling a model. If the first is refused or the second is not, it puts the old policy
-   back and fails.
-4. **Run one small evaluation** for each CLI you use (`claude` and `codex`), and check
+   A real worker session tries its own files and another session's, without calling a
+   model, until its own are allowed and the other's refused three times in a row. If that
+   does not happen within five minutes, or the script is stopped, it puts the previous
+   policy back and fails.
+6. **Run `--apply` once more after a few minutes.** It checks the role again.
+7. **Run one small evaluation** for each CLI you use (`claude` and `codex`), and check
    that the worker's log group still receives log lines.
 
+**After an interruption** (the host went down, for example), look again: the script tells
+from the role how far it got. `--apply` goes on from there and `--restore` goes back.
+
 What the role loses: `s3:DeleteObject` and `s3:ListBucket`, all of `skill-lab/` outside
-the session, all log groups but the worker's own, `logs:DescribeLogGroups`, X-Ray and
-CloudWatch metrics, and Bedrock Mantle. What it keeps: any Bedrock model and pulling
-images from the shared ECR repository.
+the session, all log groups but the worker's own, `logs:DescribeLogGroups` and
+`logs:DescribeLogStreams`, X-Ray and CloudWatch metrics, and Bedrock Mantle. What it keeps:
+any Bedrock model, and pulling images from the shared ECR repository. **That repository has
+the images of all agents of the workspace, with the code of other projects in them**, and
+their tags follow from the agents' names.
 
 **Bootstrap never narrows an existing role.** `make bootstrap` rebuilds the worker image
 after this upgrade because a vendored file changed; that is not needed for these steps.
@@ -405,8 +425,9 @@ resumed and then uses the new layout. Finished jobs are on the backend host and 
 change; old transfer objects under `skill-lab/exec-jobs/` expire after seven days.
 
 **Rollback.** Before going back to an older version, run the script with `--restore`;
-otherwise every job fails there. If the older version is already running, `--restore`
-from a checkout of this one, or that version's own bootstrap, brings the jobs back.
+otherwise every job fails there. If the older version is already running, run `--restore`
+from a checkout of this one. That version's own bootstrap brings the jobs back too, but
+leaves the role marked as narrowed; `--restore` corrects the mark.
 
 ## Several instances or Regions
 

@@ -10,8 +10,10 @@ scripts on the interpreter of a real Skill Lab venv.
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import signal
 import threading
 import time
 from datetime import UTC, datetime
@@ -31,6 +33,7 @@ from app.services.workspace import WorkspaceContext
 from app.skill_lab import artifacts, infra, jobs, runner, sessions, worker_scope
 from app.skill_lab.models import SkillLabJob
 from app.system_agents import skill_registry
+from scripts import scope_skill_lab_worker as scope_script
 from tests.conftest import TEST_PROJECT
 from tests.test_projects_eval_optimization_skilllab import _project
 from tests.test_skill_lab_jobs import _submit, _taskset, _wait, lab  # noqa: F401
@@ -515,6 +518,11 @@ class Iam:
     def put_role_policy(self, RoleName, PolicyName, PolicyDocument):
         self.policy = json.loads(PolicyDocument)
 
+    def get_role_policy(self, RoleName, PolicyName):
+        if self.policy is None:
+            raise RuntimeError("NoSuchEntity")
+        return {"PolicyDocument": self.policy}
+
     @property
     def scope(self):
         return next(s for s in (infra.SCOPE_SESSION, infra.SCOPE_PREFIX)
@@ -578,45 +586,111 @@ def test_bootstrap_keeps_the_scope_of_an_existing_role(monkeypatch, tags, platfo
 # ── the operator's switch ──────────────────────────────────────────────────────
 
 
-@pytest.fixture
-def switch(monkeypatch, client):
-    """`worker_scope` against IAM and a worker that is held to the policy IAM has."""
+class Boom(Exception):
+    pass
 
-    def build(*, iam=None, control=None, session_key=True, **options):
+
+@pytest.fixture
+def switch(monkeypatch, client, tmp_path):
+    """`worker_scope` against IAM and a worker that is held to the policy IAM has. Time only
+    passes in calls and pauses. `delay`: how long a policy takes to arrive. `fail`: (call,
+    which time, whether it takes effect), for one call that raises `error`."""
+    monkeypatch.setattr(worker_scope, "SAVED_DIR", tmp_path / "saved")
+
+    def build(*, iam=None, control=None, session_key=True, delay=0, fail=None, error=Boom,
+              policy=None, logs=True, **options):
+        clock = SimpleNamespace(now=0.0)
         iam = iam or Iam(dict(OWNED))
         control = control or Control()
-        iam.policy = infra.worker_policy(WORKSPACE, infra.SCOPE_PREFIX)
-        ws = _workspace(monkeypatch, iam, control, **options)
+        iam.policy = policy or infra.worker_policy(WORKSPACE, infra.SCOPE_PREFIX)
+        history = [(-1e9, iam.policy)]
+        objects: dict[str, bytes] = {}
+        counts: dict[str, int] = {}
         asked: list[dict] = []
+
+        def guarded(name, call):
+            def run(*args, **kwargs):
+                counts[name] = counts.get(name, 0) + 1
+                hit = fail is not None and fail[0] == name and fail[1] in (0, counts[name])
+                if hit and not fail[2]:
+                    raise error(name)
+                result = call(*args, **kwargs)
+                if hit:
+                    raise error(name)
+                return result
+            return run
+
+        real_put = iam.put_role_policy
+
+        def put_role_policy(**kwargs):
+            real_put(**kwargs)
+            history.append((clock.now + delay, iam.policy))
+
+        iam.put_role_policy = guarded("put_role_policy", put_role_policy)
+        iam.tag_role = guarded("tag_role", iam.tag_role)
+        iam.get_role_policy = lambda **_kw: {"PolicyDocument": iam.policy}
+
+        def answer_for(session_id, payload):
+            """The worker: writes started.json, reads the input, writes result.json."""
+            policy_now = [p for since, p in history if since <= clock.now][-1]
+            sid, prefix = session_id if session_key else None, payload["job_prefix"]
+            if not allowed(policy_now, sid, "s3:PutObject", f"{prefix}/started.json"):
+                return {"ok": False, "error": "ClientError: An error occurred (AccessDenied)"}
+            readable = allowed(policy_now, sid, "s3:GetObject", f"{prefix}/in.tar.gz")
+            assert not readable or objects[f"{prefix}/in.tar.gz"] == b"scope check"
+            objects[f"{prefix}/result.json"] = json.dumps({
+                "error": "ReadError: not a gzip file" if readable else "(AccessDenied)"}).encode()
+            return {"ok": True, "harness_error": True}
 
         def invoke(_ws, _arn, session_id, payload, **_kw):
             asked.append(payload)
-            key = payload["job_prefix"] + "/started.json"
-            sid = session_id if session_key else None
-            if allowed(iam.policy, sid, "s3:PutObject", key):
-                return {"ok": True, "harness_error": True}
-            return {"ok": False, "error": "ClientError: An error occurred (AccessDenied) when"}
+            clock.now += 2
+            return answer_for(session_id, payload)
 
-        monkeypatch.setattr(worker_scope.rt, "invoke_runtime_json", invoke)
+        ws = _workspace(monkeypatch, iam, control, **options)
+        used = f"[runtime-logs-{'x' * 8}]"
+        services = {
+            "s3": SimpleNamespace(
+                put_object=lambda Bucket, Key, Body: objects.__setitem__(Key, Body),
+                get_object=lambda Bucket, Key: {"Body": io.BytesIO(objects[Key])},
+                delete_object=lambda Bucket, Key: objects.pop(Key, None)),
+            "logs": SimpleNamespace(describe_log_streams=lambda **_kw: {"logStreams": [
+                {"logStreamName": used + asked[0]["job_prefix"].split("/")[-1]}] if logs else []}),
+        }
+        client_of = ws.client
+        ws.client = lambda name, **kw: services.get(name) or client_of(name, **kw)
+        monkeypatch.setattr(worker_scope.rt, "invoke_runtime_json", guarded("invoke", invoke))
         monkeypatch.setattr(worker_scope, "data_client", lambda _ws, **_kw: SimpleNamespace(
             stop_runtime_session=lambda **_k: {}))
-        monkeypatch.setattr(worker_scope, "CHECK_TIMEOUT_S", 0)
-        return SimpleNamespace(ws=ws, iam=iam, control=control, asked=asked)
+        monkeypatch.setattr(
+            worker_scope, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=None))
+        said: list[str] = []
+
+        def pause(seconds):
+            clock.now += seconds
+
+        return SimpleNamespace(
+            ws=ws, iam=iam, control=control, asked=asked, said=said, clock=clock, objects=objects,
+            apply=lambda: worker_scope.apply(ws, said.append, pause),
+            restore=lambda: worker_scope.restore(ws, said.append),
+            state=lambda: worker_scope.plan(ws)["state"])
 
     return build
 
 
 def test_apply_narrows_the_role_and_checks_it(switch):
     s = switch()
-    worker_scope.apply(s.ws, print, sleeper=lambda _s: None)
-    assert s.iam.scope == infra.SCOPE_SESSION
+    s.apply()
+    assert s.iam.scope == infra.SCOPE_SESSION and s.state() == worker_scope.NARROWED
     assert infra.role_scope(s.ws) == infra.SCOPE_SESSION
-    assert len(s.asked) == 2 and s.control.updates == []
+    assert len(s.asked) == 2 * worker_scope.CHECK_ROUNDS and s.control.updates == []
+    assert s.objects == {}  # nothing is left of the check
+    assert s.said[-1].startswith("done")
 
 
 def test_apply_moves_a_v1_worker_first(switch):
     s = switch(control=Control("unreported"))
-    worker_scope.apply(s.ws, print, sleeper=lambda _s: None)
+    s.apply()
     (update,) = s.control.updates
     assert update["platformVersion"] == "V2"
     assert update["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"] == (
@@ -624,12 +698,129 @@ def test_apply_moves_a_v1_worker_first(switch):
     assert s.iam.scope == infra.SCOPE_SESSION
 
 
-def test_apply_puts_the_old_policy_back_when_the_check_fails(switch):
-    s = switch(session_key=False)
-    with pytest.raises(worker_scope.ScopeError, match="own files: refused"):
-        worker_scope.apply(s.ws, print, sleeper=lambda _s: None)
+@pytest.mark.parametrize("delay", [*range(0, 45, 1), 60, 120, 250, 1000])
+@pytest.mark.parametrize("session_key", [True, False])
+def test_the_check_is_right_however_long_a_policy_takes(switch, delay, session_key):
+    """Without the session id in the credentials every job would fail: the role must not
+    stay narrow, also when the policy arrives between two questions."""
+    s = switch(session_key=session_key, delay=delay)
+    if session_key and delay <= 250:
+        s.apply()
+        assert (s.iam.scope, s.state()) == (infra.SCOPE_SESSION, worker_scope.NARROWED)
+    else:
+        with pytest.raises(worker_scope.ScopeError, match="not right 3 times in a row"):
+            s.apply()
+        assert (s.iam.scope, s.state()) == (infra.SCOPE_PREFIX, worker_scope.OPEN)
+        assert s.clock.now <= worker_scope.CHECK_TIMEOUT_S + 10
+
+
+def test_a_wrong_answer_starts_the_count_again(switch, monkeypatch):
+    """IAM does not switch over everywhere at the same time."""
+    rounds = iter("RRWRWRRR")  # right, wrong
+    pairs = {"R": ("allowed", "refused"), "W": ("refused", "refused")}
+    answers = (answer for name in rounds for answer in pairs[name])
+    monkeypatch.setattr(worker_scope, "_try_files", lambda *_args: next(answers))
+    s = switch()
+    s.apply()
+    assert next(answers, "none left") == "none left" and s.state() == worker_scope.NARROWED
+
+
+def test_apply_needs_the_other_sessions_files_to_be_refused(switch, monkeypatch):
+    """A second policy on the role, for example, that still allows them."""
+    s = switch()
+    monkeypatch.setattr(
+        worker_scope, "_try_files", lambda *_args: "allowed")
+    with pytest.raises(worker_scope.ScopeError, match="another session's: allowed"):
+        s.apply()
+    assert (s.iam.scope, s.state()) == (infra.SCOPE_PREFIX, worker_scope.OPEN)
+
+
+def test_apply_needs_the_own_files_to_be_readable(switch):
+    policy = infra.worker_policy(WORKSPACE, infra.SCOPE_SESSION)
+    s = switch()
+    narrow = infra.worker_policy
+
+    def write_only(workspace, scope):
+        document = narrow(workspace, scope)
+        if scope == infra.SCOPE_SESSION:
+            document["Statement"][-1]["Action"] = ["s3:PutObject"]
+        return document
+
+    assert policy["Statement"][-1]["Sid"] == "SessionObjects"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(infra, "worker_policy", write_only)
+        with pytest.raises(worker_scope.ScopeError, match="own files: refused to read"):
+            s.apply()
     assert s.iam.scope == infra.SCOPE_PREFIX
+
+
+@pytest.mark.parametrize("error", [Boom, KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("takes_effect", [False, True])
+@pytest.mark.parametrize("call", ["put_role_policy", "invoke", "tag_role"])
+def test_an_apply_that_breaks_off_puts_the_policy_back(switch, call, takes_effect, error):
+    s = switch(fail=(call, 1, takes_effect), error=error)
+    if (call, error) == ("invoke", Boom):  # one failed question is asked again
+        s.apply()
+        return
+    with pytest.raises(error):
+        s.apply()
+    assert (s.iam.scope, s.state()) == (infra.SCOPE_PREFIX, worker_scope.OPEN)
     assert infra.role_scope(s.ws) == infra.SCOPE_PREFIX
+
+
+def test_a_policy_edited_by_hand_is_put_back_as_it_was(switch):
+    own = infra.worker_policy(WORKSPACE, infra.SCOPE_PREFIX)
+    own["Statement"].append({"Sid": "Ours", "Effect": "Allow", "Action": "sqs:SendMessage",
+                             "Resource": "*"})
+    s = switch(policy=own, session_key=False)
+    plan = worker_scope.plan(s.ws)
+    assert plan["own_policy"] is True and plan["before"] == own
+    with pytest.raises(worker_scope.ScopeError):
+        s.apply()
+    assert s.iam.policy == own
+    s = switch(policy=own)
+    s.apply()
+    assert s.iam.scope == infra.SCOPE_SESSION
+    s.restore()
+    assert s.iam.policy == own and s.state() == worker_scope.OPEN
+
+
+def test_a_failed_put_back_says_what_the_role_has(switch):
+    s = switch(session_key=False, fail=("put_role_policy", 2, False))
+    with pytest.raises(worker_scope.ScopeError, match="could NOT be put back.*--restore"):
+        s.apply()
+    assert s.state() == worker_scope.UNCHECKED  # and not taken for a checked one
+    assert infra.role_scope(s.ws) == infra.SCOPE_PREFIX
+
+
+def test_an_interrupted_apply_is_recognized_and_finished(switch):
+    """Killed after the policy was written: nothing could put it back."""
+    narrow = infra.worker_policy(WORKSPACE, infra.SCOPE_SESSION)
+    s = switch(policy=narrow)
+    assert s.state() == worker_scope.UNCHECKED
+    s.apply()
+    assert "was not checked" in s.said[0] and s.state() == worker_scope.NARROWED
+    s = switch(policy=narrow, session_key=False)
+    with pytest.raises(worker_scope.ScopeError):
+        s.apply()
+    assert s.iam.scope == infra.SCOPE_PREFIX and s.state() == worker_scope.OPEN
+
+
+def test_an_older_versions_bootstrap_leaves_a_stale_tag(switch):
+    """It writes its own policy and does not know the tag. The next bootstrap of this
+    version must not narrow the role on the word of the tag."""
+    s = switch(iam=Iam(OWNED | {infra.SCOPE_TAG: infra.SCOPE_SESSION}))
+    assert s.state() == worker_scope.STALE_TAG
+    infra.ensure_worker_role(s.ws, DEFAULT_WORKSPACE_ID)
+    assert s.iam.scope == infra.SCOPE_PREFIX
+    s.restore()
+    assert s.state() == worker_scope.OPEN
+
+
+def test_missing_log_lines_are_reported(switch):
+    s = switch(logs=False)
+    s.apply()
+    assert s.iam.scope == infra.SCOPE_SESSION and s.said[-1].startswith("NOT SEEN YET")
 
 
 @pytest.mark.parametrize(("options", "message"), [
@@ -639,7 +830,7 @@ def test_apply_puts_the_old_policy_back_when_the_check_fails(switch):
 def test_apply_refuses_what_would_break_jobs(switch, options, message):
     s = switch(**options)
     with pytest.raises(worker_scope.ScopeError, match=message):
-        worker_scope.apply(s.ws, print)
+        s.apply()
     assert s.iam.scope == infra.SCOPE_PREFIX and s.asked == []
 
 
@@ -651,17 +842,45 @@ def test_apply_waits_for_running_jobs(switch):
     db.commit()
     db.close()
     with pytest.raises(worker_scope.ScopeError, match="queued or running"):
-        worker_scope.apply(s.ws, print)
+        s.apply()
     assert s.iam.scope == infra.SCOPE_PREFIX
 
 
-def test_restore_and_plan(switch):
-    s = switch(iam=Iam(OWNED | {infra.SCOPE_TAG: infra.SCOPE_SESSION}))
+def test_restore_writes_the_old_policy(switch):
+    narrow = infra.worker_policy(WORKSPACE, infra.SCOPE_SESSION)
+    s = switch(iam=Iam(OWNED | {infra.SCOPE_TAG: infra.SCOPE_SESSION}), policy=narrow)
     plan = worker_scope.plan(s.ws)
-    assert plan["scope"] == infra.SCOPE_SESSION and plan["blockers"] == []
-    worker_scope.restore(s.ws, print)
-    assert s.iam.scope == infra.SCOPE_PREFIX
+    assert plan["state"] == worker_scope.NARROWED and plan["blockers"] == []
+    s.restore()
+    assert s.iam.scope == infra.SCOPE_PREFIX and s.state() == worker_scope.OPEN
     assert infra.role_scope(s.ws) == infra.SCOPE_PREFIX
+
+
+def test_without_an_option_the_script_only_shows(switch, monkeypatch, capsys):
+    s = switch(iam=Iam(OWNED | {infra.SCOPE_TAG: infra.SCOPE_SESSION}))
+    before = (dict(s.iam.tags), s.iam.policy)
+    monkeypatch.setattr("app.services.workspace.context_for_workspace", lambda _id: s.ws)
+    assert scope_script.main(["--workspace", "default"]) == 0
+    shown = capsys.readouterr().out
+    assert "marked as narrowed but is not" in shown
+    assert "Before --apply, make sure that" in shown and "tmux" in shown
+    assert "+" in shown and "${aws:AgentCoreRuntimeSourceSid}" in shown
+    assert (dict(s.iam.tags), s.iam.policy) == before and s.asked == [] and s.objects == {}
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_lost_connection_puts_the_policy_back(switch, monkeypatch, number):
+    s = switch()
+    monkeypatch.setattr("app.services.workspace.context_for_workspace", lambda _id: s.ws)
+    monkeypatch.setattr(worker_scope, "_try_files", lambda *_a: os.kill(os.getpid(), number))
+    handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        with pytest.raises(SystemExit, match=signal.Signals(number).name):
+            scope_script.main(["--apply"])
+    finally:
+        for n, handler in handlers.items():
+            signal.signal(n, handler)
+    assert (s.iam.scope, s.state()) == (infra.SCOPE_PREFIX, worker_scope.OPEN)
 
 
 def test_the_worker_answers_the_check_as_the_switch_expects(sandbox):
@@ -673,6 +892,7 @@ def test_the_worker_answers_the_check_as_the_switch_expects(sandbox):
     program = _child(sandbox.here, script="") + f"""
 me = "skillopt-exec-scope-check-1"
 worker._s3_client = lambda: S3(POLICY, me)
+S3().put_object("bkt", f"{PREFIX}/{{me}}/in.tar.gz", b"scope check")
 for owner in (me, {VICTIM!r}):
     print(json.dumps(worker.handle_payload({{
         "action": "exec", "wait": True, "backend": "claude_code_exec", "bucket": "bkt",
@@ -682,6 +902,10 @@ for owner in (me, {VICTIM!r}):
                          env={"PATH": os.environ["PATH"], "TMPDIR": str(sandbox.here)})
     own, foreign = (json.loads(line) for line in ran.stdout.splitlines())
     assert own["ok"] is True, ran.stderr
+    result = sandbox.here / "s3" / f"{PREFIX}/skillopt-exec-scope-check-1/result.json".replace(
+        "/", "|")
+    error = json.loads(result.read_text())["error"]
+    assert "ReadError" in error and "AccessDenied" not in error
     assert foreign["ok"] is False and "AccessDenied" in foreign["error"]
 
 
