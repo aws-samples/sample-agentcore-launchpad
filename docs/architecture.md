@@ -6233,6 +6233,9 @@ idempotent (digest present, or object present with the same recorded sha256, mea
 The result carries `target_artifact` (the target's `image_uri`/`upload_id`) for the executor
 to overlay on the bundle. An image the agent brought is checked in the source first
 (`services/agent_images.py`), and the copied digest is recorded as the project's in the target.
+A BYOC agent whose image was built from its upload (a Dockerfile, or a stdio MCP server on the
+Node base) runs in the target as an existing image (`artifact_kind: container_image`): the
+tested image is deployed, and the upload stays where it is.
 
 **Prod spoke template (T25).** `infra/spoke/launchpad-workspace-role-prod.yaml` is the
 standard role minus the build path: no CodeBuild, no PassRole to CodeBuild, ECR

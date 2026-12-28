@@ -414,12 +414,27 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
 def overlay_target_artifact(
     spec: dict[str, Any], target_artifact: dict[str, Any]
 ) -> dict[str, Any]:
-    """Point a BYOC spec at the coordinates the copy created in the target account."""
+    """Point a BYOC spec at the coordinates the copy created in the target account.
+
+    An image that was built from the agent's upload (a Dockerfile, or a stdio MCP server on
+    the Node base) is deployed as it was tested, not built again, so the target runs it as an
+    existing image: the upload it was built from is not there."""
     out = copy.deepcopy(spec)
-    if out.get("byoc"):
-        for key in ("image_uri", "upload_id"):
-            if target_artifact.get(key):
-                out["byoc"][key] = target_artifact[key]
+    if not out.get("byoc"):
+        return out
+    if target_artifact.get("image_uri"):
+        from app.deployer.byoc import STDIO_COMMAND_ENV
+
+        out["byoc"] = {**out["byoc"], "artifact_kind": "container_image",
+                       "image_uri": target_artifact["image_uri"], "upload_id": None,
+                       "provenance": None}
+        if wrapper := (out.get("mcp") or {}).get("stdio_wrapper"):
+            # the bridge is in the image; what it starts comes from its environment
+            out["mcp"]["stdio_wrapper"] = None
+            out["env"] = {**(out.get("env") or {}), STDIO_COMMAND_ENV: json.dumps(
+                [wrapper["command"], *(wrapper.get("args") or [])])}
+    elif target_artifact.get("upload_id"):
+        out["byoc"]["upload_id"] = target_artifact["upload_id"]
     return out
 
 
