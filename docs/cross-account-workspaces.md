@@ -254,8 +254,8 @@ Known, deliberate limits:
   chaining), which is why they refresh instead of being issued longer.
 - Model prices are refreshed from the hub's region only, so a model first seen in
   a spoke region is priced on its next appearance in the hub.
-- A few LLM calls the hub makes *for itself* — the simulated-actor persona in an
-  evaluation scenario, code generation, AI Fix — run on the hub's own credentials
+- LLM calls the hub makes *for itself* — such as the simulated-actor persona in an
+  evaluation scenario — run on the hub's own credentials
   in the hub's region, not in the spoke. That is why the spoke role carries no
   `bedrock:InvokeModel`: the agent under test invokes models under its own
   execution role in the spoke, while the harness driving it stays hub-side.

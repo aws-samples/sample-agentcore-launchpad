@@ -203,7 +203,10 @@ def test_studio_specs_bring_their_own_extras():
         )
     )
     assert MANTLE_EXTRA not in reqs
-    assert "strands-agents[openai]==1.47.0" in reqs
+    # at the platform's version: 1.47.0 cannot be installed beside the base requirement
+    platform = next(r for r in reqs if r.startswith("strands-agents[otel]")).partition("==")[2]
+    assert [r for r in reqs if r.startswith("strands-agents[openai]")] == [
+        f"strands-agents[openai]=={platform}"]
     # pinned: an open strands-agents-tools resolved 0.9.0, which removed current_time
     assert "strands-agents-tools==0.8.3" in reqs
     assert not any(r.startswith("strands-agents-tools[") for r in reqs)

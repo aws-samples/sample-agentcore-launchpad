@@ -370,6 +370,72 @@ a time: back up, rehearse, upgrade and verify the first one, let it run, and onl
 move to the next. A rehearsal per host is cheap (well under a second of `init_db` on
 the workshop ledgers) and catches data that only that ledger holds.
 
+## The Strands Studio canvas is retired
+
+This version removes the Strands Studio canvas (方式C, method `studio`): the page
+`/create/studio`, running and chatting with a flow before it is deployed, and AI Fix. An
+agent cannot be created with it any more. **Agents built with it keep running, and the
+upgrade does not change them or the ledger.**
+
+| For an existing Studio agent | Before | Now |
+|---|---|---|
+| List, detail, chat, `/v1` API, evaluation, gated release, versions, observability, delete | works | unchanged |
+| Redeploy without changing the code | from the canvas, which wrote the code anew | **Edit** → **Redeploy**: the stored code, with a role for exactly the models it calls |
+| Redeploy, inbound auth, rollback, canary or promotion of a flow with an OpenAI or Mantle node | refused since 2026-08-03: its stored dependency has no version | works: the dependency takes the version the platform installs, also where an older version was stored |
+| Inbound auth, rollback, canary or promotion of another flow | worked, but a node without a model could leave the role on a newer default than the code calls | works, with the models of the code |
+| Redeploy, inbound auth, rollback or promotion when the code does not state a model | deployed; the calls could be refused | refused before the deploy, until you name the models |
+| Any of these, or a canary, on an agent without stored code | deployed the platform's generic template | refused; the agent keeps running |
+| A canary whose edited code adds a model | started; its calls were refused | refused; redeploy with that code instead |
+| Change the network or a provider API key | on the canvas; for an OpenAI or Mantle flow refused since 2026-08-03 | **Edit** (`BEDROCK_API_KEY` only where one is stored). The old key is also removed from the stored flow |
+| Generated code | view, copy, download | view, copy, download under **Edit**; the deployed package under **Code** |
+| Read a provider API key in the agent's settings, a snapshot or an export | shown | `******`. An API client that sends a whole spec to `/redeploy` must fill in the real key |
+| Change the flow, a prompt on a node or a model | on the canvas | not in the console. A canary or `POST /api/agents/{id}/redeploy` still takes edited `code` |
+| Create a new one, also through `POST /api/agents` | works | `422 agent.studio_retired`. Use Strands (`zip_runtime`), your own code (`byoc`) or the managed Harness |
+
+The one way a `studio` agent still appears where there was none: a promotion of an existing
+one into a workspace that does not have it yet.
+
+Before you upgrade: a flow that was drawn but never published exists only in the browser
+that drew it. Publish it first if you want to keep its code. A flow with an OpenAI or Mantle
+node cannot be published on the version before this one; copy its code from the canvas.
+
+After you upgrade:
+
+- **Settings left over are ignored.** The backend starts with any of them still in
+  `config/launchpad.yaml` or the environment, and logs one warning with their names:
+  `studio_exec_*`, `studio_local_exec_enabled`, `studio_ai_fix_enabled`,
+  `execute_timeout_s`, `container_cli`, `codegen_*`, `studio_fallback_model_id`. Delete them
+  when convenient.
+- **Replaced a provider key?** Revoke the old one at the provider. Snapshots keep it, hidden,
+  because a rollback to one of them publishes with it again.
+- **`agent.stored_spec_invalid` on a redeploy** means another dependency was stored without a
+  version, which only an API client could do. In `backend/`, run
+  `uv run python scripts/migrate_pin_requirements.py --skip-registry` to list them and add
+  `--apply` to pin them. It does not change snapshots.
+- **Clean up the execution sandbox**, if you had set it up. Nothing uses it now, and the
+  upgrade does not touch the host:
+
+  ```bash
+  rm -rf data/exec-venv data/exec-runs
+  docker ps -aq --filter name=strands-exec- | xargs -r docker rm -f
+  docker image rm launchpad-studio-exec:latest
+  docker network rm launchpad-exec                       # setup_exec_docker.sh --harden-net
+  sudo iptables -D DOCKER-USER -s 172.30.100.0/24 -d 169.254.169.254 -j REJECT
+  # setup_exec_env.sh --hardened: nft, or iptables on a host without it; then the account
+  sudo nft delete table inet launchpad_exec
+  sudo iptables -D OUTPUT -m owner --uid-owner launchpad-exec -d 169.254.169.254 -j REJECT
+  sudo ip6tables -D OUTPUT -m owner --uid-owner launchpad-exec -d fd00:ec2::254 -j REJECT
+  sudo userdel launchpad-exec
+  ```
+
+  Skip the lines for what you did not set up, and use your own subnet and names if you
+  changed them. If you installed a unit that re-adds the `iptables` rule at boot, disable
+  it too. Check first that nothing else on the host uses Docker or that account.
+- API clients of `/api/execute*`, `/api/conversations*`, `/api/fix-code/stream` and
+  `/api/generate-code/status` now get `404`.
+
+[Rolling back](#rollback) the code brings the canvas back. The ledger needs no change.
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in
@@ -386,7 +452,6 @@ unit environment. Added since a7f550d (`backend/app/core/config.py`):
 | `assistant_digest_model_id` | `""` | Model of the architect assistant's digest of confirmed items; empty = the workspace's default model. |
 | `assistant_context_window_tokens`, `assistant_replay_max_tokens`, `assistant_replay_max_turns` | `0`, `200000`, `12` | The architect assistant's replay budget. |
 | `model_context_windows` | `{}` | Input context windows by model-id substring, for models without one in the price table. |
-| `studio_ai_fix_enabled` | `false` | Studio **AI Fix**, which was on before and is **off after the upgrade**. Turning it on is not recommended until a security fix for this feature is released; see [setup.md](setup.md#code-generation-ai-fix). |
 
 Environment only: `LAUNCHPAD_SSO_SECRET_KEY` (a Fernet key for SSO client secrets;
 without it a key file `data/sso-secret.key` is created) and

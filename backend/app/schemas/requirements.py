@@ -46,6 +46,11 @@ _PINNED_RE = re.compile(
     re.VERBOSE,
 )
 
+# an index requirement: name[extras], any version specifier, any marker — never a URL
+_INDEX_RE = re.compile(
+    r"(?P<target>(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[A-Za-z0-9._,\s-]+\])?)"
+    r"\s*(?:[=<>~!][^;@]*)?(?P<marker>\s*;.*)?"
+)
 _COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -134,6 +139,31 @@ def assert_all_pinned(entries: list[str]) -> None:
         f"installs the same thing: {listed} {'is' if len(loose) == 1 else 'are'} "
         f"not pinned — {REQUIRED_FORM}"
     )
+
+
+def pin_to_platform(entries: list[str], platform: list[str]) -> list[str]:
+    """``name[extras]`` entries of projects the platform pins, at the platform's version.
+
+    A build installs both lists together, so such an entry can only ever resolve to that
+    one version: a missing version is filled in, and one written down under an earlier
+    platform release is replaced — kept, it would make every later build unsolvable.
+    Extras and markers stay. A URL or VCS entry, and a project the platform does not pin
+    to one version, are returned as they are.
+    """
+    versions = {
+        _canonical(match["name"]): match["version"]
+        for match in (_PINNED_RE.match(_strip_marker(line)) for line in platform)
+        if match and "*" not in match["version"]
+    }
+    out: list[str] = []
+    for entry in entries:
+        named = _is_safe_requirement_line(entry) and _INDEX_RE.fullmatch(entry.strip())
+        version = versions.get(_canonical(named["name"])) if named else None
+        out.append(
+            f"{named['target'].strip()}=={version}{named['marker'] or ''}"
+            if named and version else entry
+        )
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -24,7 +24,7 @@ import yaml
 
 from app.core.config import get_settings
 from app.core.errors import AppError
-from app.services.local_exec import _AWS_CREDENTIAL_ENV, build_spawn_kwargs
+from app.services.child_process import AWS_CREDENTIAL_ENV, spawn_kwargs
 from app.services.workspace import WorkspaceContext
 from app.skill_lab import artifacts
 from app.skill_lab.infra import EXEC_JOBS_PREFIX
@@ -53,24 +53,19 @@ JUDGE_MODES = ("auto", "chat", "agentic")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _BASE_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR")
 _EXEC_JOBS_TTL = timedelta(days=7)
-# Isolation profile for the CLI child. `build_spawn_kwargs`' own defaults describe
-# the studio's *caller-supplied code* posture, which misfires here: this child is
-# platform code that must reach the backend's credentials and write into the job
-# dir (a uid drop breaks both), and it spends minutes waiting on AgentCore and
-# Bedrock (the 5-CPU-minute studio ceiling would SIGKILL a long run as
-# "process exited -9"). The untrusted part — the skill's own generated code —
-# runs in the exec worker's microVM, not here. Memory and file-size ceilings are
-# kept and widened: a vendored bug must not take the control plane down, and the
-# docker profile is forced off because it carries no rlimits at all.
+# Ceilings of the CLI child. It is platform code that must reach the backend's
+# credentials and write into the job dir, so it keeps the backend's uid, and it
+# spends minutes waiting on AgentCore and Bedrock, so its CPU ceiling is a day. The
+# untrusted part — the skill's own generated code — runs in the exec worker's
+# microVM, not here. Memory and file size are bounded because a vendored bug must
+# not take the control plane down.
 _SPAWN_CEILINGS = {
-    "studio_exec_backend": "subprocess",
-    "studio_exec_user": "",
-    "studio_exec_cpu_seconds": 24 * 3600,
+    "cpu_seconds": 24 * 3600,
     # ≥ the agentic judge's own sandbox cap: its prlimit sets --as=max(6GiB,
     # scratch*4) on the parser tree, and a child cannot raise a hard limit —
     # a 4GiB ceiling here EPERM'd the boundary probe (live 2026-08-18).
-    "studio_exec_memory_mb": 8192,
-    "studio_exec_max_file_mb": 1024,
+    "memory_mb": 8192,
+    "max_file_mb": 1024,
 }
 
 
@@ -555,7 +550,7 @@ def build_job_env(workspace: WorkspaceContext, *, effort: str | None = None) -> 
     env = {
         key: value
         for key, value in os.environ.items()
-        if key in _BASE_ENV_KEYS or key in _AWS_CREDENTIAL_ENV
+        if key in _BASE_ENV_KEYS or key in AWS_CREDENTIAL_ENV
     }
     env.update(
         {
@@ -623,7 +618,7 @@ def spawn(command: list[str], env: dict[str, str], log_file: IO[bytes]) -> subpr
         env=env,
         stdout=log_file,
         stderr=subprocess.STDOUT,
-        **build_spawn_kwargs(get_settings().model_copy(update=_SPAWN_CEILINGS)),
+        **spawn_kwargs(**_SPAWN_CEILINGS),
     )
 
 

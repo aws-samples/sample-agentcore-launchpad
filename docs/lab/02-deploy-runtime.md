@@ -1,6 +1,6 @@
 # 第 02 章 · 部署第一个 Agent（Strands · ZIP 快速通道）
 
-> **目标**：用「Strands Studio / ZIP 快速通道」方式创建并部署本实验的主线 Agent
+> **目标**：用「Strands · ZIP 快速通道」方式创建并部署本实验的主线 Agent
 > `lab-fund-assistant`，走完统一五阶段流水线，理解每个阶段到底对 AWS 做了什么。
 >
 > **前置条件**：完成[第 01 章](01-environment.md)，服务健康里 bootstrap 类五项全绿
@@ -17,15 +17,15 @@
 （这也是本实验要建两个 Agent 的原因）。表格列序与 `/agents/new` 页上的卡片顺序一致；页面上还有
 第四张卡片 `发现现有 Runtime`，它不是创建方式，而是把账号里已存在的 Runtime 纳管进来：
 
-| 能力 | 托管 Harness（方式B） | Strands ZIP（方式C · 表单） | Strands 画布（方式C · Studio） | 其他 Agent SDK · 容器（方式A） |
-|---|---|---|---|---|
-| 部署特点 | 无构建产物 | 本地打包后上传 S3 | 本地打包后上传 S3 | CodeBuild 构建并推送 ECR |
-| 挂载知识库（托管 RAG） | 支持：网关 `Retrieve` + `AgenticRetrieveStream` | 支持：`kb_search`（单次）+ `kb_deep_search`（agentic 多步） | 不支持 | 支持：`kb_search`（单次）+ `kb_deep_search`（agentic 多步） |
-| 挂载 Registry 技能 / MCP | 支持 | 模板内置工具 | 画布节点 | 支持 |
-| 可被评估（第 08 章） | 支持 | 支持 | 支持 | 支持 |
-| **配置包 A/B 实验**（第 09 章） | 明确不支持 | **支持，仅此方式** | 不支持 | 不支持 |
-| **Runtime 金丝雀**（第 10 章） | 不支持 | 支持 | 支持 | 暂不支持 |
-| `模型来源` 选择器 | 有（默认 Mantle） | 有（默认 Mantle；A2A 子模式固定 Bedrock） | 画布上按节点选 provider | 无，固定 Bedrock Converse，只提供 Claude 模型 |
+| 能力 | 托管 Harness（方式B） | Strands ZIP（方式C · 表单） | 其他 Agent SDK · 容器（方式A） |
+|---|---|---|---|
+| 部署特点 | 无构建产物 | 本地打包后上传 S3 | CodeBuild 构建并推送 ECR |
+| 挂载知识库（托管 RAG） | 支持：网关 `Retrieve` + `AgenticRetrieveStream` | 支持：`kb_search`（单次）+ `kb_deep_search`（agentic 多步） | 支持：`kb_search`（单次）+ `kb_deep_search`（agentic 多步） |
+| 挂载 Registry 技能 / MCP | 支持 | 模板内置工具 | 支持 |
+| 可被评估（第 08 章） | 支持 | 支持 | 支持 |
+| **配置包 A/B 实验**（第 09 章） | 明确不支持 | **支持，仅此方式** | 不支持 |
+| **Runtime 金丝雀**（第 10 章） | 不支持 | 支持 | 暂不支持 |
+| `模型来源` 选择器 | 有（默认 Mantle） | 有（默认 Mantle；A2A 子模式固定 Bedrock） | 无，固定 Bedrock Converse，只提供 Claude 模型 |
 
 > Harness 不能做配置包 A/B，原因有两个：它背后的 Runtime 是「被 Harness 托管」的，
 > 不允许直接 `InvokeAgentRuntime`；而且导出的 Harness 代码里没有读取配置包的逻辑，
@@ -46,7 +46,6 @@
 > 生成的系统提示词会告诉模型该用哪个（比对/列举/汇总走深检索，单点事实走快检索）。
 > 两条通道的**检索能力现在等价**，剩下的差别是形态：Harness 的工具由网关托管、绑定哪些库
 > 由平台在 target 上配；容器/ZIP 的检索逻辑就写在你能看到、能改的生成代码里。
-> 画布方式暂不支持：它的代码由 Studio 生成，平台没有注入检索工具的位置。
 
 因此主线 Agent 选 **Strands · ZIP 快速通道**：它由平台生成代码，**内置 config-bundle 契约**
 （通过 `get_config_bundle()` 读系统提示词与工具描述）与 ADOT 埋点，是 A/B 与金丝雀的前提。
@@ -55,19 +54,16 @@
 
 1. **打开** 控制台 → `02 Agent 管理`（`/agents`），点右上角 **新建 Agent**（`/agents/new`）。
 2. **观察** 页面顶部的三步导航：`01 · 选择方式` → `02 · 配置` → `03 · 发射`。
-3. **选择** 第二张卡片 **Strands Studio**（角标 `ZIP 通道已上线 · Studio 已上线`），
+3. **选择** 第二张卡片 **Strands**（角标 `ZIP 通道已上线`），
    然后点右侧 **下一步 ▸**。
 
 ![创建方式选择](images/02-create-methods.png)
-*图 2-1：创建入口卡片。卡片上直接标注了各自的 AWS 调用链路与部署耗时。*
+*图 2-1：创建入口卡片。卡片上直接标注了各自的 AWS 调用链路与部署耗时。截图为旧版：第二张卡片当时名为 Strands Studio，画布入口已下线。*
 
-> 四个入口从左到右是 **托管 Harness → Strands Studio → 其他 Agent SDK →
+> 四个入口从左到右是 **托管 Harness → Strands → 其他 Agent SDK →
 > 发现现有 Runtime**。第三张是原来的「Claude Agent SDK」卡片，现在它是一个**类别**，
 > Claude Agent SDK 作为其二级选项（见[第 03 章 3.2](03-deploy-harness.md#32-方式a其他-agent-sdk--容器lab-fund-packager)）；
 > 第四张不是创建方式，而是把账号里已存在的 Runtime 纳管进来。
-
-> 卡片里的「打开 Strands Studio 画布」进入的是拖拽式多 Agent 编排画布（`/create/studio`），
-> 生成的也是 zip runtime。本章走表单路径，配置更直观。
 
 ## 2.2 配置 Agent
 

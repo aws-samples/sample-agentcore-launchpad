@@ -247,7 +247,7 @@ lab-fund-assistant   A2A   PENDING_APPROVAL
 第 02 章的能力表里，知识库那一行三种方式都写着「支持」，但**通道不同**。这一节用同一个
 `lab-fund-kb` 各建一个一次性 Agent，把区别跑出来。不做也不影响后面章节；做完记得删掉。
 
-创建方式选 `Strands Studio`（表单路径）或 `其他 Agent SDK`（容器 · SDK 保持默认的
+创建方式选 `Strands`或 `其他 Agent SDK`（容器 · SDK 保持默认的
 `Claude Agent SDK`），在配置页勾选 `lab-fund-kb · kb`。走 ZIP 路径时记得同
 [2.2](02-deploy-runtime.md#22-配置-agent) 把 `模型来源` 切回 `Bedrock` 并选
 `global.anthropic.claude-sonnet-5`，以便和主线 Agent 使用同一模型（容器路径没有 `模型来源`
@@ -321,7 +321,6 @@ curl -s -X DELETE http://127.0.0.1:8000/api/agents/<ID>
 > **那两条通道现在还差什么**：检索能力已经等价（都有单次 + agentic 多步），差别在接入形态。
 > Harness 的工具由网关托管，绑定哪些库由平台在 target 上配置，Agent 调用时改不了；
 > 容器 / ZIP 的检索逻辑就写在你能看到能改的生成代码里，代价是那套代码归你维护。
-> 画布（Studio）方式暂不支持，因为它的代码由 Studio 生成，平台没有注入工具的位置。
 
 ---
 

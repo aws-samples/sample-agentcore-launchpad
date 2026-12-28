@@ -23,10 +23,10 @@ Behaviour:
 * Candidates per role: the current value (env file, then process env), the
   built-in default, ``--prefer`` ids that fit the role's family constraint,
   then curated alternatives. Ids the Region does not offer are skipped.
-* Claude-only roles (Claude Agent SDK, Studio AI-fix, Skill Lab claude target)
-  only get Claude candidates, the codex target only OpenAI ones; when none
-  works the role is reported UNAVAILABLE, its key is not written and it does
-  not affect the exit code (that feature simply needs those models).
+* Claude-only roles (Claude Agent SDK, Skill Lab claude target) only get Claude
+  candidates, the codex target only OpenAI ones; when none works the role is
+  reported UNAVAILABLE, its key is not written and it does not affect the exit
+  code (that feature simply needs those models).
 * The env file gets every role that resolved (not only the ones that differ
   from the default), so it records the full decision; unrelated lines are kept.
   ``LAUNCHPAD_PROMPT_OPT_MODELS`` is always written as a compact JSON array of
@@ -143,16 +143,11 @@ ROLES = [
     Role("actor", "actor_model_id", GPT6_LUNA, "tool_any",
          [GPT6_LUNA, HAIKU55, SONNET5, HAIKU45, *GLM, NOVA_PRO, NOVA_LITE, *DS_KIMI, QWEN],
          note="simulated user; needs forced toolChoice any"),
-    Role("studio_fallback", "studio_fallback_model_id", SONNET55, "tools",
-         [SONNET55, SONNET5, GPT61_SOL, *GLM, *DS_KIMI, NOVA_PRO],
-         note="Strands Studio model-less nodes"),
     Role("greenlight_steward", "greenlight_steward_model_id", GPT61_SOL, "tools",
          [GPT61_SOL, GPT6_SOL, SONNET55, SONNET5, *GLM, *DS_KIMI, NOVA_PRO, QWEN],
          note="AWS Greenlight steward preset (new installs)"),
     Role("claude_sdk", "claude_sdk_model_id", SONNET55, "converse", _CLAUDE_TOOLS, CLAUDE,
          "Claude Agent SDK container method (Claude-only feature)"),
-    Role("codegen", "codegen_model", SONNET55, "converse", _CLAUDE_TOOLS, CLAUDE,
-         "Studio AI-fix via Claude Agent SDK (Claude-only feature)"),
     Role("prompt_opt", "prompt_opt_default_model_id", OPUS55, "converse",
          [OPUS55, OPUS5, SONNET55, SONNET5, SONNET46, "us.openai.gpt-5.6-sol", GPT6_SOL, *GLM,
           *DS_KIMI, NOVA_PRO, QWEN, R1], note="GEPA-lite reflection (+ PROMPT_OPT_MODELS)"),

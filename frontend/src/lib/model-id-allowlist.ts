@@ -21,6 +21,4 @@ export const MODEL_ID_ALLOWLIST: Record<string, string> = {
     "JUDGE_MODEL_SUGGESTIONS: static Skill Lab judge datalist entries after the server default and the catalog",
   "lib/model-catalog.ts":
     "NO_TOOL_USE_MODEL_IDS: models live-probed to refuse toolConfig (kept out of tool pickers even before the catalog flags them)",
-  "studio/lib/models.ts":
-    "BEDROCK_MODELS / DEFAULT_MODEL_ID: Strands Studio's curated label table and the static canvas fallback, replaced by the configured defaults once loaded",
 };

@@ -94,8 +94,8 @@ describe("agentPermissions — role × preset × prod lock × status", () => {
 
 describe("edit targets", () => {
   it("opens the canvas, the preset flow or the re-publish wizard", () => {
-    expect(editKind(agent({ method: "studio" }))).toBe("canvas");
-    expect(editPath(agent({ method: "studio" }))).toBe("/create/studio?agent=a1");
+    expect(editKind(agent({ method: "studio" }))).toBe("studio");
+    expect(editPath(agent({ method: "studio" }))).toBe("/v2/agents?view=edit&id=a1");
     expect(editKind(agent({ system: PRESET }))).toBe("preset");
     expect(editPath(agent({ system: PRESET }))).toBe("/agents/a1/edit");
     expect(editKind(agent({ method: "harness" }))).toBe("wizard");

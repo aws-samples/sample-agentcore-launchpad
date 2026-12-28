@@ -1,6 +1,6 @@
-"""claude_only_features_enabled: the three Claude-only features turn off together.
+"""claude_only_features_enabled: the two Claude-only features turn off together.
 
-Off, the console hides the Claude Agent SDK method, Studio AI fix and Skill Lab (the
+Off, the console hides the Claude Agent SDK method and Skill Lab (the
 flag rides on GET /api/models/defaults) and their routes refuse with 409
 features.claude_only_disabled before any AWS call. On (the default), nothing changes.
 """
@@ -48,14 +48,6 @@ def test_other_methods_still_create(client, claude_off):
         "name": "harness-on-agent", "method": "harness", "system_prompt": "hi",
         "model_id": "us.amazon.nova-2-lite-v1:0"})
     assert res.status_code == 202, res.text
-
-
-def test_ai_fix_status_says_disabled_and_the_stream_refuses(client, claude_off):
-    status = client.get("/api/generate-code/status").json()
-    assert status["available"] is False and status["disabled"] is True
-    res = client.post("/api/fix-code/stream", json={
-        "code": "print(1)", "error": "boom", "flow_data": {"nodes": [], "edges": []}})
-    _refused(res, "ai_fix")
 
 
 @pytest.mark.parametrize("method,path", [

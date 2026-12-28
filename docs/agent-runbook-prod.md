@@ -19,10 +19,6 @@ by the real us-east-1 box). Paired doc: [agent-runbook-dev.md](agent-runbook-dev
 - Frontend runs `vite preview` over the **built** `dist/` — frontend changes
   require `npm run build` + service restart; there is no hot reload.
 - Backend runs without `--reload` — backend changes require a service restart.
-- Studio local debug is refused (403 `studio.exec.disabled`) unless the
-  operator opted in: either `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true`
-  (subprocess on the host — sharp edge) or `studio_exec_backend: docker`
-  (sandboxed; the opt-in built for prod — see §5).
 
 ## 1. Preconditions
 
@@ -334,8 +330,7 @@ sudo journalctl -u launchpad-backend --since "2 min ago" -q | grep -icE "error|t
 
 # auth boundary (both answers are REQUIRED-healthy)
 curl -s localhost:8000/api/overview | grep -o auth.required     # unauthenticated → refused
-curl -s -o /dev/null -w '%{http_code}\n' https://<public-host>/api/execute -X POST \
-  -H 'Content-Type: application/json' -d '{"code":"print(1)"}'  # 401 through the proxy
+curl -s -o /dev/null -w '%{http_code}\n' https://<public-host>/api/overview  # 401 through the proxy
 
 # authenticated smoke (credentials from the unit env / operator, NOT from docs)
 JAR=$(mktemp)
@@ -344,60 +339,18 @@ curl -s -c "$JAR" -X POST localhost:8000/api/auth/login -H 'Content-Type: applic
 curl -s -b "$JAR" localhost:8000/api/overview | head -c 120; rm -f "$JAR"
 ```
 
-## 5. Studio local debug in prod — the Docker sandbox
+## 5. Studio execution sandbox — removed
 
-The supported way to offer local debug in prod. State on the reference box
-(since 2026-08-11): image `launchpad-studio-exec:latest` built on-box, and in
-`config/launchpad.yaml`:
-
-```yaml
-studio_exec_backend: docker
-studio_exec_docker_network: launchpad-exec
-studio_exec_forward_aws_credentials: false
-```
-
-Selecting the docker backend **is** the prod opt-in (no
-`LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED` needed; an explicit `false` still
-disables). The hardened posture (`--harden-net` network + `DOCKER-USER` IMDS
-rule) is mandatory wherever the instance role is powerful: with IMDS hop limit
-2, an unhardened container can use that role. Consequence: local-debug
-requests need an explicit `bedrock_api_key` / `openai_api_key`.
-
-Provisioning from scratch on a new prod box:
-
-```bash
-sudo apt-get install -y docker.io && sudo systemctl enable --now docker
-sudo usermod -aG docker <service-user>          # takes effect on service restart
-sudo bash scripts/setup_exec_docker.sh          # build image
-sudo bash scripts/setup_exec_docker.sh --harden-net
-# make the IMDS rule reboot-persistent (raw iptables rules are not):
-# install a oneshot unit After=docker.service that re-adds the DOCKER-USER rule
-# (reference: launchpad-exec-imds-block.service on the us-east-1 box), then:
-sudo systemctl enable --now launchpad-exec-imds-block.service
-```
-
-Verification (authenticated, via §4's cookie jar):
-
-```bash
-curl -s -b "$JAR" -X POST localhost:8000/api/execute -H 'Content-Type: application/json' \
-  -d '{"code":"print(\"prod-sandbox-ok\")"}'                    # success:true
-# credential isolation — MUST print boto3-creds NONE + imds BLOCKED:
-# (payload: boto3.Session().get_credentials() + urllib PUT to 169.254.169.254)
-```
-
-Known trap (fixed in `6b5f632`, keep in mind for regressions): the backend unit
-has `PrivateTmp=true`, and docker resolves bind-mount sources in the **root**
-mount namespace — a workdir under the service's private `/tmp` mounts empty
-("can't open file '/work/generated_agent.py'"). Docker-backend workdirs
-therefore live under `data/exec-runs/`; any "file not found in /work" symptom
-means a workdir escaped that base.
+The Strands Studio canvas and its local execution are retired. A host that still carries
+the sandbox (`studio_exec_*` settings, the `launchpad-studio-exec` image, the
+`launchpad-exec` network and its IMDS rule) starts normally with one warning; the clean-up
+is in [upgrade.md](upgrade.md#the-strands-studio-canvas-is-retired).
 
 ## 6. Escape hatches (deliberate risk acceptance only)
 
 | Variable | Effect |
 |---|---|
 | `LAUNCHPAD_ALLOW_OPEN_CONSOLE=true` | Unauthenticated console on a reachable interface |
-| `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` | Caller-supplied Python as a host subprocess in prod |
 | `LAUNCHPAD_AUTH_COOKIE_SECURE=false` | Only when TLS is genuinely not terminated in front |
 
 Never write real credentials into docs, commits, or logs; they live in the

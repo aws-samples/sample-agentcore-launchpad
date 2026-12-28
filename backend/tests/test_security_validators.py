@@ -10,8 +10,10 @@ def test_agent_name_regex_rejected(client):
 
 
 def test_studio_code_size_cap(client):
+    # the cap a re-publish of an existing Studio agent (no new one is created) runs into:
+    # the body is refused before the agent is even looked up
     res = client.post(
-        "/api/agents",
+        "/api/agents/no-such-agent/redeploy",
         json={
             "name": "cap-check",
             "method": "studio",
@@ -20,6 +22,7 @@ def test_studio_code_size_cap(client):
         },
     )
     assert res.status_code == 422
+    assert res.json()["code"] == "validation.invalid_request"
 
 
 def test_system_prompt_size_cap(client):

@@ -20,13 +20,8 @@ os.environ["LAUNCHPAD_MODEL_PRICES_REFRESH_HOURS"] = "0"
 # 15 s. tests/test_coding_repos.py drives run_once() / start() directly.
 os.environ["LAUNCHPAD_CODING_WATCHER_ENABLED"] = "false"
 
-# Docker-backend tests assert literal `docker ...` argv; pin the container CLI so
-# "auto" resolution does not pick finch on a host without docker. The resolver's
-# own tests pass container_cli explicitly.
-os.environ["LAUNCHPAD_CONTAINER_CLI"] = "docker"
-
 # Isolate configuration reads before db/main bind settings or seed the default
-# workspace. Host YAML may select another Region or Docker execution in production.
+# workspace. Host YAML may select another Region or feature settings in production.
 # Tests that exercise YAML precedence still repoint this late-bound path themselves.
 import app.core.config as config_mod  # noqa: E402
 

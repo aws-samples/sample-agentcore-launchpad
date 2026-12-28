@@ -7,10 +7,8 @@ import tseslint from "typescript-eslint";
 import launchpad from "./eslint-rules/index.js";
 
 export default [
-  // dist = build output; src/studio/lib = pure generator/validator files ported
-  // verbatim from upstream strands_studio_ui (kept byte-faithful for re-syncing —
-  // do not restyle). tsc still type-checks them under the project tsconfig.
-  { ignores: ["dist", "src/studio/lib/**"] },
+  // dist = build output
+  { ignores: ["dist"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

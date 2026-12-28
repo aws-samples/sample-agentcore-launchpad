@@ -1,32 +1,22 @@
-"""P1D leftovers (node LEFT): studio conversations scoped by workspace + creator as
-well as project, online-eval config names keyed by (workspace, project), and the
-online-eval agent check answering 404 for a missing or another project's agent."""
+"""P1D leftovers (node LEFT): online-eval config names keyed by (workspace, project),
+and the online-eval agent check answering 404 for a missing or another project's agent."""
 
-import asyncio
-import sys
 from types import SimpleNamespace
 
 import pytest
 
-from app.core.config import get_settings
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import project_context
 from app.evaluation import online
 from app.evaluation.models import OnlineEvalConfig
 from app.evaluation.online_routers import _agent_in
-from app.models.conversation import CreateConversationRequest
 from app.models.ledger import Agent
 from app.models.projects import Project, ProjectWorkspace
 from app.services import access
-from app.services.conversation_service import ConversationService, SessionCaller
 from tests.conftest import TEST_PROJECT
 
 WS = SimpleNamespace(id=DEFAULT_WORKSPACE_ID)
-ADA = SessionCaller(DEFAULT_WORKSPACE_ID, "ada")
-BOB = SessionCaller(DEFAULT_WORKSPACE_ID, "bob")
-ADMIN = SessionCaller(DEFAULT_WORKSPACE_ID, "root", is_admin=True)
-OTHER_WS_ADMIN = SessionCaller("ws-other", "root", is_admin=True)
 
 
 def _project(pid: str) -> None:
@@ -58,83 +48,6 @@ def _add(pid: str | None, row):
 def _agent(name: str, pid: str, status: str = "active") -> str:
     return _add(pid, Agent(workspace_id=DEFAULT_WORKSPACE_ID, name=name, method="zip_runtime",
                            status=status, spec={"name": name}))
-
-
-# ── /api/conversations: workspace + creator + project ────────────────────────
-
-
-@pytest.fixture
-def stub_interpreter(monkeypatch):
-    monkeypatch.setattr(get_settings(), "studio_exec_python", sys.executable)
-
-
-def _create(svc: ConversationService, caller: SessionCaller, pid: str = TEST_PROJECT) -> str:
-    with project_context(pid):
-        session = asyncio.run(svc.create_session(
-            CreateConversationRequest(generated_code="print('x')"), caller))
-    return session.session_id
-
-
-def _listed(svc: ConversationService, caller: SessionCaller, pid: str = TEST_PROJECT) -> set[str]:
-    with project_context(pid):
-        return {s.session_id for s in asyncio.run(svc.get_sessions(caller)).sessions}
-
-
-def _refused(svc: ConversationService, sid: str, caller: SessionCaller, pid: str = TEST_PROJECT):
-    with project_context(pid):
-        for call in (
-            svc.get_session_history(sid, caller),
-            svc.get_session_messages(sid, caller),
-            svc.update_session_code(sid, "print(2)", caller),
-            svc.send_message(sid, "hi", caller),
-            svc.delete_session(sid, caller),
-        ):
-            with pytest.raises(ValueError, match=f"Session {sid} not found"):
-                asyncio.run(call)
-
-
-def test_a_member_sees_only_their_own_sessions(stub_interpreter):
-    svc = ConversationService()
-    ada = _create(svc, ADA)
-    bob = _create(svc, BOB)
-    assert _listed(svc, ADA) == {ada}
-    assert _listed(svc, BOB) == {bob}
-    _refused(svc, ada, BOB)
-    with project_context(TEST_PROJECT):
-        history = asyncio.run(svc.get_session_history(ada, ADA))
-    assert history.session.session_id == ada
-    assert ada in svc.sessions  # the refused delete removed nothing
-
-
-def test_an_admin_sees_every_session_of_the_project_only(stub_interpreter):
-    svc = ConversationService()
-    ada = _create(svc, ADA)
-    bob = _create(svc, BOB)
-    alpha = _create(svc, ADA, pid="alpha")
-    assert _listed(svc, ADMIN) == {ada, bob}
-    assert _listed(svc, ADMIN, pid="alpha") == {alpha}
-    _refused(svc, alpha, ADMIN)  # another project's: missing even to an admin
-    _refused(svc, ada, ADA, pid="alpha")
-    with project_context(TEST_PROJECT):
-        assert asyncio.run(svc.delete_session(bob, ADMIN))["message"]
-    assert bob not in svc.sessions
-
-
-def test_another_workspaces_session_reads_as_missing(stub_interpreter):
-    svc = ConversationService()
-    ada = _create(svc, ADA)
-    assert _listed(svc, OTHER_WS_ADMIN) == set()
-    _refused(svc, ada, OTHER_WS_ADMIN)
-
-
-def test_cleanup_still_reaches_every_session(stub_interpreter):
-    svc = ConversationService()
-    _create(svc, ADA)
-    _create(svc, BOB, pid="alpha")
-    for s in svc.sessions.values():
-        s.updated_at = s.updated_at.replace(year=2000)
-    assert asyncio.run(svc.cleanup_expired_sessions()) == 2
-    assert svc.sessions == {} and svc.owners == {}
 
 
 # ── online evaluation: config names per (workspace, project) ─────────────────

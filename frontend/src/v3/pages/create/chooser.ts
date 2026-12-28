@@ -5,7 +5,7 @@
 
 /** Every way /v3/create offers that the chooser can recommend. System presets
  *  and the template marketplace are "start from something ready", outside it. */
-export type WayKey = "harness" | "strands" | "sdk" | "byoc" | "mcp" | "assistant" | "studio" | "import";
+export type WayKey = "harness" | "strands" | "sdk" | "byoc" | "mcp" | "assistant" | "import";
 
 /** Q1 — what do you have right now. */
 export type Have = "nothing" | "brief" | "code" | "mcp" | "runtime";
@@ -67,7 +67,9 @@ export const DECISION_TABLE: readonly Row[] = [
   { key: "codeSdk", needs: ["have"], match: (a) => a.have === "code" && !!a.sdk, primary: "sdk", alternative: null },
   { key: "code", needs: ["have"], match: (a) => a.have === "code", primary: "byoc", alternative: null },
   { key: "brief", needs: ["have"], match: (a) => a.have === "brief", primary: "assistant", alternative: "strands" },
-  { key: "multi", needs: ["have", "use"], match: (a) => a.have === "nothing" && a.use === "multi", primary: "studio", alternative: "strands" },
+  // several agents: a generated Strands agent that calls the others (agent tools,
+  // Delegation); a fixed Graph or Swarm is code of one's own
+  { key: "multi", needs: ["have", "use"], match: (a) => a.have === "nothing" && a.use === "multi", primary: "strands", alternative: "byoc" },
   // not a row of the design table: with nothing in hand, a tool for other agents
   // is a generated Strands agent on A2A; writing an MCP server is the other road
   { key: "tool", needs: ["have", "use"], match: (a) => a.have === "nothing" && a.use === "tool", primary: "strands", alternative: "mcp" },
@@ -122,8 +124,6 @@ export function wayHref(way: WayKey, defaults: WayDefaults = { kb: false }): str
       return "/v2/agents?view=new&method=byoc&protocol=mcp";
     case "assistant":
       return "/v3/assistant";
-    case "studio":
-      return "/create/studio";
     case "import":
       return "/agents/import";
   }
@@ -181,9 +181,9 @@ export const CAPABILITIES: Record<CapRow, Record<CapColumn, CapLevel>> = {
   retry: { harness: "info", strands: "yes", sdk: "info", byoc: "partial" },
 };
 
-/** The comparison column a recommended way is built as (Studio generates
- *  Strands code, an MCP server is bring-your-own code); null when the way is not
- *  a build method of its own (the assistant proposes one, import adopts one). */
+/** The comparison column a recommended way is built as (an MCP server is
+ *  bring-your-own code); null when the way is not a build method of its own (the
+ *  assistant proposes one, import adopts one). */
 export function capColumn(way: WayKey): CapColumn | null {
   switch (way) {
     case "harness":
@@ -191,8 +191,6 @@ export function capColumn(way: WayKey): CapColumn | null {
     case "sdk":
     case "byoc":
       return way;
-    case "studio":
-      return "strands";
     case "mcp":
       return "byoc";
     default:
@@ -234,7 +232,7 @@ export function chooserKeys(): string[] {
     ...USE.flatMap((v) => [`${p}.use.${v}`, `${p}.use.${v}Sub`]),
     ...DLC.flatMap((v) => [`${p}.dlc.${v}`, `${p}.dlc.${v}Sub`]),
     ...DECISION_TABLE.flatMap((r) => [`${p}.row.${r.key}.why`, `${p}.row.${r.key}.cost`, ...(r.alternative ? [`${p}.row.${r.key}.alt`] : [])]),
-    ...(["harness", "strands", "sdk", "byoc", "mcp", "assistant", "studio", "import"] as WayKey[]).map((w) => `${p}.way.${w}`),
+    ...(["harness", "strands", "sdk", "byoc", "mcp", "assistant", "import"] as WayKey[]).map((w) => `${p}.way.${w}`),
     ...CAP_COLUMNS.map((c) => `${p}.col.${c}`),
     ...CAP_ROWS.flatMap((r) => [`${p}.cap.${r}`, ...CAP_COLUMNS.map((c) => `${p}.cell.${r}.${c}`)]),
   ];

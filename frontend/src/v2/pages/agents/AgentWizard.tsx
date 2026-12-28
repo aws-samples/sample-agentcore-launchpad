@@ -34,6 +34,7 @@ import {
   sourceForMethod,
   sourceOnMethodSwitch,
 } from "../../../lib/agent-spec";
+import { isRetiredStudioLink } from "../../../lib/agent-admin/studio";
 import { type AgentInfo, api, ApiError, type ByocPythonVersion, type CpuArchitecture, errorMessage, type RuntimeConfigInput, type SharedTemplateInfo } from "../../../lib/api";
 import { networkChoices, RUNTIME_NETWORK_PURPOSES } from "../../../lib/api/agent-network";
 import { networkProfilesApi } from "../../../lib/api/projects";
@@ -664,6 +665,12 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
       />
       {!canDeploy && <Alert tone="warn">{prodLock.title ?? t("v2.agents.noPermission")}</Alert>}
       {edit && <Alert>{t("v2.agents.wizard.editNote")}</Alert>}
+      {isRetiredStudioLink(params) && (
+        <Alert>
+          <span data-testid="studio-retired-notice">{t("studioRetired.createNotice")}</span>{" "}
+          <Link to="/v2/agents">{t("studioRetired.openList")}</Link>
+        </Alert>
+      )}
       {step === 1 && templateNeeds.length > 0 && (
         <Alert tone="warn">
           {t("v2.agents.wizard.templateNeeds", {
@@ -726,9 +733,6 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
             <div className="v2-row">
               <Link to="/v2/assistant" className="v2-btn">
                 {t("v2.agents.wizard.assistant")}
-              </Link>
-              <Link to="/create/studio" className="v2-btn">
-                {t("v2.agents.wizard.studio")}
               </Link>
               <Link to="/agents/import" className="v2-btn">
                 {t("v2.agents.import")}

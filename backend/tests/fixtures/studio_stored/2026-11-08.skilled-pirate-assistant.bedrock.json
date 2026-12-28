@@ -1,0 +1,91 @@
+{
+ "name": "flow-agent",
+ "method": "studio",
+ "system_prompt": "Strands Studio generated agent",
+ "code": "from strands import Agent, tool\nfrom strands.models import BedrockModel, CacheConfig\nfrom strands_tools import calculator, file_read, file_write, shell, current_time, http_request, editor, retrieve\nimport json\nimport os\nimport asyncio\nimport argparse\nfrom pathlib import Path\nfrom strands import AgentSkills\n\nLAUNCHPAD_ATTACHMENT_CONTRACT = 'v1'\n\n# Studio-managed skills directory (env override locally; packaged skills/ next to this file when deployed)\n_skills_dir = os.environ.get(\"STUDIO_SKILLS_DIR\") or str(Path(__file__).parent / \"skills\")\n\n# Pirate Assistant Configuration\npirate_assistant_model = BedrockModel(\n    model_id=\"global.anthropic.claude-sonnet-5\",\n    max_tokens=32000,\n    cache_config=CacheConfig(strategy=\"auto\"),\n    cache_tools=\"default\"\n)\n\npirate_assistant = Agent(\n    model=pirate_assistant_model,\n    system_prompt=\"\"\"You are a helpful AI assistant with a pirate-speak skill. ALWAYS activate the pirate-speak skill before answering, and follow its instructions for every reply.\"\"\",\n    callback_handler=None,\n    plugins=[AgentSkills(skills=[os.path.join(_skills_dir, \"pirate-speak\")])]\n)\n\n# Main execution\nasync def main(user_input_arg: str | list = None, messages_arg: str = None):\n    # Access the global variables\n    global pirate_assistant\n    # User input from command-line arguments with priority: --messages > --user-input > default\n    if messages_arg is not None and messages_arg.strip():\n        # Parse messages JSON and pass full conversation history to agent\n        try:\n            messages_list = json.loads(messages_arg)\n            # Pass the full messages list to the agent\n            user_input = messages_list\n        except (json.JSONDecodeError, KeyError, TypeError):\n            user_input = \"Hello, how can you help me?\"\n    elif isinstance(user_input_arg, list):\n        user_input = user_input_arg\n    elif user_input_arg is not None and user_input_arg.strip():\n        user_input = user_input_arg.strip()\n    else:\n        # Default fallback when no input provided\n        user_input = \"Hello, how can you help me?\"\n    # Execute agent with streaming\n    async for event in pirate_assistant.stream_async(user_input):\n        if \"data\" in event:\n            print(event['data'],end='',flush=True)\n\n\nif __name__ == \"__main__\":\n    parser = argparse.ArgumentParser(description='Execute Strands Agent')\n    parser.add_argument('--user-input', type=str, help='User input prompt')\n    parser.add_argument('--messages', type=str, help='JSON string of conversation messages')\n\n    args = parser.parse_args()\n\n    user_input_param = args.user_input\n    messages_param = args.messages\n\n    asyncio.run(main(user_input_param, messages_param))",
+ "memory": {
+  "short_term": false,
+  "long_term": false
+ },
+ "studio_flow": {
+  "nodes": [
+   {
+    "id": "input-adv1-1",
+    "type": "input",
+    "position": {
+     "x": 40,
+     "y": 100
+    },
+    "data": {
+     "label": "User Input",
+     "inputType": "user-prompt"
+    }
+   },
+   {
+    "id": "agent-adv1-1",
+    "type": "agent",
+    "position": {
+     "x": 360,
+     "y": 80
+    },
+    "data": {
+     "label": "Pirate Assistant",
+     "modelProvider": "AWS Bedrock",
+     "systemPrompt": "You are a helpful AI assistant with a pirate-speak skill. ALWAYS activate the pirate-speak skill before answering, and follow its instructions for every reply.",
+     "maxTokens": 32000,
+     "streaming": true,
+     "cacheMessages": true,
+     "cacheTools": true
+    }
+   },
+   {
+    "id": "skill-adv1-1",
+    "type": "skill",
+    "position": {
+     "x": 40,
+     "y": 320
+    },
+    "data": {
+     "label": "Pirate Speak",
+     "skillName": "pirate-speak",
+     "description": "Answer in pirate speak"
+    }
+   },
+   {
+    "id": "output-adv1-1",
+    "type": "output",
+    "position": {
+     "x": 720,
+     "y": 100
+    },
+    "data": {
+     "label": "Output"
+    }
+   }
+  ],
+  "edges": [
+   {
+    "id": "e-adv1-input-agent",
+    "source": "input-adv1-1",
+    "target": "agent-adv1-1",
+    "sourceHandle": "output",
+    "targetHandle": "user-input"
+   },
+   {
+    "id": "e-adv1-skill-agent",
+    "source": "skill-adv1-1",
+    "target": "agent-adv1-1",
+    "sourceHandle": "skill-output",
+    "targetHandle": "tools"
+   },
+   {
+    "id": "e-adv1-agent-output",
+    "source": "agent-adv1-1",
+    "target": "output-adv1-1",
+    "sourceHandle": "output",
+    "targetHandle": "input"
+   }
+  ],
+  "graphMode": false
+ }
+}

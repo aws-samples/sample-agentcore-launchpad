@@ -173,7 +173,7 @@ export function CreateWorkspaceView({
               />
             </div>
             <div className="field">
-              <label className="studio-check" style={{ cursor: "pointer" }}>
+              <label className="check-row" style={{ cursor: "pointer" }}>
                 <input
                   type="checkbox"
                   checked={external}

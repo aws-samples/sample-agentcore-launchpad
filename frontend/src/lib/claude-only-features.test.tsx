@@ -17,7 +17,7 @@ import {
 } from "./model-defaults";
 
 // `claude_only_features_enabled` of GET /api/models/defaults: off, the console hides
-// the Claude Agent SDK route, Studio AI fix and Skill Lab.
+// the Claude Agent SDK route and Skill Lab.
 
 beforeAll(() => {
   vi.stubGlobal("document", { documentElement: {} });

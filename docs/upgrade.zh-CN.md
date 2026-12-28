@@ -231,6 +231,54 @@ sudo systemctl start launchpad-backend
 
 每个部署（例如每个区域一个）都是独立的控制台，有自己的检出目录、台账和工作区，彼此不共享任何东西。请逐个升级：先对第一个完成备份、演练、升级和验证，让它运行一段时间，再升级下一个。每台主机演练一次的成本很低（在 workshop 台账上 `init_db` 远不到一秒），而且能发现只有那份台账才有的数据问题。
 
+## Strands Studio 画布下线
+
+这个版本移除了 Strands Studio 画布（方式C，`studio`）：`/create/studio` 页面、部署前的试运行和本地对话，以及 AI 修复。不能再用它创建智能体。**已有的 Studio 智能体照常运行，升级不会改动它们，也不会改动台账。**
+
+| 对已有的 Studio 智能体 | 以前 | 现在 |
+|---|---|---|
+| 列表、详情、对话、`/v1` API、评估、门控发布、版本、可观测、删除 | 可用 | 不变 |
+| 不改代码，重新部署 | 在画布上操作，画布会重新生成代码 | **编辑** → **重新部署**：使用已保存的代码，角色只授权代码调用的模型 |
+| 带 OpenAI 或 Mantle 节点的流程：重新部署、入站认证、回滚、金丝雀、晋级 | 自 2026-08-03 起被拒绝：保存的依赖没有版本号 | 可用：依赖采用平台安装的版本，已保存旧版本号的也一样 |
+| 其他流程：入站认证、回滚、金丝雀、晋级 | 可用，但节点没写模型时，角色可能按较新的默认模型授权，与代码不一致 | 可用，按代码中的模型授权 |
+| 重新部署、入站认证、回滚、晋级，代码没有写明某个模型时 | 部署成功，调用可能被拒绝 | 部署前拒绝，填写模型后即可继续 |
+| 以上操作和金丝雀，智能体没有保存代码时 | 部署成平台的通用模板 | 拒绝；智能体照常运行 |
+| 金丝雀候选的代码新增了模型 | 能启动，但调用被拒绝 | 拒绝；请改为用这份代码重新部署 |
+| 更改网络或模型服务的 API 密钥 | 在画布上操作；带 OpenAI 或 Mantle 节点的流程自 2026-08-03 起被拒绝 | **编辑**（`BEDROCK_API_KEY` 只在已保存过时出现）。旧密钥也会从已保存的流程中清除 |
+| 生成的代码 | 查看、复制、下载 | 在 **编辑** 中查看、复制、下载；已部署的包在 **代码** 中查看 |
+| 在智能体的设置、快照或导出中查看模型服务密钥 | 会显示 | 只显示 `******`。通过 API 向 `/redeploy` 提交整份设置时，要填入真实的密钥 |
+| 更改流程、节点提示词或模型 | 在画布上操作 | 控制台不再提供。金丝雀和 `POST /api/agents/{id}/redeploy` 仍接受修改后的 `code` |
+| 新建（包括通过 `POST /api/agents`） | 可用 | 返回 `422 agent.studio_retired`。请改用 Strands（`zip_runtime`）、自带代码（`byoc`）或托管 Harness |
+
+只有一种情况还会新出现 `studio` 智能体：把已有的 Studio 智能体晋级到还没有它的工作区。
+
+升级前：画好但从未发布的流程只保存在当时使用的浏览器里。需要保留代码的话，请先发布。带 OpenAI 或 Mantle 节点的流程在上一个版本里发布不了，请从画布上复制它的代码。
+
+升级后：
+
+- **遗留的设置会被忽略。** `config/launchpad.yaml` 或环境变量里还有这些设置时，后端照常启动，并打印一条列出名称的警告：`studio_exec_*`、`studio_local_exec_enabled`、`studio_ai_fix_enabled`、`execute_timeout_s`、`container_cli`、`codegen_*`、`studio_fallback_model_id`。方便时删除即可。
+- **更换过模型服务密钥？** 请到服务商处作废旧密钥。快照仍保留它（显示时隐藏），因为回滚到那个快照时会再次用它发布。
+- **重新部署时返回 `agent.stored_spec_invalid`**，表示另有依赖保存时没有版本号，只有通过 API 才会出现。在 `backend/` 下运行 `uv run python scripts/migrate_pin_requirements.py --skip-registry` 列出它们，加 `--apply` 锁定版本。它不会修改快照。
+- **清理执行沙箱**（如果搭建过）。现在没有功能使用它，升级也不会改动主机：
+
+  ```bash
+  rm -rf data/exec-venv data/exec-runs
+  docker ps -aq --filter name=strands-exec- | xargs -r docker rm -f
+  docker image rm launchpad-studio-exec:latest
+  docker network rm launchpad-exec                       # setup_exec_docker.sh --harden-net
+  sudo iptables -D DOCKER-USER -s 172.30.100.0/24 -d 169.254.169.254 -j REJECT
+  # setup_exec_env.sh --hardened：nft，没有 nft 的主机用 iptables；最后删除账户
+  sudo nft delete table inet launchpad_exec
+  sudo iptables -D OUTPUT -m owner --uid-owner launchpad-exec -d 169.254.169.254 -j REJECT
+  sudo ip6tables -D OUTPUT -m owner --uid-owner launchpad-exec -d fd00:ec2::254 -j REJECT
+  sudo userdel launchpad-exec
+  ```
+
+  没有搭建过的部分跳过对应的行；改过网段或名称的，换成你自己的。如果安装过开机时重新添加 `iptables` 规则的单元，也请停用。请先确认主机上没有其他程序使用 Docker 或这个账户。
+- 调用 `/api/execute*`、`/api/conversations*`、`/api/fix-code/stream` 和 `/api/generate-code/status` 的客户端现在会收到 `404`。
+
+[回滚](#回滚)代码后画布会恢复，台账不需要改动。
+
 ## 新增的可选设置
 
 下面的设置都有默认值，升级时一个都不需要设置。每一项都是 `config/launchpad.yaml` 中的键，或单元环境中加 `LAUNCHPAD_` 前缀的大写名称。自 a7f550d 起新增（`backend/app/core/config.py`）：
@@ -245,7 +293,6 @@ sudo systemctl start launchpad-backend
 | `assistant_digest_model_id` | `""` | 架构助手“已确认事项”摘要使用的模型；为空时使用工作区的默认模型。 |
 | `assistant_context_window_tokens`、`assistant_replay_max_tokens`、`assistant_replay_max_turns` | `0`、`200000`、`12` | 架构助手的回放预算。 |
 | `model_context_windows` | `{}` | 按模型 ID 子串配置输入上下文窗口，用于价格表中没有该值的模型。 |
-| `studio_ai_fix_enabled` | `false` | Studio 的 **AI 修复**：以前默认打开，**升级后关闭**。在它的安全修复发布之前不建议打开，见 [setup.zh-CN.md](setup.zh-CN.md#代码生成ai-fix)。 |
 
 仅环境变量：`LAUNCHPAD_SSO_SECRET_KEY`（加密 SSO 客户端密钥的 Fernet 密钥；未设置时创建密钥文件 `data/sso-secret.key`）和 `LAUNCHPAD_PUBLIC_BASE_URL`（浏览器访问地址，单点登录需要）。单点登录、成本标签、网络配置和存储在各自的 **配置** 页面中设置，不在设置项里；见 [setup.zh-CN.md](setup.zh-CN.md) 和 [sso-identity-center.zh-CN.md](sso-identity-center.zh-CN.md)。
 

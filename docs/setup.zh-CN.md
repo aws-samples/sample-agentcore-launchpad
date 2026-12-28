@@ -10,7 +10,8 @@ English: [setup.md](setup.md)
   无需开启预览
 - 具备管理员级别权限的凭证(`aws sts get-caller-identity` 可用)
 - `uv` ≥ 0.8、Node.js ≥ 20(`npm`)、AWS CDK CLI v2(`npm i -g aws-cdk`)、
-  Docker(支持 ARM64,第 5 阶段容器路径需要；也可用 [finch](https://github.com/runfinch/finch)，见下文)
+  Docker(支持 ARM64,第 5 阶段容器路径需要；也可用 [finch](https://github.com/runfinch/finch)：`scripts/local_container_smoke.sh` 在 `PATH` 上有
+  `docker` 时用它，否则用 `finch`；`LAUNCHPAD_CONTAINER_CLI` 可固定其一)
 - 后端主机上的 `git` ≥ 2.37，用于从 git 导入技能（只有 git 走代理时才可以用旧版，
   见[技能下载可以连接到哪里](architecture.zh-CN.md#技能下载可以连接到哪里)）
 - 每个账号/区域执行一次 CDK bootstrap:`cdk bootstrap aws://<account>/us-west-2`
@@ -136,10 +137,9 @@ SSO 账户没有本地密码：控制台中不能重置或修改它的密码。�
 
 只有两个角色,自 2026-08-11 起两者只差一处:**用户管理**(`/users`)仅限管理员,
 **控制台的其余全部功能对成员开放** —— 注册表的注册/编辑/导入、知识库变更、评估
-数据集/评估器/运行、AB 实验与金丝雀、Cedar 策略写入、API Key、Studio 画布,以及
+数据集/评估器/运行、AB 实验与金丝雀、Cedar 策略写入、API Key,以及
 浏览器 / 代码解释器 demo。权威清单是 `backend/app/core/route_policy.py` 里的表;
-未登记的路由会被拒绝而不是放行。(本地代码执行在生产模式下对所有角色一律禁用,
-除非用 `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED` 显式打开。)
+未登记的路由会被拒绝而不是放行。
 
 仍有一小组能力**可在用户管理控制台按用户撤销**:智能体生命周期(部署、导入、删除、
 转换)以及发起评估/洞察运行。成员默认全部持有;撤销后即可对该账号关闭部署与计费的
@@ -220,8 +220,6 @@ Workspace 归属于打开它的账号（按不可变账号 ID，而非用户名�
 | 变量 | 效果 |
 |---|---|
 | `LAUNCHPAD_ALLOW_OPEN_CONSOLE=true` | 在可达网络接口上提供未认证的控制台。恢复硬化前的行为,仅可用于可信网络。 |
-| `LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` | 在生产模式下重新启用本地代码执行(见下)。 |
-| `LAUNCHPAD_STUDIO_EXEC_BACKEND=docker` | 让本地调试代码在一次性 Docker 容器里运行而非宿主子进程 —— 同时也使这些端点在生产模式可用(见下)。 |
 | `LAUNCHPAD_AUTH_COOKIE_SECURE=false` | 当控制台前面实际未终止 TLS 时,去掉 `Secure`。 |
 
 没有任何开关可以关闭角色授权:能关掉授权的开关本身就是漏洞。要修正误分类的路由,
@@ -318,120 +316,6 @@ cd backend && uv run python scripts/migrate_pin_requirements.py --apply
 未实现:SBOM 生成、构建 provenance/attestation、镜像签名、受信镜像源强制,以及 skill
 **内容**审查。固定版本让来源不可变,并不等于可信。
 
-### 本地代码执行
-
-Studio 本地调试端点(`/api/execute`、`/api/execute/stream`,以及
-`/api/conversations` 多轮对话面)会在**服务器上运行调用方提供的 Python**。因此它们
-在**生产模式下默认禁用**,Studio 本地调试在生产环境不可用。
-（[AI Fix](#代码生成ai-fix) 有单独的开关，在所有运行模式下默认关闭。）设置
-`LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true` 表示接受该风险。
-
-开发模式下子进程会拿到一份清洗过的环境(白名单,因此账本 URL、`LAUNCHPAD_*` 配置
-以及你 shell 里的密钥都不会进去),外加内存 / CPU / 进程数 / 文件大小上限。
-
-但它默认仍以后端用户身份运行,并且**仍能拿到你的 AWS 凭证**。把
-`studio_exec_forward_aws_credentials` 设为 `false` 会让凭证不进入子进程环境,并设置
-`AWS_EC2_METADATA_DISABLED=true` —— 这足以让 AWS SDK 与 CLI 不再取用实例角色,但该
-变量只是 SDK 约定,不是边界。在 EC2 上凭证走网络,所以**自己去访问
-`169.254.169.254` 的代码依然能拿到**。在 EC2 上实测:环境已清洗的情况下,约 20 行
-`urllib` 仍取回了有效的实例角色密钥。要封住这一点:
-
-```bash
-sudo scripts/setup_exec_env.sh --hardened   # 仅 Linux
-```
-
-该命令会创建一个专用的非特权账户,并加一条**按该 uid 限定**的防火墙规则禁止它访问
-元数据端点,然后打印需要补上的两个配置项。同一段探测代码在该账户下会超时失败。
-
-**前置条件:**把子进程切换到另一个账户需要特权,因此 `studio_exec_user` 只在**后端
-自身以 root 运行**时才生效。`make dev` 和 `start.py` 都以你自己的账户运行后端,此时
-降权会失败 —— 所以执行端点会直接返回 `studio.exec.user_unavailable`(503)而不是执行
-到一半才报错;你要么让后端以 root 运行,要么把 `studio_exec_user` 留空(即 tier 1:
-只有资源上限与环境清洗)。
-
-注意脚本同时说明的权衡:Bedrock Mantle 路径依赖 ambient 凭证来签发 bearer
-token,因此一个无凭证的子进程要求每次本地调试请求显式带上
-`bedrock_api_key` / `openai_api_key`。
-
-#### Docker 沙箱后端
-
-另一种方式是让生成代码在**一次性 Docker 容器**里运行,而不是宿主子进程:
-
-```bash
-scripts/setup_exec_docker.sh          # 构建 launchpad-studio-exec:latest
-export LAUNCHPAD_STUDIO_EXEC_BACKEND=docker   # 或在 launchpad.yaml 里写 studio_exec_backend: docker
-```
-
-每次运行都是一个全新容器:`--cap-drop ALL`、`no-new-privileges`、只读根文件系统
-(tmpfs `/tmp`)、同一套环境白名单,内存 / CPU / 进程数 / 文件大小上限映射为 docker
-参数。超时会击杀容器本身,后端启动时还有一个清扫器回收崩溃遗留的
-`strands-exec-*` 容器。单次运行开销约 0.3 秒。
-
-这些上限以及容器所用的镜像都是配置项：
-
-| 配置项 | 默认值 | 对应 docker 参数 |
-|---|---|---|
-| `studio_exec_memory_mb` | `2048` | `--memory` 与 `--memory-swap`，两者取同一个值，使容器无法靠 swap 绕过限制 |
-| `studio_exec_cpu_seconds` | `300` | `--ulimit cpu=<n>:<n>`——限制的是消耗的 CPU **秒数**，不是墙上时间；墙上时间由 `execute_timeout_s` 约束 |
-| `studio_exec_max_processes` | `64` | `--pids-limit` |
-| `studio_exec_max_file_mb` | `256` | `--ulimit fsize=<字节数>`——生成代码可写出的最大单文件 |
-| `studio_exec_docker_image` | `launchpad-studio-exec:latest` | `docker run` 启动的镜像；只有当你用别的名字构建沙箱镜像时才需要改 |
-
-同样这四项上限也作用于**子进程**后端，只不过在那里是 fork 后在子进程里下调的
-`resource.RLIMIT_*`，而不是 docker 参数（`backend/app/services/local_exec.py`：
-`_docker_run_argv` 从第 380 行开始拼装 docker 参数，rlimit 列表在第 557 行附近构造）。
-有一处不对称：`studio_exec_max_processes` 映射到 `RLIMIT_NPROC`，而它是**按 uid**
-统计进程与线程的，因此子进程后端只在配置了 `studio_exec_user` 时才施加该上限——落在
-后端自己的 uid 上，它会把你整个登录会话都算进去，导致子进程每次创建线程都失败。
-
-由于代码不再运行在控制面主机上,**选择 docker 后端本身就是生产环境的 opt-in**:
-`run_mode=prod` + `studio_exec_backend=docker` 即可提供本地调试端点,不再需要
-`LAUNCHPAD_STUDIO_LOCAL_EXEC_ENABLED=true`(显式设为 `false` 仍然是总开关)。
-前提:后端用户能访问 docker daemon(`docker` 组),且已用上面的脚本构建镜像。
-
-没有 Docker？所有容器调用（本后端、`setup_exec_docker.sh`、`local_container_smoke.sh`、
-`e2e_docker_exec.py`）在 PATH 上有 `docker` 时用它，否则用 `finch`；设置
-`LAUNCHPAD_CONTAINER_CLI`（或 launchpad.yaml 里的 `container_cli:`）可固定其一。finch 的
-虚拟机只共享 `$HOME`，所以代码检出要放在其下（或把它的 `data/` 加进
-`~/.finch/finch.yaml` 的 `additional_directories`）；`--harden-net` 仍仅支持 docker。
-
-有一道边界**不是**白来的:EC2 上 IMDS hop limit ≥ 2 时(这些机器的默认值),默认
-bridge 网络里的容器仍能访问实例元数据服务 —— 这也正是依赖 ambient 凭证的 Bedrock 路径无需 API key
-就能工作的原因。要得到真正无凭证的沙箱:
-
-```bash
-sudo scripts/setup_exec_docker.sh --harden-net   # 仅 Linux
-```
-
-它会创建专用的 `launchpad-exec` bridge 网络,并加一条 `DOCKER-USER` iptables 规则
-禁止该网段访问 `169.254.169.254`,然后打印需要补上的配置项
-(`studio_exec_docker_network`,以及 `studio_exec_forward_aws_credentials: false`,
-Mantle 权衡同上)。如果配置了无凭证姿态却没有配置该网络,后端会直接拒绝,而不是
-假装隔离。
-
-更深一层的沙箱(迁移到 AgentCore Code Interpreter)尚未实现;docker 后端是推荐的
-中间档。
-
-#### 代码生成（AI Fix）
-
-Studio 的 **AI Fix** 会把执行失败的流程的生成代码、traceback 与校验错误交给一个编码
-agent，由它在临时工作目录里重写 `generated_agent.py`，再通过 SSE 回传。
-
-**该功能默认关闭**，在它的安全修复发布之前不建议打开。关闭时，Studio 的本地对话不显示
-AI 修复按钮，并在回复失败后说明已关闭；`POST /api/fix-code/stream` 在启动任何东西之前返回
-`403 studio.ai_fix.disabled`；`GET /api/generate-code/status` 返回
-`{"available": false, "disabled": true}`。Studio 的其他功能（编辑、本地对话、发布）不受影响。
-要打开它，在 `config/launchpad.yaml` 里写 `studio_ai_fix_enabled: true`，或在后端环境变量里设
-`LAUNCHPAD_STUDIO_AI_FIX_ENABLED=true`，然后重启后端。
-
-| 配置项 | 默认值 | 作用 |
-|---|---|---|
-| `studio_ai_fix_enabled` | `false` | 是否提供 AI Fix。打开之前请先看上面的说明。 |
-| `codegen_backend` | `claude` | 由哪个编码 agent 执行修复。目前只注册了 `claude`（Claude Agent SDK）；填入未注册的名字会让请求直接失败并列出已注册的名字，而不是静默回退。 |
-| `codegen_model` | `global.anthropic.claude-sonnet-5-5` | 该编码 agent 使用的模型。更强的模型单次修得更多，单次也更贵。 |
-| `codegen_timeout_s` | `180.0` | 一次 AI Fix 请求的端到端预算，含全部修复轮次。如果修复总在 agent 写完文件之前被打断，就调大它。 |
-| `codegen_max_repair_rounds` | `2` | 一次重写最多可以被重新校验并重试几轮。每多一轮就是对首次修复仍无法导入的流程多发一次模型调用。 |
-
 ### Skill Lab
 
 Skill Lab 负责评估与训练 Registry 里的技能记录：vendored 的 SkillOpt CLI 以**子进程**
@@ -490,8 +374,6 @@ Agent、评估器和预设保留创建时的模型 ID——角色只决定*新�
 | `assistant_model_id` | `global.openai.gpt-6.1-sol` | 架构助手为新 Agent 推荐的模型。 |
 | `architect_model_id` | `global.openai.gpt-6-astra` | 管理员安装或修复系统架构师预设时使用的模型。 |
 | `actor_model_id` | `global.openai.gpt-6-luna` | 模拟人格评估运行中扮演用户的模型，必须支持 Converse 强制工具调用。 |
-| `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | Studio 画布中未指定模型的节点所生成的模型。后端按同一个值为该 Agent 的执行角色授权，画布也从服务端读取它，因此两边始终一致。它刻意与 Agent 默认模型分开：改它会改动所有已有流程中未指定模型的节点。 |
-| `codegen_model` | `global.anthropic.claude-sonnet-5-5` | Studio AI 修复所用的编码 Agent。仅限 Claude。 |
 | `greenlight_steward_model_id` | `global.openai.gpt-6.1-sol` | 管理员安装或修复 AWS Greenlight 助手预设时使用的模型（驱动工具调用）。`greenlight_steward` 设置里填了 `model_id` 时以它为准（[greenlight.md](greenlight.md)）。 |
 | `prompt_opt_default_model_id` | `global.anthropic.claude-opus-5-5` | 见[提示词优化](#提示词优化)。 |
 | `skill_lab_judge_model_id`、`skill_lab_target_model_id`、`skill_lab_codex_target_model_id` | 见 [Skill Lab](#skill-lab) | 评审模型为 OpenAI 或 Claude；Claude CLI 目标仅限 Claude；codex 目标为 OpenAI 或 Kimi。 |
@@ -512,8 +394,7 @@ Bedrock ID（`[A-Za-z0-9._:/-]`，3–121 个字符）。
 - **探测**所选 ID：在中心的默认工作区发起一次小型真实 Converse 调用（会运行工具的角色另加一次
   工具调用），返回正常及延迟，或 AWS 错误。探测不会在账号中创建任何资源。
 
-控制台的选择器（V2 Agent 向导、评估器编辑器、评估任务向导的 actor、助手方案编辑器、
-Studio 代码生成的回退模型）从 `GET /api/model-defaults` 取预选值，因此修改无需重新构建前端；
+控制台的选择器（V2 Agent 向导、评估器编辑器、评估任务向导的 actor、助手方案编辑器）从 `GET /api/model-defaults` 取预选值，因此修改无需重新构建前端；
 读取失败时回退到内置默认值。
 
 修改角色前需要了解：
@@ -642,7 +523,7 @@ uv run python scripts/e2e_agent_dlc_browser.py --ui http://localhost:5173 --lang
 
 ## 切换模型
 
-除了你构建的 Agent 自己的模型，平台本身也调用模型：给意图起名、生成建议问题、评估打分、扮演模拟用户、提议 Agent、修复 Studio 代码。内置默认值假定账号能在 Bedrock 上调用 OpenAI 与 Anthropic 模型。有的账号不能；这些模型每一个都是可以切换的配置项，既可以在控制台改，也可以在主机上改。
+除了你构建的 Agent 自己的模型，平台本身也调用模型：给意图起名、生成建议问题、评估打分、扮演模拟用户、提议 Agent。内置默认值假定账号能在 Bedrock 上调用 OpenAI 与 Anthropic 模型。有的账号不能；这些模型每一个都是可以切换的配置项，既可以在控制台改，也可以在主机上改。
 
 | 环境变量（`launchpad.yaml` 的键 = 去掉 `LAUNCHPAD_` 后的小写名） | 默认值 | 用在哪里 |
 |---|---|---|
@@ -653,12 +534,10 @@ uv run python scripts/e2e_agent_dlc_browser.py --ui http://localhost:5173 --lang
 | `LAUNCHPAD_ASSISTANT_MODEL_ID` | `global.openai.gpt-6.1-sol` | 架构助手提议的 Agent（托管 Harness）的默认模型。 |
 | `LAUNCHPAD_ARCHITECT_MODEL_ID` | `global.openai.gpt-6-astra` | 安装系统架构师 Agent 时使用的模型。只有 OpenAI 模型才预设 `reasoning_effort`，因为只有这一家接受它。 |
 | `LAUNCHPAD_ACTOR_MODEL_ID` | `global.openai.gpt-6-luna` | 人设场景里控制台预选的模拟用户（actor）模型。它必须支持 Converse 的强制工具选择。 |
-| `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Strands Studio 画布上没有指定模型的节点所用的模型。 |
 | `LAUNCHPAD_PROMPT_OPT_DEFAULT_MODEL_ID` | `global.anthropic.claude-opus-5-5` | 实验 RECOMMEND 阶段在请求未指定模型时使用的反思模型（见[提示词优化](#提示词优化)）。 |
 | `LAUNCHPAD_PROMPT_OPT_MODELS` | [提示词优化](#提示词优化)里的四个 id | 控制台提供的反思模型清单，JSON 数组（`'["global.zai.glm-5.3","deepseek.v3.2"]'`）。只能用环境变量或 `launchpad.yaml` 设置，模型设置页不编辑这份清单。 |
 | `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID` | `global.openai.gpt-6.1-sol` | 安装或修复 AWS Greenlight 助手预设时使用的模型；`LAUNCHPAD_GREENLIGHT_STEWARD` 里填了 `model_id` 时以它为准。 |
 | `LAUNCHPAD_CLAUDE_SDK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Claude Agent SDK（容器）方式的默认模型。**仅限 Claude。** |
-| `LAUNCHPAD_CODEGEN_MODEL` | `global.anthropic.claude-sonnet-5-5` | Studio 的 AI Fix，运行在 Claude Agent SDK 上（见[代码生成（AI Fix）](#代码生成ai-fix)）。**仅限 Claude。** |
 | `LAUNCHPAD_SKILL_LAB_JUDGE_MODEL_ID` | `global.openai.gpt-6.1-sol` | Skill Lab 的评审。OpenAI id 走主机上的 `codex` CLI，Claude id 走主机上的 `claude` CLI。**仅限 OpenAI 或 Claude。** |
 | `LAUNCHPAD_SKILL_LAB_TARGET_MODEL_ID` | `global.anthropic.claude-opus-5-5` | Skill Lab 的 `claude_code_exec` 目标。**仅限 Claude。** |
 | `LAUNCHPAD_SKILL_LAB_CODEX_TARGET_MODEL_ID` | `global.openai.gpt-6.1-sol` | Skill Lab 的 `codex_exec` 目标。**仅限 OpenAI 或 Kimi。** |
@@ -668,7 +547,7 @@ uv run python scripts/e2e_agent_dlc_browser.py --ui http://localhost:5173 --lang
 
 ### 不能调用 Claude 的账号：关闭只支持 Claude 的功能
 
-有三项功能只能使用 Anthropic Claude 模型：Claude Agent SDK 创建方式（`container`，向导里的“其他 Agent SDK”）、Strands Studio 的 **AI 修复**和**技能实验室**。账号不能调用 Claude 时，改它们的模型行也没有用，所以用一个配置项把三项一起关掉：
+有两项功能只能使用 Anthropic Claude 模型：Claude Agent SDK 创建方式（`container`，向导里的“其他 Agent SDK”）和**技能实验室**。账号不能调用 Claude 时，改它们的模型行也没有用，所以用一个配置项把两项一起关掉：
 
 ```
 LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false   # launchpad.yaml：claude_only_features_enabled: false
@@ -677,17 +556,16 @@ LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false   # launchpad.yaml：claude_only_fe
 关闭后（默认值为 `true`）：
 
 - V2 的 Agent 向导、V3 的新建页和 V3 的新建 Agent 向导不再提供 Claude Agent SDK；`POST /api/agents` 带 `method: container` 时在任何作业开始前返回 `409 features.claude_only_disabled`；
-- Studio 的对话抽屉不显示 AI 修复按钮；`GET /api/generate-code/status` 返回 `{"available": false, "disabled": true}`，`POST /api/fix-code/stream` 返回 409；
 - 技能实验室从 V2 侧栏、V3 导航栏和两个 ⌘K 面板中移除；所有 `/api/skill-lab/*` 路由返回 409，直接用网址打开时页面会说明原因。
 
-`GET /api/models/defaults` 以 `claude_only_features_enabled` 带上这个开关，所以后端重启后控制台随之变化，无需重新构建前端。已有的容器 Agent 仍可查看、调用和删除。其他模型行（平台模型、评审回退、Studio 兜底、提示词优化等）也要改成账号能调用的模型；这个开关本身不改任何模型。
+`GET /api/models/defaults` 以 `claude_only_features_enabled` 带上这个开关，所以后端重启后控制台随之变化，无需重新构建前端。已有的容器 Agent 仍可查看、调用和删除。其他模型行（平台模型、评审回退、提示词优化等）也要改成账号能调用的模型；这个开关本身不改任何模型。
 
 ### 模型设置页
 
 管理员在控制台里切换：**admin → 配置 → 模型设置**（V3；英文界面为 Configuration → Models）。每个配置项一行，显示当前模型和它的来源（`default` 默认值、`config` 即 `launchpad.yaml`、`env` 环境变量、`console` 控制台）。
 
 1. 在下拉框里选一个模型。下拉框列出账号所在 Region 提供的文本模型（推理配置与按需基础模型）。“提供”不等于“有权调用”，所以：
-2. 点 **测试**，用这个模型做一次真实的、很小的 Converse 调用。两个评审模型行还会跑 AgentCore Evaluations 的接受探测：用这个评审模型建一个临时的 `zz_probe_…` 评估器，再把它删掉。模拟用户（actor）行会检查强制工具选择；其余驱动工具调用的行（新建 Agent 默认、架构助手、架构师、Studio 兜底）会多做一项 `tool_use` 检查。
+2. 点 **测试**，用这个模型做一次真实的、很小的 Converse 调用。两个评审模型行还会跑 AgentCore Evaluations 的接受探测：用这个评审模型建一个临时的 `zz_probe_…` 评估器，再把它删掉。模拟用户（actor）行会检查强制工具选择；其余驱动工具调用的行（新建 Agent 默认、架构助手、架构师）会多做一项 `tool_use` 检查。
 3. 点 **保存**，选择写入账本（`platform_settings` 表）并立即作用于正在运行的后端，无需重启。
 4. 点 **恢复默认**，删除控制台上的选择，这一行退回环境变量、`launchpad.yaml` 或默认值。
 
@@ -713,7 +591,7 @@ sudo "$(command -v uv)" run --no-sync python ../scripts/switch_models.py \
 - `--env-file <路径>` 写到别处，例如在笔记本上用目标账号的凭证运行时。
 - `--no-sync` 让 root 运行时不去重新同步服务用户拥有的后端 venv。退出码 0 表示每个可切换的配置项都选好了，2 表示有配置项（或评估器更新）找不到能用的模型，1 表示用法、凭证或写文件出错。
 
-2026-10-12 在 us-east-1 实测：AgentCore Evaluations 接受 `global.zai.glm-5.3` 作为评审模型（GPT-6 Sol、Claude Sonnet 5.5、Kimi K3、DeepSeek R1 也接受）。模拟 OpenAI 与 Anthropic 都不可用时，脚本给平台、评审、架构助手、架构师、actor、Studio 兜底和提示词优化默认值都选了 `global.zai.glm-5.3`，评审回退选了 `deepseek.v3.2`，反思清单为 `global.zai.glm-5.3`、`deepseek.v3.2`、`global.moonshotai.kimi-k3`、`moonshotai.kimi-k2.5`，并把 Claude Agent SDK、codegen 和三个 Skill Lab 配置项报告为 `UNAVAILABLE`。
+2026-10-12 在 us-east-1 实测：AgentCore Evaluations 接受 `global.zai.glm-5.3` 作为评审模型（GPT-6 Sol、Claude Sonnet 5.5、Kimi K3、DeepSeek R1 也接受）。模拟 OpenAI 与 Anthropic 都不可用时，脚本给平台、评审、架构助手、架构师、actor 和提示词优化默认值都选了 `global.zai.glm-5.3`，评审回退选了 `deepseek.v3.2`，反思清单为 `global.zai.glm-5.3`、`deepseek.v3.2`、`global.moonshotai.kimi-k3`、`moonshotai.kimi-k2.5`，并把 Claude Agent SDK 和三个 Skill Lab 配置项报告为 `UNAVAILABLE`。
 
 ### 实测过的替代模型：DeepSeek 与 Kimi
 
@@ -732,7 +610,7 @@ sudo "$(command -v uv)" run --no-sync python ../scripts/switch_models.py \
 
 “全部”指所有不限定 Claude 或 OpenAI 的配置项。推理块没有影响：平台只读取响应里的文本块，推理内容会被忽略。
 
-**不支持工具调用的模型不能用于需要工具的配置项。** 新建 Agent 默认、架构助手、架构师、actor 和 Studio 兜底这几个配置项驱动的是会调用工具的 Agent，后端会以 `models.no_tool_use` 拒绝不支持工具调用的模型（例如 DeepSeek R1）。在模型设置页上，这几行的 **测试** 会多做一项 `tool_use` 检查（actor 那一行改为检查强制工具选择）。
+**不支持工具调用的模型不能用于需要工具的配置项。** 新建 Agent 默认、架构助手、架构师和 actor 这几个配置项驱动的是会调用工具的 Agent，后端会以 `models.no_tool_use` 拒绝不支持工具调用的模型（例如 DeepSeek R1）。在模型设置页上，这几行的 **测试** 会多做一项 `tool_use` 检查（actor 那一行改为检查强制工具选择）。
 
 **价格**（每百万输入 / 输出 token，Standard 按需，美国东部（弗吉尼亚北部），2026-10-12，已写入后端价格表 `model_prices`）：取自 [Bedrock 价格页](https://aws.amazon.com/bedrock/pricing/)，并与 AWS Price List API 交叉核对：DeepSeek V3.2 $0.62 / $1.85，Kimi K2.5 $0.60 / $3.00，Kimi K2 Thinking $0.60 / $2.50。价格页上没有、取自 Price List API 的：DeepSeek V3.1 $0.58 / $1.68（us-west-2），DeepSeek R1 $1.35 / $5.40，Kimi K3 global $3.00 / $15.00（缓存读 $0.30、缓存写 $3.75），Kimi K3 US 推理配置 $3.30 / $16.50（$0.33 / $4.125）。GPT-6 Sol 两处都没有，按其[模型卡片](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html)定价（短上下文 ≤ 272K）：global 推理配置 $2.00 / $10.00（缓存读 $0.20、缓存写 $2.50），US 推理配置与 Mantle 区域内 $2.20 / $11.00（$0.22 / $2.75），因此默认评审不再显示为未定价。Amazon Ergo-1.0（re:Invent 2026，只能通过推理配置调用）按其[模型卡片](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)定价（2026-12-02 读取）：global 推理配置 $1.00 / $3.00（缓存读 $0.03、缓存写 $1.25），US 推理配置 $1.10 / $3.30（$0.033 / $1.375）。
 
@@ -761,7 +639,7 @@ sudo systemctl restart launchpad-backend
 
 ### 不能换成其他家族的功能
 
-有些功能被它运行所在的 SDK 或 CLI 绑定在某一个模型家族上。没有 Anthropic 权限的账号里，无论怎么设置，下面这些都不可用：**Claude Agent SDK** 部署方式、**Studio AI Fix**（codegen）、Skill Lab 的 `claude_code_exec` 目标和走 claude CLI 的评审。没有 OpenAI 权限时，走 codex 的评审不可用，Skill Lab 的 `codex_exec` 目标只能用 Kimi（`global.moonshotai.kimi-k3`）。Skill Lab 评审需要这两家之一。
+有些功能被它运行所在的 SDK 或 CLI 绑定在某一个模型家族上。没有 Anthropic 权限的账号里，无论怎么设置，下面这些都不可用：**Claude Agent SDK** 部署方式、Skill Lab 的 `claude_code_exec` 目标和走 claude CLI 的评审。没有 OpenAI 权限时，走 codex 的评审不可用，Skill Lab 的 `codex_exec` 目标只能用 Kimi（`global.moonshotai.kimi-k3`）。Skill Lab 评审需要这两家之一。
 
 ### 换评审模型会改变分数
 

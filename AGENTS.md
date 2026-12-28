@@ -61,14 +61,15 @@ productive here. The per-feature detail lives in `docs/architecture.md` (and, in
 checkout that has them, the local-only Trellis specs under `.trellis/spec/launchpad/`).
 
 - **Four creation methods, one pipeline.** 方式A (Claude Agent SDK → ARM64 container),
-  方式B (managed Harness, no build), 方式C (Strands Studio canvas), `byoc` (member-
-  uploaded code zip / Dockerfile context / existing ECR image), plus `zip_runtime`,
+  方式B (managed Harness, no build), 方式C (`zip_runtime`: a generated Strands agent),
+  and `byoc` (member-uploaded code zip / Dockerfile context / existing ECR image)
   all converge into the ordered stages `generate → package → provision → deploy →
   register` in `backend/app/deployer/pipeline.py`. Each method registers one callable
   per stage (or omits it) via `register_method()`; the method modules
   (`deployer/harness.py`, `zip_runtime.py`, `container.py`, `byoc.py`) are imported
   **for their side effects** in `app/main.py`, so a new method must be imported there
-  to exist.
+  to exist. Method `studio` (the retired Strands Studio canvas) stays registered for the
+  agents that exist; `POST /api/agents` refuses it (docs/studio-integration.md).
 
 - **Deploy is an async, resumable job.** `POST /api/agents` returns `202` with a
   `job_id`; the job runs on a background thread, persisting per-stage status onto the
@@ -147,7 +148,7 @@ the same backend, both routed in `src/App.tsx`:
   Registry, Knowledge Bases, AWS Context (Agent Contexts), COA Context (Legacy), Skill
   Lab, Chat, Observability, Memory, Governance, Users, Workspaces, Connections,
   Announcements, Videos. New UI work lands here.
-- **Classic** — the original routes (`/agents`, `/create/studio`, `/registry`, `/chat`,
+- **Classic** — the original routes (`/agents`, `/registry`, `/chat`,
   `/evaluation`, …). Once V2 is chosen (`lib/ui-version.ts` / `useUiVersion()`), they
   render inside `<V2Shell classic />`, and classic URLs that have a native V2 page
   redirect to it, so cross-module links work in both consoles.

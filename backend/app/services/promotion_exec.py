@@ -57,7 +57,7 @@ from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import agent_names, release_gates
+from app.services import agent_names, release_gates, studio_agents
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
@@ -345,7 +345,8 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
         from app.schemas.agent import AgentSpec
 
         try:
-            AgentSpec.model_validate(resolution.spec)
+            # a Studio agent's code must exist and name its models here too, before a build
+            studio_agents.require_publishable(AgentSpec.model_validate(resolution.spec))
         except Exception as exc:
             raise StageFailed(f"the mapped spec is not valid: {exc}") from exc
         # agent names are unique across the whole target workspace, so the holder is

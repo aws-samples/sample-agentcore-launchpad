@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
@@ -43,8 +43,10 @@ from app.schemas.agent import (
     ConvertRequest,
     InvokeRequest,
     InvokeResponse,
+    NetworkProfileRef,
     RuntimeImportRequest,
     display_name_of,
+    exact_model_ids,
 )
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
 from app.services import (
@@ -74,6 +76,7 @@ from app.services import (
     resource_traces,
     runtime_logs,
     snapshots,
+    studio_agents,
 )
 from app.services import delegation as delegation_service
 from app.services import inbound_auth as inbound_auth_service
@@ -105,7 +108,12 @@ logger = logging.getLogger("launchpad.agents")
 
 router = APIRouter(prefix="/api", tags=["agents"])
 
-SUPPORTED_METHODS = {"harness", "zip_runtime", "container", "studio", "byoc"}
+# Creation methods a NEW agent may use. "studio" (the retired Strands Studio canvas) stays a
+# valid method of the agents that exist: they are read, invoked, evaluated, released,
+# re-published and deleted like any Runtime agent, but no new one is created.
+SUPPORTED_METHODS = {"harness", "zip_runtime", "container", "byoc"}
+# what to use instead, best fit first (the console's copy names the same three)
+STUDIO_ALTERNATIVES = ("zip_runtime", "byoc", "harness")
 BYOC_PYTHON_VERSIONS = set(get_args(ByocPythonVersion))
 
 
@@ -129,7 +137,7 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         # an error stored before errors were masked may quote an address
         "error": url_credentials.mask_text(
             agent.error or "", url_credentials.spec_addresses(agent.spec)) or None,
-        "spec": url_credentials.mask_spec(agent.spec),
+        "spec": studio_agents.hide_keys(url_credentials.mask_spec(agent.spec)),
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.
         "system": system_agents.system_projection(agent),
@@ -471,6 +479,20 @@ def create_agent(
     )
 
 
+def _refuse_studio_create(spec: AgentSpec) -> None:
+    """422 ``agent.studio_retired`` for a new canvas agent, before any lookup or row."""
+    if spec.method != studio_agents.METHOD:
+        return
+    raise AppError(
+        "agent.studio_retired",
+        "the Strands Studio canvas is retired and creates no new agents — use "
+        "'zip_runtime' (a generated Strands agent), 'byoc' (your own Strands code, e.g. "
+        "a Graph or Swarm) or 'harness' (managed, no code) instead",
+        {"method": spec.method, "use": list(STUDIO_ALTERNATIVES)},
+        status_code=422,
+    )
+
+
 def start_create(
     db: Session, ws: WorkspaceScope, spec: AgentSpec, *, request: Request,
     creator: Creator | None, viewer: Viewer = Viewer.ALL,
@@ -482,6 +504,7 @@ def start_create(
     its quota and monthly budget. ``request`` carries that project (body project_id
     or X-Project) and the caller's identity. ``viewer`` decides which KB / memory
     pins the caller may use and whether a name holder's id is disclosed."""
+    _refuse_studio_create(spec)
     # the business project the agent is filed under (body project_id or X-Project),
     # validated before anything else — it becomes the request's project from here on
     project_id = agent_project.resolve_agent_project(
@@ -873,6 +896,8 @@ def get_agent(
     )
     out = _agent_out(agent)
     out["deployments"] = [_deployment_out(d) for d in deployments]
+    if agent.method == studio_agents.METHOD:
+        out["studio"] = studio_agents.publish_view(agent.spec or {})
     return out
 
 
@@ -1148,6 +1173,93 @@ def redeploy_agent(
     # whether `env` was stated
     spec = _keep_converted_env(spec, agent.spec or {})
     spec = _with_hidden_credentials(ws, viewer, spec, agent.spec)
+    return _redeploy_spec(db, ws, request, viewer, agent, spec)
+
+
+ProviderKey = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
+
+
+class StudioProviderKeys(BaseModel):
+    """The keys the canvas took on its nodes, by the environment variable the generated
+    code reads. A key left out stays as stored."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    OPENAI_API_KEY: ProviderKey | None = None
+    BEDROCK_API_KEY: ProviderKey | None = None
+
+
+class StudioRedeploy(BaseModel):
+    """What may change without the canvas; everything left out stays as stored."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    # `{"profile_id": …}`, or null for the public network
+    network: NetworkProfileRef | None = None
+    provider_keys: StudioProviderKeys = Field(default_factory=StudioProviderKeys)
+    # Bedrock model ids the stored code calls but does not show (`studio.unresolved`);
+    # replaces the ones named before, and null forgets them
+    allowed_models: list[str] | None = Field(default=None, max_length=20)
+
+
+@router.post("/agents/{agent_id}/studio-redeploy", status_code=202)
+def redeploy_studio_agent(
+    agent_id: str,
+    body: StudioRedeploy,
+    request: Request,
+    db: Session = Depends(get_db),
+    ws: WorkspaceScope = Depends(require_workspace),
+    viewer: Viewer = Depends(require_viewer),
+) -> dict[str, Any]:
+    """Re-publish a Studio agent's stored code, unchanged.
+
+    The canvas that wrote the code is retired, so nobody has a copy to send: the server
+    takes the stored spec and applies only what this body names. An ordinary redeploy
+    otherwise, with the same guards."""
+    agent = _redeployable(db, ws, agent_id, viewer)
+    if agent.method != studio_agents.METHOD:
+        raise AppError(
+            "agent.not_studio",
+            "only an agent built on the Strands Studio canvas is re-published this way",
+            {"method": agent.method},
+            status_code=422,
+        )
+    stored = agent.spec or {}
+    changes: dict[str, Any] = {}
+    if keys := body.provider_keys.model_dump(exclude_none=True):
+        changes["env"] = {**(stored.get("env") or {}), **keys}
+    if "network" in body.model_fields_set:
+        changes["network"] = body.network.model_dump() if body.network else None
+    if "allowed_models" in body.model_fields_set:
+        try:
+            changes["allowed_models"] = exact_model_ids(body.allowed_models or []) or None
+        except ValueError as exc:
+            raise AppError(
+                "agent.studio_model_invalid", url_credentials.mask_text(str(exc)), status_code=422
+            ) from exc
+    try:
+        spec = AgentSpec.model_validate({**stored, **changes})
+    except ValidationError as exc:
+        raise AppError(
+            "agent.stored_spec_invalid",
+            "the stored settings of this agent do not pass today's checks: "
+            + "; ".join(dict.fromkeys(
+                url_credentials.mask_text(error["msg"]) for error in exc.errors())),
+            # a message may quote a dependency's address
+            {"errors": url_credentials.mask_value(exc.errors(
+                include_url=False, include_context=False, include_input=False
+            ))},
+            status_code=422,
+        ) from exc
+    return _redeploy_spec(db, ws, request, viewer, agent, spec)
+
+
+def _redeploy_spec(
+    db: Session, ws: WorkspaceScope, request: Request, viewer: Viewer, agent: Agent,
+    spec: AgentSpec,
+) -> dict[str, Any]:
+    """The checks a request's spec passes on its way to `republish_agent`."""
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1294,6 +1406,11 @@ def _start_redeploy(
     note: str | None = None,
     viewer: Viewer = Viewer.ALL,
 ) -> dict[str, Any]:
+    # every re-publish of a Studio agent — redeploy, inbound auth, rollback — ships its
+    # stored code: it must exist, and its models must be known before the role is written
+    studio_agents.require_publishable(spec)
+    spec = studio_agents.drop_replaced_node_keys(spec, agent.spec or {})
+    studio_agents.refuse_masked_keys(spec)
     spec = AgentSpec.model_validate(carry_runtime_config(spec.model_dump(), agent.spec or {}))
     # the CPU architecture is fixed at create (AWS cannot change it; never recreated)
     cpu_architecture_gate(context_for_workspace(agent.workspace_id), spec,
@@ -1379,7 +1496,8 @@ def diff_agent_snapshots(
     return {
         "from": snapshots.snapshot_out(before, with_spec=False),
         "to": snapshots.snapshot_out(after, with_spec=False),
-        "changes": snapshots.shown_changes(before.spec or {}, after.spec or {}),
+        "changes": studio_agents.hide_changes(
+            snapshots.shown_changes(before.spec or {}, after.spec or {}), agent.spec or {}),
     }
 
 

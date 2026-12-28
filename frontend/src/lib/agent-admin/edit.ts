@@ -1,21 +1,20 @@
-/** Which editor an agent opens in: the Studio canvas, the preset configure flow, or the re-publish wizard. */
-export type EditKind = "canvas" | "preset" | "wizard";
+/** Which page changes an agent: the settings page of a Studio agent (its canvas is retired),
+ *  the preset configure flow, or the re-publish wizard. */
+export type EditKind = "studio" | "preset" | "wizard";
 
 type EditTarget = { id: string; method: string; system?: unknown };
 
 export function editKind(agent: EditTarget): EditKind {
-  if (agent.method === "studio") return "canvas";
+  if (agent.method === "studio") return "studio";
   if (agent.system) return "preset";
   return "wizard";
 }
 
-/** Where editing an agent happens: the Studio canvas for a canvas-built agent,
- *  the preset configure flow (classic page) for a system preset, else the native
- *  V2 `?view=edit` re-publish wizard (hosted inside V3 when V3 is on). */
+/** Where editing an agent happens: the preset configure flow (classic page) for a system
+ *  preset, else the native V2 `?view=edit` page (hosted inside V3 when V3 is on) — the
+ *  re-publish wizard, or for a Studio agent its read-only settings page. */
 export function editPath(agent: EditTarget): string {
   switch (editKind(agent)) {
-    case "canvas":
-      return `/create/studio?agent=${agent.id}`;
     case "preset":
       return `/agents/${agent.id}/edit`;
     default:

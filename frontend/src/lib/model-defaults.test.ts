@@ -30,12 +30,6 @@ import { defaultModelFor, isCustomModelId, modelOptionsFor, specDefaultModelId }
 import { setActiveRegion } from "./regions";
 import { proposalDefaultModel, proposalDraftFrom } from "./assistant";
 import { defaultModelForMethod } from "./agent-spec";
-import {
-  newAgentModel,
-  setStudioModelContext,
-  studioBedrockModels,
-  studioFallbackModelId,
-} from "../studio/lib/models";
 
 // An account with neither OpenAI nor Anthropic: the operator moved every role.
 const CONFIGURED: ModelDefaults = {
@@ -46,7 +40,6 @@ const CONFIGURED: ModelDefaults = {
   assistant_model_id: "global.zai.glm-5.3",
   agent_default_model_id: "us.amazon.nova-pro-v1:0",
   claude_sdk_model_id: "global.anthropic.claude-sonnet-4-6",
-  studio_fallback_model_id: "us.amazon.nova-lite-v1:0",
 };
 
 afterEach(() => {
@@ -54,7 +47,6 @@ afterEach(() => {
   resetModelDefaultsForTests();
   resetModelCatalogForTests();
   setActiveRegion(null);
-  setStudioModelContext({});
 });
 
 describe("model defaults loader", () => {
@@ -261,7 +253,7 @@ describe("DeepSeek / Kimi", () => {
     expect(judgeModelOptions(null, null, [])).toEqual(expect.arrayContaining([R1, ...KIMI_DEEPSEEK_TOOLS]));
   });
 
-  it("tool pickers (agents, actor, Studio) offer them without R1", () => {
+  it("tool pickers (agents, actor) offer them without R1", () => {
     setActiveRegion("us-west-2");
     const agents = modelOptionsFor("bedrock").map((o) => o.model_id);
     expect(agents).toEqual(expect.arrayContaining(KIMI_DEEPSEEK_TOOLS));
@@ -270,9 +262,6 @@ describe("DeepSeek / Kimi", () => {
     const actors = actorModelOptions(null, null, [R1]);
     expect(actors).toEqual(expect.arrayContaining(KIMI_DEEPSEEK_TOOLS));
     expect(actors).not.toContain(R1);
-    const studio = studioBedrockModels().map((m) => m.model_id);
-    expect(studio).toEqual(expect.arrayContaining(KIMI_DEEPSEEK_TOOLS));
-    expect(studio).not.toContain(R1);
   });
 
   it("DeepSeek V3.1 is offered in us-west-2 only", () => {
@@ -295,24 +284,6 @@ describe("DeepSeek / Kimi", () => {
     expect(agents).not.toContain("us.acme.no-tools-v1");
     expect(actorModelOptions(null, null)).not.toContain("us.acme.no-tools-v1");
     expect(judgeModelOptions(null, null)).toContain("us.acme.no-tools-v1");
-  });
-});
-
-describe("Studio model context", () => {
-  it("uses the configured fallback and new-agent model, and offers the catalog", () => {
-    setStudioModelContext({
-      fallbackModelId: "us.amazon.nova-lite-v1:0",
-      newAgentModelId: "us.amazon.nova-pro-v1:0",
-      catalog: [{ model_id: "us.deepseek.r1-v1:0", model_name: "DeepSeek R1" }],
-    });
-    expect(studioFallbackModelId()).toBe("us.amazon.nova-lite-v1:0");
-    expect(newAgentModel().model_id).toBe("us.amazon.nova-pro-v1:0");
-    const ids = studioBedrockModels().map((m) => m.model_id);
-    expect(ids.slice(0, 2)).toEqual(["us.amazon.nova-pro-v1:0", "us.amazon.nova-lite-v1:0"]);
-    expect(ids).toContain("us.deepseek.r1-v1:0");
-    expect(new Set(ids).size).toBe(ids.length);
-    setStudioModelContext({});
-    expect(studioFallbackModelId()).toBe(STATIC_MODEL_DEFAULTS.studio_fallback_model_id);
   });
 });
 

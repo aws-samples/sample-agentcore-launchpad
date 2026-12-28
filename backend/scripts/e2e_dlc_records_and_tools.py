@@ -19,25 +19,15 @@ where that is safe, and no AWS writes anywhere. Covers, in order:
        * ``GET /api/release-records/{id}`` — one record, consistent with the list.
      Nothing here is created, approved, revoked or signed.
 
-  2. Studio codegen: ``GET /api/generate-code/status`` (there is no ``POST
-     /api/generate-code`` — the generate pipeline was dropped; status gates the Fix
-     button) and ``POST /api/fix-code/stream`` (AI-fix SSE) with a minimal canvas and a
-     deliberately broken snippet — one model call, and the stream reports a backend
-     outage as an ``error`` event rather than a broken response, so an unavailable
-     backend is a SKIP, not a FAIL.
-
-  3. Tool surfaces: list ``/api/gateway-tools/lambda``, ``/api/gateway-tools/external``,
+  2. Tool surfaces: list ``/api/gateway-tools/lambda``, ``/api/gateway-tools/external``,
      ``/api/custom-tools/approvals`` and ``/api/custom-tools/sandbox``. The custom-tool
      approval is ledger-only (no AWS deploy), so it gets a check → approve → list →
      delete cycle on an ``e2e-`` object. Lambda / external gateway-tool creation would
-     deploy to the shared Gateway, so those are list-only. ``/api/execute`` is the
-     studio local-exec endpoint — refused in prod (``studio.exec.disabled``); SKIP with
-     a note there, and ``/api/custom-tools/check`` is the sandboxed, side-effect-free
-     code path that is exercised instead. ``/api/mcp-servers`` and ``/api/agent-skills``
-     have no plain list route and no ledger-only create (import needs S3 staging); noted
-     and skipped.
+     deploy to the shared Gateway, so those are list-only. ``/api/mcp-servers`` and
+     ``/api/agent-skills`` have no plain list route and no ledger-only create (import
+     needs S3 staging); noted and skipped.
 
-  4. Negatives: a plain member (biz-owner) and sme get 403 on admin-only routes the
+  3. Negatives: a plain member (biz-owner) and sme get 403 on admin-only routes the
      route policy marks ADMIN (``/api/costs``, ``/api/users``, ``/api/audit``,
      ``PUT /api/custom-tools/sandbox``).
 
@@ -52,7 +42,6 @@ check and a final ``RESULT: <n> passed, <m> failed``; exits non-zero on any fail
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 import time
@@ -248,70 +237,7 @@ def dlc_records(admin: httpx.Client) -> None:
     check("release_records.get_missing_404", res.status_code == 404, code(res))
 
 
-# ── 2. Studio codegen (generate-code status + fix-code) ──────────────────────────
-
-
-def codegen(admin: httpx.Client) -> None:
-    hp = {"X-Project": PROJECT}
-    res = admin.get("/api/generate-code/status", headers=hp)
-    status = body(res)
-    available = bool(status.get("available"))
-    check("codegen.status", res.status_code == 200 and "available" in status,
-          f"{code(res)} backend={status.get('backend')} available={available} "
-          f"reason={str(status.get('reason'))[:60]!r}")
-    if status.get("disabled"):
-        skip("fix_code.stream", "AI fix is turned off in this deployment")
-        return
-
-    # a minimal single-node canvas + a deliberately broken snippet (one model call).
-    # the fix-code stream frames a backend outage as an `error` event and still closes
-    # cleanly, so we PASS on a clean terminal stream and SKIP if the backend is down.
-    broken = "def handler(event)\n    return 'missing colon'\n"  # SyntaxError on purpose
-    flow = {
-        "nodes": [{"id": "n1", "type": "agent",
-                   "data": {"label": "e2e", "model": "", "system_prompt": "x"},
-                   "position": {"x": 0, "y": 0}}],
-        "edges": [],
-    }
-    payload = {"code": broken, "error": "SyntaxError: invalid syntax (line 1)",
-               "flow_data": flow, "graph_mode": False}
-    events: list[str] = []
-    saw_error = saw_done = saw_end = False
-    err_message = ""
-    try:
-        with admin.stream("POST", "/api/fix-code/stream", json=payload,
-                          headers=hp, timeout=180) as res:
-            if res.status_code != 200:
-                check("fix_code.stream", False, code(res))
-                return
-            event = None
-            for line in res.iter_lines():
-                if line.startswith("event:"):
-                    event = line[6:].strip()
-                    events.append(event)
-                    saw_error = saw_error or event == "error"
-                    saw_done = saw_done or event == "done"
-                    saw_end = saw_end or event == "end"
-                elif line.startswith("data:") and event == "error":
-                    try:
-                        err_message = json.loads(line[5:]).get("message", "")
-                    except ValueError:
-                        pass
-    except (httpx.HTTPError, RuntimeError) as exc:
-        check("fix_code.stream", False, f"{type(exc).__name__}: {exc}"[:160])
-        return
-
-    if saw_error and not saw_done and ("unavailable" in err_message.lower()
-                                       or not available):
-        skip("fix_code.stream", f"coding-agent backend unavailable: {err_message[:80]!r}")
-        return
-    # a healthy stream reaches a terminal frame (done and/or the always-sent end)
-    check("fix_code.stream", saw_done or saw_end,
-          f"events={events[:8]} done={saw_done} end={saw_end} "
-          f"error={saw_error} msg={err_message[:60]!r}")
-
-
-# ── 3. tool surfaces ─────────────────────────────────────────────────────────────
+# ── 2. tool surfaces ─────────────────────────────────────────────────────────────
 
 
 def tool_surfaces(admin: httpx.Client) -> None:
@@ -384,24 +310,12 @@ def tool_surfaces(admin: httpx.Client) -> None:
           deleted and not any(a.get("code_hash") == code_hash for a in after),
           f"{code(dele)} gone={not any(a.get('code_hash') == code_hash for a in after)}")
 
-    # /api/execute: studio local code-exec, refused in prod — the sandboxed, no-side-effect
-    # path is /api/custom-tools/check above. Try it; a prod refusal is the expected SKIP.
-    ex = admin.post("/api/execute", headers=hp, json={"code": "print('e2e')"})
-    ex_code = body(ex).get("code") if isinstance(body(ex), dict) else ""
-    if ex.status_code in (403, 404, 409) or ex_code == "studio.exec.disabled":
-        skip("execute", f"studio local exec disabled in this deployment ({code(ex)})")
-    else:
-        out = body(ex)
-        check("execute", ex.status_code == 200 and out.get("success") is True
-              and "e2e" in str(out.get("output", "")),
-              f"{code(ex)} success={out.get('success')} out={str(out.get('output'))[:40]!r}")
-
     # /api/mcp-servers and /api/agent-skills: no plain list route, no ledger-only create
     skip("mcp_servers.list", "no plain /api/mcp-servers list route; reviews are agent-scoped only")
     skip("agent_skills.create", "no list route; /api/agent-skills/import needs S3 staging (deploy)")
 
 
-# ── 4. negative permission checks ────────────────────────────────────────────────
+# ── 3. negative permission checks ────────────────────────────────────────────────
 
 
 def negatives(biz: httpx.Client, sme: httpx.Client) -> None:
@@ -450,7 +364,6 @@ def main() -> int:
     try:
         for leg in (
             lambda: dlc_records(admin),
-            lambda: codegen(admin),
             lambda: tool_surfaces(admin),
             lambda: negatives(biz, sme),
         ):

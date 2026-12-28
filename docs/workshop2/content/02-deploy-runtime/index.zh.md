@@ -32,12 +32,11 @@ Strands ZIP 生成的代码内置 config-bundle 契约和 ADOT 埋点，第 09 �
 
 1. 打开控制台的 `02 Agent 管理`。
 2. 页面顶部依次显示 `01 · 选择方式`、`02 · 配置`、`03 · 部署`。
-3. 选中 **Strands Studio** 卡片（角标 `ZIP 通道已上线`），点击 **下一步 ▸** 进入
-   `配置 — STRANDS · ZIP 快速通道`。**不要点击卡片里的 `打开 Strands Studio 画布`**，
-   那是拖拽画布通道，本实验走 ZIP 表单快速通道。
+3. 选中 **Strands** 卡片（角标 `ZIP 通道已上线`），点击 **下一步 ▸** 进入
+   `配置 — STRANDS · ZIP 快速通道`。
 
 ![创建方式选择](../static/images/02-create-methods.png)
-*图 2-1：创建方式选择页。本实验只使用 Strands Studio 的 ZIP 快速通道与托管 Harness。*
+*图 2-1：创建方式选择页。本实验只使用 Strands 的 ZIP 快速通道与托管 Harness。截图为旧版：该卡片当时名为 Strands Studio，画布入口已下线。*
 
 ## 2.2 配置 Agent
 

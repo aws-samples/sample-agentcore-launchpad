@@ -157,7 +157,7 @@ export function toolsModel(agent: Pick<AgentInfo, "method">, rawSpec: unknown): 
   const kits = (spec.toolkits ?? []) as Toolkit[];
   const toolkits = kits.map((kit) => ({ name: kit, tools: toolkitToolNames([kit]) }));
   const native = method === "harness" ? [...(spec.native_tools ?? [])] : [];
-  // a generated Strands runtime only: custom code (studio canvas, a converted
+  // a generated Strands runtime only: custom code (a Studio agent, a converted
   // bundle) decides its own tools, and a toolkit replaces the template's pair
   const generated = method === "zip_runtime" && !spec.code && !spec.code_bundle;
   const selected = spec.strands_tools ?? [];

@@ -17,7 +17,7 @@ Launchpad 由 React 控制台、FastAPI 后端和一套 CDK 共享基础设施�
 
 - **四种创建方式，共用一条部署流水线。** 用户可以选择**方式B（Managed Harness）**，
   通过模型、提示词、工具、技能和记忆创建 Harness，无需编写代码或构建产物；
-  选择**方式C（Strands Studio）**，在可视化画布中生成 Strands 代码；
+  选择**方式C（Strands）**，由平台按表单生成 Strands 代码；
   选择**方式A（其他 Agent SDK）**，自带 Agent SDK（目前为 Claude Agent
   SDK）并打包成 ARM64 容器镜像；也可以选择**自带代码（BYOC）**，上传自己编写的
   Agent 代码 zip 或 Dockerfile 构建上下文，或引用本账户私有 ECR 中的现有镜像，
@@ -150,8 +150,7 @@ curl -s -X POST localhost:8000/v1/agents/<AGENT_ID>/invoke \
 
 ## 启动与停止
 
-根目录的生命周期脚本把平台后端和前端作为一套本地服务管理。Strands Studio
-画布内置在平台控制台的 `/create/studio`。
+根目录的生命周期脚本把平台后端和前端作为一套本地服务管理。
 
 ### 后台开发模式
 
@@ -226,13 +225,13 @@ export LAUNCHPAD_AUTH_ALLOWED_EMAIL_DOMAINS='["your-company.com"]'   # 白名单
 |---|---|
 | `backend/` | FastAPI 后端：部署流水线、调用链、评估与优化、SQLite 台账 |
 | `backend/app/routers/` | 控制台 `/api` + 公开 `/v1` 接口 |
-| `backend/app/deployer/` | 统一流水线 + 各方式的阶段实现（harness、zip_runtime、container、studio、byoc） |
+| `backend/app/deployer/` | 统一流水线 + 各方式的阶段实现（harness、zip_runtime、container、byoc；studio 仅用于已有 Agent） |
 | `frontend/` | React 控制台（Vite）：Overview、Create Agent、Registry、Chat、Governance、Evaluation |
 | `infra/` | AWS CDK 应用：`launchpad-base` 共享栈 |
 | `start.py`、`stop.sh` | 后台本地服务生命周期、健康检查、PID 归属与日志 |
 | `scripts/` | `bootstrap.py`、`teardown.py`、`dev.sh`、`verify.sh`、`i18n_check.py`、`i18n_zh_punct.py` |
 | `config/` | `launchpad.example.yaml`（已提交）；`launchpad.yaml`（生成、gitignored） |
-| `docs/` | 环境搭建、API、架构、故障排查、资源清理、Studio 集成 |
+| `docs/` | 环境搭建、API、架构、故障排查、资源清理 |
 
 ## 文档
 
@@ -245,7 +244,7 @@ export LAUNCHPAD_AUTH_ALLOWED_EMAIL_DOMAINS='["your-company.com"]'   # 白名单
 | [docs/troubleshooting.zh-CN.md](docs/troubleshooting.zh-CN.md) | 已验证的问题与耗时（[English](docs/troubleshooting.md)） |
 | [docs/teardown.zh-CN.md](docs/teardown.zh-CN.md) | 演示资源与共享基础设施清理（[English](docs/teardown.md)） |
 | [docs/cross-account-workspaces.md](docs/cross-account-workspaces.md) | 跨账号工作区：spoke 角色模板、StackSets、信任边界（English） |
-| [docs/studio-integration.md](docs/studio-integration.md) | Strands Studio（方式C）集成 |
+| [docs/studio-integration.md](docs/studio-integration.md) | 画布下线后已有的 Strands Studio Agent |
 | [docs/agent-runbook-dev.md](docs/agent-runbook-dev.md) | 面向 Agent 的运维手册：本地 dev 模式启动与验证 |
 | [docs/agent-runbook-prod.md](docs/agent-runbook-prod.md) | 面向 Agent 的运维手册：prod 模式启动（launcher + systemd）、更新流程、沙盒姿态 |
 

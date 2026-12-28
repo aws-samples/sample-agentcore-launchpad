@@ -107,7 +107,7 @@ export const V2_NAV: V2NavGroup[] = [
         icon: Bot,
         v2: true,
         business: true,
-        also: ["/agents", "/create/studio"],
+        also: ["/agents"],
       },
       // a member's remote coding repos, deployed through byoc; in the pared-down sidebar too
       { to: "/v2/coding", labelKey: "v2.nav.coding", icon: SquareTerminal, v2: true, business: true },

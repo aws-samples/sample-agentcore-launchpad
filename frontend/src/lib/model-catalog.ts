@@ -90,8 +90,8 @@ export function activeCatalogIds(): string[] {
 }
 
 /** Models known to refuse `toolConfig` (live-probed 2026-10-12): fine as a judge or
- *  for prompt optimisation, never offered where the model runs tools (agents, Studio
- *  nodes, proposals, the simulated user). */
+ *  for prompt optimisation, never offered where the model runs tools (agents,
+ *  proposals, the simulated user). */
 export const NO_TOOL_USE_MODEL_IDS: ReadonlySet<string> = new Set(["us.deepseek.r1-v1:0"]);
 
 /** False when the model is known not to accept tool use (static list or catalog flag). */

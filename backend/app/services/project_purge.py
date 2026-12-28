@@ -57,7 +57,7 @@ from app.core.project_scope import project_context
 from app.models.ledger import Agent, AuditEvent, Job, ReleaseBundle
 from app.models.platform_settings import PlatformSetting
 from app.models.projects import Project, ProjectMember, ProjectRole, ProjectWorkspace
-from app.services import access, release_export
+from app.services import access, release_export, studio_agents
 from app.services.audit import record_audit_event, record_structure_event
 
 logger = logging.getLogger(__name__)
@@ -170,7 +170,8 @@ def _models_by_table() -> dict[str, Any]:
 def _row_dict(table: Any, row: Any) -> dict[str, Any]:
     # an error or a note stored before they were masked may quote an address
     return {
-        c: url_credentials.mask_value(url_credentials.mask_specs(getattr(row, c)))
+        c: studio_agents.hide_keys_deep(
+            url_credentials.mask_value(url_credentials.mask_specs(getattr(row, c))))
         for c in table.c.keys() if not _SECRET_COLUMN.search(c)
     }
 
@@ -253,7 +254,7 @@ def build_export(db: Session, identity: Any, row: Project) -> dict[str, Any]:
                 "kind": "AgentSpec",
                 "metadata": {"name": agent.name, "id": agent.id, "method": agent.method,
                              "workspace_id": agent.workspace_id, "status": agent.status},
-                "spec": url_credentials.mask_spec(agent.spec or {}),
+                "spec": studio_agents.hide_keys(url_credentials.mask_spec(agent.spec or {})),
             })
         for bundle in db.scalars(select(ReleaseBundle).where(
             ReleaseBundle.project_id == row.id,

@@ -312,6 +312,13 @@ def _restore_servers(text: str, stored: str | None, known: list[str]) -> str:
     }, ensure_ascii=False, indent=2 if "\n" in text else None)
 
 
+def restore_code(code: str, stored: dict[str, Any]) -> str:
+    """The code sent for a canary candidate, or the ``stored`` spec's own when it is exactly
+    what is shown for it. Edited code has to hold the complete URL: put back into code that
+    may do something else with it, the password could be read out."""
+    return _same(code, stored.get("code"), spec_addresses(stored), "code")
+
+
 def restore_spec(
     spec: Any,
     stored: dict[str, Any] | None,
@@ -361,8 +368,8 @@ def restore_spec(
         if restored != values:
             update[field] = restored
 
-    # The canvas writes its code anew on every publish, so nothing there can be recognized as
-    # unchanged: a canvas agent has to be sent with the complete URL.
+    # A whole spec of a canvas agent has to be sent with the complete URL; its settings page
+    # sends only what changes (`studio-redeploy`).
     canvas = spec.method == "studio"
     for field in ("code", "studio_flow"):
         value = getattr(spec, field)

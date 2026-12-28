@@ -42,6 +42,7 @@ import { IntegrationCard } from "./agents/IntegrationCard";
 import { MountsCard } from "./agents/MountsCard";
 import { ReleaseCard } from "./agents/ReleaseCard";
 import { SnapshotsCard } from "./agents/SnapshotsCard";
+import { StudioAgentSettings } from "./agents/StudioAgentSettings";
 import { ToolsCard } from "./agents/ToolsCard";
 import { TryChat } from "./agents/TryChat";
 import { v2EditPath } from "./agents/classicUrl";
@@ -112,8 +113,8 @@ function AgentEdit({ id }: { id: string }) {
   const navigate = useNavigate();
   const [, setParams] = useSearchParams();
   const { data, error, reload } = useLoad(() => api.getAgent(id), `agent-edit:${id}`);
-  // canvas agents and system presets have their own editors
-  const elsewhere = data && (data.method === "studio" || data.system) ? editPath(data) : null;
+  // a system preset has its own editor
+  const elsewhere = data?.system ? editPath(data) : null;
   useEffect(() => {
     if (elsewhere) navigate(elsewhere, { replace: true });
   }, [elsewhere, navigate]);
@@ -131,6 +132,8 @@ function AgentEdit({ id }: { id: string }) {
       </>
     );
   if (!data || elsewhere) return <Spin />;
+  // the canvas is retired: its agents get a settings page over the stored code
+  if (data.method === "studio") return <StudioAgentSettings key={id} agent={data} />;
   const blocked = !EDITABLE_METHODS.includes(data.method)
     ? t("v2.agents.wizard.editUnsupported")
     : data.status === "deploying"
@@ -816,7 +819,7 @@ function AgentDetail({ id }: { id: string }) {
  *  read-only code view), `?view=new` (the creation wizard for Harness / Strands /
  *  other SDK / bring-your-own-code, with
  *  the classic `method=` / `gateway=` / `skill=` prefills) and `?view=edit&id=` (the
- *  same wizard as a re-publish editor); importing and the system presets open the
+ *  same wizard as a re-publish editor, or the settings page of a Studio agent); importing and the system presets open the
  *  classic flows inside the V2 shell. */
 export function V2Agents() {
   const [params] = useSearchParams();

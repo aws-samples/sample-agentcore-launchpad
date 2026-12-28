@@ -515,10 +515,11 @@ def review_promotion(
 
 
 # Spec fields whose VALUES never appear in a diff, only the fact that they changed:
-# `env` is where credentials end up, and inline code / BYOC coordinates are code. A
+# `env` is where credentials end up (a Studio flow's nodes repeat them), and inline code /
+# BYOC coordinates are code. A
 # reviewer needs to know they differ, not to read them in a review panel — and a diff is
 # exactly the kind of response that gets screenshotted, logged and pasted into tickets.
-REDACTED_DIFF_FIELDS = frozenset({"env", "code", "code_bundle", "byoc"})
+REDACTED_DIFF_FIELDS = frozenset({"env", "code", "code_bundle", "byoc", "studio_flow"})
 REDACTED = "‹hidden›"
 
 

@@ -1,9 +1,9 @@
 """The console features that run on Anthropic Claude models only.
 
-Three features drive Claude and nothing else: the Claude Agent SDK (``container``)
-creation method, Strands Studio's AI fix (the Claude Agent SDK coding agent) and Skill
-Lab (the ``claude`` CLI target and judge). An account that cannot invoke Claude on
-Bedrock turns them off with ``claude_only_features_enabled: false`` (env
+Two features drive Claude and nothing else: the Claude Agent SDK (``container``)
+creation method and Skill Lab (the ``claude`` CLI target and judge). An account that
+cannot invoke Claude on Bedrock turns them off with
+``claude_only_features_enabled: false`` (env
 ``LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false``). The console then hides them
 (``GET /api/models/defaults`` carries the flag) and their routes refuse with 409
 ``features.claude_only_disabled`` before any AWS call, so a direct API call cannot
@@ -19,14 +19,13 @@ from typing import Literal
 from app.core.config import get_settings
 from app.core.errors import AppError
 
-Feature = Literal["container", "ai_fix", "skill_lab"]
+Feature = Literal["container", "skill_lab"]
 
 # creation methods that drive Claude only
 CLAUDE_ONLY_METHODS: frozenset[str] = frozenset({"container"})
 
 _LABELS: dict[str, str] = {
     "container": "the Claude Agent SDK creation method",
-    "ai_fix": "Strands Studio AI fix",
     "skill_lab": "Skill Lab",
 }
 

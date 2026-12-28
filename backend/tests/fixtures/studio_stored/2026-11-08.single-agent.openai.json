@@ -1,0 +1,79 @@
+{
+ "name": "flow-agent",
+ "method": "studio",
+ "system_prompt": "Strands Studio generated agent",
+ "code": "from strands import Agent, tool\nfrom strands.models import BedrockModel, CacheConfig\nfrom strands_tools import calculator, file_read, file_write, shell, current_time, http_request, editor, retrieve\nimport json\nimport os\nimport asyncio\nimport argparse\nfrom strands.models.openai import OpenAIModel\n\nLAUNCHPAD_ATTACHMENT_CONTRACT = 'v1'\n\n# Assistant Agent Configuration\nassistant_agent_model = OpenAIModel(\n    client_args={\n        \"api_key\": os.environ.get(\"OPENAI_API_KEY\")\n    },\n    model_id=\"gpt-4o\",\n    params={\n        \"max_tokens\": 32000,\n    }\n)\n\nassistant_agent = Agent(\n    model=assistant_agent_model,\n    system_prompt=\"\"\"You are a helpful AI assistant that answers user questions clearly and concisely.\"\"\",\n    callback_handler=None\n)\n\n# Main execution\nasync def main(user_input_arg: str | list = None, messages_arg: str = None):\n    # Access the global variables\n    global assistant_agent\n    # User input from command-line arguments with priority: --messages > --user-input > default\n    if messages_arg is not None and messages_arg.strip():\n        # Parse messages JSON and pass full conversation history to agent\n        try:\n            messages_list = json.loads(messages_arg)\n            # Pass the full messages list to the agent\n            user_input = messages_list\n        except (json.JSONDecodeError, KeyError, TypeError):\n            user_input = \"Hello, how can you help me?\"\n    elif isinstance(user_input_arg, list):\n        user_input = user_input_arg\n    elif user_input_arg is not None and user_input_arg.strip():\n        user_input = user_input_arg.strip()\n    else:\n        # Default fallback when no input provided\n        user_input = \"Hello, how can you help me?\"\n    # Execute agent (sync execution)\n    response = assistant_agent(user_input)\n    print(str(response))\n    \n    return str(response)\n\nif __name__ == \"__main__\":\n    parser = argparse.ArgumentParser(description='Execute Strands Agent')\n    parser.add_argument('--user-input', type=str, help='User input prompt')\n    parser.add_argument('--messages', type=str, help='JSON string of conversation messages')\n\n    args = parser.parse_args()\n\n    user_input_param = args.user_input\n    messages_param = args.messages\n\n    asyncio.run(main(user_input_param, messages_param))",
+ "memory": {
+  "short_term": false,
+  "long_term": false
+ },
+ "studio_flow": {
+  "nodes": [
+   {
+    "id": "input-1001",
+    "type": "input",
+    "position": {
+     "x": 40,
+     "y": 120
+    },
+    "data": {
+     "label": "User Input",
+     "inputType": "user-prompt"
+    }
+   },
+   {
+    "id": "agent-2001",
+    "type": "agent",
+    "position": {
+     "x": 360,
+     "y": 100
+    },
+    "data": {
+     "label": "Assistant Agent",
+     "modelProvider": "OpenAI",
+     "systemPrompt": "You are a helpful AI assistant that answers user questions clearly and concisely.",
+     "maxTokens": 32000,
+     "streaming": false,
+     "modelId": "",
+     "modelName": "gpt-4o",
+     "baseUrl": "",
+     "apiKey": "sk-old-node-key"
+    }
+   },
+   {
+    "id": "output-3001",
+    "type": "output",
+    "position": {
+     "x": 720,
+     "y": 120
+    },
+    "data": {
+     "label": "Output"
+    }
+   }
+  ],
+  "edges": [
+   {
+    "id": "e-1001-2001",
+    "source": "input-1001",
+    "target": "agent-2001",
+    "sourceHandle": "output",
+    "targetHandle": "user-input"
+   },
+   {
+    "id": "e-2001-3001",
+    "source": "agent-2001",
+    "target": "output-3001",
+    "sourceHandle": "output",
+    "targetHandle": "input"
+   }
+  ],
+  "graphMode": false
+ },
+ "requirements": [
+  "strands-agents[openai]"
+ ],
+ "env": {
+  "OPENAI_API_KEY": "sk-old-node-key"
+ }
+}

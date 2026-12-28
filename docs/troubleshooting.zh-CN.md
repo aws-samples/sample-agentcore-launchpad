@@ -23,7 +23,7 @@ English: [troubleshooting.md](troubleshooting.md)
   **admin → 配置 → 模型设置** 里切换（选模型、**测试**、**保存**，立即生效）；或在
   主机上用 `scripts/switch_models.py` 探测账号，把能用的替代模型写进
   `/etc/launchpad-models.env`（见 [setup.zh-CN.md → 切换模型](setup.zh-CN.md#切换模型)）。
-  Claude Agent SDK、Studio AI Fix 和 Skill Lab 的 claude / codex 路径不能换成其他
+  Claude Agent SDK 和 Skill Lab 的 claude / codex 路径不能换成其他
   家族。换评审模型会改变评估分数。
 - **`make bootstrap` 停在 `UpdateTraceSegmentDestination`，报
   `AccessDeniedException: XRay does not have permission to call PutLogEvents on
@@ -170,8 +170,11 @@ English: [troubleshooting.md](troubleshooting.md)
 - **Vite 自动切换前端端口。** 若 `5173` 被占用,平台前端会落到 `5174`(或下一个
   空闲端口)。设置 `PLATFORM_UI_PORT` 可固定它。后端保持在 `8000`。此行为适用于
   `make dev`;`start.py` 使用严格端口,任一配置端口被占用时会在启动前失败。
-- **Studio 内置于控制台。** Strands Studio 画布位于 `/create/studio`;没有单独的
-  Studio 进程或端口。
+- **返回 `422 agent.studio_retired`，或 `/create/studio` 打开的是创建页。** Strands Studio
+  画布已下线。已有的 Studio 智能体照常运行；新建请用 Strands（`zip_runtime`）、自带代码（`byoc`）
+  或托管 Harness。见 [upgrade.zh-CN.md](upgrade.zh-CN.md#strands-studio-画布下线)。
+- **启动时出现 `Ignoring settings of removed features: …`。** 不影响使用：列出的是
+  `config/launchpad.yaml` 或环境变量里属于已移除功能的设置，删除即可。
 
 ## 治理
 

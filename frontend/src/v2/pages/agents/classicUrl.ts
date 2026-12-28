@@ -22,7 +22,7 @@ export function classicAgentNewToV2(search: string): string | null {
   return intent ? `/v2/agents?${next.toString()}` : null;
 }
 
-/** Where editing an agent happens in V2: the Studio canvas for a canvas-built agent,
- *  the preset configure flow (classic page, in the V2 shell) for a system preset,
- *  else the native `?view=edit` re-publish wizard. Shared with V3 (`lib/agent-admin`). */
+/** Where editing an agent happens in V2: the preset configure flow (classic page, in the
+ *  V2 shell) for a system preset, else the native `?view=edit` page. Shared with V3
+ *  (`lib/agent-admin`). */
 export const v2EditPath = editPath;

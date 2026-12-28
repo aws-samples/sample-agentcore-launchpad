@@ -29,7 +29,7 @@ const ROWS: { name: string; answers: Answers; primary: WayKey; alternative: WayK
   { name: "nothing + just trying → Harness, alt assistant", answers: { have: "nothing", use: "tools", dlc: "try" }, primary: "harness", alternative: "assistant", row: "try" },
   { name: "nothing + full DLC → Strands, alt Harness", answers: { have: "nothing", use: "tools", dlc: "full" }, primary: "strands", alternative: "harness", row: "full" },
   { name: "a requirement description → assistant, alt Strands", answers: { have: "brief" }, primary: "assistant", alternative: "strands", row: "brief" },
-  { name: "nothing + multi-agent flow → Studio, alt Strands", answers: { have: "nothing", use: "multi" }, primary: "studio", alternative: "strands", row: "multi" },
+  { name: "nothing + multi-agent flow → Strands, alt own code", answers: { have: "nothing", use: "multi" }, primary: "strands", alternative: "byoc", row: "multi" },
   { name: "existing code → BYOC", answers: { have: "code" }, primary: "byoc", alternative: null, row: "code" },
   { name: "agent-SDK code → other Agent SDK", answers: { have: "code", sdk: true }, primary: "sdk", alternative: null, row: "codeSdk" },
   { name: "an MCP server → MCP server", answers: { have: "mcp", use: "tool" }, primary: "mcp", alternative: null, row: "mcp" },
@@ -114,7 +114,6 @@ describe("wayHref", () => {
     expect(wayHref("mcp")).toBe("/v2/agents?view=new&method=byoc&protocol=mcp");
     expect(wayHref("byoc", { kb: true })).toBe("/v2/agents?view=new&method=byoc");
     expect(wayHref("import")).toBe("/agents/import");
-    expect(wayHref("studio")).toBe("/create/studio");
     expect(wayHref("assistant")).toBe("/v3/assistant");
   });
 });
@@ -155,7 +154,7 @@ describe("capability comparison", () => {
   });
 
   it("lights the column a way is built as", () => {
-    expect(capColumn("studio")).toBe("strands");
+    expect(capColumn("strands")).toBe("strands");
     expect(capColumn("mcp")).toBe("byoc");
     expect(capColumn("import")).toBeNull();
     expect(capColumn("harness")).toBe("harness");

@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../../auth/auth-context";
 import { ApiErrorDetail } from "../../components/ApiErrorDetail";
+import { isRetiredStudioLink } from "../../lib/agent-admin/studio";
 import { api, type AgentTemplateInfo } from "../../lib/api";
 import { useModelCatalog } from "../../lib/model-catalog";
 import { adoptModelDefault, useModelDefaultsArrival } from "../../lib/model-defaults";
@@ -210,6 +211,13 @@ export function V3Create() {
       <PageHead eyebrow={t("v3.create.eyebrow")} title={t("v3.create.title")} sub={t("v3.create.sub")} />
       {current && <Notice s={current.tier === "prod" ? "wait" : "info"}>{t("v3.ux.deployTarget", { name: current.name, region: current.region })}</Notice>}
       {!canDeploy && <Notice s="wait">{prodLock.title ?? t("v2.agents.noPermission")}</Notice>}
+
+      {isRetiredStudioLink(params) && (
+        <Notice s="info">
+          <span data-testid="studio-retired-notice">{t("studioRetired.createNotice")}</span>{" "}
+          <Link to="/v3/agents" className="v3-inline-link">{t("studioRetired.openList")}</Link>
+        </Notice>
+      )}
 
       {choosing ? <Chooser onSkip={skipChooser} /> : <>
       <div className="v3-chooser-reopen">

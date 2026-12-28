@@ -114,7 +114,7 @@
       "steps": {
         "create": {
           "title": "创建",
-          "body": "Claude Agent SDK、托管 Harness、Strands Studio 画布或自带代码。"
+          "body": "平台生成的 Strands 代码、Claude Agent SDK、托管 Harness 或自带代码。"
         },
         "deploy": {
           "title": "部署",
@@ -466,13 +466,12 @@
         "spec3": "部署约 30 秒",
         "assistant": "用架构助手设计"
       },
-      "studio": {
-        "badge": "ZIP 通道已上线 · Studio 已上线",
-        "title": "Strands Studio",
-        "desc": "平台原生拖拽式画布，支持单体、层级、图与蜂群拓扑。自动生成 Strands 代码，经 zip 快速通道部署。",
-        "spec2": "多 Agent 拓扑",
-        "spec3": "内置 config-bundle 与 ADOT",
-        "open": "打开 Strands Studio 画布"
+      "strands": {
+        "badge": "ZIP 通道已上线",
+        "title": "Strands",
+        "desc": "平台按本表单生成 Strands Agent，经 zip 快速通道部署。可以把其他 Agent 当工具调用，也可以通过 A2A 供其他 Agent 调用。",
+        "spec2": "内置工具 · 记忆 · 技能",
+        "spec3": "内置 config-bundle 与 ADOT"
       },
       "otherSdk": {
         "badge": "容器 · 约 6 分钟",
@@ -2406,6 +2405,13 @@
     "skill_lab.attachment_path_conflict": "某个生成的任务既声明了附件，又在同一路径内联定义了文件。",
     "skill_lab.snapshot_exists": "该作业已有不可变输入快照。",
     "agent.name_exists": "同名 Agent 已存在",
+    "agent.studio_retired": "Strands Studio 画布已下线，不能再创建新的智能体。请改用 Strands（平台生成代码）、自带代码（自己写的 Graph 或 Swarm）或托管 Harness。已有的 Studio 智能体不受影响。",
+    "agent.not_studio": "只有用 Strands Studio 画布创建的智能体才能这样重新部署。",
+    "agent.stored_spec_invalid": "这个智能体保存的设置不符合现在的校验规则。管理员可以用 scripts/migrate_pin_requirements.py 锁定它的依赖版本。",
+    "agent.studio_no_code": "这个 Studio 智能体没有保存代码，不能再次发布。",
+    "agent.studio_key_masked": "收到的是 ****** 这样的占位符，不是密钥。请填写真实的密钥；留空则保留已保存的密钥。",
+    "agent.studio_model_invalid": "请填写准确的 Bedrock 模型 ID 或 ARN，用逗号分隔。不接受模型名称和通配符。",
+    "agent.studio_models_unresolved": "无法从代码中读出这个 Studio 智能体调用的全部模型。请在它的设置页填写后重新部署。",
     "agent.project_required": "新智能体必须归属一个业务项目，请先选择项目。",
     "agent.project_not_found": "在这个工作空间中找不到该项目，或你不是该项目的成员。",
     "agent.project_mismatch": "所选项目与本次请求所在的项目不一致，请刷新页面后重新选择。",
@@ -2450,8 +2456,6 @@
     "validation.invalid_request": "请求校验失败",
     "auth.forbidden": "该操作需要管理员权限。",
     "auth.open_console_refused": "该控制台未配置认证，因此拒绝非本机请求。设置操作员密码以启用登录门禁。",
-    "studio.exec.disabled": "本部署已禁用本地代码执行。",
-    "studio.ai_fix.disabled": "本控制台已关闭 Studio 的 AI 修复。",
     "auth.route_unclassified": "该路由没有授权登记项——在补上之前一律拒绝。",
     "http.404": "资源不存在",
     "http.500": "服务器内部错误",
@@ -3036,6 +3040,7 @@
     "canary.already_running": "该 Agent 已有金丝雀正在运行。",
     "canary.candidate_empty": "候选版本必须有所改动。",
     "canary.candidate_invalid": "转换后的 Runtime 包缺少 main.py。",
+    "canary.candidate_models": "候选代码调用了智能体角色未授权的模型。请改为用这份代码重新部署该智能体。",
     "canary.dataset_required": "回放流量需要数据集。",
     "canary.dataset_unsupported": "该数据集不能作为金丝雀流量回放。",
     "canary.evaluator_categorical": "金丝雀比较的是数值分数——该评估器使用分类评分。",
@@ -3525,13 +3530,6 @@
     "sso.saml_metadata_changed": "身份提供方的元数据已变更——请重新加载。",
     "sso.saml_metadata_invalid": "SAML 元数据文档无效。",
     "sso.secret_unreadable": "无法解密已保存的客户端密钥（SSO 密钥已变更）——请重新填写客户端密钥。",
-    "studio.chat.code_update_failed": "更新对话代码失败。",
-    "studio.chat.send_failed": "发送消息失败。",
-    "studio.exec.docker_unavailable": "本地执行需要 Docker，但服务器上不可用。",
-    "studio.exec.interpreter_unavailable": "服务器上没有可用于本地执行的 Python 解释器。",
-    "studio.exec.user_unavailable": "服务器上未配置本地执行用户。",
-    "studio.session.create_failed": "创建对话失败。",
-    "studio.session.not_found": "未找到该对话。",
     "system_skill.not_a_preset": "该 Agent 不是这个系统预设。",
     "system_skill.not_installed": "该工作区未安装这个系统预设。",
     "system_skill.workspace_not_ready": "该工作区尚未就绪——请先完成初始化。",
@@ -4557,8 +4555,8 @@
     "pickAgent": "选择要做金丝雀的 Agent……",
     "candidatePrompt": "候选版本系统提示词",
     "candidatePromptPlaceholder": "编辑候选版本的系统提示词……",
-    "candidateCode": "候选版本代码（studio）",
-    "candidateCodePlaceholder": "编辑候选版本的 studio Agent 代码……",
+    "candidateCode": "候选版本代码（Studio 智能体）",
+    "candidateCodePlaceholder": "编辑候选版本的 Studio 智能体代码……",
     "candidateHint": "候选版本会基于该 Agent 当前的 spec 加上你下方的编辑铸造而成；在你执行推广之前，它只承接当前放量档位所分配的该 Agent 真实流量。",
     "versionFraming": "当前版本 v{{current}} → 候选版本 v{{candidate}}",
     "eligibilityHint": "只有活跃的 HTTP AgentCore Runtime Agent 可做金丝雀；禁用原因由后端能力合同统一提供。",
@@ -4844,333 +4842,6 @@
     "page": "第 {{page}} / {{pages}} 页",
     "perPage": "每页 {{size}}",
     "sizeLabel": "每页行数"
-  },
-  "studio": {
-    "head": {
-      "kicker": "Agent 管理 · Strands Studio",
-      "title": "Strands Studio",
-      "titleEdit": "编辑 {{name}}",
-      "editFallback": "Studio Agent",
-      "meta": "在画布上编排 Strands agent，再经统一流水线发布",
-      "publishingTitle": "正在发布 Agent",
-      "republishingTitle": "正在重新发布 {{name}}",
-      "publishingMeta": "经统一流水线部署"
-    },
-    "toolbar": {
-      "agents": "Agent 列表",
-      "rePublishChip": "重新发布 · {{name}}",
-      "generateCode": "生成代码",
-      "hideCode": "隐藏代码",
-      "clearCanvas": "清空画布",
-      "samples": "示例",
-      "publish": "发布",
-      "rePublish": "重新发布",
-      "localChat": "本地调试",
-      "debugDisabled": "请先修复代码生成错误再开始本地调试。",
-      "regen": "从画布重新生成",
-      "regenHint": "丢弃 AI 修复的代码，从画布重新生成。",
-      "publishDisabledNoNodes": "请至少添加一个节点"
-    },
-    "samples": {
-      "title": "示例画廊",
-      "sub": "可加载到画布上作为起点的预置流程。",
-      "basic": "基础",
-      "advanced": "进阶",
-      "level": {
-        "basic": "基础",
-        "advanced": "进阶"
-      },
-      "counts": "{{nodes}} 个节点 · {{edges}} 条连线",
-      "graphMode": "图模式",
-      "requiresSkill": "需要注册表技能：{{names}}",
-      "registerSkill": "注册技能",
-      "load": "加载",
-      "loaded": "已将示例「{{name}}」加载到画布。",
-      "openRegistry": "打开注册表",
-      "replaceTitle": "替换画布",
-      "replaceBody": "加载该示例将替换当前画布并清除已保存的草稿。是否继续？",
-      "replaceConfirm": "加载示例"
-    },
-    "noFlow": {
-      "notice": "该 Agent 由独立 Studio 创建，未存储画布图。请在下方搭建流程以启用重新发布；在此之前仅以只读方式展示当前已部署的代码。"
-    },
-    "readonly": {
-      "title": "已部署代码（只读）",
-      "sub": "搭建流程以重新生成并重新发布"
-    },
-    "published": {
-      "title": "Agent 已发布",
-      "sub": "Runtime 已运行并完成注册",
-      "openChat": "打开对话",
-      "backToAgents": "返回 Agent 列表"
-    },
-    "publish": {
-      "title": "发布 Agent",
-      "rePublishTitle": "重新发布 Agent",
-      "nameLabel": "名称",
-      "agentName": "Agent 名称",
-      "namePlaceholder": "studio-canvas-agent",
-      "nameRule": "仅限小写字母、数字和连字符；3–48 个字符，须以字母开头。",
-      "generatedCode": "生成的代码",
-      "codeStat": "{{chars}} 字符 · {{lines}} 行",
-      "extraReqs": "额外依赖",
-      "none": "无",
-      "memory": "记忆",
-      "memoryValue": "short_term 关 · long_term 关",
-      "missingApiKey": "存在未填写 API 密钥的 OpenAI 节点。仍允许发布（密钥可通过其他方式配置），但缺少密钥时 Agent 将在运行时失败。Bedrock Mantle 节点无需密钥，改用运行时执行角色进行认证。",
-      "errHasErrors": "代码生成存在错误。请关闭并修正流程。",
-      "errTooLarge": "生成的代码为 {{size}} 字符，超出 {{limit}} 上限。",
-      "aiFixed": "正在发布 AI 修复的代码（未从画布重新生成）。",
-      "aiFixedStale": "正在发布 AI 修复的代码；此后画布已变更，保存的流程图可能与该代码不一致。",
-      "disabledName": "Agent 名称需 3–48 个字符：小写字母、数字、连字符，且以字母开头"
-    },
-    "confirmClear": {
-      "title": "清空画布",
-      "body": "移除画布上的所有节点与连线？这也会清除已保存的草稿。",
-      "confirm": "清空"
-    },
-    "toast": {
-      "notStudioAgent": "该 Agent 不是用 Strands Studio 创建的。",
-      "loadFailed": "无法加载该 Agent。",
-      "publishFailed": "发布在 {{stage}} 阶段失败：{{msg}}",
-      "fixErrors": "请先修正代码生成错误，再发布。"
-    },
-    "palette": {
-      "core": "核心",
-      "io": "输入输出",
-      "advanced": "进阶"
-    },
-    "nodes": {
-      "agent": {
-        "name": "Agent 节点",
-        "desc": "可配置模型与参数的 Strands Agent"
-      },
-      "orchestrator": {
-        "name": "编排 Agent",
-        "desc": "将多个 Agent 作为工具编排，处理复杂工作流"
-      },
-      "swarm": {
-        "name": "蜂群节点",
-        "desc": "具备交接能力与协同的多 Agent 蜂群"
-      },
-      "tool": {
-        "name": "工具节点",
-        "desc": "为 Agent 提供能力的内置或自定义工具"
-      },
-      "mcp": {
-        "name": "MCP 服务器",
-        "desc": "对接外部工具的 Model Context Protocol 服务器"
-      },
-      "input": {
-        "name": "输入节点",
-        "desc": "输入提示词或数据源"
-      },
-      "output": {
-        "name": "输出节点",
-        "desc": "输出回复或数据去向"
-      },
-      "customTool": {
-        "name": "自定义工具",
-        "desc": "用 Python 代码定义自定义工具"
-      },
-      "skill": {
-        "name": "技能节点",
-        "desc": "将注册表中的 Studio 技能挂载到 Agent"
-      }
-    },
-    "nodeCard": {
-      "provider": "提供方：",
-      "model": "模型：",
-      "type": "类型：",
-      "format": "格式：",
-      "to": "去向：",
-      "tool": "工具：",
-      "function": "函数：",
-      "parameters": "参数：",
-      "maxHandoffs": "最大交接次数：",
-      "maxIterations": "最大迭代次数：",
-      "executionTimeout": "执行超时：",
-      "nodeTimeout": "节点超时：",
-      "transport": "传输：",
-      "command": "命令：",
-      "url": "URL:",
-      "inputDesc": "将用户输入连接到 Agent",
-      "skill": "技能：",
-      "skillUnset": "未选择",
-      "skillSelectHint": "请在属性面板中选择技能",
-      "deleteTitle": "删除节点"
-    },
-    "code": {
-      "title": "生成的代码",
-      "copy": "复制",
-      "copied": "已复制",
-      "download": "下载",
-      "errorsHeader": "代码生成错误",
-      "lines": "{{count}} 行",
-      "aiFixed": "AI 已修复",
-      "flowStale": "画布已变更"
-    },
-    "flow": {
-      "graphMode": "图模式",
-      "graphModeTitle": "切换图模式：启用基于 DAG 的多 Agent 编排",
-      "connectionNotAllowed": "不允许该连接"
-    },
-    "prop": {
-      "title": "属性",
-      "nodeType": "节点类型",
-      "close": "关闭",
-      "modelProvider": "模型提供方",
-      "model": "模型",
-      "modelNamePlaceholder": "输入模型名称（如 gpt-4o、gpt-3.5-turbo）",
-      "customModelOption": "自定义模型 ID…",
-      "customModelPlaceholder": "例如 us.anthropic.claude-sonnet-5",
-      "mantleRegion": "区域",
-      "mantleModelPlaceholder": "例如 xai.grok-4.3",
-      "bedrockApiKey": "Bedrock API 密钥（可选）",
-      "bedrockApiKeyPlaceholder": "留空则使用 IAM 认证",
-      "bedrockApiKeyHint": "留空时 Mantle 使用运行时执行角色认证，每次请求都会签发一个短期令牌。填写密钥可覆盖此行为，该密钥将作为 BEDROCK_API_KEY 环境变量存储。",
-      "apiKey": "API 密钥",
-      "apiKeyPlaceholder": "输入你的 OpenAI API 密钥",
-      "apiKeyHint": "API 密钥将作为 OPENAI_API_KEY 环境变量安全存储",
-      "baseUrl": "Base URL（可选）",
-      "baseUrlPlaceholder": "https://api.openai.com/v1（默认）",
-      "baseUrlHint": "留空则使用默认的 OpenAI API 端点",
-      "advancedSettings": "高级设置",
-      "enableThinking": "启用思考",
-      "thinkingHint": "Claude → 自适应思考；GPT / Grok → 推理强度",
-      "adaptiveThinkingNote": "自适应思考 —— Claude 会按每次请求自行决定思考深度。开启思考时温度固定为 1。",
-      "promptCaching": "提示词缓存（Claude）",
-      "cacheConversation": "缓存对话（自动）",
-      "cacheTools": "缓存工具",
-      "cacheSystem": "缓存系统提示词",
-      "cacheSystemHint": "跨请求缓存系统提示词。约 1000 tokens 以下的提示词会被静默跳过。",
-      "cachingHint": "跨请求复用缓存的提示词上下文，降低成本与延迟。缓存约 5 分钟空闲后过期。",
-      "reasoningEffort": "推理强度",
-      "effortLow": "低",
-      "effortMedium": "中",
-      "effortHigh": "高",
-      "effortXHigh": "较高",
-      "effortMax": "最高",
-      "effortXHighUnavailable": "仅 Claude Sonnet 5 与 Opus 4.8 支持“较高”",
-      "effortXHighClamped": "该模型不支持“较高”，将按“高”运行。",
-      "maxTokensCapNovaPro": "Nova Pro 的最大输出 tokens 上限为 10000。",
-      "maxTokensCapNovaPremier": "Nova Premier 的最大输出 tokens 上限为 32000。",
-      "enableStreaming": "启用流式",
-      "streamingHintOn": "实时流式返回回复，提升使用体验",
-      "streamingHintOff": "连接一个输出节点以启用流式模式",
-      "agentName": "Agent 名称",
-      "agentNamePlaceholder": "Agent 名称",
-      "systemPrompt": "系统提示词",
-      "systemPromptPlaceholder": "你是一名乐于助人的 AI 助手……",
-      "maxTokens": "最大 token 数",
-      "orchestratorName": "编排器名称",
-      "orchestratorNamePlaceholder": "编排 Agent",
-      "orchestratorPromptPlaceholder": "你是一个协调多个专职 Agent 的编排 Agent……",
-      "orchestrationSettings": "编排设置",
-      "coordinationPrompt": "协同提示词",
-      "coordinationPlaceholder": "关于如何协调并汇总各子 Agent 结果的说明……",
-      "toolName": "工具名称",
-      "toolNamePlaceholder": "工具名称",
-      "toolType": "工具类型",
-      "builtIn": "内置",
-      "toolNameFunction": "工具名称 / 函数",
-      "description": "描述",
-      "toolDescPlaceholder": "工具描述……",
-      "inputInfo": "输入节点——将用户输入连接到 Agent。",
-      "inputNoConfig": "无需配置。",
-      "serverName": "服务器名称",
-      "serverNamePlaceholder": "MCP 服务器名称",
-      "transportType": "传输类型",
-      "command": "命令",
-      "arguments": "参数（每行一个）",
-      "argumentsHint": "每个参数单独一行",
-      "envVars": "环境变量（JSON 格式）",
-      "envVarsHint": "MCP 服务器进程的可选环境变量（需为合法 JSON）",
-      "serverUrl": "服务器 URL",
-      "headers": "请求头（JSON 格式）",
-      "timeout": "超时（秒）",
-      "mcpDescPlaceholder": "MCP 服务器的描述……",
-      "customToolPlaceholder": "我的自定义工具",
-      "pythonFunction": "Python 函数",
-      "pythonHint": "带类型标注与 docstring 的完整 Python 函数。该函数会被自动加上 @tool 装饰器。",
-      "swarmName": "蜂群名称",
-      "swarmNamePlaceholder": "蜂群名称",
-      "executionSettings": "执行设置",
-      "maxHandoffs": "最大交接次数",
-      "maxHandoffsHint": "执行期间允许的 Agent 交接次数上限",
-      "maxIterations": "最大迭代次数",
-      "maxIterationsHint": "所有 Agent 的总迭代次数上限",
-      "executionTimeout": "执行超时（秒）",
-      "execTimeoutHint": "总执行超时秒数（默认：900 = 15 分钟）",
-      "nodeTimeout": "节点超时（秒）",
-      "nodeTimeoutHint": "单个 Agent 的超时秒数（默认：300 = 5 分钟）",
-      "repetitiveWindow": "重复交接检测窗口",
-      "repetitiveWindowHint": "检测来回往返行为时回看的近期节点数（0 = 关闭）",
-      "minUniqueAgents": "检测所需最少唯一 Agent 数",
-      "minUniqueAgentsHint": "近期序列中所需的最少唯一节点数（0 = 关闭）",
-      "graphName": "图名称",
-      "graphNameHint": "该图工作流的名称",
-      "entryPoints": "入口点",
-      "entryPointsHint": "将 sub-agents 句柄（右侧）连接到 Agent 节点以定义入口点。入口点 Agent 接收原始用户输入。",
-      "agentDeps": "Agent 依赖",
-      "agentDepsHint": "将 Agent 输出（底部）连接到另一个 Agent 的输入（顶部）以定义执行依赖。例如 Agent A → Agent B 表示 B 依赖 A 的输出。",
-      "enableDebugLogs": "启用调试日志",
-      "debugLogsHint": "为图执行启用调试日志",
-      "optionalPlaceholder": "可选",
-      "noTimeoutHint": "留空表示不设超时",
-      "label": "标签",
-      "skillLabelPlaceholder": "技能",
-      "skill": "技能",
-      "skillSelectPlaceholder": "—— 选择一个技能 ——",
-      "skillMissingOption": "{{name}}（不在注册表中）",
-      "skillMissingWarn": "技能“{{name}}”不是已批准的注册表技能。请在注册表中批准它，或另选一个。",
-      "skillRefresh": "刷新技能",
-      "skillLoadError": "技能注册表不可用。",
-      "skillTrustWarning": "仅挂载你信任的技能 —— 技能说明可能指示 Agent 运行随附的脚本。",
-      "skillEmptyHint": "技能来源于已批准的注册表记录。请在注册表中注册并批准技能。",
-      "manageInRegistry": "在注册表中管理",
-      "noProps": "该节点类型没有可配置的属性。",
-      "gptReasoningNote": "Bedrock 上的 GPT 模型使用推理强度（低 / 中 / 高），不使用自适应思考。",
-      "gptNoCaching": "提示词缓存设置仅适用于 Claude 模型；Bedrock 上的 GPT 模型不使用。"
-    },
-    "debug": {
-      "tabCode": "代码",
-      "tabChat": "对话"
-    },
-    "chat": {
-      "title": "本地对话",
-      "localBadge": "本地调试",
-      "placeholder": "给你的 agent 发消息…",
-      "send": "发送",
-      "stop": "停止",
-      "newSession": "新会话",
-      "creating": "正在启动本地会话…",
-      "empty": "发送消息以在本地运行该流程。",
-      "you": "你",
-      "agent": "智能体",
-      "streaming": "流式",
-      "staleBanner": "该会话正在运行较旧的代码。开始新会话以使用最新代码。",
-      "sessionErr": "无法启动本地会话：{{msg}}",
-      "codeSyncFailed": "无法将修复后的代码同步到会话：{{msg}}"
-    },
-    "fix": {
-      "button": "AI 修复",
-      "disabled": "本控制台已关闭 AI 修复。",
-      "unavailable": "AI 修复不可用",
-      "needsChatFailure": "本地对话响应失败后可使用 AI 修复。",
-      "fixing": "AI 修复中…",
-      "failed": "AI 修复失败",
-      "dismiss": "关闭",
-      "applied": "AI 已修复代码 —— 请重新运行以验证。",
-      "appliedChat": "代码已修复 —— 请重新发送你的消息。",
-      "appliedToast": "AI 修复已应用到当前代码。",
-      "diagnosis": "AI 诊断",
-      "catCode": "代码",
-      "catConfig": "配置",
-      "catEnv": "环境",
-      "suggNodeProp": "节点‘{{label}}’ → {{property}}:{{action}}",
-      "suggNode": "节点‘{{label}}’：{{action}}"
-    }
   },
   "common": {
     "cancel": "取消",
@@ -6852,7 +6523,6 @@
         "classicForm": "完整表单",
         "otherWays": "其他开始方式",
         "assistant": "用架构助手设计",
-        "studio": "打开 Strands Studio 画布",
         "presets": "系统预置",
         "nameHint": "根据显示名称自动生成，可手动修改。小写字母、数字和连字符，3–48 个字符，以字母开头；创建后不可修改。",
         "systemPrompt": "系统提示词",
@@ -13119,14 +12789,6 @@
           "name": "模拟用户（actor）",
           "desc": "在模拟人格评估运行中扮演用户；必须支持强制工具调用（tool choice）。"
         },
-        "studio_fallback_model_id": {
-          "name": "Studio 回退模型",
-          "desc": "Studio 画布中未指定模型的节点所生成的模型；Agent 的执行角色也按它授权。"
-        },
-        "codegen_model": {
-          "name": "Studio AI 修复",
-          "desc": "Studio 本地调试中 AI 修复所用的编码 Agent。仅限 Claude。"
-        },
         "prompt_opt_default_model_id": {
           "name": "提示词优化",
           "desc": "实验中提示词优化的默认反思模型。"
@@ -13979,7 +13641,7 @@
       "more": "更多",
       "editMenu": {
         "wizard": "用向导编辑",
-        "canvas": "用画布编辑",
+        "studio": "Studio 智能体设置",
         "preset": "编辑预置配置",
         "classic": "打开经典详情页"
       },
@@ -14650,9 +14312,9 @@
             "alt": "自己动手，用平台生成的智能体"
           },
           "multi": {
-            "why": "Studio 画布画出多个智能体的流程，并生成 Strands 代码。",
-            "cost": "画布适合流程；单个智能体用向导更简单。",
-            "alt": "单个生成的智能体，或多个 A2A 智能体互相调用"
+            "why": "由一个平台生成的 Strands 智能体协调其他智能体：把已部署的智能体挂成工具，或让它自己在 Registry 中查找并委派。",
+            "cost": "向导一次生成一个智能体，要先把各个专员建好；固定流程的 Graph 或 Swarm 需要自己写代码。",
+            "alt": "自己写 Strands 的 Graph 或 Swarm，托管在这里"
           },
           "tool": {
             "why": "A2A 协议的 Strands 智能体可以被其他智能体调用，链路追踪和记忆都已接好。",
@@ -14677,7 +14339,6 @@
           "byoc": "自带代码",
           "mcp": "MCP 服务器",
           "assistant": "架构助手",
-          "studio": "Studio 画布",
           "import": "导入 Runtime"
         },
         "col": {
@@ -14776,7 +14437,7 @@
             "byoc": "在你的代码里实现；Strands 放在配置包里"
           },
           "agentsAsTools": {
-            "harness": "不支持——请用 Studio 的 Graph 或 Strands",
+            "harness": "不支持——请改用 Strands",
             "strands": "本项目（或共享给本项目）已部署的智能体，经 invoke 或 A2A 调用；最小权限授权",
             "sdk": "不支持——请改用 Strands",
             "byoc": "在你的代码里调用 InvokeAgentRuntime 并自己授权；Strands 两者都会接好"
@@ -16176,23 +15837,15 @@
         },
         "agent_default_model_id": {
           "name": "新建智能体",
-          "desc": "创建智能体向导和 Studio 新智能体节点预选的模型。"
+          "desc": "创建智能体向导预选的模型。"
         },
         "actor_model_id": {
           "name": "模拟用户",
           "desc": "人设场景中扮演用户的模型；必须支持强制工具调用。"
         },
-        "codegen_model": {
-          "name": "Studio AI 修复",
-          "desc": "修复 Strands Studio 生成代码的模型（仅限 Claude）。"
-        },
         "prompt_opt_default_model_id": {
           "name": "提示词优化",
           "desc": "提示词推荐（优化）的默认模型。"
-        },
-        "studio_fallback_model_id": {
-          "name": "Studio 回退模型",
-          "desc": "Strands Studio 画布中未指定模型的节点所用的模型。"
         },
         "greenlight_steward_model_id": {
           "name": "Greenlight 助手",
@@ -19469,5 +19122,31 @@
     "watchRun": "运行 {{id}}",
     "projectArchived": "项目已归档",
     "overCeiling": "估算 ${{estimate}} 超过设定的上限 ${{ceiling}}"
+  },
+  "studioRetired": {
+    "createNotice": "Strands Studio 画布已下线。多智能体流程请用代码方式搭建：用 Strands 智能体调用其他智能体，或上传自己写的 Graph、Swarm 代码。已有的 Studio 智能体照常运行，仍在智能体列表中。",
+    "openList": "打开智能体列表",
+    "title": "Studio 智能体设置：{{name}}",
+    "note": "Strands Studio 画布已下线。这个智能体照常运行，对话、评估和版本都和以前一样。流程、提示词和模型已固定在下方生成的代码中，不能再在这里编辑。",
+    "forward": "要继续开发，请打开已部署的代码，用“自带代码”方式新建一个智能体。没有原地转换：“转换”只适用于托管 Harness 智能体。",
+    "openCode": "查看已部署的代码",
+    "openByoc": "自带代码",
+    "redeployTitle": "不改代码，重新部署",
+    "redeploySub": "用已保存的代码和平台当前的依赖版本打包，并发布新版本。这里没有列出的设置都保持不变。",
+    "keyLabel": "更换 {{name}}",
+    "keyHint": "留空则保留已保存的密钥。被更换的密钥会从这个智能体的设置中清除，请到服务商处作废它。回滚到更早的快照会恢复旧密钥。",
+    "redeploy": "重新部署",
+    "started": "正在重新部署 {{name}}",
+    "deploying": "正在部署，完成后才能修改设置。",
+    "codeTitle": "生成的代码",
+    "codeSub": "画布当时生成、随智能体保存的代码，只读。",
+    "noCode": "这个智能体没有保存生成的代码。",
+    "copy": "复制",
+    "download": "下载",
+    "models": "代码调用的 Bedrock 模型，智能体的角色只授权这些：",
+    "modelsLabel": "代码调用的模型",
+    "modelsHint": "有些模型无法从代码中读出（{{places}}）。请填写准确的 Bedrock 模型 ID，用逗号分隔；不填的话，部署后调用会被拒绝。",
+    "modelsExtraHint": "这些模型是以前重新部署时手工填写的。可以在这里改正；清空后，只授权代码中能读出的模型。",
+    "blockedNoCode": "这个智能体没有保存代码，不能重新部署：部署会把它换成通用模板。它会照常运行；要修改请新建一个智能体。"
   }
 }

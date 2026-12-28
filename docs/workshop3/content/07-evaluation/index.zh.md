@@ -42,7 +42,7 @@ weight: 70
 缺陷。本章新建一个实验对象：平台内置的 `hr_assistant` 工具集提供五个工具和确定性的模拟
 数据，其缺陷可以用系统提示词修复——这也正是第 08 章 A/B 实验需要的性质。
 
-打开 `02 Agent 管理`，在 `01 · 选择方式` 里选 `Strands Studio` 卡片，点击 `下一步 ▸`
+打开 `02 Agent 管理`，在 `01 · 选择方式` 里选 `Strands` 卡片，点击 `下一步 ▸`
 进入 `02 · 配置`，页面标题为`配置 — STRANDS · ZIP 快速通道`。按下表填写：
 
 | 字段 | 取值 |
@@ -356,7 +356,7 @@ HR 政策条文和福利计划说明属于公司级信息，可以向任何人�
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 工具集选项不可选 | 选择方式不是 ZIP 快速通道，或协议是 A2A | 在 `01 · 选择方式`选 `Strands Studio` 卡片，协议选 `HTTP · 标准 invocations` |
+| 工具集选项不可选 | 选择方式不是 ZIP 快速通道，或协议是 A2A | 在 `01 · 选择方式`选 `Strands` 卡片，协议选 `HTTP · 标准 invocations` |
 | `工具 — STRANDS 模板`一栏里出现 `calculator` | 创建时未选中工具集 | 核对 chip 为 `hr_assistant · toolkit ✓`，该栏应列出五个 HR 工具 |
 | 创建评估器返回 `Role does not have access for model` | `评审模型`默认 `claude-sonnet-5`，账号未订阅 | 改为 `global.amazon.nova-2-lite-v1:0` |
 | 自定义评估器名称报错 | 名称正则限制 `^[a-zA-Z][a-zA-Z0-9_]{0,47}$` | 用英文下划线命名 |

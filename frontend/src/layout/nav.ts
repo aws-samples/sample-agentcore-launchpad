@@ -53,8 +53,7 @@ export const ALL_NAV_ENTRIES: NavEntry[] = [
 
 /**
  * The entry a pathname belongs to: the LONGEST `to` that prefixes it, so
- * `/create/assistant` resolves to the assistant entry and `/create/studio` to
- * Agent management. `null` for the index route and for unrouted paths.
+ * `/create/assistant` resolves to the assistant entry. `null` for the index route and for unrouted paths.
  */
 export function navEntryFor(pathname: string): NavEntry | null {
   let best: NavEntry | null = null;

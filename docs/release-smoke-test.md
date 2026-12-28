@@ -302,9 +302,10 @@ gateway send that v0.0.3 is named for is still unverified against real AWS — i
 
 State these honestly rather than implying full coverage:
 
-- **方式C (Strands Studio canvas) has no e2e script.** Creation-method coverage is
-  harness (方式B) + zip_runtime + container (方式A, Extended) + A2A. Studio must be
-  clicked through by hand if the release touched it.
+- **Existing Strands Studio agents have no e2e script** (the canvas is retired).
+  Creation-method coverage is harness (方式B) + zip_runtime (方式C) + container (方式A,
+  Extended) + A2A. If the release touched the zip pipeline and you have a Studio agent,
+  redeploy it by hand.
 - **Five scripts default `--base` to `http://localhost:8000`** (`e2e_experiment`,
   `e2e_eval_extended`, `e2e_observability`, `e2e_traces`, `e2e_policy`). They accept the flag,
   but omitting it targets the local box — pass it explicitly if you mean somewhere else.

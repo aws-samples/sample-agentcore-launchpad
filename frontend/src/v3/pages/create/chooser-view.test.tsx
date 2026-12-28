@@ -42,6 +42,15 @@ describe("Chooser", () => {
     expect(html).toMatch(/<th scope="col" class="lit" aria-current="true">Strands \(zip\)/);
   });
 
+  it("a multi-agent flow reads out the code way: Strands first, own code as the alternative", () => {
+    const html = render({ have: "nothing", use: "multi" });
+    expect(html).toContain("Create with Strands");
+    expect(html).toContain('href="/v2/agents?view=new&amp;method=zip_runtime"');
+    expect(html).toContain('href="/v2/agents?view=new&amp;method=byoc"');
+    expect(html).toContain("attach deployed agents as tools");
+    expect(html).not.toMatch(/studio/i);
+  });
+
   it("an import has no comparison column and says so", () => {
     const html = render({ have: "runtime" });
     expect(html).toContain('href="/agents/import"');

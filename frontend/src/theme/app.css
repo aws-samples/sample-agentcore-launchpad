@@ -249,8 +249,10 @@ td.pri{color:var(--ink);font-weight:600}
 .method p{font-size:12px;color:var(--ink-2);line-height:1.55;margin-bottom:12px}
 .method .m-specs{display:flex;flex-direction:column;gap:5px;font-family:var(--mono);font-size:10px;color:var(--ink-3)}
 .method .m-specs span::before{content:"— ";color:var(--line-2)}
-.method .studio-link{display:inline-block;margin-top:12px;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;color:var(--amber);border:1px solid var(--amber);padding:5px 10px;text-decoration:none;transition:background .2s}
-.method .studio-link:hover{background:var(--amber-soft)}
+.method .method-link{display:inline-block;margin-top:12px;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;color:var(--amber);border:1px solid var(--amber);padding:5px 10px;text-decoration:none;transition:background .2s}
+.method .method-link:hover{background:var(--amber-soft)}
+.check-row{display:flex;align-items:center;gap:9px;cursor:pointer}
+.check-row input{accent-color:var(--amber)}
 .method.discovery-method{width:100%;text-align:left;color:inherit;font:inherit}
 .method.discovery-method .m-icon{display:flex;align-items:center;height:20px}
 .discovery-toolbar{
