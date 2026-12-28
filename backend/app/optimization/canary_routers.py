@@ -250,14 +250,16 @@ def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
         "tool_description_overrides": overrides,
     })
     if agent.method == "studio" and candidate.code is not None:
-        spec_data["code"] = candidate.code
+        # the form starts from the code as it is shown
+        spec_data["code"] = url_credentials.restore_code(candidate.code, agent.spec or {})
     try:
         spec = AgentSpec(**spec_data)
     except ValidationError as exc:
         raise AppError(
             "canary.candidate_invalid",
             "the candidate does not pass today's checks: "
-            + "; ".join(dict.fromkeys(error["msg"] for error in exc.errors())),
+            + "; ".join(dict.fromkeys(
+                url_credentials.mask_text(error["msg"]) for error in exc.errors())),
             status_code=422,
         ) from exc
     if agent.method == studio_agents.METHOD:

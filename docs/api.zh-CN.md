@@ -930,6 +930,7 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 | `agent.stored_spec_invalid` | 422 | 已保存的设置不符合现在的校验规则，例如另有未锁定版本的依赖；`detail.errors`。用 `scripts/migrate_pin_requirements.py --apply` 锁定 |
 | `agent.not_studio` | 422 | 对其他方式的 Agent 调用 `studio-redeploy` |
 | `canary.candidate_models` | 422 | 金丝雀候选的代码新增了模型；`detail.added`。请改为用这份代码重新部署该 Agent |
+| `agent.hidden_credentials` | 422 | 金丝雀候选改过的代码里，URL 仍是显示时的 `https://***@…`。请填写完整的 URL |
 
 `POST /api/agents/{id}/redeploy` 仍接受 Studio Agent 的完整 spec，包括修改过的 `code`。快照、快照差异、发布与
 项目导出、金丝雀中，Studio Agent 的模型服务密钥显示为 `******`。原来的

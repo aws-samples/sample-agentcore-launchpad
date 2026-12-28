@@ -1,4 +1,5 @@
-"""No `GET` route answers with the user name and password of a stored URL.
+"""No `GET` route answers with the user name and password of a stored URL, or with the
+provider key of an agent from the retired Studio canvas.
 
 Rows of every kind that can hold or quote one are put into the ledger and the registry, as an
 earlier version left them, and every route is read. The routes that must show the URL are
@@ -20,6 +21,7 @@ from tests.conftest import TEST_PROJECT
 from tests.test_registry_url_credentials import registry  # noqa: F401 — a fixture
 
 PW = "FAKEPW77"
+KEY = "sk-fake-node-key"
 HOST = "mcp.example.test"
 URL = f"https://mcpuser:{PW}@{HOST}/mcp"
 ODD = f"https://u:q'{PW}@odd.example.test/a"  # a quote ends a URL in most texts
@@ -38,7 +40,9 @@ SHOWN = {
     "/api/promotions", "/api/promotions/p1", "/api/promotions/p1/plan",
     "/api/promotions/p1/execution", "/api/release-bundles/b1/export",
     "/api/release-bundles/b1/resolution?target_workspace_id=default",
-    "/api/runtime-canaries", "/api/runtime-canaries/c1", "/api/experiments",
+    "/api/runtime-canaries", "/api/runtime-canaries/c1", "/api/runtime-canaries/c2",
+    "/api/release-bundles/b2/export",
+    "/api/release-bundles/b2/resolution?target_workspace_id=default", "/api/experiments",
     "/api/experiments/e1", "/api/registry/records", "/api/registry/records/rec-docs",
     "/api/registry/records/discoverable", "/api/registry/attachables",
     "/api/assistant/architect/conversations/cv1",
@@ -61,9 +65,11 @@ SPECS = {
         {"docs": {"url": URL}, "local": {"command": "x", "args": [DB], "env": {"A": ODD}}})}),
     "byoc": _spec("n-byoc", "byoc"),
     "studio": {"name": "n-studio", "method": "studio", "system_prompt": "x", "tools": [],
+               "env": {"OPENAI_API_KEY": KEY},
                "code": f'x("{URL}")\ny("{ODD}")\n',
                "studio_flow": {"nodes": [{"id": "1", "data": {"url": URL, "env": {"D": DB}}},
-                                         {"id": "2", "data": {"url": ODD}}], "edges": []}},
+                                         {"id": "2", "data": {"url": ODD, "apiKey": KEY}}],
+                               "edges": []}},
 }
 CATALOG = {
     "tools": [{"key": "mcp:docs", "kind": "mcp", "name": "docs", "url": URL,
@@ -93,6 +99,11 @@ def _seed():
         db.add(ReleaseBundle(id="b1", agent_id="a-zip", agent_name="n-zip", method="zip_runtime",
                              digest="d" * 64, spec=SPECS["zip"], artifact={}, **ROW))
         db.flush()
+        db.add(ReleaseBundle(id="b2", agent_id="a-studio", agent_name="n-studio", method="studio",
+                             digest="e" * 64, spec=SPECS["studio"], artifact={}, **ROW))
+        db.flush()
+        db.add(Promotion(id="p2", bundle_id="b2", target_workspace_id="default",
+                         status="pending", **ROW))
         db.add(Job(id="j-promotion", type="promotion", status="failed", error=ERROR,
                    log=log,
                    payload={"promotion_id": "p1"}, workspace_id="default"))
@@ -103,6 +114,10 @@ def _seed():
                    "challenger_agent_id": "a-zip", "challenger_agent_name": "n-zip"}
         db.add(RuntimeCanary(id="c1", name="c", error=ERROR, **subject, **ROW, artifacts={
             "edited_spec": SPECS["zip"], "rounds": [{"error": ERROR}]}))
+        db.add(RuntimeCanary(
+            id="c2", name="c2", champion_agent_id="a-studio", champion_agent_name="n-studio",
+            challenger_agent_id="a-studio", challenger_agent_name="n-studio", **ROW,
+            artifacts={"edited_spec": SPECS["studio"]}))
         db.add(Experiment(id="e1", name="e", agent_id="a-zip", agent_name="n-zip", error=ERROR,
                           artifacts={"promote": {"edited_spec": SPECS["zip"], "error": ERROR}},
                           **ROW))
@@ -139,7 +154,8 @@ def test_no_get_route_shows_a_stored_user_name_and_password(
     ids = {
         "agent_id": [f"a-{key}" for key in SPECS], "job_id": [*(f"j-{k}" for k in SPECS),
                                                               "j-promotion"],
-        "seq": ["1", "2"], "bundle_id": ["b1"], "promotion_id": ["p1"], "canary_id": ["c1"],
+        "seq": ["1", "2"], "bundle_id": ["b1", "b2"], "promotion_id": ["p1", "p2"],
+        "canary_id": ["c1", "c2"],
         "exp_id": ["e1"], "record_id": ["rec-docs", "rec-odd"], "conversation_id": ["cv1"],
         "project_id": [TEST_PROJECT], "workspace_id": ["default"],
         "deployment_id": ["d-harness"], "revision": ["1"],
@@ -156,14 +172,14 @@ def test_no_get_route_shows_a_stored_user_name_and_password(
     leaks, silent = [], []
     for url in sorted(urls):
         response = http.get(url)
-        if PW in response.text:
+        if PW in response.text or KEY in response.text:
             leaks.append(url)
         if url in SHOWN and (response.status_code != 200 or "***@" not in response.text):
             silent.append((url, response.status_code))
     assert leaks == []
     assert silent == []
     assert len(urls) > 300
-    assert PW not in caplog.text
+    assert PW not in caplog.text and KEY not in caplog.text
 
 
 def test_refreshing_the_assistants_catalog_does_not_answer_with_it(client, monkeypatch):

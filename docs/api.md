@@ -238,6 +238,7 @@ agent:
 | `agent.stored_spec_invalid` | 422 | The stored settings do not pass today's checks, for example another unpinned dependency; `detail.errors`. `scripts/migrate_pin_requirements.py --apply` pins them |
 | `agent.not_studio` | 422 | `studio-redeploy` on an agent of another method |
 | `canary.candidate_models` | 422 | A canary candidate's code adds a model; `detail.added`. Redeploy the agent with that code instead |
+| `agent.hidden_credentials` | 422 | A canary candidate's edited code has a URL as it is shown, `https://***@…`. Enter the complete URL |
 
 `POST /api/agents/{id}/redeploy` still takes a Studio agent's whole spec, edited `code`
 included. Snapshots, their differences, release and project exports and canaries show a

@@ -1235,17 +1235,21 @@ def redeploy_studio_agent(
         try:
             changes["allowed_models"] = exact_model_ids(body.allowed_models or []) or None
         except ValueError as exc:
-            raise AppError("agent.studio_model_invalid", str(exc), status_code=422) from exc
+            raise AppError(
+                "agent.studio_model_invalid", url_credentials.mask_text(str(exc)), status_code=422
+            ) from exc
     try:
         spec = AgentSpec.model_validate({**stored, **changes})
     except ValidationError as exc:
         raise AppError(
             "agent.stored_spec_invalid",
             "the stored settings of this agent do not pass today's checks: "
-            + "; ".join(dict.fromkeys(error["msg"] for error in exc.errors())),
-            {"errors": exc.errors(
+            + "; ".join(dict.fromkeys(
+                url_credentials.mask_text(error["msg"]) for error in exc.errors())),
+            # a message may quote a dependency's address
+            {"errors": url_credentials.mask_value(exc.errors(
                 include_url=False, include_context=False, include_input=False
-            )},
+            ))},
             status_code=422,
         ) from exc
     return _redeploy_spec(db, ws, request, viewer, agent, spec)

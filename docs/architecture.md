@@ -3208,8 +3208,11 @@ belong to:
   nothing in the entry changed.
 - Everything else with `***@` in it is refused with `422 agent.hidden_credentials`, also on a new
   agent. Nothing is ever filled into a text.
-- A canvas (`studio`) agent is hidden, but not restored: it is published again only with the
-  complete URL.
+- An agent from the retired canvas (`studio`) is re-published by `studio-redeploy`, a rollback
+  or an inbound-auth switch from what is stored, so its URLs stay complete. A whole spec, or a
+  canary candidate with edited code, is taken only with the complete URL. A candidate whose
+  code is sent exactly as it was shown gets the stored code. Its provider keys are hidden too
+  (`******`), by `services/studio_agents`: every place that shows a spec applies both.
 
 **Registry MCP records** are shown the same way, in every registry response, in the create page's
 list (`/attachables`) and in the assistant's catalog. An MCP tool picked from that list is sent

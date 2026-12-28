@@ -26,7 +26,8 @@ from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.deployer import pipeline
 from app.main import create_app
 from app.models.ledger import Agent, Deployment, Job, Promotion, ReleaseBundle, SpecSnapshot
-from app.services import policy_guardrails, project_purge
+from app.schemas.agent import AgentSpec
+from app.services import policy_guardrails, project_purge, snapshots
 from app.services.workspace import WorkspaceContext
 from tests.conftest import TEST_PROJECT, set_default_resources
 
@@ -565,7 +566,11 @@ STUDIO = {
 
 
 def test_a_canvas_agent_hides_it_and_is_not_published_with_the_mask(client):
-    agent_id = _create(client, STUDIO)
+    # the canvas is retired: no new one can be created
+    agent_id = _seed("studio", AgentSpec(**STUDIO).model_dump())
+    with SessionLocal() as db:
+        snapshots.record_snapshot(db, db.get(Agent, agent_id))
+        db.commit()
     for path in (f"/api/agents/{agent_id}", "/api/agents", f"/api/agents/{agent_id}/snapshots/1"):
         shown = client.get(path)
         assert shown.status_code == 200 and SHOWN in shown.text and PW not in shown.text
