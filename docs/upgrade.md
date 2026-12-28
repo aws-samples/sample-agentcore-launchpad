@@ -739,13 +739,20 @@ deploy it again, or delete it. `in_use_earlier` goes on working; look at who pus
 there is a gate.
 
 **An agent that is moved to another project** keeps serving. If its image is in the repository
-of the project it came from, or it uses a memory of that project, the next deploy gives its new versions a role of their own, whose
-name ends in `-2`; the version from before keeps its role and can still be started and rolled
-back to. Nothing has to be done. Both roles are deleted with the agent.
+of the project it came from, or it uses a memory of that project, the next deploy gives its new
+versions a role of their own, whose name ends in `-2`; the version from before keeps its role
+and can still be started and rolled back to. Nothing has to be done. Both roles are deleted
+with the agent. Moving an agent therefore hands over what its earlier versions can reach: the
+new project can go back to such a version, which still reads the images and the memory of the
+project it came from, and which an isolated project's permissions boundary does not limit.
+Move an agent only to a project that may have that, and deploy it again soon.
 
 **A rollback of a release is refused** when the role lacks what that version needs and cannot
 be given it: `release.role_not_updated` (try again) or `release.version_of_another_project`
-(roll back the settings instead). `live` stays where it is.
+(roll back the settings instead). `live` stays where it is. In a workspace of another account
+the role can only be read once its role stack is at template version 7 (`infra/spoke/`). Until
+then a rollback over several releases goes ahead without giving anything back, and the backend
+log says so.
 
 In a workspace of another account, the `launchpad:project` tag of your own repositories is only
 read once its role may do so; until then such a repository is open to every project, as before.
