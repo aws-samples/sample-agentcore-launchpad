@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.core.actor import same_actor, user_id_for
@@ -425,32 +425,42 @@ def version_spec(db: Session, agent: Agent, version: str | None) -> dict[str, An
 def live_version(db: Session, agent: Agent) -> str | None:
     """The version `live` serves, as the ledger records it (`endpoint_version` asks AWS).
     A direct publish moves `live` and leaves no record; a gated one opens a record and
-    leaves `live` where it was until the record is released."""
+    leaves `live` where it was until the record is released. That can be after a rollback
+    that is newer than the record, so a release counts from when it was signed."""
     from app.models.ledger import SpecSnapshot
 
-    record = db.scalars(select(ReleaseRecord).where(
-        ReleaseRecord.agent_id == agent.id).order_by(ReleaseRecord.created_at.desc())).first()
-    if record is None:
+    since = case((ReleaseRecord.decision == "released", ReleaseRecord.decided_at),
+                 else_=ReleaseRecord.created_at)
+    newest = db.execute(select(ReleaseRecord, since).where(
+        ReleaseRecord.agent_id == agent.id).order_by(since.desc())).first()
+    if newest is None:
         return agent.version
+    record, moved = newest
     published = db.scalars(select(SpecSnapshot.created_at).where(
         SpecSnapshot.agent_id == agent.id, SpecSnapshot.aws_version == str(agent.version or ""),
     ).order_by(SpecSnapshot.seq.desc())).first()
-    if published is not None and _aware(published) > _aware(record.created_at):
+    if published is not None and _aware(published) > _aware(moved):
         return agent.version
     if record.decision == "released" or record.candidate_endpoint == LIVE:
         return record.candidate_version
     return record.previous_live_version or agent.version
 
 
+def versions_to_keep(db: Session, agent: Agent) -> set[str]:
+    """The versions the agent's role must go on working for: the one `live` serves, and the
+    one `rollback` would point it back at. For what a role reads (memory) and pulls (images)."""
+    if getattr(agent, "endpoint_mode", None) != LIVE:
+        return set()
+    return {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+
+
 def memory_specs_in_use(db: Session, agent: Agent) -> dict[str, dict[str, Any] | None]:
     """The `memory` of every version a publish must not cut off, by version: the one being
-    replaced (sessions stay on it, and it keeps serving when the publish fails), the one
-    `live` serves, and the one `rollback` would point `live` back at. None: not recorded."""
+    replaced (sessions stay on it, and it keeps serving when the publish fails), and those of
+    `versions_to_keep`. None: not recorded."""
     from app.models.ledger import SpecSnapshot
 
-    versions = {str(agent.version)} if agent.version else set()
-    if getattr(agent, "endpoint_mode", None) == LIVE:
-        versions |= {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+    versions = versions_to_keep(db, agent) | ({str(agent.version)} if agent.version else set())
     out: dict[str, dict[str, Any] | None] = {}
     for version in sorted(versions):
         snap = db.scalars(select(SpecSnapshot).where(
@@ -476,6 +486,7 @@ def _live_mounts(db: Session, record: ReleaseRecord, agent: Agent) -> list[dict]
         ReleaseRecord.agent_id == agent.id,
         ReleaseRecord.candidate_version == str(record.previous_live_version),
         ReleaseRecord.decision.in_(("released", "rolled_back")),
+        ReleaseRecord.candidate_endpoint != LIVE,  # the record of a rollback has no evidence
     ).order_by(ReleaseRecord.created_at.desc())).first()
     then = _attachment(signed, STORAGE_EVIDENCE) if signed is not None else None
     classes = {m["mount_path"]: m.get("data_class") for m in (then or {}).get("candidate") or []}
@@ -827,6 +838,12 @@ def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, acto
     if same_actor(record.requested_by, record.requested_by_user_id, actor, actor_user_id):
         raise AppError("release.self_sign", "the requester cannot sign their own release",
                        status_code=409, needs="perm:release.sign")
+    # `live` may have moved since the candidate was deployed. Kept before the move, which can
+    # outlast this request; where `live` is at the candidate already, this repeats a sign-off
+    current = endpoint_version(control, agent, LIVE)
+    if current and current not in (record.candidate_version, record.previous_live_version):
+        record.previous_live_version = current
+        db.commit()
     storage = refresh_storage(db, record, agent)
     if storage["requires_ack"]:
         if not storage_ack:
@@ -885,8 +902,9 @@ def rollback_version(db: Session, agent: Agent) -> str | None:
     version needs. None once something was published past the gate since the last release:
     that release may be long ago, and going back over it gives the role what it needs first
     (`agent_images.before_rollback`)."""
-    last = last_released(db, agent.id)
-    if last is None or live_version(db, agent) != last.candidate_version:
+    current = live_version(db, agent)
+    last, _ = _last_to_take_back(db, agent, current)
+    if last is None or current != last.candidate_version:
         return None
     return last.previous_live_version
 
@@ -950,6 +968,9 @@ def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str =
         rollback_target={"from_release": last.id},
     )
     db.add(rolled)
+    waiting = pending_for(db, agent.workspace_id, agent.id)
+    if waiting is not None:  # its page shows what it replaces, and what a rollback returns to
+        waiting.previous_live_version = last.previous_live_version
     record_audit_event(workspace_id=agent.workspace_id, actor=actor,
                        action="release.rollback", target=agent.id, db=db)
     db.flush()

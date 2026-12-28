@@ -461,16 +461,17 @@ def versions_in_use(
 
 
 def rollback_versions(agent: Any) -> list[str]:
-    """The versions a rollback goes to next: of the release gate, and of an MCP server's tool
+    """The versions a rollback goes to next: of the release gate, with the one that serves by
+    the ledger (it is next when a sign-off could not be recorded), and of an MCP server's tool
     review. Going back further gives the repository back first (`before_rollback`)."""
     from app.core.db import SessionLocal
-    from app.dlc.releases import rollback_version
+    from app.dlc.releases import versions_to_keep
     from app.services import mcp_reviews
 
     db = SessionLocal()
     try:
         with project_context(None):
-            found = [rollback_version(db, agent)]
+            found = sorted(versions_to_keep(db, agent))
             if (agent.spec or {}).get("protocol") == "mcp":
                 # the newest two: one of them can be the one that serves
                 found += [r.version for r in mcp_reviews.approved_versions(db, agent.id)[:2]]
