@@ -116,5 +116,6 @@ Upload in **Create → Bring Your Own Code → Dockerfile build**.
 ## artifact kind `container_image`
 
 No sample needed — push any image satisfying the contract to a private ECR
-repository in the workspace account/region and paste its URI
+repository of your own in the workspace account/region (not `launchpad-agents`, which takes
+only images the platform built) and paste its URI
 (`<account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>`).

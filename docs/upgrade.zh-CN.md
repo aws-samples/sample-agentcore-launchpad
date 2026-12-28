@@ -363,10 +363,37 @@ uv run python scripts/check_agent_skill_paths.py
 - **把 Harness 回滚到旧快照**会带上当时的记忆发布；如果仍会产生长期记录，部署日志会写明。之后的下一次普通发布按上表处理。Strands 或 Claude Agent SDK 智能体回滚到 `long_term: false` 的快照时，保留记忆，但以 `SKIP` 写入。
 - **由 Harness 转换来的智能体**按 Harness 的规则处理，金丝雀发布也一样。它的代码使用智能体指定的记忆；以前总是使用工作区记忆。
 - **发布到其他工作区**时，如果 Harness 关闭了长期记忆，而它的记忆映射到带策略的记忆，发布会被拒绝。发布的回滚不会被拒绝。
-- **执行角色**：只要还有版本可能用某个记忆回答，角色就保留对它的授权，包括正在被替换的版本、`live` 端点上的版本，以及发布回滚会退回的版本。之后的第一次发布会收回授权。
+- **执行角色**：只要还有版本可能用某个记忆回答，角色就保留对它的授权，包括正在被替换的版本、`live` 端点上的版本，以及发布回滚会退回的版本。之后的第一次发布会收回授权。回滚到更早的版本时，会先补回该版本的授权，再切换 `live`。
 - **系统预置**（架构助手、Greenlight 助手）不变。Greenlight 助手保留自己的专用记忆。
 - **已在 AWS 上验证**（us-west-2，2026-12-28）：不挂载记忆的 Harness 空闲 5 分钟和 9 分钟后仍能接上前文，空闲 17 分钟后回答“不知道”，没有报错。带 `SKIP` 写入的事件在 17 分钟内四个命名空间都没有长期记录；不带 `SKIP` 的同样内容四个都有。
 - Launchpad 不设置 Harness 的空闲时间。AgentCore 的默认值是 900 秒（`idleRuntimeSessionTimeout`）；在 Launchpad 之外给 Harness 设置的值会保留。
+
+## 检查 Agent 使用的容器镜像
+
+Agent 只能用所属项目有权使用的镜像部署（见 [architecture.zh-CN.md](architecture.zh-CN.md) 中“spec 里的镜像地址只是一个待查的名字”）。现有 Agent 继续运行，升级不改变 AWS 里的任何东西。本项目 Agent 构建的镜像、你自己镜像库里的镜像、发布时复制过来的镜像，部署和回滚与以前一样。首次启动时会登记那些手工推送到 `launchpad-agents` 且正在使用的镜像。首次启动只起一个后端进程，因为这时会建一张新表和一个新列。
+
+可能需要你处理的情况：
+
+- **`launchpad-agents` 里属于其他项目、或查不到归属的镜像**，下一次部署会被拒绝（`byoc.image_not_available`）。请把自己的镜像推送到自己的镜像库。
+- **资源标签 `launchpad:project` 写明属于其他项目的镜像库**也会被拒绝。没有这个标签的镜像库仍对所有项目开放。
+- **以私有 ECR 镜像为基础的 Dockerfile** 不能再构建（`byoc.private_base_image`）。请改用公共基础镜像（`docker.io`、`public.ecr.aws`）。如果基础镜像必须保持私有，可由管理员在 Launchpad 之外构建好镜像，推送到自己的镜像库，再让 Agent 以“现有镜像”方式使用。已经部署的 Agent 不受影响。
+- **前后有空格、或同时带标签和摘要的地址**，保存 Agent 时会被拒绝。
+
+升级后，在 `backend/` 下使用后端的环境变量运行，列出需要查看的 Agent：
+
+```bash
+uv run python scripts/check_agent_images.py
+```
+
+它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。退出码 0 表示没有需要查看的。对列出的每个 Agent：换一个镜像后重新部署，或删除该 Agent。`in_use_earlier` 可以继续使用，请确认镜像是谁推送的。`foreign_repository` 重新部署一次即可，有发布闸门的还要签核。
+
+**被移到另一个项目的 Agent** 会继续服务。如果它的镜像在原项目的镜像库里，或使用了原项目的记忆，下一次部署会给新版本一个单独的角色，名称以 `-2` 结尾；之前的版本保留原来的角色，仍能启动，也能回滚回去。不需要做任何操作。两个角色都随 Agent 一起删除。
+
+**发布回滚会被拒绝**，如果角色缺少目标版本需要的权限、又补不上：`release.role_not_updated`（请重试）或 `release.version_of_another_project`（请改为回滚设置）。`live` 保持不动。
+
+在其他账号的工作区里，只有当工作区角色获得权限后，才会读取你自己镜像库的 `launchpad:project` 标签；在此之前，这类镜像库和以前一样对所有项目开放。
+
+退回旧版本时，旧版后端会忽略这张新表和这个新列。有第二个角色的 Agent，在旧版本下一次部署时会用回第一个角色；第二个角色留在 IAM 里，带有 `launchpad:agent-id` 标签。旧版本运行期间由发布复制的镜像，再次升级后需要重新发布。
 
 ## 新增的可选设置
 
@@ -409,6 +436,8 @@ uv run python scripts/check_agent_skill_paths.py
 | 退回旧版本后，每个 Skill Lab 任务都失败并提示 `produced no result.json` | worker 角色已经收窄，而旧版后端不按这种方式使用它。运行 `scope_skill_lab_worker.py --restore`，见 [Skill Lab：收窄 worker 角色](#skill-lab收窄-worker-角色)。 |
 | 保存 Agent 时提示 `agent.hidden_credentials`，或工具、MCP 记录的 URL 显示为 `https://***@…` | 这类 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
 | 部署或回滚 Agent 时返回 `agent.skill_path_invalid`、`agent.skill_not_found` 或 `agent.skill_other_project` | 某个技能条目不是本工作区的一个技能，或本项目不能使用它。正在运行的版本不受影响。打开该 Agent，移除这个技能，再从列表中选择或重新上传。见[检查 Agent 使用的技能](#检查-agent-使用的技能)。 |
+| 保存、部署或回滚 BYOC Agent 时返回 `byoc.image_not_available` 或 `byoc.image_invalid` | 镜像不是本项目可用的，或不存在，或地址不是恰好一个 ECR 镜像。正在运行的版本不受影响。见[检查 Agent 使用的容器镜像](#检查-agent-使用的容器镜像)。 |
+| Dockerfile 构建失败，提示使用了私有 ECR 镜像库中的镜像 | 构建时不能使用私有基础镜像，请改用公共镜像，见[检查 Agent 使用的容器镜像](#检查-agent-使用的容器镜像)。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 
 ## 参考：2026-10-16 的升级

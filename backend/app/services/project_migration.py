@@ -237,10 +237,10 @@ class IamGranter:
     """The default grants, on the agent's own execution role."""
 
     def _role(self, ctx: MigrationContext, agent: Agent) -> tuple[Any, str, bool]:
-        from app.services.agent_iam import role_name_for
+        from app.services.agent_iam import role_name_of
 
         iam = ctx.workspace.client("iam")
-        name = role_name_for(agent.name, agent.id)
+        name = role_name_of(agent)
         try:
             iam.get_role(RoleName=name)
         except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
@@ -325,12 +325,14 @@ class PipelineRepublisher:
 
     def start(self, db: Session, agent: Agent, *, actor: str, note: str) -> str:
         from app.deployer import pipeline
-        from app.services import skill_paths
+        from app.services import agent_images, skill_paths
         from app.services.workspace import context_for_workspace
 
         # like every other re-publish; refused before anything is changed
-        checked = skill_paths.check(db, context_for_workspace(agent.workspace_id),
-                                    agent.spec or {}, project_id=agent.project_id)
+        workspace = context_for_workspace(agent.workspace_id)
+        checked = skill_paths.check(db, workspace, agent.spec or {},
+                                    project_id=agent.project_id)
+        agent_images.check_spec(db, workspace, agent.spec or {}, project_id=agent.project_id)
         if checked.skills:
             agent.spec = {**agent.spec, "skills": checked.skills}
             skill_paths.remember(db, agent.workspace_id, agent.project_id, checked.prefixes)

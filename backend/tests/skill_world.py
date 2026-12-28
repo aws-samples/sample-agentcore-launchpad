@@ -1,6 +1,7 @@
 """A workspace with two projects and stand-ins for S3, IAM and the Registry, reached
 through the real routes and the real deploy job (`test_skill_path_guard.py`)."""
 
+import copy
 import io
 import json
 import os
@@ -99,7 +100,8 @@ class FakeIam:
         return {"PolicyNames": sorted(self.policies[RoleName]), "IsTruncated": False}
 
     def get_role_policy(self, RoleName: str, PolicyName: str) -> dict[str, Any]:
-        return {"PolicyDocument": self.policies[RoleName][PolicyName]}
+        # a copy, as from AWS: changing the answer changes no role
+        return {"PolicyDocument": copy.deepcopy(self.policies[RoleName][PolicyName])}
 
     def tag_role(self, **_: Any) -> None:
         return None
@@ -153,6 +155,13 @@ class FakeRegistry:
         return dict(found)
 
 
+class NoRuntimes:
+    """The control plane, for the one question a role asks: which versions serve."""
+
+    def list_agent_runtime_endpoints(self, **_: Any) -> dict[str, Any]:
+        return {"runtimeEndpoints": []}
+
+
 class World:
     def __init__(self) -> None:
         self.s3, self.iam, self.registry = FakeS3(), FakeIam(), FakeRegistry()
@@ -160,7 +169,8 @@ class World:
         self.unexpected: list[str] = []
 
     def client(self, service: str, **_: Any) -> Any:
-        known = {"s3": self.s3, "iam": self.iam, "agent-registry-control": self.registry}
+        known = {"s3": self.s3, "iam": self.iam, "agent-registry-control": self.registry,
+                 "bedrock-agentcore-control": NoRuntimes()}
         if service not in known:
             self.unexpected.append(service)
             raise AssertionError(f"unexpected AWS client: {service}")

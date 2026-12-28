@@ -29,7 +29,7 @@ from app.schemas.runtime_config import RuntimeConfig, cpu_architecture_of
 from app.services import ecr
 from app.services.agentcore import codebuild as cb
 from app.services.agentcore import runtime as rt
-from tests.conftest import client_error, ws_ctx
+from tests.conftest import client_error, resolved_image, ws_ctx
 from tests.test_runtime_config import spec_input
 from tests.test_runtime_config_deployers import stage_fixture
 
@@ -316,39 +316,40 @@ def test_image_platforms_unreadable_on_any_read_failure():
 
 
 def test_check_image_architecture_blocks_a_mismatch_and_warns_when_unreadable(monkeypatch):
-    ws = ws_ctx({})
+    ws, image = ws_ctx({}), resolved_image(IMAGE)
     monkeypatch.setattr(ecr, "_fetch_config", lambda url: {"os": "linux", "architecture": "arm64"})
     arm_only = Ecr(SINGLE, DOCKER_V2)
-    report = byoc.image_architecture_report(ws, IMAGE, ecr_client=arm_only)
+    report = byoc.image_architecture_report(ws, image, ecr_client=arm_only)
     assert report["cpu_architectures"] == ["ARM64"]
-    assert byoc.check_image_architecture(ws, IMAGE, "ARM64", ecr_client=arm_only)["readable"]
+    assert byoc.check_image_architecture(ws, image, "ARM64", ecr_client=arm_only)["readable"]
     with pytest.raises(AppError) as exc:
-        byoc.check_image_architecture(ws, IMAGE, "X86_64", ecr_client=arm_only)
+        byoc.check_image_architecture(ws, image, "X86_64", ecr_client=arm_only)
     assert exc.value.code == "byoc.image_architecture_mismatch"
     assert exc.value.status_code == 409
     logs = []
-    report = byoc.check_image_architecture(ws, IMAGE, "X86_64", logs.append,
+    report = byoc.check_image_architecture(ws, image, "X86_64", logs.append,
                                            ecr_client=Ecr(SINGLE, DOCKER_V2, deny=True))
     assert report["readable"] is False
     assert "linux/amd64" in logs[0]
 
 
 def test_image_platforms_route(client, monkeypatch):
-    monkeypatch.setattr(byoc, "image_architecture_report", lambda ws, uri: {
+    from app.services import agent_images
+
+    monkeypatch.setattr(agent_images, "check", lambda db, ws, uri: resolved_image(uri))
+    monkeypatch.setattr(byoc, "image_architecture_report", lambda ws, image: {
         "readable": True, "platforms": ["linux/amd64"], "cpu_architectures": ["X86_64"],
         "error": None})
     res = client.get("/api/agents/byoc/image-platforms", params={"image_uri": IMAGE})
     assert res.status_code == 200, res.text
     assert res.json()["cpu_architectures"] == ["X86_64"]
 
-    def bad(ws, uri):
-        raise RuntimeError("not a private ECR image URI")
-
-    monkeypatch.setattr(byoc, "image_architecture_report", bad)
+    monkeypatch.undo()
     res = client.get("/api/agents/byoc/image-platforms", params={"image_uri": "nginx"})
     assert res.status_code == 200
-    assert res.json() == {"readable": False, "platforms": [], "cpu_architectures": [],
-                          "error": "not a private ECR image URI"}
+    body = res.json()
+    assert (body["readable"], body["platforms"], body["cpu_architectures"]) == (False, [], [])
+    assert "'nginx' is not a private ECR image" in body["error"]
 
 
 # ── promotion ────────────────────────────────────────────────────────────────

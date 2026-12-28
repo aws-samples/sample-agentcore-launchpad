@@ -56,8 +56,16 @@ from app.core.project_scope import project_context
 from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
+from app.models.project_image import PROMOTED
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import agent_names, memory_ownership, release_gates, skill_paths, studio_agents
+from app.services import (
+    agent_images,
+    agent_names,
+    memory_ownership,
+    release_gates,
+    skill_paths,
+    studio_agents,
+)
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
@@ -406,12 +414,27 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
 def overlay_target_artifact(
     spec: dict[str, Any], target_artifact: dict[str, Any]
 ) -> dict[str, Any]:
-    """Point a BYOC spec at the coordinates the copy created in the target account."""
+    """Point a BYOC spec at the coordinates the copy created in the target account.
+
+    An image that was built from the agent's upload (a Dockerfile, or a stdio MCP server on
+    the Node base) is deployed as it was tested, not built again, so the target runs it as an
+    existing image: the upload it was built from is not there."""
     out = copy.deepcopy(spec)
-    if out.get("byoc"):
-        for key in ("image_uri", "upload_id"):
-            if target_artifact.get(key):
-                out["byoc"][key] = target_artifact[key]
+    if not out.get("byoc"):
+        return out
+    if target_artifact.get("image_uri"):
+        from app.deployer.byoc import STDIO_COMMAND_ENV
+
+        out["byoc"] = {**out["byoc"], "artifact_kind": "container_image",
+                       "image_uri": target_artifact["image_uri"], "upload_id": None,
+                       "provenance": None}
+        if wrapper := (out.get("mcp") or {}).get("stdio_wrapper"):
+            # the bridge is in the image; what it starts comes from its environment
+            out["mcp"]["stdio_wrapper"] = None
+            out["env"] = {**(out.get("env") or {}), STDIO_COMMAND_ENV: json.dumps(
+                [wrapper["command"], *(wrapper.get("args") or [])])}
+    elif target_artifact.get("upload_id"):
+        out["byoc"]["upload_id"] = target_artifact["upload_id"]
     return out
 
 
@@ -426,10 +449,23 @@ def _stage_copy(run: Run) -> pipeline.StageResult:
             return pipeline.StageResult(
                 skipped=True, detail="no stored artifact: the target builds from the frozen spec"
             )
+        source = context_for_workspace(run.source_id)
+        # an image the agent brought is a name from its spec; one it built was recorded by
+        # the build. Copied to the target, it is this project's there too.
+        image = None
+        try:
+            if uri := artifact.get("image_uri"):
+                ref = agent_images.read(source, uri)
+                if artifact.get("image_digest"):
+                    ref = agent_images.read(source, ref.at(artifact["image_digest"]).uri)
+                image = agent_images.check(db, source, ref, project_id=run.project_id).ref
+        except AppError as exc:
+            raise StageFailed(exc.message) from exc
         # the T24 service reads only bundle.artifact / .method; the row is passed as is
-        result = artifact_copy.copy_artifact(
-            bundle, context_for_workspace(run.source_id), run.target
-        )
+        result = artifact_copy.copy_artifact(bundle, source, run.target, image=image)
+        if digest := (getattr(result, "target_artifact", None) or {}).get("image_digest"):
+            agent_images.remember(db, run.target_id, run.project_id, [digest], PROMOTED)
+            db.commit()
     finally:
         db.close()
     for step in getattr(result, "steps", None) or []:

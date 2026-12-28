@@ -18,9 +18,9 @@ from app.deployer.pipeline import StageContext
 from app.models.ledger import Agent, Deployment
 from app.routers import agents as agents_router
 from app.schemas.agent import DEFAULT_MODEL_ID, AgentSpec
-from app.services import byoc_uploads
+from app.services import agent_images, byoc_uploads
 from app.services.agentcore import runtime as rt
-from tests.conftest import client_error, ws_ctx
+from tests.conftest import client_error, resolved_image, ws_ctx
 from tests.test_agent_iam_lifecycle import StubIam
 
 ECR_IMAGE = "111122223333.dkr.ecr.us-west-2.amazonaws.com/my-agents:v1"
@@ -849,9 +849,7 @@ def test_package_stage_container_source_ships_platform_buildspec(monkeypatch):
     source = s3.objects[("bkt", "builds/byoc-agent/source.zip")]
     with zipfile.ZipFile(io.BytesIO(source)) as zf:
         shipped = zf.read("buildspec.yml")
-    from app.deployer.container import platform_buildspec_path
-
-    assert shipped == platform_buildspec_path().read_bytes()
+    assert shipped == byoc_dep.MEMBER_BUILDSPEC.read_bytes()
     assert b"evil" not in shipped
 
 
@@ -877,8 +875,7 @@ def test_package_stage_container_image_skips(monkeypatch):
     ctx = _stage_ctx(agent_id, dep_id, ws_ctx(RESOURCES))
 
     result = byoc_dep._stage_package(ctx, _get_agent(agent_id))
-    assert result.skipped
-    assert ctx.scratch["image_uri"] == ECR_IMAGE
+    assert result.skipped and not ctx.scratch
 
 
 def test_generate_stage_container_image_verifies_account(monkeypatch):
@@ -887,7 +884,7 @@ def test_generate_stage_container_image_verifies_account(monkeypatch):
             assert repositoryName == "my-agents"
             assert imageIds == [{"imageTag": "v1"}]
             return {"imageDetails": [{"imageDigest": "sha256:" + "1" * 64,
-                                      "imagePushedAt": None}]}
+                                      "imageTags": ["v1"], "imagePushedAt": None}]}
 
     _client_router(monkeypatch, {"ecr": StubEcr()})
     spec = AgentSpec(**_byoc_spec(
@@ -901,10 +898,13 @@ def test_generate_stage_container_image_verifies_account(monkeypatch):
     assert _get_agent(agent_id).spec["byoc"]["provenance"]["sha256"].startswith("sha256:")
 
 
-def test_describe_image_refuses_other_account():
-    other = "999988887777.dkr.ecr.us-west-2.amazonaws.com/repo:tag"
-    with pytest.raises(RuntimeError, match="this workspace deploys from"):
-        byoc_dep.describe_image(ws_ctx(RESOURCES), other, ecr_client=object())
+@pytest.mark.parametrize("other", [
+    "999988887777.dkr.ecr.us-west-2.amazonaws.com/repo:tag",
+    "111122223333.dkr.ecr.eu-west-1.amazonaws.com/repo:tag",
+])
+def test_an_image_of_another_account_or_region_is_refused_before_any_read(other):
+    with pytest.raises(AppError, match="not a private ECR image of this workspace"):
+        agent_images.resolve(ws_ctx(RESOURCES), other, ecr=object())
 
 
 class StubRuntimeControl:
@@ -929,6 +929,9 @@ class StubRuntimeControl:
     def get_agent_runtime(self, agentRuntimeId):
         return {"agentRuntimeId": agentRuntimeId, "agentRuntimeArn": "arn:rt-1",
                 "agentRuntimeVersion": "1", "status": "READY"}
+
+    def list_agent_runtime_endpoints(self, **_):
+        return {"runtimeEndpoints": []}
 
     def delete_agent_runtime(self, agentRuntimeId):
         self.deleted.append(agentRuntimeId)
@@ -1042,11 +1045,14 @@ def test_deploy_stage_container_image_payload(monkeypatch):
     ))
     agent_id, dep_id = _mk_agent(spec)
     ctx = _stage_ctx(agent_id, dep_id, ws_ctx(RESOURCES))
-    ctx.scratch["execution_role_arn"] = "arn:agent-role"
+    image = resolved_image(ECR_IMAGE)
+    ctx.scratch.update({"execution_role_arn": "arn:agent-role", "brought_image": image})
 
     byoc_dep._stage_deploy(ctx, _get_agent(agent_id))
     artifact = stub.created_with["agentRuntimeArtifact"]
-    assert artifact == {"containerConfiguration": {"containerUri": ECR_IMAGE}}
+    # by digest: the tag may have moved since it was checked
+    assert artifact == {"containerConfiguration": {
+        "containerUri": ECR_IMAGE.replace(":v1", f"@{image.digest}")}}
 
 
 def test_deploy_stage_update_mode_publishes_new_version(monkeypatch):
@@ -1072,13 +1078,24 @@ def test_deploy_stage_update_mode_publishes_new_version(monkeypatch):
 def test_resumed_deploy_reconciles_the_per_agent_role(monkeypatch, mode, kind):
     iam = StubIam()
     stub = StubRuntimeControl()
-    _client_router(monkeypatch, {"iam": iam})
+    digest = "sha256:" + "1" * 64
+    looked_up = []
+
+    def describe_images(repositoryName, imageIds):
+        looked_up.append(imageIds[0])
+        return {"imageDetails": [{"imageDigest": digest}]}
+
+    _client_router(monkeypatch, {
+        "iam": iam, "ecr": SimpleNamespace(describe_images=describe_images),
+        "bedrock-agentcore-control": stub})
     monkeypatch.setattr(byoc_dep, "control_client", lambda _ws: stub)
     monkeypatch.setattr(
         byoc_dep, "get_settings", lambda: SimpleNamespace(per_agent_execution_roles=True),
     )
     cfg = {"artifact_kind": kind}
-    cfg.update({"image_uri": ECR_IMAGE} if kind == "container_image" else {"upload_id": "u1"})
+    image = ECR_IMAGE.replace("111122223333", "123456789012")
+    cfg.update({"image_uri": image, "provenance": {"sha256": digest}}
+               if kind == "container_image" else {"upload_id": "u1"})
     spec = AgentSpec(**_byoc_spec(byoc=cfg))
     agent_id, dep_id = _mk_agent(spec)
     workspace = ws_ctx(RESOURCES, account_id="123456789012")
@@ -1100,6 +1117,10 @@ def test_resumed_deploy_reconciles_the_per_agent_role(monkeypatch, mode, kind):
     assert role_arn != RESOURCES["execution_role_arn"]
     assert len(iam.roles) == 1
     assert any(call.startswith("get_role:") for call in iam.calls)
+    if kind == "container_image":  # what generate resolved, not what the tag is now
+        assert looked_up and all(asked == {"imageDigest": digest} for asked in looked_up)
+        assert payload["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"] == (
+            image.replace(":v1", f"@{digest}"))
 
 
 def test_resumed_deploy_respects_explicit_shared_role_setting(monkeypatch):

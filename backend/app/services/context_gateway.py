@@ -115,7 +115,7 @@ def references(db, ws_id, cid):
 
 def migration_status(ws, agents, cid):
     """Count residual direct grants across projects without returning any names."""
-    from app.services.agent_iam import role_name_for
+    from app.services.agent_iam import role_name_of
 
     counts = {"direct": 0, "residual": 0, "unverified": 0, "clear": 0}
     for agent in agents:
@@ -127,7 +127,7 @@ def migration_status(ws, agents, cid):
             continue
         actions = {f"context:{op}" for op in support.GATEWAY_TOOLS}
         arn = support.agent_context_arn(ws.partition, ws.region, ws.account_id, cid)
-        role = role_name_for(agent.name, agent.id)
+        role = role_name_of(agent)
         try:
             result = ws.client("iam").simulate_principal_policy(
                 PolicySourceArn=f"arn:{ws.partition}:iam::{ws.account_id}:role/{role}",

@@ -102,12 +102,14 @@ zip -r hello-container.zip hello-container/  # container_source：Dockerfile 构
 package 阶段会走与方式A 相同的 CodeBuild（ARM64）→ ECR → digest 固定 →
 镜像扫描闸门。构建配方由平台持有：平台的 `buildspec.yml` 会被注入 CodeBuild
 源码包并**覆盖你 zip 里自带的任何 buildspec**——你只控制 Dockerfile。
+基础镜像必须是公共镜像；私有 ECR 镜像库里的基础镜像在构建时无法拉取。
 
 ## 13.4 现有镜像（container_image）
 
 如果镜像已经在本账户本区域的私有 ECR 里，选 **现有 ECR 镜像**，粘贴
 `<account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>`。平台会用
 `ecr.describe_images` 核验镜像存在且属于本工作区——公共镜像与其他账户会被拒绝。
+镜像请推送到自己的镜像库；平台镜像库 `launchpad-agents` 里只能使用本项目 Agent 构建的镜像。
 
 ## 13.5 溯源与治理
 

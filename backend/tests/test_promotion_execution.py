@@ -593,6 +593,37 @@ def test_the_artifact_copy_is_called_when_the_bundle_has_one(admin, world, monke
     assert row.execution["artifact_copy"]["status"] == "copied"
 
 
+def test_the_image_that_was_checked_is_the_one_that_is_copied(monkeypatch):
+    """Not the address in the bundle, read a second time."""
+    from types import SimpleNamespace
+
+    from app.core.ecr_images import parse
+    from app.services import agent_images, artifact_copy
+    from tests.conftest import resolved_image, ws_ctx
+
+    digest = "sha256:" + "a" * 64
+    registry = "111122223333.dkr.ecr.us-west-2.amazonaws.com"
+    checked = resolved_image(f"{registry}/checked:v1", digest)
+    monkeypatch.setattr(agent_images, "check", lambda *a, **k: checked)
+    monkeypatch.setattr(promotion_exec, "context_for_workspace", lambda _id: ws_ctx({}))
+    copied = []
+
+    def copy(bundle, source, target, *, image=None):
+        copied.append(image)
+        return artifact_copy.CopyResult(kind="container_image", status="copied",
+                                        target_artifact={})
+
+    monkeypatch.setattr(artifact_copy, "copy_artifact", copy)
+    monkeypatch.setattr(promotion_exec, "_execution", lambda _id: {})
+    monkeypatch.setattr(promotion_exec, "_patch_execution", lambda *a, **k: None)
+    bundle = SimpleNamespace(method="byoc", artifact={
+        "artifact_kind": "container_image", "image_uri": f"{registry}/named@{digest}"})
+    promotion_exec._stage_copy(SimpleNamespace(
+        bundle=lambda db: bundle, source_id="s", target_id="t", target=None, project_id="p",
+        promotion_id="1", log=lambda m: None))
+    assert copied == [parse(f"{registry}/checked@{digest}")]
+
+
 def test_a_copy_refusal_stops_the_run_before_anything_is_created(admin, world, monkeypatch):
     from app.services import artifact_copy
 
@@ -614,6 +645,146 @@ def test_the_copied_coordinates_are_overlaid_on_a_byoc_spec():
     )
     assert out["byoc"] == {"upload_id": "new", "image_uri": "src", "artifact_kind": "code_zip"}
     assert promotion_exec.overlay_target_artifact({"a": 1}, {"upload_id": "x"}) == {"a": 1}
+
+
+@pytest.mark.parametrize("brought_from", ["the project's agent", "a repository of one's own"])
+def test_a_release_takes_only_an_image_of_its_project_and_the_target_can_deploy_it_again(
+    admin, world, monkeypatch, brought_from,
+):
+    """A brought image, by digest: checked in the source, copied, then the project's own in
+    the target, for this deploy and for every later one."""
+    from app.core.project_scope import project_context
+    from app.deployer import byoc
+    from app.models.projects import Project
+    from app.services import artifact_copy, aws_clients
+    from app.services.workspace import context_for_workspace
+    from tests.image_world import SHARED, ImageWorld, uri
+
+    images = ImageWorld()
+    monkeypatch.setattr(aws_clients, "get_session", lambda *a, **k: images)
+    aws_clients.reset_cache()
+    db = SessionLocal()
+    try:
+        db.add(Project(id="alpha", name="A", status="active", department_id="dept-test"))
+        db.commit()
+    finally:
+        db.close()
+    source = SHARED
+    if brought_from == "the project's agent":
+        _, mine = images.built("builder", TEST_PROJECT)
+    else:  # in the target nothing but the release says whose it is
+        source, mine = "team/my-app", images.ecr.push("team/my-app", "v1", "app")
+        assert images.ecr.push(SHARED, "promoted-0123456789ab", "app") == mine
+    _, theirs = images.built("theirs", "alpha")
+    copied = []
+    monkeypatch.setattr(artifact_copy, "copy_image",
+                        lambda *a, digest, **k: copied.append(digest) or "copied")
+    given = []
+
+    def deploy(ctx, agent):
+        given.append(byoc._container_uri(ctx, agent, byoc._config(byoc.AgentSpec(**agent.spec))))
+        return pipeline._METHODS["harness"]["deploy"](ctx, agent)
+
+    monkeypatch.setitem(pipeline._METHODS, "byoc",
+                        {"generate": byoc._stage_generate, "deploy": deploy})
+
+    def release(digest, repository=SHARED):
+        image = {"artifact_kind": "container_image", "image_uri": uri(repository, digest)}
+        promotion_id = seed_promotion(seed_bundle(
+            method="byoc", artifact=image, extra={"byoc": image, "memory": {
+                "short_term": False, "long_term": False}}))
+        assert execute(admin, promotion_id).status_code == 202
+        return promotion_row(promotion_id)
+
+    row = release(theirs)
+    assert row.status == "failed" and "not available in this project" in row.error
+    assert copied == [] and target_agent() is None
+    row = release(mine, source)
+    assert row.status == "succeeded", row.error
+    target = f"444455556677.dkr.ecr.us-west-1.amazonaws.com/{SHARED}@{mine}"
+    assert copied == [mine] and given == [target]
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            agent = target_agent()
+            assert agent.spec["byoc"]["image_uri"] == target
+            _, job = pipeline.create_deployment(db, db.get(Agent, agent.id), mode="update")
+            job_id = job.id
+        with project_context("alpha"), pytest.raises(AppError):
+            from app.services import agent_images
+
+            agent_images.check(db, context_for_workspace(TARGET["id"]), target)
+    finally:
+        db.close()
+    pipeline.execute_deploy_job(job_id)
+    assert given == [target, target]
+
+
+def test_a_release_of_an_agent_built_from_a_dockerfile_deploys_the_tested_image(
+    admin, world, monkeypatch,
+):
+    """The upload it was built from is not in the target; the image is, and it is not built
+    again. For a new agent there, for the next release and for a later deploy."""
+    from app.core.project_scope import project_context
+    from app.deployer import byoc
+    from app.services import artifact_copy, aws_clients
+    from tests.image_world import SHARED, ImageWorld
+
+    images = ImageWorld()
+    monkeypatch.setattr(aws_clients, "get_session", lambda *a, **k: images)
+    aws_clients.reset_cache()
+    monkeypatch.setattr(artifact_copy, "copy_image", images.ecr.copy)
+    given = []
+
+    def deploy(ctx, agent):
+        given.append(byoc._container_uri(ctx, agent, byoc._config(byoc.AgentSpec(**agent.spec))))
+        return pipeline._METHODS["harness"]["deploy"](ctx, agent)
+
+    monkeypatch.setitem(pipeline._METHODS, "byoc", {
+        "generate": byoc._stage_generate, "package": byoc._stage_package, "deploy": deploy})
+    digests = []
+    for version in (1, 2):
+        _, digest = images.built(f"ship-{version}", TEST_PROJECT)
+        digests.append(digest)
+        source = {"artifact_kind": "container_source", "upload_id": f"upload{version}"}
+        promotion_id = seed_promotion(seed_bundle(
+            f"v{version}", method="byoc", artifact={**source, "image_digest": digest},
+            extra={"byoc": {**source, "provenance": {"sha256": "0" * 64}},
+                   "memory": {"short_term": False, "long_term": False}}))
+        assert execute(admin, promotion_id).status_code == 202
+        row = promotion_row(promotion_id)
+        assert row.status == "succeeded", row.error
+    target = f"444455556677.dkr.ecr.us-west-1.amazonaws.com/{SHARED}@"
+    assert given == [target + digest for digest in digests]
+    agent = target_agent()
+    assert (agent.spec["byoc"]["artifact_kind"], agent.spec["byoc"]["upload_id"]) == (
+        "container_image", None)
+    db = SessionLocal()
+    try:
+        with project_context(TEST_PROJECT):
+            _, job = pipeline.create_deployment(db, db.get(Agent, agent.id), mode="update")
+            job_id = job.id
+    finally:
+        db.close()
+    pipeline.execute_deploy_job(job_id)
+    assert given[-1] == target + digests[-1] and len(given) == 3
+
+
+def test_a_node_mcp_server_starts_the_same_command_from_its_copied_image():
+    from app.deployer import byoc
+    from app.schemas.agent import AgentSpec
+
+    stored = AgentSpec(**{
+        "name": "tools", "method": "byoc", "system_prompt": "", "protocol": "mcp",
+        "env": {"A": "1"}, "byoc": {"artifact_kind": "code_zip", "upload_id": "u1"},
+        "mcp": {"target_name": "tools", "stdio_wrapper": {
+            "base": "node", "command": "node", "args": ["server.js", "--x y"]}}}).model_dump()
+    out = AgentSpec(**promotion_exec.overlay_target_artifact(stored, {
+        "image_digest": "sha256:" + "a" * 64, "image_uri":
+        "444455556677.dkr.ecr.us-west-1.amazonaws.com/launchpad-agents@sha256:" + "a" * 64}))
+    assert byoc._check_stdio_wrapper(out) is None and not byoc.runs_on_code_runtime(out)
+    assert out.env == {"A": "1", byoc.STDIO_COMMAND_ENV: '["node", "server.js", "--x y"]'}
+    assert stored["mcp"]["stdio_wrapper"]["base"] == "node"  # the bundle is not changed
 
 
 # ── the canary path ──────────────────────────────────────────────────────────────

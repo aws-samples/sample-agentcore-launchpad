@@ -95,7 +95,7 @@ def main() -> int:
 
     print(f"\nstill on the shared role: {len(on_shared)}")
     for agent, _role in on_shared:
-        target = agent_iam.role_name_for(agent.name, agent.id)
+        target = agent_iam.role_name_of(agent)
         print(f"  {agent.name} ({agent.method}) → will become {target}")
 
     if unknown:

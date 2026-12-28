@@ -270,14 +270,16 @@ returned `upload_id` goes into the create body's `spec.byoc`.
 |---|---|---|
 | `POST` | `/api/agents/uploads?python_version=PYTHON_3_13&cpu_architecture=ARM64` | `perm:agents.deploy` — `multipart/form-data`, single part `file`, `.zip` only, ≤250 MiB (≤750 MiB uncompressed, ≤20k entries; zip-slip/absolute paths/symlinks refused). Stores `byoc/{workspace_id}/{upload_id}/source.zip` + `manifest.json` in the artifacts bucket → `201` `{upload_id, sha256, size_bytes, original_filename, uploaded_by, uploaded_at, entries_count, uncompressed_bytes, detected: {entrypoint_candidates[], has_requirements, has_dockerfile, agentcore_sdk_detected, adot_detected, adot_source, requirements: {status: ok\|failed\|skipped, package_count, error}}}` — `requirements` is an upload-time dry resolve of the zip's requirements.txt against the deploy target (linux/aarch64, or linux/x86_64 with `cpu_architecture=X86_64`, + the optional `python_version`, default PYTHON_3_13 — the result carries the `cpu_architecture` it was resolved for); `failed` means the deploy's package stage would fail the same way, `skipped` (no requirements.txt, resolver timeout ~90 s, `uv` unavailable) says nothing either way |
 | `GET` | `/api/agents/uploads/{upload_id}` | member — the stored manifest (same shape); another workspace's upload_id answers 404 |
-| `GET` | `/api/agents/byoc/image-platforms?image_uri=` | member — what a BYOC ECR image runs on, for the wizard's CPU-architecture pick: `{readable, platforms: ["linux/amd64", …], cpu_architectures: ["ARM64"\|"X86_64", …], error}` (every platform of a multi-architecture index, or the single image's config). An image the workspace cannot read (a spoke reads only the Launchpad repositories) is `readable: false`, not an error — as is a URI that is not a private ECR image in the workspace's account/Region (the deploy refuses it) |
+| `GET` | `/api/agents/byoc/image-platforms?image_uri=` | member — what a BYOC ECR image runs on, for the wizard's CPU-architecture pick: `{readable, platforms: ["linux/amd64", …], cpu_architectures: ["ARM64"\|"X86_64", …], error}` (every platform of a multi-architecture index, or the single image's config). An image the workspace cannot read (a spoke reads only the Launchpad repositories) is `readable: false`, not an error — as is one the project may not use, or a URI that is not a private ECR image in the workspace's account/Region (saving the agent refuses both) |
 
 Error codes: `byoc.invalid_upload` (400, missing/non-zip part or empty file),
 `byoc.invalid_python_version` (422),
 `byoc.upload_too_large` / `byoc.upload_request_too_large` (413),
 `byoc.zip_invalid`, `byoc.zip_empty`, `byoc.zip_entry_unsafe`,
 `byoc.zip_too_many_entries`, `byoc.zip_uncompressed_too_large` (422),
-`byoc.upload_not_found` (404).
+`byoc.upload_not_found` (404). For a brought image: `byoc.image_invalid` (422, not one private
+ECR image of the workspace), `byoc.image_not_available` (404, not one the project may use, or
+missing: the answer is the same), `byoc.image_unreadable` (502, ECR did not answer).
 
 The zip's `requirements.txt` follows the pip file format (backslash
 continuations, inline comments, environment markers all honoured); `--hash=`
@@ -294,7 +296,10 @@ image_uri?, entrypoint? (code_zip, default main.py), python_version?
 true), invoke_contract? (launchpad_prompt|raw), allowed_models? (1–20 unique
 Bedrock foundation-model or inference-profile ids)}` — the zip kinds require
 `upload_id`, `container_image` requires a private-ECR `image_uri` in the
-workspace's account+region. `system_prompt` is optional for this method (it
+workspace's account+region, with a tag or a `sha256:` digest and nothing around it. In a
+repository of the platform only images of the current project's own agents are accepted; see
+[architecture.md](architecture.md), "An image in a spec is a name to look up".
+A `container_source` build cannot use private base images. `system_prompt` is optional for this method (it
 serves as a description); tools/toolkits/skills/knowledge_bases and protocol
 `a2a` are refused in v1. The server stamps `spec.byoc.provenance` from the
 upload manifest during deploy.

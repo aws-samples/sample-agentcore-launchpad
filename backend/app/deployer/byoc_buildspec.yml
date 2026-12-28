@@ -1,0 +1,39 @@
+version: 0.2
+
+# The build recipe for a Dockerfile a member wrote (BYOC container_source); the platform's
+# own Dockerfiles use app/templates/claude_sdk_agent/buildspec.yml.
+#
+# The build runs BEFORE the ECR login. Every image a Dockerfile names (FROM, COPY --from,
+# RUN --mount=from, # syntax=) is pulled with the login of the docker client, and the build
+# role reads the images of every project. Do not add a login, a credential helper,
+# --build-arg / --secret with AWS_CONTAINER_CREDENTIALS_RELATIVE_URI, --allow or
+# --network=host to the build: a RUN step has none of the role's credentials because
+# nothing passes them on. (ADD fetches a URL from the build host itself, so it reaches the
+# Docker API on 127.0.0.1:2375, but only with GET, which has no credentials to give.)
+#
+# Everything is in one phase, because CodeBuild runs post_build after a failed build.
+#
+# Env expected via start_build environmentVariablesOverride:
+#   AWS_REGION, ECR_REGISTRY, ECR_REPO, IMAGE_TAG
+#   DOCKER_PLATFORM (linux/arm64, or linux/amd64 on the x86 build environment override)
+phases:
+  build:
+    commands:
+      - echo "building $ECR_REPO:$IMAGE_TAG (${DOCKER_PLATFORM:-linux/arm64})"
+      - |
+        bash -o pipefail -c '
+          log=$(mktemp)
+          docker build --progress=plain --platform "${DOCKER_PLATFORM:-linux/arm64}" \
+            -t "$ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG" . 2>&1 | tee "$log"
+          code=$?
+          if [ $code -ne 0 ] && grep -E "^ERROR: .*[0-9]{12}\.dkr\.ecr\." "$log" \
+              | grep -qiE "401|403|no basic auth|authorization failed|denied"; then
+            echo "The Dockerfile uses an image of a private ECR repository, which a build cannot pull."
+            echo "Use a public base image, or ask an administrator."
+            exit 78
+          fi
+          exit $code'
+      - echo "logging in to $ECR_REGISTRY"
+      - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY
+      - docker push $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG
+      - echo "pushed $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG"

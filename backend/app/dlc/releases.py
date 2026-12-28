@@ -333,25 +333,21 @@ def live_version(db: Session, agent: Agent) -> str | None:
     return record.previous_live_version or agent.version
 
 
-def memory_specs_in_use(db: Session, agent: Agent) -> list[dict[str, Any] | None]:
-    """The `memory` of every version a publish must not cut off: the one being replaced
-    (sessions stay on it, and it keeps serving when the publish fails), the one `live`
-    serves, and the one `rollback` would point `live` back at. None: not recorded."""
+def memory_specs_in_use(db: Session, agent: Agent) -> dict[str, dict[str, Any] | None]:
+    """The `memory` of every version a publish must not cut off, by version: the one being
+    replaced (sessions stay on it, and it keeps serving when the publish fails), the one
+    `live` serves, and the one `rollback` would point `live` back at. None: not recorded."""
     from app.models.ledger import SpecSnapshot
 
     versions = {str(agent.version)} if agent.version else set()
     if getattr(agent, "endpoint_mode", None) == LIVE:
-        released = db.scalars(select(ReleaseRecord).where(
-            ReleaseRecord.agent_id == agent.id, ReleaseRecord.decision == "released",
-        ).order_by(ReleaseRecord.decided_at.desc())).first()
-        versions |= {str(v) for v in (
-            live_version(db, agent), released.previous_live_version if released else None) if v}
-    out: list[dict[str, Any] | None] = []
+        versions |= {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+    out: dict[str, dict[str, Any] | None] = {}
     for version in sorted(versions):
         snap = db.scalars(select(SpecSnapshot).where(
             SpecSnapshot.agent_id == agent.id, SpecSnapshot.aws_version == version,
         ).order_by(SpecSnapshot.seq.desc())).first()
-        out.append(None if snap is None else (snap.spec or {}).get("memory") or {})
+        out[version] = None if snap is None else (snap.spec or {}).get("memory") or {}
     return out
 
 
@@ -763,21 +759,42 @@ def block(db: Session, record: ReleaseRecord, *, actor: str, note: str,
     return record
 
 
+def last_released(db: Session, agent_id: str) -> ReleaseRecord | None:
+    """The release a rollback takes back; the next one, once that is rolled back."""
+    return db.scalars(
+        select(ReleaseRecord).where(
+            ReleaseRecord.agent_id == agent_id, ReleaseRecord.decision == "released",
+        ).order_by(ReleaseRecord.decided_at.desc())
+    ).first()
+
+
+def rollback_version(db: Session, agent: Agent) -> str | None:
+    """The version `rollback` goes back to next, for which the agent's role keeps what the
+    version needs. None once something was published past the gate since the last release:
+    that release may be long ago, and going back over it gives the role what it needs first
+    (`agent_images.before_rollback`)."""
+    last = last_released(db, agent.id)
+    if last is None or live_version(db, agent) != last.candidate_version:
+        return None
+    return last.previous_live_version
+
+
 def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str = "",
              actor_user_id: str | None = None) -> dict:
     """Re-point `live` at the version it served before the last release."""
     if getattr(agent, "endpoint_mode", None) != "live":
         raise AppError("release.not_live", "this agent does not serve through a live endpoint",
                        status_code=409, next=[next_step("release.migrate", agent_id=agent.id)])
-    last = db.scalars(
-        select(ReleaseRecord).where(
-            ReleaseRecord.agent_id == agent.id, ReleaseRecord.decision == "released",
-        ).order_by(ReleaseRecord.decided_at.desc())
-    ).first()
+    last = last_released(db, agent.id)
     if last is None or not last.previous_live_version:
         raise AppError("release.nothing_to_roll_back",
                        "no released version with a previous live version", status_code=409)
     current = endpoint_version(control, agent, LIVE)
+    from app.services import agent_images
+    from app.services.workspace import context_for_workspace
+
+    agent_images.before_rollback(agent, context_for_workspace(agent.workspace_id), control,
+                                 last.previous_live_version)
     point_endpoint(control, agent, LIVE, last.previous_live_version)
     last.decision = "rolled_back"
     rolled = ReleaseRecord(

@@ -6,6 +6,8 @@ code. These tests pin the digest plumbing: recorded at package time, used at
 deploy time, and reused when a job resumes.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
@@ -77,7 +79,7 @@ class TestRecordedDigestUri:
         agent_id, deployment_id = rows
         container._record_image_digest(_ctx(agent_id, deployment_id), DIGEST)
         uri = container._recorded_digest_uri(
-            _ctx(agent_id, deployment_id), REGISTRY, REPO
+            _ctx(agent_id, deployment_id), REGISTRY, SimpleNamespace(project_id=None)
         )
         assert uri == f"{REGISTRY}/{REPO}@{DIGEST}"
 
@@ -86,7 +88,7 @@ class TestRecordedDigestUri:
         agent_id, deployment_id = rows
         assert (
             container._recorded_digest_uri(
-                _ctx(agent_id, deployment_id), REGISTRY, REPO
+                _ctx(agent_id, deployment_id), REGISTRY, SimpleNamespace(project_id=None)
             )
             is None
         )

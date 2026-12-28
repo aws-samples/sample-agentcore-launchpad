@@ -1,6 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
 # Isolate tests from data/launchpad.db BEFORE any app import binds the engine.
 _TEST_DB = os.path.join(tempfile.mkdtemp(prefix="launchpad-test-"), "test.db")
@@ -270,3 +271,14 @@ def no_agent_trace_delivery(monkeypatch):
                         lambda workspace, agent: {"status": "skipped", "reason": "test"})
     monkeypatch.setattr(resource_traces, "remove_agent_traces",
                         lambda workspace, agent: {"status": "skipped", "reason": "test"})
+
+
+def resolved_image(uri: str, digest: str = "sha256:" + "d" * 64) -> Any:
+    """What the generate stage leaves in ``ctx.scratch["brought_image"]`` for a brought
+    image, for tests that start at a later stage."""
+    from app.core.ecr_images import parse
+    from app.services.agent_images import Image
+
+    named = parse(uri)
+    assert named is not None, uri
+    return Image(named.at(digest), named)

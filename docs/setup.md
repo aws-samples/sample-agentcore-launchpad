@@ -310,7 +310,9 @@ gateway routing.
 
 Roles are named `launchpad-agent-{name}-{agent-id-prefix}` and tagged
 `launchpad:agent-id`. They are created in the `provision` stage, reconciled on
-re-publish (a dropped capability shrinks the policy), and deleted with the agent.
+re-publish (a dropped capability shrinks the policy), and deleted with the agent. An agent
+that moved to another project while a version was serving from the former project's image
+repository gets a second role for its new versions, with `-2` at the end.
 
 | Setting | Default | Effect |
 |---|---|---|

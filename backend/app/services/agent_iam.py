@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from app.core import ecr_images
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.iam_literals import iam_literal
 from app.core.regions import partition_for_region
@@ -92,9 +93,13 @@ class RoleContext:
     # auth uses (bootstrap writes it as `oauth_provider_arn`). Only the
     # system-preset KB path scopes to it; ordinary agents keep the family grant.
     oauth_provider_arn: str = ""
-    # an isolated project's repository holds the agent's new images; the shared one
-    # may still hold its earlier builds (projects design §10.10)
+    # the shared repository next to an isolated project's own `ecr_repo_arn`: it may hold
+    # the agent's earlier builds (projects §10.10). Only without the next two
     extra_ecr_repo_arns: tuple[str, ...] = ()
+    # set by `_with_image_repositories` for a deploy: the repository of the image that is
+    # deployed, and those of the versions that are in use
+    image_repo_arn: str = ""
+    serving_ecr_repo_arns: tuple[str, ...] | None = None
     # the project's application inference profiles standing in for the spec's model
     # (§10.8, `deployer/model_profile.py`): granted next to the model's own resources
     inference_profile_arns: tuple[str, ...] = ()
@@ -129,6 +134,7 @@ def role_context(workspace: WorkspaceContext, project_id: str | None = None) -> 
         repos = project_storage.ecr_repos(workspace, project_id)
     else:
         repos = [resources.get("ecr_repo", "launchpad-agents")]
+    repos = [iam_literal(str(repo), "ecr_repo") for repo in repos]
     return RoleContext(
         account_id=workspace.account_id,
         region=workspace.region,
@@ -139,6 +145,218 @@ def role_context(workspace: WorkspaceContext, project_id: str | None = None) -> 
         extra_ecr_repo_arns=tuple(f"{base}/{repo}" for repo in repos[1:]),
         registry_arn=resources.get("registry_arn", ""),
     )
+
+
+def _repository_arn(ctx: RoleContext, ref: ecr_images.ImageRef) -> str:
+    return (f"arn:{ctx.partition}:ecr:{ctx.region}:{ctx.account_id}:repository/"
+            f"{iam_literal(ref.repository, 'ecr_repo')}")
+
+
+def _with_image_repositories(
+    ctx: RoleContext, agent: Agent, spec: AgentSpec, workspace: WorkspaceContext,
+    image: ecr_images.ImageRef | None, log: Callable[[str], None] = lambda _m: None,
+) -> RoleContext:
+    """The repositories the role pulls from: that of ``image``, which is being deployed, and
+    those of the versions that serve or that the release gate can roll back to. AgentCore
+    pulls with this role whenever it starts a version, so a repository goes only when no such
+    version is in it. A runtime whose versions cannot be read stops the deploy: nothing has
+    been changed yet, and a guess would either take a repository from a version in use or
+    leave one that is not needed.
+
+    Never the repository of another project: a role is given a whole repository, and the code
+    that is being deployed runs with it. A version from before the agent moved has its image
+    there: that version keeps the role it runs with, and the agent gets another one for the
+    versions from now on (`_leave_role`)."""
+    if not (pulls_image(spec) or spec.method == "byoc"):
+        return ctx
+    found = []
+    if agent.resource_id:
+        from app.services import agent_images
+        from app.services.agentcore.client import control_client
+
+        try:
+            in_use = agent_images.versions_in_use(
+                control_client(workspace), agent.resource_id,
+                *agent_images.rollback_versions(agent))
+        except Exception as exc:
+            raise RuntimeError(
+                "the versions this agent serves could not be read, so its role was left as it "
+                f"is ({agent_images.error_code(exc)}) — deploy it again") from exc
+        found = list(dict.fromkeys(ref for ref, _ in in_use))
+        foreign = agent_images.of_another_project(
+            workspace, [ref for ref in found if ref != image], agent.project_id)
+        if any(ref in foreign and role in ("", role_name_of(agent)) for ref, role in in_use):
+            _leave_role(agent, log)
+        found = [ref for ref in found if ref not in foreign]
+    serving = tuple(dict.fromkeys(
+        _repository_arn(ctx, ref) for ref in found
+        if (ref.account_id, ref.region) == (ctx.account_id, ctx.region)))
+    return replace(ctx, serving_ecr_repo_arns=serving,
+                   image_repo_arn=_repository_arn(ctx, image) if image else "")
+
+
+def _pull_repositories(ctx: RoleContext, spec: AgentSpec) -> list[str]:
+    extra = (ctx.extra_ecr_repo_arns if ctx.serving_ecr_repo_arns is None
+             else ctx.serving_ecr_repo_arns)
+    if not pulls_image(spec):
+        # code now, but a version that serves may still be an image
+        return list(ctx.serving_ecr_repo_arns or ())
+    first = ctx.image_repo_arn
+    if not first:
+        if spec.byoc is not None and spec.byoc.artifact_kind == "container_image":
+            # never from the address in the spec: that is what somebody asked for
+            raise AppError("agent.iam_value_invalid",
+                           "image_uri cannot be used in a role policy before it was looked up",
+                           {"field": "image_uri"}, status_code=422)
+        first = ctx.ecr_repo_arn
+    return list(dict.fromkeys([first, *extra]))
+
+
+def _memory_statement(arns: list[str], *, system_preset: bool = False) -> dict[str, Any]:
+    actions = [
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:GetEvent",
+        "bedrock-agentcore:ListEvents",
+        "bedrock-agentcore:ListSessions",
+        "bedrock-agentcore:ListActors",
+        "bedrock-agentcore:RetrieveMemoryRecords",
+        "bedrock-agentcore:GetMemoryRecord",
+        "bedrock-agentcore:ListMemoryRecords",
+    ]
+    if system_preset:
+        # the devguide's execution-role sample for a harness on its own Memory
+        # (harness-security, "AgentCore Memory") also lists DeleteEvent
+        actions.insert(1, "bedrock-agentcore:DeleteEvent")
+    return {
+        "Sid": "AgentCoreMemory",
+        "Effect": "Allow",
+        "Action": actions,
+        "Resource": arns if len(arns) > 1 else arns[0],
+    }
+
+
+def _image_pull_statements(repo_arns: list[str]) -> list[dict[str, Any]]:
+    return [{
+        "Sid": "EcrPull",
+        "Effect": "Allow",
+        "Action": ["ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"],
+        "Resource": repo_arns,
+    }, {
+        # UNSCOPABLE: ecr:GetAuthorizationToken takes no resource by design.
+        "Sid": "EcrAuth",
+        "Effect": "Allow",
+        "Action": ["ecr:GetAuthorizationToken"],
+        "Resource": "*",
+    }]
+
+
+def allow_version(
+    agent: Agent, workspace: WorkspaceContext, control: Any, version: str,
+) -> bool:
+    """Before an endpoint goes back to an earlier version: the role that version runs with
+    may pull its image and use its memory again. True when the role was changed.
+
+    What cannot be read does not hold up a rollback: in every ordinary case the role has both
+    (`_with_image_repositories`, `_memories_in_use`). A role that is known to lack one does
+    (409, 502): the endpoint would go to a version that does not start or does not answer.
+    Nothing of another project is given back; versions from before the agent moved run with a
+    role of their own that has it."""
+    if not agent.resource_id or getattr(agent, "system_key", None):
+        return False
+    from app.services import agent_images
+
+    try:
+        detail = _version_detail(control, agent, version)
+        role = _role_in(detail)
+        if role not in role_names_of(agent):
+            return False
+        needs: dict[str, tuple[str, bool]] = {}  # Sid → (ARN, whether it is another project's)
+        ref = ecr_images.parse(((detail.get("agentRuntimeArtifact") or {}).get(
+            "containerConfiguration") or {}).get("containerUri"))
+        if ref is not None:
+            needs["EcrPull"] = (
+                f"arn:{workspace.partition}:ecr:{ref.region}:{ref.account_id}:repository/"
+                f"{ref.repository}",
+                bool(agent_images.of_another_project(workspace, [ref], agent.project_id)))
+        if memory_id := _memory_of_version(agent, workspace, version):
+            needs["AgentCoreMemory"] = (
+                f"arn:{workspace.partition}:bedrock-agentcore:{workspace.region}:"
+                f"{workspace.account_id}:memory/{iam_literal(memory_id, 'memory_id')}",
+                bool(_memories_of_another_project(workspace, [memory_id], agent.project_id)))
+        if not needs:
+            return False
+        iam = workspace.client("iam")
+        documents = {name: iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
+                     for name in iam.list_role_policies(RoleName=role)["PolicyNames"]}
+        own = documents[capability_policy_name(agent.name)]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("agent %s: whether its role has what version %s needs could not be "
+                       "checked: %s", agent.id, version, agent_images.error_code(exc))
+        return False
+    changed = False
+    for sid, (arn, foreign) in needs.items():
+        granted = [r for document in documents.values() for s in document["Statement"]
+                   if s.get("Sid") == sid for r in _as_list(s["Resource"])]
+        if arn in granted or "*" in granted:
+            continue
+        if foreign:
+            raise AppError(
+                "release.version_of_another_project",
+                f"version {version} uses {'an image' if sid == 'EcrPull' else 'a memory'} of "
+                "another project, which this agent's role may no longer read — publish the "
+                "settings of that version again instead (version history, roll back)",
+                {"version": version}, status_code=409)
+        statement = next((s for s in own["Statement"] if s.get("Sid") == sid), None)
+        if statement is not None:
+            statement["Resource"] = [*_as_list(statement["Resource"]), arn]
+        elif sid == "EcrPull":
+            own["Statement"] += _image_pull_statements([arn])
+        else:
+            own["Statement"].append(_memory_statement([arn]))
+        changed = True
+    if not changed:
+        return False
+    try:
+        iam.put_role_policy(RoleName=role, PolicyName=capability_policy_name(agent.name),
+                            PolicyDocument=json.dumps(own))
+    except Exception as exc:
+        raise AppError(
+            "release.role_not_updated",
+            f"the role of this agent lacks what version {version} needs, and could not be "
+            f"changed ({agent_images.error_code(exc)}) — nothing was moved; try again",
+            {"version": version}, status_code=502) from exc
+    return True
+
+
+def _as_list(value: Any) -> list[Any]:
+    return [value] if isinstance(value, str) else list(value)
+
+
+def _version_detail(control: Any, agent: Agent, version: str) -> dict[str, Any]:
+    if agent.method == "harness":
+        from app.services.agentcore import harness as hc
+
+        return hc.get_harness(control, agent.resource_id, version)
+    from app.services.agentcore import runtime as rt
+
+    return rt.get_runtime(control, agent.resource_id, version=version)
+
+
+def _role_in(detail: dict[str, Any]) -> str:
+    """The name of the role a version of a Runtime or a Harness was published with."""
+    return str(detail.get("roleArn") or detail.get("executionRoleArn") or "").rsplit("/", 1)[-1]
+
+
+def pulls_image(spec: AgentSpec) -> bool:
+    """Whether the agent's runtime is started from a container image."""
+    kind = spec.byoc.artifact_kind if spec.byoc else None
+    # a Node stdio MCP server is built on the Node bridge base
+    node_stdio = (
+        kind == "code_zip" and spec.mcp is not None
+        and spec.mcp.stdio_wrapper is not None and spec.mcp.stdio_wrapper.base == "node"
+    )
+    return spec.method == "container" or node_stdio or kind in (
+        "container_source", "container_image")
 
 
 def oauth_provider_name(provider_arn: str) -> str:
@@ -182,7 +400,7 @@ def shared_role_arn(workspace: WorkspaceContext) -> str:
 # naming
 # ---------------------------------------------------------------------------
 
-def role_name_for(agent_name: str, agent_id: str) -> str:
+def role_name_for(agent_name: str, agent_id: str, *, room: int = _ROLE_NAME_MAX) -> str:
     """`launchpad-agent-{name}-{id8}`, inside IAM's 64-character limit.
 
     The id suffix is not decoration: agent names are user-supplied, so truncating
@@ -191,9 +409,44 @@ def role_name_for(agent_name: str, agent_id: str) -> str:
     IAM console map a role back to a ledger row.
     """
     suffix = (agent_id or "")[:_ID_SUFFIX_LEN] or "00000000"
-    room = _ROLE_NAME_MAX - len(_ROLE_PREFIX) - 1 - len(suffix)
+    room -= len(_ROLE_PREFIX) + 1 + len(suffix)
     stem = _SANITISE_RE.sub("-", agent_name or "agent").strip("-")[:room] or "agent"
     return f"{_ROLE_PREFIX}{stem}-{suffix}"
+
+
+def role_names_of(agent: Any) -> list[str]:
+    """Every role the agent's versions can run with, the current one last."""
+    return [role_name_for(agent.name, agent.id), *(getattr(agent, "execution_roles", None) or [])]
+
+
+def role_name_of(agent: Any) -> str:
+    """The role the agent's next version gets."""
+    return role_names_of(agent)[-1]
+
+
+def _leave_role(agent: Agent, log: Callable[[str], None]) -> None:
+    """A version that runs with the agent's role, and serves or can be rolled back to, uses an
+    image or a memory of another project, as a rule because the agent moved. AgentCore
+    keeps the role a version was published with, so that role stays as it is, and from now on
+    versions get another one, which no version has yet. All go when the agent is deleted. Kept
+    in the ledger before IAM is asked for anything: a job that is resumed goes on with it."""
+    from sqlalchemy import update
+
+    from app.core.db import SessionLocal
+
+    left, roles = role_name_of(agent), getattr(agent, "execution_roles", None) or []
+    suffix = f"-{len(roles) + 2}"
+    name = role_name_for(agent.name, agent.id, room=_ROLE_NAME_MAX - len(suffix)) + suffix
+    agent.execution_roles = [*roles, name]
+    db = SessionLocal()
+    try:
+        db.execute(update(Agent).where(Agent.id == agent.id).values(
+            execution_roles=agent.execution_roles))
+        db.commit()
+    finally:
+        db.close()
+    log(f"a version in use needs an image or a memory of another project: new versions "
+        f"get the role {name}, and the versions from before keep {left}")
 
 
 def fs_policy_name(agent_name: str) -> str:
@@ -717,26 +970,7 @@ def policy_document(
             if m else "*"
             for m in memory_ids
         ]
-        memory_actions = [
-            "bedrock-agentcore:CreateEvent",
-            "bedrock-agentcore:GetEvent",
-            "bedrock-agentcore:ListEvents",
-            "bedrock-agentcore:ListSessions",
-            "bedrock-agentcore:ListActors",
-            "bedrock-agentcore:RetrieveMemoryRecords",
-            "bedrock-agentcore:GetMemoryRecord",
-            "bedrock-agentcore:ListMemoryRecords",
-        ]
-        if system_preset:
-            # the devguide's execution-role sample for a harness on its own Memory
-            # (harness-security, "AgentCore Memory") also lists DeleteEvent
-            memory_actions.insert(1, "bedrock-agentcore:DeleteEvent")
-        statements.append({
-            "Sid": "AgentCoreMemory",
-            "Effect": "Allow",
-            "Action": memory_actions,
-            "Resource": memory_resources if len(memory_resources) > 1 else memory_resources[0],
-        })
+        statements.append(_memory_statement(memory_resources, system_preset=system_preset))
 
     # ---- identity / workload tokens ----
     # Tool-level outbound auth: exact per-Connection grants, additive to (and
@@ -856,40 +1090,8 @@ def policy_document(
         })
 
     # ---- container image pull ----
-    byoc_kind = spec.byoc.artifact_kind if spec.byoc else None
-    # a Node stdio MCP server is built into the shared repo on the Node bridge base
-    node_stdio = (
-        byoc_kind == "code_zip" and spec.mcp is not None
-        and spec.mcp.stdio_wrapper is not None and spec.mcp.stdio_wrapper.base == "node"
-    )
-    if (spec.method == "container" or node_stdio
-            or byoc_kind in ("container_source", "container_image")):
-        # byoc container_image may name any repo in this account; scope to it
-        # rather than the shared launchpad-agents repo
-        if byoc_kind == "container_image" and spec.byoc and spec.byoc.image_uri:
-            repo_name = spec.byoc.image_uri.split(".amazonaws.com/", 1)[1]
-            repo_name = iam_literal(repo_name.split("@", 1)[0].rsplit(":", 1)[0], "image_uri")
-            repo_arn = (
-                f"arn:{ctx.partition}:ecr:{ctx.region}:{ctx.account_id}:repository/{repo_name}"
-            )
-        else:
-            repo_arn = ctx.ecr_repo_arn
-        repo_arns = [repo_arn]
-        if byoc_kind != "container_image":
-            repo_arns += [arn for arn in ctx.extra_ecr_repo_arns if arn != repo_arn]
-        statements.append({
-            "Sid": "EcrPull",
-            "Effect": "Allow",
-            "Action": ["ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"],
-            "Resource": repo_arns,
-        })
-        statements.append({
-            # UNSCOPABLE: ecr:GetAuthorizationToken takes no resource by design.
-            "Sid": "EcrAuth",
-            "Effect": "Allow",
-            "Action": ["ecr:GetAuthorizationToken"],
-            "Resource": "*",
-        })
+    if repo_arns := _pull_repositories(ctx, spec):
+        statements += _image_pull_statements(repo_arns)
 
     # ---- VPC-mode harness: the managed image comes from private ECR ----
     # On the public network a harness pulls its managed container from ECR Public;
@@ -1141,7 +1343,7 @@ def verify_workshop_role(iam, agent: Agent, spec: AgentSpec, ctx: RoleContext,
 
     require(isinstance(role_id, str) and role_id.strip())
     expected_boundary = agent_role_boundary(spec, ctx)
-    name = role_name_for(agent.name, agent.id)
+    name = role_name_of(agent)
     policy = capability_policy_name(agent.name)
     role = iam.get_role(RoleName=name)["Role"]
     require(
@@ -1195,7 +1397,7 @@ def ensure_role(
     `isolated`-tagged CreateRole without one — and re-applied with the tags on adopt,
     so a role made before its project was isolated gets it too.
     """
-    name = role_name_for(agent.name, agent.id)
+    name = role_name_of(agent)
     trust = json.dumps(trust_policy(ctx, runtime_arn))
     extra: dict[str, Any] = {}
     workshop_boundary = ""
@@ -1329,8 +1531,10 @@ def provision_execution_role(
     log: Callable[[str], None] = lambda _m: None,
     iam: Any = None,
     pin_role: Callable[[str], None] | None = None,
+    image: ecr_images.ImageRef | None = None,
 ) -> tuple[str, str]:
-    """The provision-stage entry point shared by all three deployers.
+    """The provision-stage entry point shared by all three deployers. ``image`` is the one
+    this job deploys, as it was looked up or built.
 
     Returns `(role_arn, detail)`. Falls back to the shared role when per-agent roles
     are switched off, so the two paths differ in one place rather than three.
@@ -1360,19 +1564,21 @@ def provision_execution_role(
     if iam is None:
         iam = workspace.client("iam")
     project_id = getattr(agent, "project_id", None)
-    ctx = role_context(workspace, project_id)
+    ctx = _with_image_repositories(role_context(workspace, project_id), agent, spec,
+                                   workspace, image, log)
     from app.deployer.model_profile import profile_arns
 
     if profiles := profile_arns(project_id, spec, workspace, log):
         ctx = replace(ctx, inference_profile_arns=tuple(profiles.values()))
-    if not spec.refund_workshop and (kept := _memories_in_use(agent, ctx)):
+    if not spec.refund_workshop and (
+            kept := _memories_in_use(agent, ctx, workspace, log)):
         ctx = replace(ctx, kept_memory_ids=kept)
     boundary = _project_boundary(agent, spec, workspace, iam, log)
     arn = ensure_role(
         iam, agent, spec, ctx, log, boundary=boundary,
         **({"pin_role": pin_role} if spec.refund_workshop else {}),
     )
-    name = role_name_for(agent.name, agent.id)
+    name = role_name_of(agent)
     # cost-tags §1.2: the role carries the agent's cost tags, set on every provision
     # (create and update); best-effort, never fails the deploy. Late import: cycle.
     from app.services import cost_tags
@@ -1389,26 +1595,73 @@ def provision_execution_role(
     return arn, detail
 
 
-def _memories_in_use(agent: Agent, ctx: RoleContext) -> tuple[str, ...]:
+def _memories_in_use(
+    agent: Agent, ctx: RoleContext, workspace: WorkspaceContext, log: Callable[[str], None],
+) -> tuple[str, ...]:
     """The memories the agent's serving and rollback versions use. The role is one for
     all versions, so a publish that turns memory off (or moves it) would otherwise take it
-    away from a version that still answers. The next publish drops what no version needs."""
+    away from a version that still answers. The next publish drops what no version needs.
+
+    A memory of another project, from before the agent moved, is not among them: a version
+    that uses it keeps the role it runs with, and the agent gets another (`_leave_role`)."""
     if getattr(agent, "system_key", None):
         return ()
     from app.core.db import SessionLocal
     from app.dlc.releases import memory_specs_in_use
+    from app.services.agentcore.client import control_client
 
     db = SessionLocal()
     try:
         found = memory_specs_in_use(db, agent)
     finally:
         db.close()
-    ids = [
-        ctx.memory_id if memory is None else memory.get("memory_id") or ctx.memory_id
-        for memory in found
-        if memory is None or memory.get("short_term", True) or memory.get("long_term")
-    ]
-    return tuple(dict.fromkeys(m for m in ids if m))
+    ids = {version: _memory_id(memory, ctx) for version, memory in found.items()}
+    foreign = _memories_of_another_project(workspace, ids.values(), agent.project_id)
+    if foreign and agent.resource_id:
+        control = control_client(workspace)
+        if any(_role_in(_version_detail(control, agent, version)) in ("", role_name_of(agent))
+               for version, memory_id in ids.items() if memory_id in foreign):
+            _leave_role(agent, log)
+    return tuple(dict.fromkeys(m for m in ids.values() if m and m not in foreign))
+
+
+def _memory_id(memory: dict[str, Any] | None, ctx: RoleContext) -> str:
+    """The memory a version with this `memory` uses; None: not recorded, so the default."""
+    if memory is None:
+        return ctx.memory_id
+    if not (memory.get("short_term", True) or memory.get("long_term")):
+        return ""
+    return memory.get("memory_id") or ctx.memory_id
+
+
+def _memory_of_version(agent: Agent, workspace: WorkspaceContext, version: str) -> str:
+    if (agent.spec or {}).get("protocol") == "mcp":
+        return ""  # a server has none
+    from app.core.db import SessionLocal
+    from app.dlc.releases import version_spec
+
+    db = SessionLocal()
+    try:
+        spec = version_spec(db, agent, version)
+    finally:
+        db.close()
+    return _memory_id(None if spec is None else spec.get("memory") or {},
+                      role_context(workspace, agent.project_id))
+
+
+def _memories_of_another_project(
+    workspace: WorkspaceContext, memory_ids: Iterable[str], project_id: str | None,
+) -> set[str]:
+    from app.core.db import SessionLocal
+    from app.core.project_scope import project_context
+    from app.services import memory_ownership
+
+    db = SessionLocal()
+    try:
+        with project_context(project_id):
+            return memory_ownership.foreign_ids(db, workspace, sorted(set(memory_ids) - {""}))
+    finally:
+        db.close()
 
 
 class _IamWorkspace:
@@ -1492,13 +1745,16 @@ def delete_execution_role(
 def delete_role(
     iam: Any, agent: Agent, log: Callable[[str], None] = lambda _m: None
 ) -> bool:
-    """Delete the agent's role and its inline policies. Never raises.
+    """Delete the agent's roles and their inline policies. Never raises.
 
     A failed delete must not block deleting the agent, but it must leave the role
     **findable** — hence the log line naming it, and the `launchpad:managed` tag that
     lets `scripts/teardown.py` sweep orphans.
     """
-    name = role_name_for(agent.name, agent.id)
+    return all([_delete_role(iam, agent, name, log) for name in role_names_of(agent)])
+
+
+def _delete_role(iam: Any, agent: Agent, name: str, log: Callable[[str], None]) -> bool:
     try:
         listed = iam.list_role_policies(RoleName=name).get("PolicyNames", [])
     except Exception as exc:  # noqa: BLE001

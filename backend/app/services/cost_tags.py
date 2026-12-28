@@ -452,7 +452,7 @@ def plan_resources(db: Session, workspace: Any, scope: Scope,
         ProjectResource,
     )
     from app.services import creators
-    from app.services.agent_iam import role_name_for
+    from app.services.agent_iam import role_names_of
 
     discovery = discovery or AwsDiscovery()
     ws_id = workspace.id
@@ -484,8 +484,8 @@ def plan_resources(db: Session, workspace: Any, scope: Scope,
                             lambda rid=rid: discovery.log_groups(
                                 workspace, f"{RUNTIME_LOG_PREFIX}{rid}-"))
             if per_agent_roles:
-                add(entry(IAM_ROLE, name=role_name_for(agent.name, agent.id),
-                          project_id=pid, agent_id=aid))
+                for name in role_names_of(agent):
+                    add(entry(IAM_ROLE, name=name, project_id=pid, agent_id=aid))
         if scope.agent_ids:
             return list(found.values())
 

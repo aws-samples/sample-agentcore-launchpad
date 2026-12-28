@@ -166,7 +166,7 @@ identical to the CDK role so the two can be diffed statement by statement.
 | `AgentCoreMemory` | memory enabled | the memory singleton |
 | `AgentCoreWorkloadIdentity`, `IdentityVaultSecrets` | a gateway/MCP tool or KBs | — |
 | `AgentCoreCodeInterpreter` / `AgentCoreBrowser` | that builtin is attached | — |
-| `EcrPull` / `EcrAuth` | `method == "container"` | the repo |
+| `EcrPull` / `EcrAuth` | the runtime starts from an image | the repository of the image being deployed, and those of the versions its endpoints serve or its release gate can go back to |
 | `SkillBundle*` | skills attached | **this agent's** prefixes |
 | `ManagedKbRetrieval` | KBs attached | **the attached** KB ARNs |
 | `A2AInvokePeerRuntimes` | `protocol == "a2a"` | account runtimes |
@@ -953,8 +953,64 @@ artifact kinds, one `spec.byoc` block (`backend/app/schemas/agent.py::ByocConfig
 | `artifact_kind` | Input | Path to Runtime |
 |---|---|---|
 | `code_zip` | zip of Python source (staged via `POST /api/agents/uploads`) | S3 → `CreateAgentRuntime(codeConfiguration)` with the member's Python version + entrypoint; the platform resolves the zip's `requirements.txt` into the bundle for linux/aarch64 (hashed lock, wheels only — nothing is executed) |
-| `container_source` | zip carrying a Dockerfile | the shared `launchpad-agent-builder` CodeBuild project (ARM64, or its x86 environment override for an X86_64 agent) → ECR `launchpad-agents:{name}-v{version}` → `containerConfiguration`, including the digest pin and image-scan gate the container method uses |
-| `container_image` | an existing image URI | verified with `ecr.describe_images` — must live in this workspace's account+region; public registries and other accounts are refused — then deployed as-is |
+| `container_source` | zip carrying a Dockerfile | the shared `launchpad-agent-builder` CodeBuild project (ARM64, or its x86 environment override for an X86_64 agent) → ECR `launchpad-agents:{name}-v{version}` → `containerConfiguration`, including the digest pin and image-scan gate the container method uses. Base images must be public (see below) |
+| `container_image` | an existing image URI | resolved to a digest with `ecr.describe_images` and checked (see below) — must live in this workspace's account+region; public registries and other accounts are refused — then deployed by that digest, unchanged |
+
+**An image in a spec is a name to look up.** The platform's repositories (`launchpad-agents`
+and everything below it) hold the images of every project and of the platform's own runtimes,
+under tags that follow the agents' names. `services/agent_images.py` decides what a project may
+deploy:
+
+- *Is it one image of this workspace?* `core/ecr_images.parse` takes exactly the form ECR
+  prints: the workspace's account and Region, a repository, and a tag **or** a `sha256:`
+  digest. No tag, both, a port, upper case, or a space or line break around it is refused
+  (`422 byoc.image_invalid`).
+- *In a repository of the platform, is it this project's?* The digest is looked up with all its
+  tags. It is the project's if an agent of the project built it (`Deployment.image_digest`,
+  which only a build writes), or, for images from before digests were kept, if its tags are
+  named after agents of this project only. The repository of an isolated project
+  (`launchpad-agents/<project>`) is that project's. The `project_images` table adds what a
+  release copied into the workspace and what an administrator moved along with an agent.
+  Anything else is refused, also when nothing is known about it.
+  What this proves is whose the **content** is. A role can only be given a whole repository,
+  so the image is deployed from the shared one or the project's own (`pulled_from`). An image
+  of the project that lies elsewhere, for example in the repository of the isolated project an
+  agent was moved out of, is copied by digest first (`adopt`). The copy is found again when
+  the other repository no longer has it.
+- *In any other repository?* It is the account owner's, so it is open to every project, unless
+  its `launchpad:project` resource tag names another one. Tag a repository to keep it for one
+  project. The tag is read in workspaces with several projects; where the workspace's role may
+  not read it (`ecr:ListTagsForResource`), the deploy log says so and the image is accepted.
+
+A refusal is `404 byoc.image_not_available` with one wording, whether the image is another
+project's, unknown or missing; a failed read is `502 byoc.image_unreadable`, never a pass.
+
+An address is resolved once per deploy job. The check, the CPU-architecture check, the role
+and AgentCore get the same pair of repository and digest, and none of them reads the address
+again, so a tag that moves in between changes nothing, and a resumed
+job goes on with the digest its generate stage stamped. The spec keeps the tag as it was
+written: the next deploy follows it. `check_spec` runs at create, re-publish, rollback,
+inbound-auth switch, an accepted recommendation, isolation migration and before a release
+copies an image; the deploy job checks again, whatever started it.
+
+The table is filled once at the upgrade with images that somebody pushed to a platform
+repository by hand and that agents use. Such a row loses against evidence that another project
+built the image, so using one before the upgrade did not make it one's own.
+`scripts/check_agent_images.py` lists what to look at.
+
+**A Dockerfile a member wrote is built before the ECR login** (`deployer/byoc_buildspec.yml`).
+Docker pulls every image a Dockerfile names (`FROM`, `COPY --from`, `RUN --mount=from=`,
+`# syntax=`) with the login of its client, and the build role reads the images of every
+project. A private base image therefore ends the build with `byoc.private_base_image`. A `RUN`
+step does not get the role's credentials: [CodeBuild](https://docs.aws.amazon.com/codebuild/latest/userguide/troubleshooting.html#troubleshooting-versions)
+gives them to a Docker build only when the buildspec passes
+`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` on, and `RUN --network=host` needs an
+[entitlement](https://docs.docker.com/reference/dockerfile/#run---network) that is not given.
+The tag that is pushed comes from the platform, and builds share no cache. The platform's own
+Dockerfiles keep their recipe.
+
+**What this does not close.** The execution role of a built agent still pulls from the whole
+shared repository, because AgentCore pulls with that role and ECR has no permission per tag.
 
 **Telemetry.** Observability and evaluation read the spans an agent exports to
 `aws/spans`, which AgentCore Runtime does only under the ADOT
@@ -972,7 +1028,17 @@ on `aws/spans`; an inconclusive probe lets the run start).
 `perm:agents.deploy` console permission (uploads carry the same permission).
 Each agent gets its own least-privilege execution role (`services/agent_iam.py`);
 BYOC container kinds additionally get `ecr:BatchGetImage`/`GetDownloadUrlForLayer`
-scoped to the image's repository. The role's `bedrock:InvokeModel` statement
+scoped to the image's repository, and to those of the versions its endpoints serve or a
+rollback goes to next (`agent_images.rollback_versions`: the release gate, the tool review of
+an MCP server). AgentCore pulls whenever it starts a version, so a repository goes only when
+no such version is in it; if the versions cannot be read, the deploy stops and the role stays
+as it is. A rollback further back gives the role that version's repository first.
+Never the repository of another project. After an administrator moved an agent, the version
+that serves can still have its image in the repository of the project it came from. That
+version keeps the role it was published with, and versions from then on get another one,
+`launchpad-agent-<name>-<id8>-2` (`agents.execution_roles`, `agent_iam.role_name_of`), so
+the old version keeps starting and new code never reads the other project's images. Both roles
+go with the agent. The role's `bedrock:InvokeModel` statement
 covers exactly `spec.byoc.allowed_models` (1–20 ids; absent ⇒ `[spec.model_id]`)
 — the union of each entry's foundation-model + inference-profile ARNs, deduped,
 never a model wildcard. Literal IDs, foundation-model ARNs and system
@@ -5398,8 +5464,11 @@ spec as it was; system presets are left alone, since the Greenlight steward stor
 flags and gets its own memory in the deploy job. A canary applies the rule to its candidate
 (`act_setup`), and a promotion checks the mapped memory in its resolve stage. The execution
 role is one for all versions, so a publish keeps the grant on the memories of the versions
-still in use (`dlc.releases.memory_specs_in_use`). Without memory a Harness knows a
-conversation only while its Runtime session lives (900 s idle by default). The Chat pages
+still in use (`dlc.releases.memory_specs_in_use`), and a rollback further back gives the
+version it goes to its memory again before `live` moves (`agent_iam.allow_version`). A memory
+of the project an agent was moved out of is left to the role of the versions from before, as
+with images. Without memory a Harness knows a conversation only while its Runtime session
+lives (900 s idle by default). The Chat pages
 say so (`useForgotten` in `lib/chat.ts`), and the thread and the transcript come from the
 ChatMessage ledger, or for an evaluation run from the runtime's content logs.
 
@@ -6171,7 +6240,11 @@ idempotent (digest present, or object present with the same recorded sha256, mea
 `already_present`; a partial run resumes at the missing layers), refuse on any mismatch with
 `promotion.artifact_digest_mismatch`, and build every client through `WorkspaceContext.client`.
 The result carries `target_artifact` (the target's `image_uri`/`upload_id`) for the executor
-to overlay on the bundle.
+to overlay on the bundle. An image the agent brought is checked in the source first
+(`services/agent_images.py`), and the copied digest is recorded as the project's in the target.
+A BYOC agent whose image was built from its upload (a Dockerfile, or a stdio MCP server on the
+Node base) runs in the target as an existing image (`artifact_kind: container_image`): the
+tested image is deployed, and the upload stays where it is.
 
 **Prod spoke template (T25).** `infra/spoke/launchpad-workspace-role-prod.yaml` is the
 standard role minus the build path: no CodeBuild, no PassRole to CodeBuild, ECR

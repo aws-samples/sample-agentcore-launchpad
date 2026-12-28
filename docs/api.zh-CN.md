@@ -968,14 +968,16 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 |---|---|---|
 | `POST` | `/api/agents/uploads?python_version=PYTHON_3_13&cpu_architecture=ARM64` | `perm:agents.deploy`——`multipart/form-data`，单个名为 `file` 的部件，仅限 `.zip`，≤250 MiB（解压后 ≤750 MiB、条目 ≤2 万；zip-slip/绝对路径/符号链接会被拒绝）。存入制品桶 `byoc/{workspace_id}/{upload_id}/source.zip` + `manifest.json` → `201` `{upload_id, sha256, size_bytes, original_filename, uploaded_by, uploaded_at, entries_count, uncompressed_bytes, detected: {entrypoint_candidates[], has_requirements, has_dockerfile, agentcore_sdk_detected, adot_detected, adot_source, requirements: {status: ok\|failed\|skipped, package_count, error}}}`——`requirements` 是对 zip 内 requirements.txt 针对部署目标（linux/aarch64，`cpu_architecture=X86_64` 时为 linux/x86_64，+ 可选 `python_version`，默认 PYTHON_3_13；结果带上解析所用的 `cpu_architecture`）的上传期干跑解析；`failed` 表示部署的 package 阶段会以同样方式失败，`skipped`（无 requirements.txt、解析超时约 90 秒、`uv` 不可用）不代表任何结论 |
 | `GET` | `/api/agents/uploads/{upload_id}` | member——已存储的清单（同一形状）；其他工作区的 upload_id 返回 404 |
-| `GET` | `/api/agents/byoc/image-platforms?image_uri=` | member——BYOC ECR 镜像支持的平台，供向导选择 CPU 架构：`{readable, platforms: ["linux/amd64", …], cpu_architectures: ["ARM64"\|"X86_64", …], error}`（多架构索引列出全部平台，单架构镜像读取其 config）。工作区读不到的镜像（spoke 只能读 Launchpad 自己的仓库）返回 `readable: false`，不报错；不属于当前工作区账号/区域的私有 ECR URI 同样返回 `readable: false`（部署时才会被拒绝） |
+| `GET` | `/api/agents/byoc/image-platforms?image_uri=` | member——BYOC ECR 镜像支持的平台，供向导选择 CPU 架构：`{readable, platforms: ["linux/amd64", …], cpu_architectures: ["ARM64"\|"X86_64", …], error}`（多架构索引列出全部平台，单架构镜像读取其 config）。工作区读不到的镜像（spoke 只能读 Launchpad 自己的仓库）返回 `readable: false`，不报错；本项目不能使用的镜像、不属于当前工作区账号/区域的私有 ECR URI 同样返回 `readable: false`（保存 Agent 时会被拒绝） |
 
 错误码：`byoc.invalid_upload`（400，缺少部件/非 zip/空文件）、
 `byoc.invalid_python_version`（422）、
 `byoc.upload_too_large` / `byoc.upload_request_too_large`（413）、
 `byoc.zip_invalid`、`byoc.zip_empty`、`byoc.zip_entry_unsafe`、
 `byoc.zip_too_many_entries`、`byoc.zip_uncompressed_too_large`（422）、
-`byoc.upload_not_found`（404）。
+`byoc.upload_not_found`（404）。自带镜像另有：`byoc.image_invalid`（422，不是本工作区的
+一个私有 ECR 镜像）、`byoc.image_not_available`（404，本项目不能使用，或不存在，两种
+情况回答相同）、`byoc.image_unreadable`（502，ECR 没有正常应答）。
 
 zip 内的 `requirements.txt` 按 pip 文件格式解析（反斜杠续行、行内注释、环境标记
 均被支持）；`--hash=` 选项会被丢弃——平台会针对自己的部署目标重新锁定并生成新的
@@ -990,7 +992,9 @@ image_uri?, entrypoint?（code_zip，默认 main.py）, python_version?
 true）, invoke_contract?（launchpad_prompt|raw）, allowed_models?（1–20 个不重复的
 Bedrock 基础模型或推理配置文件 ID）}`——zip 类型必须提供
 `upload_id`，`container_image` 必须提供本工作区账户+区域内的私有 ECR
-`image_uri`。该方式的 `system_prompt` 可选（作为描述使用）；v1 拒绝
+`image_uri`，带标签或 `sha256:` 摘要，前后不能有其他字符。在平台镜像库里，只接受
+当前项目自己的 Agent 构建的镜像，见 [architecture.zh-CN.md](architecture.zh-CN.md) 中
+“spec 里的镜像地址只是一个待查的名字”。`container_source` 构建不能使用私有基础镜像。该方式的 `system_prompt` 可选（作为描述使用）；v1 拒绝
 tools/toolkits/skills/knowledge_bases 与 `a2a` 协议。部署时服务端会把
 `spec.byoc.provenance` 写入 spec（来自上传清单）。
 

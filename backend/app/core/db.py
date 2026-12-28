@@ -99,8 +99,10 @@ WORKSPACE_SCOPED_TABLES = (
     "agent_context_gateways",
     "coding_repos",
     "coding_turns",
-    # the Skill files each project may use (models/skill_path.py)
+    # the Skill files, and the images it did not build, that each project may use
+    # (models/skill_path.py, models/project_image.py)
     "skill_paths",
+    "project_images",
 )
 
 # Project boundary (design §4). STRICT rows always belong to one project; SHARED rows
@@ -119,7 +121,7 @@ PROJECT_STRICT_TABLES = (
     "assistant_proposals", "assistant_evaluation_plans", "evaluation_asset_operations",
     "criteria", "criterion_results", "annotations", "skill_lab_jobs",
     "mcp_tool_reviews", "mcp_servers", "lambda_tool_targets", "external_mcp_targets",
-    "greenlight_conversations", "greenlight_changes", "skill_paths",
+    "greenlight_conversations", "greenlight_changes", "skill_paths", "project_images",
 )
 PROJECT_SHARED_TABLES = (
     # a system preset's deployments and spec snapshots belong to no project, like it
@@ -133,7 +135,7 @@ PROJECT_SHARED_TABLES = (
 _PROJECT_BACKFILL_DIRECT = (
     "agents", "jobs", "managed_memories", "api_keys", "resource_creators", "eval_datasets",
     "eval_pipelines", "skill_lab_tasksets", "assistant_conversations",
-    "greenlight_conversations", "skill_paths",
+    "greenlight_conversations", "skill_paths", "project_images",
 )
 # (table, parent column, parent table) — parents always listed before children
 _PROJECT_BACKFILL_DERIVED = (
@@ -239,6 +241,7 @@ def init_db(bind=None) -> None:
     from app.models import mcp_review as _mcp_review_models  # noqa: F401 — projects §15.6
     from app.models import network as _network_models  # noqa: F401 — projects §12
     from app.models import platform_settings as _platform_settings  # noqa: F401
+    from app.models import project_image as _project_image_models  # noqa: F401
     from app.models import project_isolation as _isolation_models  # noqa: F401 — projects §10.2
     from app.models import projects as _project_models  # noqa: F401 — design §2.2
     from app.models import resource_mapping as _mapping_models  # noqa: F401
@@ -274,9 +277,10 @@ def init_db(bind=None) -> None:
     _backfill_sod_user_ids(bind)
     assert_every_row_has_a_project(bind)
     convert_inline_networks(bind)
-    from app.services import skill_paths
+    from app.services import agent_images, skill_paths
 
     skill_paths.backfill(bind)
+    agent_images.backfill(bind)
 
 
 # Console-account journal actions (routers/users.py, routers/auth.py,
@@ -558,6 +562,7 @@ def _migrate(bind) -> None:
     _migrate_user_external_identity(bind)
     _migrate_sso_saml_scim_columns(bind)
     _migrate_agent_teardown_pending(bind)
+    _migrate_agent_execution_roles(bind)
     _migrate_storage_bucket_columns(bind)
 
 
@@ -1550,6 +1555,7 @@ def _migrate_workspace_columns(bind) -> None:
         # born with the column (projects §15.6); listed so the scoped-tables drift test holds
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN workspace_id VARCHAR(32)",
         "skill_paths": "ALTER TABLE skill_paths ADD COLUMN workspace_id VARCHAR(32)",
+        "project_images": "ALTER TABLE project_images ADD COLUMN workspace_id VARCHAR(32)",
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN workspace_id VARCHAR(32)",
         "lambda_tool_targets": (
@@ -1825,6 +1831,7 @@ def _migrate_project_columns(bind) -> None:
         # born with the column (projects §15.6)
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN project_id VARCHAR(32)",
         "skill_paths": "ALTER TABLE skill_paths ADD COLUMN project_id VARCHAR(32)",
+        "project_images": "ALTER TABLE project_images ADD COLUMN project_id VARCHAR(32)",
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN project_id VARCHAR(32)",
         "lambda_tool_targets": "ALTER TABLE lambda_tool_targets ADD COLUMN project_id VARCHAR(32)",
@@ -2327,6 +2334,19 @@ def _migrate_agent_teardown_pending(bind) -> None:
     if "teardown_pending_at" not in {c["name"] for c in inspector.get_columns("agents")}:
         with bind.begin() as conn:
             conn.execute(text("ALTER TABLE agents ADD COLUMN teardown_pending_at TIMESTAMP"))
+
+
+def _migrate_agent_execution_roles(bind) -> None:
+    """`agents.execution_roles`: the roles of an agent that moved to another project.
+    NULL on every existing row: each has the one role named after it."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(bind)
+    if "agents" not in inspector.get_table_names():
+        return
+    if "execution_roles" not in {c["name"] for c in inspector.get_columns("agents")}:
+        with bind.begin() as conn:
+            conn.execute(text("ALTER TABLE agents ADD COLUMN execution_roles JSON"))
 
 
 def _migrate_storage_bucket_columns(bind) -> None:

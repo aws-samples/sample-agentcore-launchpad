@@ -16,7 +16,7 @@ from app.routers import agents as agents_router
 from app.schemas.agent import AgentSpec
 from app.services import agent_iam, mcp_servers, runtime_discovery
 from app.services.agentcore import runtime as rt
-from tests.conftest import client_error, set_default_resources, ws_ctx
+from tests.conftest import client_error, resolved_image, set_default_resources, ws_ctx
 from tests.test_byoc import (
     ECR_IMAGE,
     SDK_MAIN,
@@ -259,7 +259,8 @@ def test_deploy_sends_the_mcp_protocol_and_no_model_env(aws, kind):
     spec.inbound_auth = mcp_servers.inbound_auth(ws_ctx(RESOURCES), "client-1")
     agent_id, dep_id = _mk_agent(AgentSpec(**spec.model_dump()))
     ctx = _stage_ctx(agent_id, dep_id, ws_ctx(RESOURCES))
-    ctx.scratch.update({"s3_bucket": "bkt", "s3_key": "k", "execution_role_arn": "arn:r"})
+    ctx.scratch.update({"s3_bucket": "bkt", "s3_key": "k", "execution_role_arn": "arn:r",
+                        "brought_image": resolved_image(ECR_IMAGE)})
 
     byoc_dep._stage_deploy(ctx, _get_agent(agent_id))
     sent = aws.control.created_with

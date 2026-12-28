@@ -140,7 +140,7 @@ def policy_is_too_wide(document: dict[str, Any], bucket: str | None) -> bool:
 
 
 def role_reasons(iam: Any, workspace: WorkspaceContext, agent: Agent) -> set[str]:
-    name = agent_iam.role_name_for(agent.name, agent.id)
+    name = agent_iam.role_name_of(agent)
     bucket = (workspace.resources or {}).get("artifacts_bucket")
     try:
         for policy in iam.list_role_policies(RoleName=name).get("PolicyNames") or []:

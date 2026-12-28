@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 from pydantic_core import PydanticCustomError
 
 from app.core.config import Settings, get_settings
+from app.core.ecr_images import parse as parse_ecr_image
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.delegation import Delegation, check_delegation
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
@@ -741,21 +742,6 @@ def byoc_model_target(model_id: str) -> tuple[str, str]:
             raise ValueError("BYOC inference profiles must use a global, us, eu, or apac model ID")
     return kind, target
 
-# Private ECR in *some* account/region — the workspace match (this account, this
-# region) is a resource check, done against the WorkspaceContext at request time,
-# not here. Public registries (public.ecr.aws, docker.io) never match.
-_PRIVATE_ECR_IMAGE_RE = re.compile(
-    r"^(\d{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/"
-    r"[a-z0-9._/-]+(:[A-Za-z0-9._-]+|@sha256:[0-9a-f]{64})$"
-)
-
-
-def parse_ecr_image_uri(uri: str) -> tuple[str, str] | None:
-    """(account_id, region) of a private-ECR image URI, or None if not one."""
-    match = _PRIVATE_ECR_IMAGE_RE.match(uri)
-    return (match.group(1), match.group(2)) if match else None
-
-
 # AgentCore builtins a byoc spec may declare for IAM only (agent_iam grants
 # the session actions; the member's code opens the session itself).
 BYOC_BUILTIN_IAM_TOOLS = frozenset({"browser", "code-interpreter"})
@@ -846,10 +832,13 @@ class ByocConfig(BaseModel):
                 raise ValueError("byoc artifact_kind=container_image requires image_uri")
             if self.upload_id:
                 raise ValueError("upload_id applies to the zip artifact kinds only")
-            if parse_ecr_image_uri(self.image_uri) is None:
+            # the form only: whose account, Region and image it is, is checked against
+            # the workspace (`services/agent_images.py`)
+            if parse_ecr_image(self.image_uri) is None:
                 raise ValueError(
                     "image_uri must be a private ECR image in this account "
-                    "(<account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>); "
+                    "(<account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag> or "
+                    "@sha256:<digest>, nothing else around it); "
                     "public registries are refused"
                 )
         if self.artifact_kind == "code_zip":
