@@ -20,8 +20,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 #   REMOVED  EcrDescribeImagesForByoc (DescribeImages on EVERY repository)
 #            In the standard template a BYOC container_image may come from any
 #            repository the member already pushed to. Here images enter only by
-#            promotion, into the one launchpad-agents repository, so DescribeImages
-#            is scoped to it (EcrLaunchpad).
+#            promotion, into launchpad-agents or a project's repository below it, so
+#            DescribeImages is scoped to those (EcrLaunchpad).
 #   REMOVED  ecr:GetDownloadUrlForLayer, ecr:BatchGetImage (from EcrArtifactCopy)
 #            Those are the SOURCE half of an artifact copy — reading layers out of
 #            this account. Production is never a promotion source, so the role keeps
@@ -141,7 +141,7 @@ Resources:
         # whenever a statement changes (backend/tests/test_spoke_template_version.py
         # fails otherwise); the hub compares it with spoke_template.EXPECTED_VERSION.
         - Key: launchpad:template-version
-          Value: "6"
+          Value: "7"
       ManagedPolicyArns:
         - Ref: WorkspaceBedrockTelemetryPolicy
       Policies:
@@ -166,6 +166,7 @@ Resources:
                   - iam:DeleteRole
                   - iam:DeleteRolePolicy
                   - iam:GetRole
+                  - iam:GetRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListRoleTags
                   - iam:PutRolePolicy
@@ -364,9 +365,11 @@ Resources:
                   - ecr:TagResource
                   - ecr:UntagResource
                 Resource:
-                  Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents"
+                  - Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents"
+                  - Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents/*"
 
-              # The receiving half of an artifact copy, on the one repository.
+              # The receiving half of an artifact copy: the shared repository, or
+              # the project's own below it (scripts/scope_agent_images.py).
               - Sid: EcrArtifactReceive
                 Effect: Allow
                 Action:
@@ -376,7 +379,8 @@ Resources:
                   - ecr:PutImage
                   - ecr:UploadLayerPart
                 Resource:
-                  Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents"
+                  - Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents"
+                  - Fn::Sub: "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/launchpad-agents/*"
 
               # validate-access calls DescribeRepositories without naming one,
               # which IAM evaluates against every repository in the account.

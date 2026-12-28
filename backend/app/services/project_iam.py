@@ -95,6 +95,9 @@ class BoundaryInputs:
     region: str
     artifacts_bucket: str = ""
     shared_ecr_repo: str = "launchpad-agents"
+    # images from before the project had its own repository; off once no version in use is
+    # there (`image_repositories.narrow`)
+    shared_images: bool = True
     # legacy shared resources (§10.11): kept until `retire`
     legacy_memory_id: str = ""
     kb_gateway_provider_arn: str = ""
@@ -327,7 +330,8 @@ def boundary_policy_document(inp: BoundaryInputs) -> dict[str, Any]:
     ecr_pull = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
     statements.append({
         "Sid": "Ecr", "Effect": "Allow", "Action": ecr_pull,
-        "Resource": [f"{repo}/{inp.shared_ecr_repo}/{pid}", f"{repo}/{inp.shared_ecr_repo}"],
+        "Resource": [f"{repo}/{inp.shared_ecr_repo}/{pid}",
+                     *([f"{repo}/{inp.shared_ecr_repo}"] if inp.shared_images else [])],
     })
 
     # ---- gateways (SigV4): the project's, or the platform's / workspace's shared ----
@@ -546,6 +550,18 @@ def _project_flags(project_id: str, workspace_id: str) -> tuple[bool, bool]:
         db.close()
 
 
+def has_left_shared_images(project_id: str, workspace_id: str) -> bool:
+    """Whether the project has left the shared image repository (`image_repositories`)."""
+    from app.models.project_isolation import KIND_ECR_REPO
+
+    db = SessionLocal()
+    try:
+        row = db.get(ProjectResource, (project_id, workspace_id, KIND_ECR_REPO))
+        return bool(row is not None and (row.detail or {}).get("shared_left"))
+    finally:
+        db.close()
+
+
 def inputs_for(project_id: str, workspace: Any, *, extra_specs: Iterable[Any] = ()
                ) -> BoundaryInputs:
     """The boundary inputs of (project, workspace) from the ledger — plus `extra_specs`,
@@ -561,6 +577,7 @@ def inputs_for(project_id: str, workspace: Any, *, extra_specs: Iterable[Any] = 
         region=workspace.region,
         artifacts_bucket=resources.get("artifacts_bucket", ""),
         shared_ecr_repo=resources.get("ecr_repo", "launchpad-agents"),
+        shared_images=not has_left_shared_images(project_id, workspace.id),
         legacy_memory_id=resources.get("memory_id", ""),
         kb_gateway_provider_arn=resources.get("oauth_provider_arn", ""),
         include_legacy=not retired,

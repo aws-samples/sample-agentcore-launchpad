@@ -55,10 +55,9 @@ from botocore.exceptions import ClientError
 
 from app.core.ecr_images import ImageRef
 from app.core.errors import AppError
-from app.services import byoc_uploads
+from app.services import byoc_uploads, project_storage
 from app.services.workspace import WorkspaceContext
 
-DEFAULT_REPO = "launchpad-agents"
 DOCKER_INDEX = "application/vnd.docker.distribution.manifest.list.v2+json"
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
@@ -264,9 +263,17 @@ def _ecr_uri(ctx: WorkspaceContext, repo: str) -> str:
     return f"{ctx.account_id}.dkr.ecr.{ctx.region}.amazonaws.com/{repo}"
 
 
-def _source_repo_and_digest(artifact: dict[str, Any], source: WorkspaceContext) -> tuple[str, str]:
-    repo = str((source.resources or {}).get("ecr_repo") or DEFAULT_REPO)
+def _source_repo_and_digest(
+    artifact: dict[str, Any], source: WorkspaceContext, project_id: str | None = None,
+) -> tuple[str, str]:
+    """Where the image is: in the repository its address names, or, for one the platform
+    built (only its digest is recorded), in the one of the project's that has it."""
+    repo = project_storage.shared_repo(source)
     digest = str(artifact.get("image_digest") or "")
+    if digest and not artifact.get("image_uri"):
+        repos = project_storage.ecr_repos(source, project_id)
+        repo = next((r for r in repos if len(repos) > 1
+                     and image_present(source.client("ecr"), r, digest)), repo)
     uri = str(artifact.get("image_uri") or "")
     if uri:
         registry_path = uri.split("/", 1)[-1]
@@ -282,11 +289,12 @@ def copy_container_image(
     target: WorkspaceContext,
     *,
     image: ImageRef | None = None,
+    project_id: str | None = None,
     read_layer: LayerReader = default_layer_reader,
 ) -> CopyResult:
     """``image``: the brought image as it was checked (`agent_images.check`), in place of
     the address the bundle has."""
-    repo, digest = _source_repo_and_digest(artifact, source)
+    repo, digest = _source_repo_and_digest(artifact, source, project_id)
     if image is not None and digest:
         repo, digest = image.repository, str(image.digest)
     if not digest.startswith("sha256:"):
@@ -295,8 +303,12 @@ def copy_container_image(
             "the bundle records no image digest — the target would have to rebuild",
             status_code=409,
         )
-    dst_repo = str((target.resources or {}).get("ecr_repo") or DEFAULT_REPO)
     steps: list[str] = []
+    # the shared repository, unless every project of the target has its own: a workspace
+    # role from before that may only push to the shared one
+    dst_repo = project_storage.shared_repo(target)
+    if project_storage.per_project(target):
+        dst_repo = project_storage.ensure_build_repo(target, project_id, steps.append)
     status = copy_image(
         source.client("ecr"), target.client("ecr"),
         src_repo=repo, dst_repo=dst_repo, digest=digest,
@@ -412,6 +424,7 @@ def copy_artifact(
     artifact = bundle.artifact or {}
     if artifact.get("image_digest") or artifact.get("image_uri"):
         return copy_container_image(artifact, source, target, image=image,
+                                    project_id=getattr(bundle, "project_id", None),
                                     read_layer=read_layer)
     if artifact.get("upload_id"):
         return copy_source_archive(artifact, source, target)

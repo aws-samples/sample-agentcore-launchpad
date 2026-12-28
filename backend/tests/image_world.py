@@ -27,6 +27,7 @@ class FakeEcr:
         self.deny: set[str] = set()  # operations
         self.asked: list[tuple[str, dict[str, str]]] = []
         self.copied: list[tuple[str, str, str]] = []  # (from, to, digest)
+        self.created: list[str] = []
 
     def push(self, repository: str, tag: str | None, content: str = "",
              pushed: datetime | None = None) -> str:
@@ -83,6 +84,30 @@ class FakeEcr:
             "imageManifest": '{"manifests": [{"platform": '
                              '{"os": "linux", "architecture": "arm64"}}]}',
             "imageManifestMediaType": "application/vnd.oci.image.index.v1+json"}]}
+
+    def describe_repositories(self, repositoryNames: list[str]) -> dict[str, Any]:
+        (name,) = repositoryNames
+        if name not in self.tags:
+            raise client_error("RepositoryNotFoundException", operation="DescribeRepositories")
+        return {"repositories": [self._repository(name)]}
+
+    def create_repository(self, repositoryName: str, tags: list[dict[str, str]], **_: Any,
+                          ) -> dict[str, Any]:
+        self._allow("CreateRepository")
+        assert repositoryName not in self.tags
+        self.tags[repositoryName] = {t["Key"]: t["Value"] for t in tags}
+        self.created.append(repositoryName)
+        return {"repository": self._repository(repositoryName)}
+
+    @staticmethod
+    def _repository(name: str) -> dict[str, str]:
+        return {"repositoryName": name, "repositoryUri": f"{REGISTRY}/{name}",
+                "repositoryArn": f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/{name}"}
+
+    def initiate_layer_upload(self, repositoryName: str) -> dict[str, Any]:
+        self._allow("InitiateLayerUpload")
+        assert repositoryName in self.tags
+        return {"uploadId": "u"}
 
     def copy(self, src: Any, dst: Any, *, src_repo: str, dst_repo: str, digest: str,
              tag: str | None = None, **_: Any) -> str:

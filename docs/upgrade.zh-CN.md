@@ -271,11 +271,52 @@ sudo systemctl start launchpad-backend
 
 **中途断掉之后**（例如主机宕机），再查看一次：脚本能从角色本身看出停在哪一步。`--apply` 从那里继续，`--restore` 退回。
 
-角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups` 和 `logs:DescribeLogStreams`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。**这个仓库里有该工作区所有 Agent 的镜像，包含其他项目的代码**，镜像标签可以由 Agent 名称推出。
+角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups` 和 `logs:DescribeLogStreams`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。**这个仓库里有该工作区所有 Agent 的镜像，包含其他项目的代码**，镜像标签可以由 Agent 名称推出。要连这一项也去掉，请给 worker 单独的镜像库，见[每个项目一个镜像库](#每个项目一个镜像库)第 5 步。
 
 **引导不会收窄已有的角色。** 升级后 `make bootstrap` 会重建 worker 镜像，因为有一个内置文件变了；上面的步骤不需要重建。**进行中的作业**和以往一样会被重启中断；训练作业可以续跑，续跑时使用新的存放方式。已完成的作业存在后端主机上，不受影响；`skill-lab/exec-jobs/` 下的旧传输文件七天后过期。
 
 **回滚。** 退回旧版本之前，先用 `--restore` 运行脚本，否则旧版本上的作业会全部失败。如果旧版本已经在运行，从本版本的检出目录运行 `--restore`。旧版本自己的引导也能让作业恢复，但角色上仍留着“已收窄”的标记，`--restore` 会更正它。
+
+## 每个项目一个镜像库
+
+可选；如果一个工作区由多个项目共用，建议执行。AgentCore 用 Agent 自己的角色拉取镜像，而 ECR 不支持按标签授权。只要所有镜像都放在 `launchpad-agents` 里，由镜像部署的 Agent，其代码就能拉取其他任何项目的镜像。完成下面的步骤后，它只能拉取本项目的镜像。升级本身不改动这部分。每个工作区都要各做一遍。
+
+1. **升级并重启后端**，等首次启动完成。如果工作区在其他账号，请先用 `infra/spoke/` 更新它的角色堆栈。更新之前控制台会显示该堆栈已过期；除了这里的步骤，没有别的功能需要这次更新。
+2. **先查看**，在 `backend/` 下运行。这一步不写任何东西，只列出由镜像部署的 Agent、每个 Agent 还需要做什么，以及有什么阻碍：
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default
+   ```
+
+3. **切换。** 为每个项目创建一个镜像库，之后新的构建、发布和自带镜像都进入那里。正在运行的 Agent 不受影响。期间请不要部署。
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --apply
+   ```
+
+4. **把列出的每个 Agent 重新部署一次**，在控制台操作即可，由 Agent 的负责人完成。有发布闸门的 Agent 还需要签核。然后从角色中去掉共享镜像库，重复执行，直到不再列出任何 Agent：
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --narrow
+   ```
+
+   如果列出的 Agent 没有自己的角色，请先用 `scripts/migrate_agent_roles.py` 处理；在此之前它一直使用共享执行角色，而那个角色能读共享镜像库。
+5. **移动平台自有的 Runtime**（如果工作区有）。这两个 Runtime 运行的都不是平台自己的代码。镜像是复制过去的，不会重新构建；随后更新 Runtime，需要几分钟，期间不能有正在运行的作业或对话。
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --platform skill-lab
+   uv run python scripts/scope_agent_images.py --workspace default --platform coding
+   ```
+
+**以前的镜像**留在 `launchpad-agents` 里，任何步骤都不会删除它们。不再列出任何 Agent 之后，就没有角色能读到它们，管理员可以删除。不要提前删除：AgentCore 每次启动一个版本都可能重新拉取镜像，新建端点时也一样。
+
+**费用。** ECR 不按镜像库数量收费，只收存储费（多数区域为每 GB 每月 0.10 美元）。镜像层在每个镜像库里各存一份，所以每个项目的基础层会再算一次：基础层为 0.5 GB 时，每个项目每月约 0.05 美元。旧镜像在删除之前仍按现在的方式计费。
+
+**只接收发布的工作区**不能在自己的镜像仓库内部复制镜像。那里如果还有 Agent 填写的是 `launchpad-agents` 中的镜像，需要重新发布。
+
+**中途断掉之后**，把同一步再运行一次，它会从那里继续。
+
+**回滚。** 退回旧版本之前，先用 `--restore` 运行脚本：旧版本会构建到共享镜像库，写出的角色也只包含它。`--restore` 会让新的构建回到共享镜像库，把共享镜像库重新加入每个角色，并把平台自有的 Runtime 移回去。然后用旧版本重新部署这些 Agent。不会删除任何镜像库。
 
 ## 多实例与多区域
 

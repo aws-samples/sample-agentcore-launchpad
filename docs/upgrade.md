@@ -448,7 +448,8 @@ the session, all log groups but the worker's own, `logs:DescribeLogGroups` and
 `logs:DescribeLogStreams`, X-Ray and CloudWatch metrics, and Bedrock Mantle. What it keeps:
 any Bedrock model, and pulling images from the shared ECR repository. **That repository has
 the images of all agents of the workspace, with the code of other projects in them**, and
-their tags follow from the agents' names.
+their tags follow from the agents' names. To take that away too, give the worker a repository
+of its own: [One image repository per project](#one-image-repository-per-project), step 5.
 
 **Bootstrap never narrows an existing role.** `make bootstrap` rebuilds the worker image
 after this upgrade because a vendored file changed; that is not needed for these steps.
@@ -460,6 +461,69 @@ change; old transfer objects under `skill-lab/exec-jobs/` expire after seven day
 otherwise every job fails there. If the older version is already running, run `--restore`
 from a checkout of this one. That version's own bootstrap brings the jobs back too, but
 leaves the role marked as narrowed; `--restore` corrects the mark.
+
+## One image repository per project
+
+Optional, and worth doing in a workspace that several projects share. AgentCore pulls an
+agent's image with the agent's own role, and ECR has no permission per tag. While all images
+are in `launchpad-agents`, the code of an agent that was built from an image can therefore pull
+the images of every other project. After these steps it reaches only its own project's. The
+upgrade itself changes nothing here. Repeat them for every workspace.
+
+1. **Upgrade and restart the backend**, and let the first start finish. In a workspace of
+   another account, update its role stack from `infra/spoke/` first. The console shows such a
+   stack as outdated until then; nothing else needs the update.
+2. **Look**, from `backend/`. This writes nothing. It lists the agents that run an image, what
+   each one needs, and what stands in the way:
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default
+   ```
+
+3. **Switch over.** This creates one repository per project and sends new builds, releases and
+   brought images there. Agents that run are not touched. Nobody should deploy meanwhile.
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --apply
+   ```
+
+4. **Deploy each listed agent again**, from the console; its owner can do it. An agent with a
+   release gate has to be signed as well. Then take the shared repository from the roles, and
+   repeat until nothing is listed:
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --narrow
+   ```
+
+   An agent listed as having no role of its own is moved with `scripts/migrate_agent_roles.py`
+   first; until then it keeps the shared execution role, which reads the shared repository.
+5. **Move the platform's own runtimes**, if the workspace has them. Both run code that is not
+   the platform's. The image is copied, not built again, and the runtime is updated, which
+   takes a few minutes; no job or turn may be running.
+
+   ```bash
+   uv run python scripts/scope_agent_images.py --workspace default --platform skill-lab
+   uv run python scripts/scope_agent_images.py --workspace default --platform coding
+   ```
+
+**Images from before** stay in `launchpad-agents`, and nothing deletes them. Once no agent is
+listed any more, no role reads them, and an administrator can delete them. Not earlier:
+AgentCore pulls an image again whenever it starts a version, also for a new endpoint.
+
+**Costs.** ECR has no charge per repository, only for storage ($0.10 per GB-month in most
+Regions). Layers are stored once per repository, so each project's base layers count again: for
+a base of 0.5 GB, about $0.05 a month per project. The old images cost what they cost now until
+they are deleted.
+
+**A workspace that only receives releases** cannot copy an image inside its own registry. An
+agent there that still names an image of `launchpad-agents` has to be released again.
+
+**After an interruption**, run the same step again; it goes on from there.
+
+**Rollback.** Run the script with `--restore` before going back to an older version: that one
+builds into the shared repository and writes roles for it only. `--restore` sends new builds
+back, gives every role the shared repository again, and moves the platform's runtimes back.
+Then deploy the agents again with the older version. No repository is deleted.
 
 ## Several instances or Regions
 

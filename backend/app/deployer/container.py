@@ -118,6 +118,7 @@ def build_and_push_image(
     workspace.client("s3").upload_file(archive, bucket, s3_key)
     ctx.log(f"source zip uploaded → s3://{bucket}/{s3_key}")
 
+    project_storage.ensure_build_repo(workspace, getattr(agent, "project_id", None), ctx.log)
     registry, repo, tag = _image_ref(workspace, agent)
     codebuild = workspace.client("codebuild")
     t0 = time.monotonic()

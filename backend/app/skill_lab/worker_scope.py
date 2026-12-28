@@ -98,9 +98,9 @@ def blockers(workspace: WorkspaceContext, detail: dict[str, Any]) -> list[str]:
         found.append(f"jobs are queued or running: {', '.join(busy)}")
     if detail.get("status") != "READY":
         found.append(f"the worker runtime is {detail.get('status')}, not READY")
-    digest = _image_uri(detail).rpartition("@")[2]
+    image, _, digest = _image_uri(detail).rpartition("@")
     images = workspace.client("ecr").describe_images(
-        repositoryName=str(workspace.resources.get("ecr_repo") or ""),
+        repositoryName=image.partition("/")[2] or str(workspace.resources.get("ecr_repo") or ""),
         imageIds=[{"imageDigest": digest}],
     )["imageDetails"]
     if images[0]["imagePushedAt"] < CODEX_ON_BEDROCK_RUNTIME:
