@@ -882,7 +882,7 @@ function CreateAgentWizard({ mode, agentId }: { mode: AgentsMode; agentId?: stri
   } | null>(null);
   // the viewed agent's server-owned system identity (details mode only)
   const [detailSystem, setDetailSystem] = useState<AgentInfo["system"]>(null);
-  const [longTerm, setLongTerm] = useState(true);
+  const [longTerm, setLongTerm] = useState(false);
   // per-agent AgentCore Memory pin — "" means the workspace's shared default
   const [memoryId, setMemoryId] = useState("");
   const [memoryOptions, setMemoryOptions] = useState<MemoryResourceRow[]>([]);
@@ -1169,7 +1169,7 @@ const deployLock = !canDeploy
     setSkills([]);
     setAllowedTools(null);
     setNativeTools([...DEFAULT_HARNESS_NATIVE_TOOLS]);
-    setLongTerm(true);
+    setLongTerm(false);
     setMcpServers("");
     setCustomSkills([]);
     setPendingSkills(null);

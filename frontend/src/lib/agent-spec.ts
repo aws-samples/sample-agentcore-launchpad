@@ -731,7 +731,7 @@ export const emptyAgentForm = (method: AgentMethod = "harness"): AgentForm => ({
   allowedTools: null,
   nativeTools: method === "harness" ? [...DEFAULT_HARNESS_NATIVE_TOOLS] : [],
   guardrail: "off",
-  longTerm: true,
+  longTerm: false,
   memoryId: "",
   mcpServers: "",
   sessionFs: true,
