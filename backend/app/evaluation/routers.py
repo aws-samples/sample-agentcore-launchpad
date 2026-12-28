@@ -45,7 +45,14 @@ from app.models.ledger import Agent
 from app.models.shares import KIND_EVAL_DATASET
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import AgentSpec
-from app.services import access, agent_access, creators, resource_shares, visibility
+from app.services import (
+    access,
+    agent_access,
+    creators,
+    memory_ownership,
+    resource_shares,
+    visibility,
+)
 from app.services.agentcore.client import control_client
 from app.services.aws_clients import is_assume_role_failure
 from app.services.creators import Creator
@@ -2411,7 +2418,7 @@ def accept_run_recommendation(
     edited = reviewed is not None and reviewed != prompt
     prompt = reviewed or prompt
     previous_version = agent.version
-    current = AgentSpec(**(agent.spec or {}))
+    current = AgentSpec(**memory_ownership.with_stored_long_term(agent.spec or {}))
     # the recommendation revised the LIVE prompt, which already carries the
     # KB section the deployer appends — keep only the operator-owned part
     spec = current.model_copy(update={"system_prompt": strip_generated_prompt(current, prompt)})

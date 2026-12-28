@@ -45,7 +45,7 @@ from app.optimization.models import Experiment, RuntimeCanary
 from app.optimization.providers import evidence as rec_evidence
 from app.optimization.providers.base import OptimizeRequest
 from app.schemas.agent import AgentSpec
-from app.services import creators, skill_paths, visibility
+from app.services import creators, memory_ownership, skill_paths, visibility
 from app.services.agentcore.client import api_data_client as data_client
 from app.services.agentcore.client import control_client
 from app.services.agentcore.gateway import sigv4_post
@@ -2032,7 +2032,7 @@ def act_promote(exp_id: str, progress: Progress) -> dict[str, Any]:
             "system_prompt": prompt,
             "tool_description_overrides": overrides,
         })
-        spec = AgentSpec(**spec_data)
+        spec = AgentSpec(**memory_ownership.with_stored_long_term(spec_data))
         if spec.source_harness:
             bundle = dict(spec.code_bundle or {})
             if "main.py" not in bundle:

@@ -360,9 +360,12 @@ uv run python scripts/check_agent_skill_paths.py
 | `long_term: false`，Harness，`memory_id` 指向带长期记忆策略的记忆 | 创建和发布返回 `422 agent.memory_extracts_long_term`：请设置 `"memory": {"long_term": true}`，或改用不带策略的记忆 |
 
 - **API 调用方。** 省略 `memory.long_term` 等于 `false`。`POST /api/agents` 创建 Harness 时，如果指定了带策略的记忆又省略这个字段，以前会成功，现在返回上面的 `422`。
-- **回滚到旧快照**会按当时的配置发布，包括当时的记忆；如果仍会产生长期记录，部署日志会写明。之后的下一次普通发布按上表处理。
-- **由 Harness 转换来的智能体**按 Harness 的规则处理。它的代码使用智能体指定的记忆；以前总是使用工作区记忆。
+- **把 Harness 回滚到旧快照**会带上当时的记忆发布；如果仍会产生长期记录，部署日志会写明。之后的下一次普通发布按上表处理。Strands 或 Claude Agent SDK 智能体回滚到 `long_term: false` 的快照时，保留记忆，但以 `SKIP` 写入。
+- **由 Harness 转换来的智能体**按 Harness 的规则处理，金丝雀发布也一样。它的代码使用智能体指定的记忆；以前总是使用工作区记忆。
+- **发布到其他工作区**时，如果 Harness 关闭了长期记忆，而它的记忆映射到带策略的记忆，发布会被拒绝。发布的回滚不会被拒绝。
+- **执行角色**：只要还有版本可能用某个记忆回答，角色就保留对它的授权，包括正在被替换的版本、`live` 端点上的版本，以及发布回滚会退回的版本。之后的第一次发布会收回授权。
 - **系统预置**（架构助手、Greenlight 助手）不变。Greenlight 助手保留自己的专用记忆。
+- **已在 AWS 上验证**（us-west-2，2026-12-28）：不挂载记忆的 Harness 空闲 5 分钟和 9 分钟后仍能接上前文，空闲 17 分钟后回答“不知道”，没有报错。带 `SKIP` 写入的事件在 17 分钟内四个命名空间都没有长期记录；不带 `SKIP` 的同样内容四个都有。
 - Launchpad 不设置 Harness 的空闲时间。AgentCore 的默认值是 900 秒（`idleRuntimeSessionTimeout`）；在 Launchpad 之外给 Harness 设置的值会保留。
 
 ## 新增的可选设置

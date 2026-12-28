@@ -510,6 +510,8 @@ export interface AgentForm {
   allowedTools: string[] | null;
   nativeTools: HarnessNativeTool[];
   longTerm: boolean;
+  /** a converted agent: its code is an exported Harness's, whose memory works like one's */
+  exportedCode?: boolean;
   /** T12 PII protection: off ⇒ the field is omitted from the spec entirely */
   guardrail: "off" | "anonymize" | "block";
   /** "" ⇒ the workspace's shared default memory */
@@ -869,6 +871,7 @@ export function formFromStoredSpec(
     allowedTools: spec.allowed_tools ?? null,
     nativeTools: method === "harness" ? spec.native_tools ?? [] : [],
     longTerm: spec.memory?.long_term ?? true,
+    exportedCode: !!(spec as { code_bundle?: unknown }).code_bundle,
     guardrail: spec.guardrail?.enabled ? (spec.guardrail.mode ?? "anonymize") : "off",
     memoryId: spec.memory?.memory_id ?? "",
     mcpServers: spec.env?.LAUNCHPAD_MCP_SERVERS ?? "",
@@ -1194,11 +1197,11 @@ export function buildByocSpec(form: AgentForm): AgentSpecInput {
   };
 }
 
-/** A managed Harness with long-term memory off and no memory of its own is deployed
- *  without AgentCore Memory (the backend stores the same): it knows a conversation only
+/** A managed Harness, or an agent converted from one, with long-term memory off and no
+ *  memory of its own is deployed without AgentCore Memory (the backend stores the same): it knows a conversation only
  *  while its Runtime session lives. */
-export const harnessForgets = (form: Pick<AgentForm, "method" | "longTerm" | "memoryId">) =>
-  form.method === "harness" && !form.longTerm && !form.memoryId;
+export const harnessForgets = (form: Pick<AgentForm, "method" | "longTerm" | "memoryId" | "exportedCode">) =>
+  (form.method === "harness" || !!form.exportedCode) && !form.longTerm && !form.memoryId;
 
 export const usesStrandsHarness = (form: AgentForm) =>
   form.method === "zip_runtime" && form.protocol === "http" && !!form.strandsHarness;
@@ -1391,7 +1394,7 @@ export function republishSpec(built: AgentSpecInput, stored: unknown): AgentSpec
   // and neither input changed.
   const storedMemory = source.memory as { short_term?: unknown; long_term?: boolean; memory_id?: string | null } | undefined;
   const carryShort = typeof storedMemory?.short_term === "boolean" && (
-    built.method !== "harness" || (storedMemory.short_term === false
+    !(built.method === "harness" || source.code_bundle) || (storedMemory.short_term === false
       && !!storedMemory.long_term === !!built.memory?.long_term
       && (storedMemory.memory_id || "") === (built.memory?.memory_id || "")));
   const memory =

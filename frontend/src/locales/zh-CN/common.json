@@ -6577,7 +6577,7 @@
         "longTerm": "长期记忆",
         "longTermHint": "短期会话记忆始终开启。",
         "memoryNone": "不挂载记忆（未开启长期记忆）",
-        "harnessForgets": "不开启长期记忆时，托管 Harness 不挂载记忆：对话空闲约 15 分钟后会忘掉前文，记忆页没有记录。这个时间是 AgentCore 的默认值，Launchpad 中没有相应设置。",
+        "harnessForgets": "不开启长期记忆时，这个智能体不挂载记忆：对话空闲约 15 分钟后会忘掉前文，记忆页没有记录。这个时间是 AgentCore 的默认值，Launchpad 中没有相应设置。",
         "harnessForgetsKeep": "如需保留对话但不产生长期记录，请选择一个不带长期记忆策略的记忆资源。",
         "longTermOn": "跨会话记住用户偏好与事实",
         "memoryResource": "记忆资源",

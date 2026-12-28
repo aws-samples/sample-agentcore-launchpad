@@ -5395,7 +5395,10 @@ flags off (`memory_ownership.without_default_memory`), and the deploy sends
 `memory: {"disabled": {}}` and grants no memory. A pinned memory that has strategies is
 refused (`agent.memory_extracts_long_term`). Rollbacks pass `keep_memory` and run the old
 spec as it was; system presets are left alone, since the Greenlight steward stores the same
-flags and gets its own memory in the deploy job. Without memory a Harness knows a
+flags and gets its own memory in the deploy job. A canary applies the rule to its candidate
+(`act_setup`), and a promotion checks the mapped memory in its resolve stage. The execution
+role is one for all versions, so a publish keeps the grant on the memories of the versions
+still in use (`dlc.releases.memory_specs_in_use`). Without memory a Harness knows a
 conversation only while its Runtime session lives (900 s idle by default). The Chat pages
 say so (`useForgotten` in `lib/chat.ts`), and the thread and the transcript come from the
 ChatMessage ledger, or for an evaluation run from the runtime's content logs.

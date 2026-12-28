@@ -1331,8 +1331,9 @@ const deployLock = !canDeploy
   // changing either on re-publish, so both are read-only while editing one
   // re-publish of an agent deployed without short-term memory (kept off on save)
   // (a Harness's follows its two memory inputs instead)
-  const forgets = harnessForgets({ method, longTerm, memoryId });
-  const storedShortOff = method === "harness" ? forgets :
+  const exportedCode = Boolean((editing?.spec as { code_bundle?: unknown } | undefined)?.code_bundle);
+  const forgets = harnessForgets({ method, longTerm, memoryId, exportedCode });
+  const storedShortOff = method === "harness" || exportedCode ? forgets :
     (editing?.spec as { memory?: { short_term?: boolean } } | undefined)?.memory?.short_term === false;
   const bakedLocked =
     locked || Boolean((editing?.spec as { code_bundle?: unknown } | undefined)?.code_bundle);

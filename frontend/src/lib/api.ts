@@ -118,6 +118,8 @@ export interface AgentInfo {
   created_by_name?: string | null;
   error: string | null;
   spec: Record<string, unknown>;
+  /** memory flags of the version `live` serves, for a gated agent; null ⇒ `spec` serves */
+  serving_memory?: { short_term: boolean; long_term: boolean } | null;
   /** The A2A registry record the last deploy created/refreshed, when Registry was available. */
   registry_record_id?: string | null;
   /**
