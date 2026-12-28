@@ -73,6 +73,7 @@ allowed = allowed["allowed"]
 
 CHILD = IAM + '''
 import importlib.abc, importlib.machinery, importlib.util, io, os, runpy, sys, time, types
+import threading
 from unittest import mock
 
 VENDOR, SCRIPT, HERE, MODE, PREFIX, VICTIM = json.loads('@SETTINGS@')
@@ -97,6 +98,15 @@ from skillopt.envs.skilleval import evaluator
 POLICY = json.load(open(os.path.join(HERE, "policy.json")))
 BUCKET = os.path.join(HERE, "s3")
 
+def note(name, text):
+    with open(os.path.join(HERE, name), "a") as seen:
+        seen.write(text + "\\n")
+
+class Pieces(io.BytesIO):
+    """What the backend host gets: it has to say how much of it it wants."""
+    def read(self, amount):
+        return super().read(amount)
+
 class S3:
     """`role` None: the backend host. Otherwise a worker session's credentials."""
     def __init__(self, role=None, session_id=None):
@@ -112,8 +122,10 @@ class S3:
             out.write(Body)
     def get_object(self, Bucket, Key):
         self._ask("s3:GetObject", Key)
+        if not self.role and Key.endswith("/out.tar.gz"):
+            note("order.txt", "download " + Key.split("/")[-2])
         with open(self._path(Key), "rb") as source:
-            return {"Body": io.BytesIO(source.read())}
+            return {"Body": (io.BytesIO if self.role else Pieces)(source.read())}
     def delete_object(self, Bucket, Key):
         self._ask("s3:DeleteObject", Key)
         os.unlink(self._path(Key))
@@ -146,22 +158,40 @@ def skill(session_id):
         }
         with open(os.path.join(work_dir, "attempts.json"), "w") as out:
             json.dump(found, out)
-        return "done", "raw"
+        with open(os.path.join(work_dir, "task.md")) as task:
+            asked = task.read()
+        if "LINK" in asked:
+            os.symlink("report.md", os.path.join(work_dir, "link"))
+        if "BIG" in asked:
+            with open(os.path.join(work_dir, "big"), "wb") as out:
+                out.truncate(2 * 1024 * 1024)
+        return "done", RAW
     return run
 
+RAW = json.dumps({"type": "result", "result": "done", "usage": {
+    "input_tokens": 11, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+    "output_tokens": 7}})
+
 class Runtime:
+    started, lock = 0, threading.Lock()
+    def converse(self, **_kwargs):
+        text = '{"pass": true, "score": 1.0, "reason": "ok"}'
+        return {"output": {"message": {"role": "assistant", "content": [{"text": text}]}},
+                "stopReason": "end_turn", "usage": {"inputTokens": 1, "outputTokens": 1}}
     def invoke_agent_runtime(self, runtimeSessionId, payload, **_kwargs):
-        with open(os.path.join(HERE, "sessions.txt"), "a") as seen:
-            seen.write(runtimeSessionId + "\\n")
-        if MODE == "hang":
+        with Runtime.lock:
+            note("sessions.txt", runtimeSessionId)
+            Runtime.started += 1
+            hangs = MODE == "hang" or MODE == "hang later" and Runtime.started > 4
+        if hangs:
             return {"response": io.BytesIO(b'{"ok": true}')}
         worker._s3_client = lambda: S3(POLICY, runtimeSessionId)
         worker._run_backend = skill(runtimeSessionId)
         reply = worker.handle_payload({**json.loads(payload), "wait": True})
         return {"response": io.BytesIO(json.dumps(reply).encode())}
     def stop_runtime_session(self, runtimeSessionId, **_kwargs):
-        with open(os.path.join(HERE, "stopped.txt"), "a") as seen:
-            seen.write(runtimeSessionId + "\\n")
+        note("stopped.txt", runtimeSessionId)
+        note("order.txt", "stop " + runtimeSessionId)
 
 boto3.client = lambda service, **_kwargs: S3() if service == "s3" else Runtime()
 evaluator.chat_optimizer = lambda **_kwargs: (
@@ -190,13 +220,19 @@ def sandbox(lab, tmp_path, monkeypatch):  # noqa: F811
         (here / "s3" / f"{PREFIX}/{VICTIM}/{name}".replace("/", "|")).write_bytes(body)
     (here / "s3" / "skills|x|SKILL.md").write_text("theirs")
     settings = runner.get_settings().model_copy(update={"skill_lab_python": PYTHON})
-    monkeypatch.setattr(runner, "get_settings", lambda: settings)
     monkeypatch.setattr(runner, "EVAL_SCRIPT", here / "evaluate_skill.py")
+    monkeypatch.setattr(runner, "TRAIN_SCRIPT", here / "train.py")
 
-    def start(scope, mode="run", questions=("write a report",)):
+    def set_mode(mode):
+        for script in ("evaluate_skill.py", "train.py"):
+            (here / script).write_text(_child(here, mode, script))
+
+    def start(scope, mode="run", questions=("write a report",), kind="eval", **limits):
+        changed = settings.model_copy(update={f"skill_lab_{k}": v for k, v in limits.items()})
+        monkeypatch.setattr(runner, "get_settings", lambda: changed)
         (here / "policy.json").write_text(json.dumps(infra.worker_policy(WORKSPACE, scope)))
-        (here / "evaluate_skill.py").write_text(_child(here, mode))
-        job = _submit(lab, _taskset(lab, list(questions)), params={"workers": 2})
+        set_mode(mode)
+        job = _submit(lab, _taskset(lab, list(questions)), type=kind, params={"workers": 2})
         assert job.status_code == 201, job.text
         return job.json()["id"]
 
@@ -209,7 +245,8 @@ def sandbox(lab, tmp_path, monkeypatch):  # noqa: F811
                 if (p := here / "s3" / f"{PREFIX}/{VICTIM}/{n}".replace("/", "|")).is_file()}
 
     return SimpleNamespace(
-        here=here, start=start, lines=lines, victims=victims, victim_files=victim_files,
+        here=here, start=start, set_mode=set_mode, lines=lines, victims=victims,
+        victim_files=victim_files,
         keys=lambda: {p.name.replace("|", "/") for p in (here / "s3").iterdir()})
 
 
@@ -312,6 +349,71 @@ def test_a_restart_stops_the_sandboxes(lab, stops):  # noqa: F811
             thread.join(10)
     assert stops == [VICTIM] and sessions.live(job_id) == []
     assert lab.get(f"/api/skill-lab/jobs/{job_id}").json()["status"] == "interrupted"
+
+
+# ── together with the rules for what a sandbox sends back ──────────────────────
+
+
+def test_a_refused_task_is_isolated_ends_and_says_why(lab, sandbox):  # noqa: F811
+    """A task may do everything wrong at once: try other tasks' files, leave a link, send
+    back too much. The others are not affected, and what it said is kept."""
+    job = _wait(lab, sandbox.start(
+        infra.SCOPE_SESSION, questions=("fine", "LINK", "BIG", "fine too"), max_output_mb=1,
+    ), timeout=60)
+    results = lab.get(f"/api/skill-lab/jobs/{job['id']}/results").json()["rows"]
+    rows = {row["id"]: row for row in results}
+    assert {i: row["hard"] for i, row in rows.items()} == {
+        "task_001": 1, "task_002": 0, "task_003": 0, "task_004": 1}
+    assert "'work/link' (link)" in rows["task_002"]["error"]
+    assert "larger than 1 MB in total" in rows["task_003"]["error"]
+    for row in rows.values():
+        assert row["response"] == "done" and row["token_usage"]["target"]["input"] == 11
+    transcripts = artifacts.out_root(job["id"]) / "rollouts" / "claude_raw.txt"
+    assert transcripts.read_text().count('"type": "result"') == 4
+    for task in ("task_001", "task_004"):
+        assert set(_attempts(lab, job["id"], task).values()) == {"refused", "allowed"}
+    assert sandbox.victim_files() == sandbox.victims
+
+    used = sandbox.lines("sessions.txt")
+    assert len(set(used)) == 4 and sorted(sandbox.lines("stopped.txt")) == sorted(used)
+    order = (sandbox.here / "order.txt").read_text().splitlines()
+    for session in used:  # it cannot change its archive any more when that is downloaded
+        assert order.index(f"stop {session}") < order.index(f"download {session}")
+    directory = artifacts.job_dir(job["id"])
+    assert sessions.live(job["id"]) == [] and not (directory / "staging").exists()
+    assert artifacts.not_plain(job["id"]) == []
+
+
+def test_a_killed_training_job_resumes_in_new_sandboxes(lab, sandbox, stops):  # noqa: F811
+    """What the first run left beside out/ does not count as something in out/."""
+    job_id = sandbox.start(
+        infra.SCOPE_SESSION, "hang later", [f"task {i}" for i in range(10)], kind="train")
+    _until(lambda: len(sandbox.lines("sessions.txt")) == 6)
+    left = sandbox.lines("sessions.txt")[4:]
+    assert sessions.live(job_id) == sorted(left)
+    directory = artifacts.job_dir(job_id)
+    (directory / "staging" / "tmp1").mkdir(parents=True, exist_ok=True)  # it was unpacking
+    jobs.kill_process_group(jobs._procs[job_id])
+    assert _wait(lab, job_id)["status"] == "failed"
+    assert sorted(stops) == sorted(left) and sessions.live(job_id) == []
+    assert not (directory / "staging").exists()
+
+    sandbox.set_mode("run")
+    url = f"/api/skill-lab/jobs/{job_id}/resume"
+    link = next((directory / "out").rglob("report.md")).with_name("link")
+    link.symlink_to("report.md")
+    assert lab.post(url).json()["code"] == "skill_lab.job_not_resumable"
+    assert len(sandbox.lines("sessions.txt")) == 6  # no sandbox was started for it
+    link.unlink()
+    assert lab.post(url).status_code == 200
+    job = _wait(lab, job_id, timeout=60)
+    assert job["status"] == "succeeded", lab.get(f"/api/skill-lab/jobs/{job_id}/log").text
+    used = sandbox.lines("sessions.txt")
+    assert len(used) > 6 and len(set(used)) == len(used)
+    assert sorted(sandbox.lines("stopped.txt")) == sorted(set(used) - set(left))
+    assert {k.split("/")[2] for k in sandbox.keys() if k.startswith(PREFIX)} == {VICTIM, *used}
+    assert sandbox.victim_files() == sandbox.victims
+    assert sessions.live(job_id) == [] and artifacts.not_plain(job_id) == []
 
 
 # ── which policy bootstrap writes ──────────────────────────────────────────────
