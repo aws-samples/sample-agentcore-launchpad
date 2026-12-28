@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.errors import NotFoundError
 from app.models.ledger import Agent, SpecSnapshot
 
@@ -82,7 +83,7 @@ def snapshot_out(snap: SpecSnapshot, *, with_spec: bool) -> dict[str, Any]:
         "created_at": snap.created_at.isoformat() if snap.created_at else None,
     }
     if with_spec:
-        out["spec"] = snap.spec
+        out["spec"] = url_credentials.mask_spec(snap.spec)
     return out
 
 
@@ -154,3 +155,19 @@ def diff_specs(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, 
     order = ["prompt", "model", "tools", "skills", "knowledge_bases", "memory", "guardrail"]
     out.sort(key=lambda r: (order.index(r["group"]) if r["group"] in order else len(order)))
     return out
+
+
+def shown_changes(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
+    """``diff_specs`` as a response: user names and passwords in tool addresses are hidden.
+    Compared first, so a change of only the password is still listed."""
+    known = [*url_credentials.spec_addresses(before), *url_credentials.spec_addresses(after)]
+    return [
+        {
+            **row,
+            **{
+                side: url_credentials.mask_change(row["field"], row[side], known)
+                for side in ("before", "after", "added", "removed") if side in row
+            },
+        }
+        for row in diff_specs(before, after)
+    ]

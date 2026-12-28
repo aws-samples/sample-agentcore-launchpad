@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core import url_credentials
 from app.core.db import SessionLocal
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.project_scope import project_context
@@ -92,7 +93,7 @@ def run_action(
                 canary_id,
                 running_action=None,
                 progress=None,
-                error=f"{action}: {type(exc).__name__}: {exc}"[:500],
+                error=url_credentials.mask_text(f"{action}: {type(exc).__name__}: {exc}")[:500],
             )
 
     _update(canary_id, running_action=action, error=None)

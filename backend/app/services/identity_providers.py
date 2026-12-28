@@ -20,11 +20,11 @@ from collections.abc import Collection
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
 
 from botocore.exceptions import ClientError
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import current_project, project_context
 from app.models.ledger import Agent, ContextLayer, IdentityProvider
@@ -579,7 +579,14 @@ def validate_tool_auth(control: Any, spec: Any) -> None:
 
 
 def _is_cognito(url: str | None) -> bool:
-    host = urlparse(url or "").hostname or ""
+    parts = url_credentials.split_url(url)
+    if parts is None:
+        raise AppError(
+            "identity.invalid_url",
+            f"{url_credentials.mask_url(url)!r} is not a valid URL",
+            status_code=422,
+        )
+    host = parts.hostname or ""
     return host.startswith("cognito-idp.") or host.endswith(".amazoncognito.com")
 
 
@@ -649,7 +656,7 @@ def check_obo_idp(
     if isinstance(declared, list) and urn not in declared:
         raise AppError(
             "identity.obo_unsupported",
-            f"the IdP at {discovery_url} does not list {urn} in "
+            f"the IdP at {url_credentials.mask_url(discovery_url)} does not list {urn} in "
             "grant_types_supported, so it cannot perform the on-behalf-of exchange",
             detail={"required_grant": urn, "grant_types_supported": declared},
             status_code=422,

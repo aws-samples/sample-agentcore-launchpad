@@ -23,6 +23,7 @@ from typing import Any
 
 import yaml
 
+from app.core import url_credentials
 from app.models.ledger import ReleaseBundle
 
 API_VERSION = "launchpad.agentcore/v1"
@@ -54,7 +55,7 @@ def bundle_document(bundle: ReleaseBundle) -> dict[str, Any]:
         "apiVersion": API_VERSION,
         "kind": KIND,
         "metadata": {"name": bundle.agent_name, "digest": f"sha256:{bundle.digest}"},
-        "spec": {"method": bundle.method, "agent": bundle.spec or {}},
+        "spec": {"method": bundle.method, "agent": url_credentials.mask_spec(bundle.spec or {})},
         "artifact": bundle.artifact or {},
         "evidence": evidence_reference(bundle.evaluation),
     }

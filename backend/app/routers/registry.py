@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import asdict
 from typing import Any, Literal
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app.assistant.principal import principal_of
+from app.core import url_credentials
 from app.core.db import get_db
 from app.core.errors import (
     AppError,
@@ -26,6 +27,7 @@ from app.core.errors import (
     aws_error_code,
     aws_error_message,
     envelope,
+    is_not_found,
     mapped_aws_error,
     mask_account_ids,
 )
@@ -289,14 +291,31 @@ def _invalidate_attachables(workspace_id: str) -> None:
     _attachables_cache.pop(workspace_id, None)
 
 
+def _shown_mcp(mcp: dict[str, Any]) -> dict[str, Any]:
+    """An MCP record's descriptor with the user name and password in its address hidden."""
+    known = [console.mcp_record_url({"descriptors": {"mcp": mcp}})]
+    shown = dict(mcp)
+    for part, content in mcp.items():
+        try:
+            stored = json.loads(content["inlineContent"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (hidden := url_credentials.mask_value(stored, known)) != stored:
+            shown[part] = {**content, "inlineContent": json.dumps(hidden)}
+    return shown
+
+
 def _shown_descriptors(descriptors: Any) -> Any:
-    """``descriptors`` without the password a skill's source URL may hold: imports kept it
-    before they stopped storing it, and such a record still re-imports with it."""
+    """``descriptors`` without the user name and password in an MCP server's address, or in
+    a skill's source URL: imports kept the latter before they stopped storing it, and such a
+    record still re-imports with it."""
+    if isinstance(descriptors, dict) and isinstance(descriptors.get("mcp"), dict):
+        return {**descriptors, "mcp": _shown_mcp(descriptors["mcp"])}
     try:
         skills = descriptors["agentSkills"]
         definition = json.loads(skills["skillDefinition"]["inlineContent"])
         url = definition["source"]["url"]
-        shown = si.mask_url_credentials(url)
+        shown = url_credentials.mask_url(url)
     except (KeyError, TypeError, ValueError, AttributeError):
         return descriptors  # another record type, or no URL to hide
     if shown == url:
@@ -316,7 +335,7 @@ def _record_out(
         "system": system,
         "record_id": record.get("recordId"),
         "name": record.get("name"),
-        "description": record.get("description", ""),
+        "description": console.shown_description(record.get("description", "")),
         "type": record.get("descriptorType"),
         "status": record.get("status"),
         "status_reason": record.get("statusReason"),
@@ -577,6 +596,9 @@ def register_record(
                 "MCP registration needs a http(s) streamable-http server URL",
                 status_code=400,
             )
+        if url_credentials.is_hidden(req.url):
+            raise url_credentials.HiddenCredentialsError(
+                "the URL of this record", "registry.hidden_credentials")
         record = console.register_mcp_server(
             ws.context, req.name, req.description, req.url
         )
@@ -1019,7 +1041,49 @@ def attachables(
     else:
         data = console.attachable_records(ws.context)
         _attachables_cache[ws.id] = {"data": data, "at": time.time()}
-    return _project_attachables(ws, data)
+    data = _project_attachables(ws, data)
+    return {**data, "mcp_servers": [
+        {**server, "url": url_credentials.mask_url(server.get("url")),
+         "description": console.shown_description(server.get("description"))}
+        for server in data.get("mcp_servers") or []
+    ]}
+
+
+def registered_address(ws: WorkspaceScope, viewer: Viewer, tool: Any) -> str | None:
+    """The complete URL behind an MCP tool the create page took from ``/attachables``, where
+    it is shown without its user name and password. Only for an APPROVED record the caller
+    can see, and only when the tool has exactly the URL that is shown for it.
+
+    ``record_id`` names the record. A page loaded before it was sent names the server only."""
+    record_id = tool.config.get("record_id")
+    if record_id is not None and not isinstance(record_id, str):
+        return None
+    if record_id:
+        ids = [record_id]
+    else:
+        try:
+            ids = [str(row.get("recordId"))
+                   for row in console.console_list(ws.context, "MCP", "APPROVED")
+                   if row.get("name") == tool.name]
+        except (AppError, BotoCoreError, ClientError) as exc:
+            # nothing says that this tool came from the registry: refused like any other
+            logger.info("no registry lookup for tool %s: %s", tool.name, type(exc).__name__)
+            return None
+    hidden = _hidden_record_ids(ws, viewer)
+    for rid in ids:
+        if rid in hidden:
+            continue
+        try:
+            record = console.console_get(ws.context, rid)
+        except (ClientError, NotFoundError) as exc:
+            if isinstance(exc, ClientError) and not is_not_found(exc):
+                raise
+            continue
+        url = console.mcp_record_url(record)
+        if (record.get("descriptorType"), record.get("status")) == ("MCP", "APPROVED") and (
+                url_credentials.mask_url(url) == tool.config.get("url")):
+            return url
+    return None
 
 
 def _project_attachables(ws: WorkspaceScope, data: dict[str, Any]) -> dict[str, Any]:

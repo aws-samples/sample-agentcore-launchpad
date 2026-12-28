@@ -24,6 +24,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
@@ -177,7 +178,8 @@ def run_action(exp_id: str, action: str, fn: Callable[[Progress], Any]) -> None:
             except Exception as exc:
                 # the action prefix lets the UI pin the failure to its button
                 _update(exp_id, running_action=None, progress=None,
-                        error=f"{action}: {type(exc).__name__}: {exc}"[:500])
+                        error=url_credentials.mask_text(
+                            f"{action}: {type(exc).__name__}: {exc}")[:500])
 
     _update(exp_id, running_action=action, error=None)
     _spawn(runner)

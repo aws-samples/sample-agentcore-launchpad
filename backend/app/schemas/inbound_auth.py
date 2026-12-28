@@ -13,9 +13,10 @@ the ledger reads live in `app.services.inbound_auth`.
 
 import re
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, model_validator
+
+from app.core.url_credentials import split_url
 
 # The service model's CustomJWTAuthorizerConfiguration.discoveryUrl pattern
 # (bedrock-agentcore-control 1.43.x), plus an https requirement: a pasted
@@ -154,8 +155,8 @@ def normalize_issuer(issuer: str | None) -> str | None:
     names no single IdP, so it reads as None too.
     """
     raw = (issuer or "").strip()
-    parts = urlsplit(raw)
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+    parts = split_url(raw)
+    if parts is None or parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return None
     if "{" in raw or "}" in raw:
         return None

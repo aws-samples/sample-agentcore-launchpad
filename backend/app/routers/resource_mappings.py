@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import url_credentials
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import current_project, project_context
@@ -183,5 +184,5 @@ def bundle_resolution(
         "complete": resolution.complete,
         "resolved": resolution.resolved,
         "unmapped": resolution.unmapped,
-        "spec": resolution.spec,
+        "spec": url_credentials.mask_spec(resolution.spec),
     }

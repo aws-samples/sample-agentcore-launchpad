@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile
 from app.assistant import purge as assistant_purge
 from app.assistant.principal import principal_of
 from app.assistant.sessions import PrivateSessions
+from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
@@ -125,8 +126,10 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         "owner": agent.owner,
         # the creating principal (NULL for discovered / preset / legacy rows)
         **creators.fields(agent),
-        "error": agent.error,
-        "spec": agent.spec,
+        # an error stored before errors were masked may quote an address
+        "error": url_credentials.mask_text(
+            agent.error or "", url_credentials.spec_addresses(agent.spec)) or None,
+        "spec": url_credentials.mask_spec(agent.spec),
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.
         "system": system_agents.system_projection(agent),
@@ -153,7 +156,7 @@ def _deployment_out(dep: Deployment) -> dict[str, Any]:
         "agent_id": dep.agent_id,
         "job_id": dep.job_id,
         "status": dep.status,
-        "stages": dep.stages,
+        "stages": url_credentials.mask_value(dep.stages),
         "started_at": dep.started_at.isoformat() if dep.started_at else None,
         "ended_at": dep.ended_at.isoformat() if dep.ended_at else None,
     }
@@ -488,6 +491,7 @@ def start_create(
     project_quotas.assert_capacity(db, current_project(), "max_agents")
     # a deploy spends: the filed-under project's monthly budget (core/billing_policy)
     project_quotas.assert_budget(db, project_id)
+    spec = _with_hidden_credentials(ws, viewer, spec, None)
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1143,6 +1147,7 @@ def redeploy_agent(
     # before any step that re-validates the spec: only the raw request body can say
     # whether `env` was stated
     spec = _keep_converted_env(spec, agent.spec or {})
+    spec = _with_hidden_credentials(ws, viewer, spec, agent.spec)
     spec = _stored_network(db, ws, request, spec)
     # inline S3 Files / EFS mounts are an administrator's (storage-mounts D-2)
     mount_policy.assert_inline_mounts_allowed(
@@ -1153,6 +1158,17 @@ def redeploy_agent(
     return republish_agent(
         db, agent, spec, ws, actor=require_identity(request).username, viewer=viewer
     )
+
+
+def _with_hidden_credentials(
+    ws: WorkspaceScope, viewer: Viewer, spec: AgentSpec, stored: dict[str, Any] | None
+) -> AgentSpec:
+    """``spec`` with the user names and passwords the console does not show: those of the
+    agent's stored spec, and of an MCP server picked from the registry."""
+    from app.routers.registry import registered_address
+
+    return url_credentials.restore_spec(
+        spec, stored, lambda tool: registered_address(ws, viewer, tool))
 
 
 def _keep_converted_env(spec: AgentSpec, stored: dict[str, Any]) -> AgentSpec:
@@ -1363,7 +1379,7 @@ def diff_agent_snapshots(
     return {
         "from": snapshots.snapshot_out(before, with_spec=False),
         "to": snapshots.snapshot_out(after, with_spec=False),
-        "changes": snapshots.diff_specs(before.spec or {}, after.spec or {}),
+        "changes": snapshots.shown_changes(before.spec or {}, after.spec or {}),
     }
 
 
@@ -1777,13 +1793,15 @@ def get_job(
     ):
         raise NotFoundError("job.not_found", "job not found")
     events = [json.loads(line) for line in job.log.splitlines() if line.strip()]
+    agent = db.get(Agent, job_agent_id) if job_agent_id else None
+    known = url_credentials.spec_addresses(agent.spec) if agent is not None else []
     return {
         "id": job.id,
         "type": job.type,
         "status": job.status,
-        "payload": job.payload,
-        "error": job.error,
-        "events": events,
+        "payload": url_credentials.mask_value(job.payload, known),
+        "error": url_credentials.mask_text(job.error or "", known) or None,
+        "events": url_credentials.mask_value(events, known),
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "updated_at": job.updated_at.isoformat() if job.updated_at else None,
     }

@@ -273,6 +273,15 @@ view disagree with what runs. Member route; the agent must be visible to the cal
 
 ## Console Agents API — versions and endpoints
 
+A user name and password in the URL of a tool are shown as `https://***@…` in every response and
+export that has a spec, wherever the spec repeats them. `POST /api/agents/{agent_id}/redeploy`
+puts the stored ones back for a value that is sent as it was shown, and for a tool's `config.url`
+that differs only in its path or query. Any other `***`, and any on `POST /api/agents`, is refused
+with `422 agent.hidden_credentials` and `detail.where`: send the complete URL. The exception is an
+MCP tool from `GET /api/registry/attachables`: send the `url` as listed, with the entry's
+`record_id` in `config`. See
+[architecture.md](architecture.md#user-names-and-passwords-in-tool-addresses).
+
 `GET /api/agents/{agent_id}/versions` is the read-only AWS view behind the agent
 detail's VERSIONS & ENDPOINTS panel. It follows every `nextToken` page of the two
 list operations for the agent's resource family and returns an allow-listed
@@ -358,7 +367,7 @@ ledger nor returned.
 | `GET` | `/api/identity/connections/templates` | `{templates[{id, kind, vendor, fields[], discovery_hint?}]}` — the create form's provider templates |
 | `GET` | `/api/identity/connections/oidc-sources` | member — `{sources[{name, vendor, discovery_url, issuer, derived_from: discovery_url\|issuer}]}`: OAuth2 Connections whose stored `oauthDiscovery` yields an OIDC discovery URL (the inbound JWT form's "Choose from a Connection"). System providers and GitHub are left out; the Connection's client id is never returned |
 | `GET` | `/api/identity/connections/{kind}/{name}` | one Connection (same shape), re-read from AWS — the callback URL dialog uses it |
-| `POST` | `/api/identity/connections/oauth2` | `201` Connection. Body `{name, vendor, template?, description?, client_id, client_secret, discovery_url? \| issuer+authorization_endpoint+token_endpoint, scopes[], obo?{grant_type: TOKEN_EXCHANGE\|JWT_AUTHORIZATION_GRANT, actor_token_content?: NONE\|M2M, actor_token_scopes?[]}}`. `obo` (P3) sets `onBehalfOfTokenExchangeConfig` — CustomOauth2 only (`422 identity.obo_vendor_unsupported`), refused for Cognito or an IdP whose discovery document omits the grant (`422 identity.obo_unsupported`); the Connection item echoes it as `obo` |
+| `POST` | `/api/identity/connections/oauth2` | `201` Connection. Body `{name, vendor, template?, description?, client_id, client_secret, discovery_url? \| issuer+authorization_endpoint+token_endpoint, scopes[], obo?{grant_type: TOKEN_EXCHANGE\|JWT_AUTHORIZATION_GRANT, actor_token_content?: NONE\|M2M, actor_token_scopes?[]}}`. `obo` (P3) sets `onBehalfOfTokenExchangeConfig` — CustomOauth2 only (`422 identity.obo_vendor_unsupported`), refused for Cognito or an IdP whose discovery document omits the grant (`422 identity.obo_unsupported`) or for a URL that cannot be read (`422 identity.invalid_url`); the Connection item echoes it as `obo` |
 | `POST` | `/api/identity/connections/api-key` | `201` Connection. Body `{name, description?, api_key}` |
 | `DELETE` | `/api/identity/connections/{kind}/{name}` | `{deleted: true}`; refused with `409 identity.connection_referenced` while an agent spec or a gateway target references it |
 | `GET` | `/api/identity/gateway-targets` | `{gateway_id, targets[{target_id, name, description, status, status_reasons, source, system, auth, connection, mode, scopes}]}` for the workspace gateway |
@@ -2919,7 +2928,7 @@ workspace infrastructure: every project reads them, and their writes are `infra`
 | `GET` | `/api/traces/{session_id}?lookback_hours=` | member | project | The session's span trace. In a workspace bound to several projects, only a chat session of the current project is readable (`404 trace.not_found` otherwise) |
 | `GET` | `/api/registry/records/search?q=&search_type=&type=` | member | project | `{records[…], search_type, requested_search_type, truncated}`: registry search (`search_type` `HYBRID` default / `SEMANTIC` / `KEYWORD`; `type` `A2A` / `MCP` / `AGENT_SKILLS` filters server-side, unknown → `422 registry.bad_type`); pages followed up to 100 records; `search_type` is the ranking used (KEYWORD where the Region lacks semantic search); A2A records of agents outside the project are dropped |
 | `GET` | `/api/registry/attachables?refresh=` | member | project | The approved MCP servers and skills the create wizard can mount, cached 60 s per workspace |
-| `POST` | `/api/registry/records` | `infra` | project | Body `{type: MCP\|AGENT_SKILLS, name, description, url? (MCP), skill_md? (skill)}` → `201` record. `400 registry.invalid_url` / `registry.skill_md_required` |
+| `POST` | `/api/registry/records` | `infra` | project | Body `{type: MCP\|AGENT_SKILLS, name, description, url? (MCP), skill_md? (skill)}` → `201` record. `400 registry.invalid_url` / `registry.skill_md_required`; `422 registry.hidden_credentials` for a URL with `***@`. Responses show a user name and password in the URL as `https://***@…` |
 | `PUT` | `/api/registry/records/{record_id}` | `infra` | project | Any of `{description, url, skill_md, staging_id, index}` → record. A content edit bumps the record version; DEPRECATED, A2A and system-managed records are not editable. `400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`, `410 registry.staging_expired` |
 | `DELETE` | `/api/registry/records/{record_id}` | `infra` | project | `{deleted: true, record_id, files}`. `404 registry.record_not_found` for an id that names no record (the record is read first: `DeleteRegistryRecord` itself raised nothing for one). For a Skill, `files` = `{status, prefix?, agents?}`: the `skills/<name>/` objects the platform wrote are deleted (`deleted`) unless something still reads them — a live agent of this hub (`kept_in_use`, `agents`), or any Harness of the AWS account and region whose latest config or endpoint-served version mounts the prefix (`kept_in_use`, `harnesses`: hubs sharing an account share the bucket; ListHarnesses + GetHarness on a bounded pool), or another same-name record sharing the prefix (`kept_shared`); when that Harness scan fails (AccessDenied, throttling) the files stay (`kept_unverified`, `reason`); `not_platform` when the bundle is not one the platform wrote, `failed` when the cleanup failed (the record is gone either way). `null` for other record types |
 | `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → record: re-acquires a git- or URL-sourced skill and bumps its version. `400 registry.not_reimportable`, `422 registry.skill_invalid` / `registry.source_credentials_removed` (the URL needed a password, which is not stored), `503 registry.git_proxy_invalid` |

@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 
+from app.core import url_credentials
 from app.core.config import REPO_ROOT
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.project_scope import current_project
@@ -759,7 +760,21 @@ def build_gateway_record(
     }
 
 
-def _mcp_record_url(record: dict[str, Any]) -> str:
+_REMOTE_MCP_DESCRIPTION = "remote MCP server · "
+
+
+def shown_description(description: Any) -> Any:
+    """A record's description as it may be shown. The default one of an external MCP server
+    ends with its URL, which kept a user name and password before they were hidden."""
+    if not isinstance(description, str):
+        return description
+    if description.startswith(_REMOTE_MCP_DESCRIPTION):
+        url = description.removeprefix(_REMOTE_MCP_DESCRIPTION)
+        return _REMOTE_MCP_DESCRIPTION + url_credentials.mask_url(url)
+    return url_credentials.mask_text(description)
+
+
+def mcp_record_url(record: dict[str, Any]) -> str:
     try:
         server = json.loads(record["descriptors"]["mcp"]["server"]["inlineContent"])
         return str((server.get("remotes") or [{}])[0].get("url") or "")
@@ -785,10 +800,10 @@ def _registry_record_summary(record: dict[str, Any]) -> dict[str, Any]:
     return {
         "record_id": record.get("recordId"),
         "name": record.get("name"),
-        "description": record.get("description", ""),
+        "description": shown_description(record.get("description", "")),
         "status": record.get("status"),
         "version": record.get("recordVersion"),
-        "url": _mcp_record_url(record),
+        "url": url_credentials.mask_url(mcp_record_url(record)),
     }
 
 
@@ -812,7 +827,7 @@ def gateway_registry_states(
     records = _list_mcp_record_details(client, registry_id)
     by_url: dict[str, list[dict[str, Any]]] = {}
     for record in records:
-        url = _mcp_record_url(record)
+        url = mcp_record_url(record)
         if url:
             by_url.setdefault(url, []).append(record)
 
@@ -885,7 +900,7 @@ def gateway_registry_preview(
             record
             for record in records
             if record.get("name") == desired_name
-            and _mcp_record_url(record) == gateway_url
+            and mcp_record_url(record) == gateway_url
         ),
         None,
     )
@@ -894,14 +909,14 @@ def gateway_registry_preview(
             record
             for record in records
             if record.get("name") == desired_name
-            and _mcp_record_url(record) != gateway_url
+            and mcp_record_url(record) != gateway_url
         ),
         None,
     )
     legacy = [
         record
         for record in records
-        if _mcp_record_url(record) == gateway_url
+        if mcp_record_url(record) == gateway_url
         and (exact is None or record.get("recordId") != exact.get("recordId"))
     ]
     changed = bool(
@@ -1035,7 +1050,7 @@ def retire_legacy_gateway_records(
     client = client or registry_control_client(workspace)
     registry_id = registry_id or _registry_id(workspace)
     gateway_record = reg.get_record(client, registry_id, gateway_record_id)
-    gateway_url = _mcp_record_url(gateway_record)
+    gateway_url = mcp_record_url(gateway_record)
     if (
         gateway_record.get("descriptorType") != "MCP"
         or gateway_record.get("status") != "APPROVED"
@@ -1053,7 +1068,7 @@ def retire_legacy_gateway_records(
         if (
             record_id == gateway_record_id
             or record.get("descriptorType") != "MCP"
-            or _mcp_record_url(record) != gateway_url
+            or mcp_record_url(record) != gateway_url
         ):
             raise AppError(
                 "governance.registry_name_conflict",
@@ -1268,7 +1283,7 @@ def resolve_gateway_attachments(
                 f"Registry record {record_id} is no longer an APPROVED MCP record",
                 status_code=409,
             )
-        record_url = _mcp_record_url(record)
+        record_url = mcp_record_url(record)
         gateway = policy_api.get_gateway(
             _gateway_control_client(workspace, record_url, agentcore_client), gateway_id
         )
@@ -1477,7 +1492,7 @@ def register_mcp_server(
         client,
         registry_id,
         name=name,
-        description=description or f"remote MCP server · {url}",
+        description=shown_description(description or f"{_REMOTE_MCP_DESCRIPTION}{url}"),
         descriptor_type="MCP",
         descriptors=reg.build_mcp_descriptors(
             target=name, description=description, gateway_url=url, tools=None
@@ -1821,7 +1836,13 @@ def update_record(
     name = (record.get("name") or "").strip()
     new_desc = description if description is not None else (record.get("description") or "")
 
+    new_desc = shown_description(new_desc)
     if url is not None:
+        if url_credentials.is_hidden(url):  # the edit form starts from what is shown
+            url = url_credentials.restore_url(url, mcp_record_url(record))
+            if url is None:
+                raise url_credentials.HiddenCredentialsError(
+                    "the URL of this record", "registry.hidden_credentials")
         return _update_mcp_url(client, registry_id, record, name, url, new_desc)
     if skill_md is not None:
         return _update_skill_md(

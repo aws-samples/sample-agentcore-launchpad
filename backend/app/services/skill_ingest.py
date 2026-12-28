@@ -1272,12 +1272,6 @@ def _redact_url(url: str) -> str:
     return re.sub(r"^([^:/?#]+://)[^/?#]*@", r"\1", url)
 
 
-def mask_url_credentials(url: str) -> str:
-    """``url`` with ``***`` for its ``user:password``: shows that the stored value has one."""
-    shown = _redact_url(url)
-    return url if shown == url else shown.replace("://", "://***@", 1)
-
-
 # ---------- git environment: probe, capabilities, install ----------
 
 # Cached git probe; None until first probed. install_git() invalidates it after a

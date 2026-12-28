@@ -17,20 +17,22 @@ change after the last deploy cannot make it disagree with what runs.
 * ``harness``: a managed agent loop has no code. GetHarness's configuration is
   projected through an allow-list (no execution role, environment, artifact
   location or authorizer — the ``agent_versions`` rule), with header and OAuth
-  custom-parameter values and URL query strings masked.
+  custom-parameter values, URL query strings and the user name and password in a URL
+  masked. The last also holds for the code the platform generated.
 
 Contents are capped per file and per response; a file left out for the response
 budget is fetched on its own with ``?path=``.
 """
 
 import io
+import re
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from botocore.exceptions import ClientError
 
+from app.core import url_credentials
 from app.core.errors import AppError, NotFoundError, aws_error_code, is_not_found
 from app.models.ledger import Agent
 from app.services import byoc_uploads
@@ -253,14 +255,23 @@ def _code_view(
     origin: str,
     first: list[str],
     only: str | None,
+    generated_for: Agent | None = None,
     **meta: Any,
 ) -> dict[str, Any]:
+    """``generated_for``: the platform wrote these files from this agent's spec, so its
+    tools' addresses may be in them (not in a bundled Skill, which is somebody's own text)."""
     members = _ordered(members, first)
     listed = members[:MAX_LISTED_FILES]
+    files = _files(archive, listed, only)
+    if generated_for is not None:
+        known = url_credentials.spec_addresses(generated_for.spec)
+        for entry in files:
+            if entry["content"] is not None and not entry["path"].startswith("skills/"):
+                entry["content"] = url_credentials.mask_text(entry["content"], known)
     return {
         "kind": "code",
         "origin": origin,
-        "files": _files(archive, listed, only),
+        "files": files,
         "files_total": len(members),
         **meta,
     }
@@ -308,6 +319,7 @@ def _generated_package(
             origin="deployed_package",
             first=[entry, *bundle, "requirements.txt", "requirements.lock"],
             only=only,
+            generated_for=agent,
             entrypoint=entry,
             runtime_version=_iso(runtime.get("agentRuntimeVersion")),
             package_updated_at=_iso(modified),
@@ -331,6 +343,7 @@ def _container_context(
             origin="build_context",
             first=["main.py", "Dockerfile", "requirements.txt"],
             only=only,
+            generated_for=agent,
             entrypoint="main.py",
             package_updated_at=_iso(modified),
         )
@@ -387,10 +400,9 @@ def _byoc_source(
 
 
 def _mask_url(url: Any) -> Any:
-    if not isinstance(url, str) or "?" not in url:
+    if not isinstance(url, str):
         return url
-    parts = urlsplit(url)
-    return urlunsplit(parts._replace(query=_MASK)) if parts.query else url
+    return re.sub(r"^([^?#]*\?)[^#]+", rf"\1{_MASK}", url_credentials.mask_url(url))
 
 
 def _mask_values(mapping: Any) -> Any:

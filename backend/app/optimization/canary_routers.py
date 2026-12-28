@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.assistant import purge as assistant_purge
-from app.core import billing_policy
+from app.core import billing_policy, url_credentials
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import owned_get, project_context, visible_in_current_project
@@ -44,10 +44,11 @@ def _out(row: RuntimeCanary) -> dict[str, Any]:
         "status": row.status,
         "stage": row.stage,
         "stages": RUNTIME_CANARY_STAGES,
-        "artifacts": row.artifacts,
+        # a canary's holds the candidate's whole spec
+        "artifacts": url_credentials.mask_value(url_credentials.mask_specs(row.artifacts)),
         "running_action": row.running_action,
         "progress": row.progress,
-        "error": row.error,
+        "error": url_credentials.mask_text(row.error or "") or None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         # may `complete` run from the current 50/50 stage? (derived, ledger-only)
         "early_complete_allowed": canary_service.early_complete_allowed(row),

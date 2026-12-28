@@ -49,6 +49,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from app.core import url_credentials
 from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.core.project_scope import project_context
@@ -172,6 +173,8 @@ class Run:
         self.bundle_id = bundle.id
         # the release's project: the worker runs every stage as it (design §5.12)
         self.project_id = promotion.project_id
+        # what an error may quote: the release's tool addresses
+        self.known = url_credentials.spec_addresses(bundle.spec)
         self.source_id = promotion.workspace_id
         self.target_id = promotion.target_workspace_id
         # the TARGET context, rebuilt from the job's workspace_id, never ambient settings
@@ -693,7 +696,7 @@ def _bounded_invoke(run: Run, label: str, index: int, agent_id: str, prompt: str
             error = outcome["error"]
             if attempt == PROBE_ATTEMPTS or not transient_invoke_error(error):
                 raise error
-            last = f"{type(error).__name__}: {str(error)[:160]}"
+            last = f"{type(error).__name__}: {url_credentials.mask_text(str(error))[:160]}"
             run.log(f"{label} #{index} attempt {attempt}/{PROBE_ATTEMPTS}: {last}", level="warn")
             _sleep(PROBE_TRANSIENT_BACKOFF_SECONDS)
             continue
@@ -710,7 +713,8 @@ def _run_smoke(run: Run, label: str) -> str:
         try:
             answer = _bounded_invoke(run, label, index, agent_id, prompt)
         except Exception as exc:
-            failures.append(f"#{index} raised {type(exc).__name__}: {str(exc)[:160]}")
+            error = url_credentials.mask_text(str(exc))[:160]
+            failures.append(f"#{index} raised {type(exc).__name__}: {error}")
             continue
         if not answer.strip():
             failures.append(f"#{index} returned an empty answer")
@@ -1036,10 +1040,12 @@ def _run_stages(run: Run, done: set[str]) -> None:
             detail = (
                 str(exc) if isinstance(exc, StageFailed) else f"{type(exc).__name__}: {exc}"
             )
+            detail = url_credentials.mask_text(detail, run.known)
+            trace = url_credentials.mask_text(traceback.format_exc(limit=3), run.known)
             logger.warning("promotion %s failed at %s: %s", run.promotion_id, name, detail)
             _set_stage(run.promotion_id, name, "failed", detail)
             run.log(detail, level="error")
-            run.log(traceback.format_exc(limit=3), level="debug")
+            run.log(trace, level="debug")
             _abort_canary(run)
             _revert_direct(run, name)
             _finish(run, detail, failed_stage=name)
@@ -1051,12 +1057,27 @@ def _run_stages(run: Run, done: set[str]) -> None:
     _finish(run, None)
 
 
+def _known_addresses(db, job: Job | None) -> list[str]:
+    """The tool addresses of the job's release, which an error or a log may quote."""
+    payload = (job.payload or {}) if job is not None else {}
+    bundle_id = payload.get("bundle_id")
+    if not bundle_id:
+        promotion = db.get(Promotion, payload.get("promotion_id") or "")
+        bundle_id = promotion.bundle_id if promotion is not None else None
+    bundle = db.get(ReleaseBundle, bundle_id) if bundle_id else None
+    return url_credentials.spec_addresses(bundle.spec) if bundle is not None else []
+
+
 def _fail_outside_stage(job_id: str, exc: BaseException) -> None:
-    detail = f"{type(exc).__name__}: {exc}"
-    logger.exception("promotion job %s failed outside a stage: %s", job_id, detail)
     db = SessionLocal()
     try:
         job = db.get(Job, job_id)
+        known = _known_addresses(db, job)
+        detail = url_credentials.mask_text(f"{type(exc).__name__}: {exc}", known)
+        trace = url_credentials.mask_text(
+            "".join(traceback.format_exception(exc, limit=3)), known)
+        # not logger.exception: the traceback ends with the error as it was raised
+        logger.error("promotion job %s failed outside a stage: %s\n%s", job_id, detail, trace)
         if job is None:
             return
         job.status = "failed"
@@ -1238,4 +1259,5 @@ def job_log(db, job_id: str | None, limit: int = 400) -> list[dict[str, Any]]:
             lines.append(json.loads(raw))
         except ValueError:
             lines.append({"ts": None, "stage": "job", "level": "info", "msg": raw})
-    return lines
+    # lines written before errors were masked
+    return url_credentials.mask_value(lines, _known_addresses(db, job))

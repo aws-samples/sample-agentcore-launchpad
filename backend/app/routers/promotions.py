@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import AppError
+from app.core.url_credentials import mask_text
 from app.models.ledger import (
     Agent,
     Job,
@@ -660,7 +661,9 @@ def inbox(
                 "severity": "warn",
                 "count": len(failed_jobs),
                 "to": "/v2/agents",
-                "sample": [f"{job.type}: {(job.error or '')[:80]}" for job in failed_jobs[:5]],
+                # hidden before it is cut: half a URL has no "@" to find a password by
+                "sample": [f"{job.type}: {mask_text(job.error or '')[:80]}"
+                           for job in failed_jobs[:5]],
                 "sample_projects": _projects_of(db, failed_jobs[:5]),
             }
         )

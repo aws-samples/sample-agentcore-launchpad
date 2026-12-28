@@ -795,3 +795,22 @@ it("preserves the HTTP Harness selection across edits and shared templates, excl
     expect(buildAgentSpec(a2a, CATALOGS)).not.toHaveProperty("strands_harness");
   }
 });
+
+it("names the registry record of an MCP server whose URL is shown without its credentials", () => {
+  const server = (name: string, url: string) => ({
+    name, url, description: "", gateway: false, record_id: `rec-${name}`, gateway_id: null,
+    gateway_arn: null, attachable: true, attachability_reason: null, auth_type: "none" as const,
+  });
+  const catalogs = { ...CATALOGS, remoteMcp: [
+    server("hidden", "https://***@mcp.example/mcp"), server("open", "https://open.example/mcp"),
+  ] };
+  const form = { ...emptyAgentForm("harness"), name: "demo", selectedMcp: ["hidden", "open"] };
+  const mcp = [
+    { type: "mcp", name: "hidden", config: { url: "https://***@mcp.example/mcp", record_id: "rec-hidden" } },
+    { type: "mcp", name: "open", config: { url: "https://open.example/mcp" } },
+  ];
+  const built = buildAgentSpec(form, catalogs);
+  expect(built.tools?.filter((tool) => tool.type === "mcp")).toEqual(mcp);
+  const stored = { ...built, tools: [{ type: "mcp", name: "hidden", config: { url: "https://***@mcp.example/mcp" } }] };
+  expect(republishSpec(built, stored).tools?.filter((tool) => tool.type === "mcp")).toEqual(mcp);
+});

@@ -82,6 +82,7 @@ from app.assistant.principal import (
     project_can,
     viewer_clause,
 )
+from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
@@ -695,14 +696,28 @@ def owner_catalog(db: Session | None, conversation: AssistantConversation) -> di
 
     The snapshot is taken at create / refresh; a workspace switched to isolated
     afterwards must not keep showing (or prompting with) KBs the owner can no
-    longer see; the project's storage entries are re-read too (storage-mounts §8.3)."""
+    longer see; the project's storage entries are re-read too (storage-mounts §8.3).
+    For the page and the model: a user name and password in an MCP server's address is
+    hidden. A proposal is resolved against the stored catalog, which has it."""
     catalog = conversation.catalog or {}
     if db is None:
-        return catalog
-    return restrict_catalog(
+        return shown_catalog(catalog)
+    return shown_catalog(restrict_catalog(
         db, conversation.workspace_id,
         owner_viewer(db, conversation.workspace_id, conversation.owner_principal), catalog,
-    )
+    ))
+
+
+def shown_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
+    """``catalog`` with the user names and passwords in addresses hidden, also in a warning
+    that quotes one."""
+    tools = [tool for tool in catalog.get("tools") or [] if isinstance(tool, dict)]
+    known = [tool["url"] for tool in tools if isinstance(tool.get("url"), str)]
+    shown = url_credentials.mask_value(catalog, known)
+    for tool, hidden in zip(tools, shown.get("tools") or [], strict=False):
+        if "description" in tool:
+            hidden["description"] = registry_console.shown_description(tool["description"])
+    return shown
 
 
 def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
@@ -1237,7 +1252,7 @@ def proposal_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
         "status": p.status,
         "content": p.content,
         "content_hash": p.content_hash,
-        "bindings": proposal_contract.bindings_view(p.bindings),
+        "bindings": url_credentials.mask_value(proposal_contract.bindings_view(p.bindings)),
         "validation_errors": p.validation_errors or [],
         "created_by": p.created_by,
         "created_at": p.created_at.isoformat() if p.created_at else None,
@@ -1259,7 +1274,9 @@ def _approval_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
         "agent_id": p.agent_id,
         "agent_name": agent.name if agent else None,
         "agent_status": agent.status if agent else None,
-        "agent_error": agent.error if agent else None,
+        "agent_error": (url_credentials.mask_text(
+            agent.error or "", url_credentials.spec_addresses(agent.spec)) or None)
+        if agent else None,
         "deployment_id": p.deployment_id,
         "job_id": p.job_id,
         "job_status": job.status if job else None,

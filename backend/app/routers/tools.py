@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from app.core import url_credentials
 from app.core.errors import AppError
 from app.core.project_scope import current_project
 from app.routers.workspaces import WorkspaceScope, require_workspace
@@ -184,12 +185,12 @@ def _validate_demo_url(url: str) -> None:
     names for private ranges can't slip through (defense in depth)."""
     import ipaddress
     import socket
-    from urllib.parse import urlparse
 
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
+    parsed = url_credentials.split_url(url)
+    host = (parsed.hostname or "").lower() if parsed else ""
     blocked = (
-        parsed.scheme not in ("http", "https")
+        parsed is None
+        or parsed.scheme not in ("http", "https")
         or not host
         or host in _BLOCKED_HOSTS
         or host.endswith(".internal")
@@ -206,7 +207,8 @@ def _validate_demo_url(url: str) -> None:
             for ip in addresses
         )
     if blocked:
-        raise AppError("tools.url_blocked", f"url not allowed for the browser demo: {url}")
+        shown = url_credentials.mask_url(url)
+        raise AppError("tools.url_blocked", f"url not allowed for the browser demo: {shown}")
 
 
 def _list_control_resources(
@@ -460,7 +462,13 @@ def demo_browser(
             browser = pw.chromium.connect_over_cdp(ws_url, headers=headers)
             context = browser.contexts[0] if browser.contexts else browser.new_context()
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(req.url, wait_until="domcontentloaded", timeout=30000)
+            failed = None
+            try:
+                page.goto(req.url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as exc:  # Playwright quotes the URL, and this ends in the log
+                failed = url_credentials.mask_text(str(exc), [req.url])
+            if failed is not None:  # raised here: Starlette logs the context of an exception
+                raise RuntimeError(failed)
             title = page.title()
             # Exiting Playwright disconnects automation while the AgentCore session
             # remains alive for the DCV Live View client.

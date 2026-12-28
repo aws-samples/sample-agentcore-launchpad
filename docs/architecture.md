@@ -3168,13 +3168,53 @@ stored in the ledger and the view never re-renders it; it reads back what AWS ho
 - **`harness`** — a managed loop has no code. The page shows `GetHarness` projected
   through an allow-list with the same rule as the versions view (no execution role,
   environment, artifact location or authorizer), with tool header values, OAuth
-  `customParameters` values and URL query strings masked.
+  `customParameters` values, URL query strings and a URL's user name and password masked.
 
 Contents are capped per file and per response; a file left out for the budget is
 fetched alone with `?path=`. When the latest deployment did not succeed the page warns
 that the live version may still run the earlier code. Imported runtimes and rows with
 no AWS resource answer 409 `agent.source_unavailable` with a `detail.reason` the page
 translates.
+
+### User names and passwords in tool addresses
+
+The URL of an MCP or REST tool may have a user name and password (`https://user:password@…`).
+The ledger and the deployed agent keep them; what leaves the backend shows `https://***@…`
+(`core/url_credentials.py`): agent, snapshot, version-diff, canary and experiment responses, the
+generated code and the Harness configuration on the **Code** page, release bundle and project
+exports, promotion diffs, and deploy and promotion logs and errors. In a spec this covers `tools`,
+`env`, `code`, `code_bundle` and `studio_flow`. The files of a member's own upload (`byoc`) are
+shown as they are.
+
+**A redeploy that sends `***` back** gets the stored ones only as a whole and for the server they
+belong to:
+
+- A value that is exactly what was shown is replaced as a whole by the stored value.
+- The `url` of a tool, or of a server in `LAUNCHPAD_MCP_SERVERS`, may differ in its path and query.
+  The entry has the same name, both URLs are plain ones (ASCII, no fragment, no quote, space or
+  backslash, no second address inside), and `urllib` and httpx both read the same scheme, host,
+  port, user name and password out of the result.
+- The other fields of a tool or server (a header, a body) are put back only while its `url` stays on
+  the same scheme, host and port; those of an entry without a `url` (a local command) only when
+  nothing in the entry changed.
+- Everything else with `***@` in it is refused with `422 agent.hidden_credentials`, also on a new
+  agent. Nothing is ever filled into a text.
+- A canvas (`studio`) agent is hidden, but not restored: it is published again only with the
+  complete URL.
+
+**Registry MCP records** are shown the same way, in every registry response, in the create page's
+list (`/attachables`) and in the assistant's catalog. An MCP tool picked from that list is sent
+with the hidden URL and the record's `record_id`; the backend takes the complete URL from the
+record when it is APPROVED, visible to the caller and shown with exactly this URL
+(`registered_address`). Without a `record_id` the approved record of the tool's name is used, so a
+page that was loaded before an upgrade keeps working. The stored spec is as before: the complete
+URL and no `record_id`. A client that sends a complete URL needs no record. Editing a record
+follows the rule for a tool's `url`.
+
+This keeps the values out of the console. It does not keep them from somebody who decides what the
+agent runs: who may deploy it can send the user name and password to another path of the same
+server, or change its code or a command so that it reads its own configuration. The REST tools of a running agent name only the host in their log, in their default
+description and in an error.
 
 ### Spec snapshots and rollback
 
