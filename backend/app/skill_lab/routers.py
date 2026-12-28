@@ -14,7 +14,8 @@ from starlette.background import BackgroundTask
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.errors import AppError
+from app.core.errors import AppError, NotFoundError
+from app.routers import registry
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import claude_features
 from app.services.creators import Creator
@@ -127,6 +128,24 @@ def _gate_job(db: Session, ws: WorkspaceScope, job_id: str, viewer: Viewer) -> N
         jobs_svc.get_job(db, ws.id, job_id, viewer=viewer)
 
 
+def _gate_skill_source(ws: WorkspaceScope, viewer: Viewer, source: dict[str, Any]) -> None:
+    """The Registry's own rules for what a job may take a Skill from: a record this
+    caller cannot see (hidden, or another project's) is a missing one, and an upload
+    belongs to the workspace and project it was inspected in."""
+    record_ids = source.get("record_ids")
+    named = {str(source.get("record_id") or "")}
+    named |= {str(rid) for rid in record_ids} if isinstance(record_ids, list) else set()
+    if named & registry._hidden_record_ids(ws, viewer):
+        raise NotFoundError("aws.not_found", "registry record not found")
+    if source.get("kind") == "upload":
+        if registry._staged_for(str(source.get("staging_id") or ""), ws) is None:
+            raise AppError(
+                "registry.staging_expired",
+                "staging session expired or unknown — re-inspect the source",
+                status_code=410,
+            )
+
+
 @router.get("/tasksets")
 def list_tasksets(
     ws: WorkspaceScope = Depends(require_workspace),
@@ -234,6 +253,7 @@ def create_job(
     creator = Creator.of_request(request)
     if body.type in ("eval", "train") and not body.taskset_id:
         raise AppError("skill_lab.bad_params", "taskset_id is required", status_code=422)
+    _gate_skill_source(ws, viewer, body.skill_source)
     if body.type == "eval":
         return jobs_svc.submit_eval_job(
             db,
@@ -467,7 +487,9 @@ def publish_job(
     db: Session = Depends(get_db),
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    _gate_job(db, ws, job_id, viewer)
+    # The job's own Skill: its record may have moved out of sight since it was submitted.
+    row = jobs_svc.get_job(db, ws.id, job_id, viewer=viewer)
+    _gate_skill_source(ws, viewer, {"record_id": (row.skill_source or {}).get("record_id")})
     return jobs_svc.publish_job(db, ws.id, ws.context, job_id, reapprove=body.reapprove)
 
 

@@ -362,6 +362,52 @@ sudo systemctl start launchpad-backend
 Restore `data/sso-secret.key` together with the ledger it belongs to, if you copied
 one.
 
+## Skill Lab: narrow the worker role
+
+Only for installations that already have a Skill Lab worker; a new one starts out narrow.
+Until this is done, a Skill's code in a sandbox can read and change the files of every
+Skill Lab job in the workspace, also another project's. The upgrade itself changes no AWS
+permission. Repeat steps 2 and 3 for every workspace with a worker.
+
+1. **Upgrade and restart the backend.** It works with the old and the new role and with
+   the old and the new worker image. Do not go on while an older backend is still in use:
+   with the new role it would lose every job.
+2. **Look**, from `backend/`. This writes nothing; it prints both policies as a diff and
+   what stands in the way (jobs in progress, a worker image from before 2026-09-26):
+
+   ```bash
+   uv run python scripts/scope_skill_lab_worker.py --workspace default
+   ```
+
+3. **Apply.** This changes AWS permissions; the credentials that run the bootstrap are
+   enough. A worker on platform version V1 is moved to V2 first, which the narrow role
+   needs and which takes several minutes.
+
+   ```bash
+   uv run python scripts/scope_skill_lab_worker.py --workspace default --apply
+   ```
+
+   It then has a real worker session write its own files and another session's, without
+   calling a model. If the first is refused or the second is not, it puts the old policy
+   back and fails.
+4. **Run one small evaluation** for each CLI you use (`claude` and `codex`), and check
+   that the worker's log group still receives log lines.
+
+What the role loses: `s3:DeleteObject` and `s3:ListBucket`, all of `skill-lab/` outside
+the session, all log groups but the worker's own, `logs:DescribeLogGroups`, X-Ray and
+CloudWatch metrics, and Bedrock Mantle. What it keeps: any Bedrock model and pulling
+images from the shared ECR repository.
+
+**Bootstrap never narrows an existing role.** `make bootstrap` rebuilds the worker image
+after this upgrade because a vendored file changed; that is not needed for these steps.
+**Jobs in progress** are interrupted by the restart as before; a training job can be
+resumed and then uses the new layout. Finished jobs are on the backend host and do not
+change; old transfer objects under `skill-lab/exec-jobs/` expire after seven days.
+
+**Rollback.** Before going back to an older version, run the script with `--restore`;
+otherwise every job fails there. If the older version is already running, `--restore`
+from a checkout of this one, or that version's own bootstrap, brings the jobs back.
+
 ## Several instances or Regions
 
 Each deployment (for example one per Region) is an independent console with its own
@@ -481,6 +527,7 @@ sign-on, cost tags, network profiles and storage are configured on their
 | Resuming a Skill Lab training job is refused with `entries that are not plain files or directories` | Its `out/` directory has links, which can only come from before archives were checked, or from a tool that makes hard links, such as some backup tools. Nothing was deleted. Submit a new training job, and look into where the links come from before you delete the old one. `find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` lists them for all jobs and should print nothing. |
 | A Skill Lab task fails with `larger than … MB`, `more than … files and directories` or `not enough free disk space` | A limit that did not exist before; the message names it. If the output is wanted, raise the setting (see [setup.md](setup.md#skill-lab)); otherwise let the Skill delete what it does not need. For disk space, delete old jobs or enlarge the disk. |
 | A Skill Lab task set can no longer be saved or run because of a task's `id` | The id names a directory and cannot be used as one, for example `.` or `claude_raw.txt`: rename the task. Other ids a task set already has keep working; only new ones are limited to letters, digits, `.`, `_` and `-`. |
+| Every Skill Lab task fails after going back to an older version, with `produced no result.json` | The worker role is narrowed and the older backend does not use it that way. Run `scope_skill_lab_worker.py --restore`; see [Skill Lab: narrow the worker role](#skill-lab-narrow-the-worker-role). |
 | Saving an agent answers `agent.hidden_credentials`, or a tool's or an MCP record's URL shows `https://***@…` | The user name and password in such a URL are no longer shown; the deployed agent still uses them. Saving keeps them while the URL stays as it is or only its path or query changes; otherwise, for a new agent and for a canvas (Studio) agent, enter the complete URL. **Redeploy** agents with a REST tool: until then the running version writes the tool's complete URL into its runtime log when a call fails, and into the default description the model sees. Release bundles and project exports made after the upgrade do not contain them either. |
 | `curl /api/auth/status` reports the old `version.sha` | The process was not restarted, or it runs from another checkout: check `WorkingDirectory` with `systemctl cat launchpad-backend`. |
 

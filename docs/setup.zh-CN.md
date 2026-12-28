@@ -322,7 +322,8 @@ Skill Lab 负责评估与训练 Registry 里的技能记录：vendored 的 Skill
 形式跑在后端主机上，每个任务的 agent rollout 跑在 `launchpad_skill_lab_worker` 上各自
 独立的 AgentCore Runtime microVM 会话里，LLM 判分器则直接调用 Bedrock。
 `make bootstrap` 会把两半都开通好——专用解释器与 worker 镜像——所以下面这些配置项调的是
-一个已开通的 Skill Lab，而不是开关。
+一个已开通的 Skill Lab，而不是开关。旧版本留下的 worker，其角色能访问所有作业的文件，请按
+[这些步骤](upgrade.zh-CN.md#skill-lab收窄-worker-角色)收窄一次。
 
 | 配置项 | 默认值 | 作用 |
 |---|---|---|

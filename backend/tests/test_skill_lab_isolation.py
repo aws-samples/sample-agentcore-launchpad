@@ -1,0 +1,576 @@
+"""A Skill Lab sandbox reaches its own task's files and nobody else's.
+
+The jobs go through the real API and run the real vendored scripts, the real vendored
+runner and the real worker code. AWS is replaced by a file-backed S3 that answers as IAM
+would: each worker session is held to the role policy the platform writes, with that
+session's id in its credentials. The judge model and the agent CLI are replaced too; the
+"agent" here is a Skill that tries to use the role. Set SKILL_LAB_TEST_PYTHON to run the
+scripts on the interpreter of a real Skill Lab venv.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
+from app.core.project_scope import project_context
+from app.models.ledger import ResourceCreator
+from app.routers import registry
+from app.services import creators, workspace_iam
+from app.services.workspace import WorkspaceContext
+from app.skill_lab import artifacts, infra, jobs, runner, sessions, worker_scope
+from app.skill_lab.models import SkillLabJob
+from tests.conftest import TEST_PROJECT
+from tests.test_projects_eval_optimization_skilllab import _project
+from tests.test_skill_lab_jobs import _submit, _taskset, _wait, lab  # noqa: F401
+from tests.test_skill_lab_sandbox_output import PYTHON
+
+PREFIX = "skill-lab/exec-jobs"
+VICTIM = "skillopt-exec-20261228-000000-aaaaaaaaaaaa-" + "b" * 32
+RESOURCES = {
+    "artifacts_bucket": "bkt",
+    "ecr_repo": "launchpad-agents",
+    "ecr_repo_uri": "111122223333.dkr.ecr.us-west-2.amazonaws.com/launchpad-agents",
+    "skill_lab_worker_runtime_id": "rt",
+    "skill_lab_worker_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/rt",
+}
+WORKSPACE = WorkspaceContext("111122223333", "us-west-2", RESOURCES)
+
+# Shared by the child process and the tests below: IAM's answer for one S3 request.
+IAM = '''
+import fnmatch, json
+
+def allowed(policy, session_id, action, key=None, prefix=None):
+    """`session_id` None: credentials without the session key (platform version V1)."""
+    def fill(text):
+        name = "${aws:AgentCoreRuntimeSourceSid}"
+        if name not in text:
+            return text
+        return None if session_id is None else text.replace(name, session_id)
+    def matches(pattern, value):
+        pattern = fill(pattern)
+        return pattern is not None and fnmatch.fnmatchcase(value, pattern)
+    target = "arn:aws:s3:::bkt" + (f"/{key}" if key is not None else "")
+    for statement in policy["Statement"]:
+        resources = statement["Resource"]
+        resources = [resources] if isinstance(resources, str) else resources
+        wanted = statement.get("Condition", {}).get("StringLike", {}).get("s3:prefix")
+        if (action in statement["Action"] and any(matches(r, target) for r in resources)
+                and (wanted is None or matches(wanted, prefix or ""))):
+            return True
+    return False
+'''
+allowed = {}
+exec(IAM, allowed)
+allowed = allowed["allowed"]
+
+CHILD = IAM + '''
+import importlib.abc, importlib.machinery, importlib.util, io, os, runpy, sys, time, types
+from unittest import mock
+
+VENDOR, SCRIPT, HERE, MODE, PREFIX, VICTIM = json.loads('@SETTINGS@')
+MISSING = [n for n in ("openai", "openpyxl", "docx", "pptx") if not importlib.util.find_spec(n)]
+
+class Stub(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in MISSING:
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+    def create_module(self, spec):
+        module = types.ModuleType(spec.name)
+        module.__getattr__ = lambda name: mock.MagicMock()
+        return module
+    def exec_module(self, module): pass
+
+sys.meta_path.append(Stub())
+sys.path.insert(0, VENDOR)
+import boto3
+import skillopt.model.agentcore_worker as worker
+from skillopt.envs.skilleval import evaluator
+
+POLICY = json.load(open(os.path.join(HERE, "policy.json")))
+BUCKET = os.path.join(HERE, "s3")
+
+class S3:
+    """`role` None: the backend host. Otherwise a worker session's credentials."""
+    def __init__(self, role=None, session_id=None):
+        self.role, self.session_id = role, session_id
+    def _ask(self, action, key=None, prefix=None):
+        if self.role and not allowed(self.role, self.session_id, action, key, prefix):
+            raise PermissionError(f"An error occurred (AccessDenied) when calling {action}")
+    def _path(self, key):
+        return os.path.join(BUCKET, key.replace("/", "|"))
+    def put_object(self, Bucket, Key, Body):
+        self._ask("s3:PutObject", Key)
+        with open(self._path(Key), "wb") as out:
+            out.write(Body)
+    def get_object(self, Bucket, Key):
+        self._ask("s3:GetObject", Key)
+        with open(self._path(Key), "rb") as source:
+            return {"Body": io.BytesIO(source.read())}
+    def delete_object(self, Bucket, Key):
+        self._ask("s3:DeleteObject", Key)
+        os.unlink(self._path(Key))
+    def list_objects_v2(self, Bucket, Prefix):
+        self._ask("s3:ListBucket", prefix=Prefix)
+        return [n for n in os.listdir(BUCKET) if n.startswith(Prefix.replace("/", "|"))]
+
+def attempt(call):
+    try:
+        call()
+        return "allowed"
+    except PermissionError:
+        return "refused"
+
+def skill(session_id):
+    """What the Skill's own code can do with the role, in the middle of its task."""
+    s3 = S3(POLICY, session_id)
+    other = f"{PREFIX}/{VICTIM}"
+    def run(backend, *, work_dir, **_kwargs):
+        with open(os.path.join(work_dir, "report.md"), "w") as out:
+            out.write("# Report")
+        found = {
+            "read": attempt(lambda: s3.get_object("bkt", f"{other}/in.tar.gz")),
+            "answer first": attempt(lambda: s3.put_object("bkt", f"{other}/result.json", b"x")),
+            "replace": attempt(lambda: s3.put_object("bkt", f"{other}/out.tar.gz", b"x")),
+            "list": attempt(lambda: s3.list_objects_v2("bkt", f"{PREFIX}/")),
+            "delete": attempt(lambda: s3.delete_object("bkt", f"{other}/started.json")),
+            "other prefix": attempt(lambda: s3.get_object("bkt", "skills/x/SKILL.md")),
+            "own": attempt(lambda: s3.put_object("bkt", f"{PREFIX}/{session_id}/note", b"x")),
+        }
+        with open(os.path.join(work_dir, "attempts.json"), "w") as out:
+            json.dump(found, out)
+        return "done", "raw"
+    return run
+
+class Runtime:
+    def invoke_agent_runtime(self, runtimeSessionId, payload, **_kwargs):
+        with open(os.path.join(HERE, "sessions.txt"), "a") as seen:
+            seen.write(runtimeSessionId + "\\n")
+        if MODE == "hang":
+            return {"response": io.BytesIO(b'{"ok": true}')}
+        worker._s3_client = lambda: S3(POLICY, runtimeSessionId)
+        worker._run_backend = skill(runtimeSessionId)
+        reply = worker.handle_payload({**json.loads(payload), "wait": True})
+        return {"response": io.BytesIO(json.dumps(reply).encode())}
+    def stop_runtime_session(self, runtimeSessionId, **_kwargs):
+        with open(os.path.join(HERE, "stopped.txt"), "a") as seen:
+            seen.write(runtimeSessionId + "\\n")
+
+boto3.client = lambda service, **_kwargs: S3() if service == "s3" else Runtime()
+evaluator.chat_optimizer = lambda **_kwargs: (
+    '{"pass": true, "score": 1.0, "reason": "ok"}', {})
+if SCRIPT:
+    runpy.run_path(SCRIPT, run_name="__main__")
+'''
+
+
+
+
+def _child(here, mode: str = "run", script: str = "evaluate_skill.py") -> str:
+    settings = [str(runner.VENDOR_ROOT), script and str(runner.VENDOR_ROOT / "scripts" / script),
+                str(here), mode, PREFIX, VICTIM]
+    return CHILD.replace("@SETTINGS@", json.dumps(settings))
+
+
+@pytest.fixture
+def sandbox(lab, tmp_path, monkeypatch):  # noqa: F811
+    """Runs an evaluation in a sandbox whose role has the given scope."""
+    here = tmp_path / "aws"
+    (here / "s3").mkdir(parents=True)
+    victims = {name: b"theirs " + name.encode()
+               for name in ("in.tar.gz", "started.json", "out.tar.gz")}
+    for name, body in victims.items():
+        (here / "s3" / f"{PREFIX}/{VICTIM}/{name}".replace("/", "|")).write_bytes(body)
+    (here / "s3" / "skills|x|SKILL.md").write_text("theirs")
+    settings = runner.get_settings().model_copy(update={"skill_lab_python": PYTHON})
+    monkeypatch.setattr(runner, "get_settings", lambda: settings)
+    monkeypatch.setattr(runner, "EVAL_SCRIPT", here / "evaluate_skill.py")
+
+    def start(scope, mode="run", questions=("write a report",)):
+        (here / "policy.json").write_text(json.dumps(infra.worker_policy(WORKSPACE, scope)))
+        (here / "evaluate_skill.py").write_text(_child(here, mode))
+        job = _submit(lab, _taskset(lab, list(questions)), params={"workers": 2})
+        assert job.status_code == 201, job.text
+        return job.json()["id"]
+
+    def lines(name):
+        path = here / name
+        return path.read_text().split() if path.is_file() else []
+
+    def victim_files():
+        return {n: p.read_bytes() for n in [*victims, "result.json"]
+                if (p := here / "s3" / f"{PREFIX}/{VICTIM}/{n}".replace("/", "|")).is_file()}
+
+    return SimpleNamespace(
+        here=here, start=start, lines=lines, victims=victims, victim_files=victim_files,
+        keys=lambda: {p.name.replace("|", "/") for p in (here / "s3").iterdir()})
+
+
+# ── what the Skill's code can do with the role ─────────────────────────────────
+
+
+def _attempts(client, job_id: str, task: str = "task_001") -> dict[str, str]:
+    raw = client.get(f"/api/skill-lab/jobs/{job_id}/artifacts/raw",
+                     params={"path": f"rollouts/{task}/attempts.json"})
+    assert raw.status_code == 200, client.get(f"/api/skill-lab/jobs/{job_id}/log").text
+    return raw.json()
+
+
+def test_a_sandbox_reaches_only_its_own_tasks_files(lab, sandbox):  # noqa: F811
+    job = _wait(lab, sandbox.start(infra.SCOPE_SESSION, questions=("a", "b")), timeout=60)
+    results = lab.get(f"/api/skill-lab/jobs/{job['id']}/results").json()
+    assert job["status"] == "succeeded"
+    assert [(r["error"], r["hard"]) for r in results["rows"]] == [(None, 1), (None, 1)]
+    for task in ("task_001", "task_002"):
+        assert _attempts(lab, job["id"], task) == {
+            "read": "refused", "answer first": "refused", "replace": "refused",
+            "list": "refused", "delete": "refused", "other prefix": "refused", "own": "allowed"}
+    assert sandbox.victim_files() == sandbox.victims
+    # each task has a session, and its files are under that session's id
+    used = sandbox.lines("sessions.txt")
+    assert len(set(used)) == 2 and sorted(sandbox.lines("stopped.txt")) == sorted(used)
+    assert {k.split("/")[2] for k in sandbox.keys() if k.startswith(PREFIX)} == {
+        VICTIM, *used}
+    assert sessions.live(job["id"]) == []
+
+
+def test_a_role_that_is_not_narrowed_yet_still_runs_jobs(lab, sandbox):  # noqa: F811
+    """Between the backend's upgrade and the role's: jobs work, and are as open as before."""
+    job = _wait(lab, sandbox.start(infra.SCOPE_PREFIX), timeout=60)
+    assert job["status"] == "succeeded"
+    assert _attempts(lab, job["id"]) == {
+        "read": "allowed", "answer first": "allowed", "replace": "allowed",
+        "list": "allowed", "delete": "allowed", "other prefix": "refused", "own": "allowed"}
+    assert sandbox.victim_files() != sandbox.victims
+
+
+def test_the_policy_holds_nothing_that_reaches_another_job():
+    policy = infra.worker_policy(WORKSPACE, infra.SCOPE_SESSION)
+    assert policy["Version"] == "2012-10-17"  # policy variables need it
+    actions = {a for s in policy["Statement"] for a in s["Action"]}
+    assert not {a for a in actions if a.split(":")[0] not in ("ecr", "logs", "bedrock", "s3")}
+    assert not {a for a in actions if "Delete" in a or "ListBucket" in a or "*" in a}
+    logs = next(s for s in policy["Statement"] if s["Sid"] == "Logs")
+    group = "log-group:/aws/bedrock-agentcore/runtimes/launchpad_skill_lab_worker-*"
+    assert all(group in r for r in logs["Resource"])
+    # platform version V1 puts no session id in the credentials: nothing is granted then
+    own = f"{PREFIX}/{VICTIM}/in.tar.gz"
+    assert allowed(policy, VICTIM, "s3:GetObject", own)
+    assert not allowed(policy, None, "s3:GetObject", own)
+
+
+# ── a sandbox does not outlive its job ─────────────────────────────────────────
+
+
+@pytest.fixture
+def stops(monkeypatch):
+    """Sessions the backend itself stops."""
+    seen: list[str] = []
+    monkeypatch.setattr(sessions, "data_client", lambda _ws, **_kw: SimpleNamespace(
+        stop_runtime_session=lambda **kw: seen.append(kw["runtimeSessionId"]) or {}))
+    return seen
+
+
+def _until(true, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while not true():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def test_cancel_stops_the_sandboxes(lab, sandbox, stops):  # noqa: F811
+    job_id = sandbox.start(infra.SCOPE_SESSION, mode="hang", questions=("a", "b"))
+    _until(lambda: len(sandbox.lines("sessions.txt")) == 2)
+    assert sessions.live(job_id) == sorted(sandbox.lines("sessions.txt"))
+    assert lab.post(f"/api/skill-lab/jobs/{job_id}/cancel").status_code == 200
+    assert _wait(lab, job_id)["status"] == "cancelled"
+    assert sorted(stops) == sorted(sandbox.lines("sessions.txt"))
+    assert sessions.live(job_id) == []
+
+
+def test_a_restart_stops_the_sandboxes(lab, stops):  # noqa: F811
+    db = SessionLocal()
+    row = SkillLabJob(workspace_id=DEFAULT_WORKSPACE_ID, type="train", status="running",
+                      taskset_id="ts")
+    db.add(row)
+    db.commit()
+    job_id = row.id
+    db.close()
+    directory = sessions.live_dir(job_id)
+    directory.mkdir(parents=True)
+    (directory / VICTIM).touch()
+    jobs.sweep_interrupted_jobs()
+    for thread in threading.enumerate():
+        if thread.name.startswith("skill-lab-stop-"):
+            thread.join(10)
+    assert stops == [VICTIM] and sessions.live(job_id) == []
+    assert lab.get(f"/api/skill-lab/jobs/{job_id}").json()["status"] == "interrupted"
+
+
+# ── which policy bootstrap writes ──────────────────────────────────────────────
+
+
+class Iam:
+    def __init__(self, tags=None):
+        self.tags = tags  # None: the role does not exist
+        self.policy = None
+
+    def create_role(self, Tags, **_kw):
+        if self.tags is not None:
+            raise RuntimeError("EntityAlreadyExists")
+        self.tags = {t["Key"]: t["Value"] for t in Tags}
+        return {"Role": {"Arn": "arn:role"}}
+
+    def list_role_tags(self, RoleName):
+        if self.tags is None:
+            raise RuntimeError("NoSuchEntity")
+        return {"Tags": [{"Key": k, "Value": v} for k, v in self.tags.items()]}
+
+    def tag_role(self, RoleName, Tags):
+        self.tags |= {t["Key"]: t["Value"] for t in Tags}
+
+    def get_role(self, RoleName):
+        return {"Role": {"Arn": "arn:role"}}
+
+    def update_assume_role_policy(self, **_kw):
+        pass
+
+    def put_role_policy(self, RoleName, PolicyName, PolicyDocument):
+        self.policy = json.loads(PolicyDocument)
+
+    @property
+    def scope(self):
+        return next(s for s in (infra.SCOPE_SESSION, infra.SCOPE_PREFIX)
+                    if self.policy == infra.worker_policy(WORKSPACE, s))
+
+
+class Control:
+    def __init__(self, platform="V2", status="READY"):
+        self.updates: list[dict] = []
+        self.runtime = platform and {
+            "agentRuntimeId": "rt", "agentRuntimeName": infra.WORKER_RUNTIME_NAME,
+            "agentRuntimeArn": RESOURCES["skill_lab_worker_runtime_arn"], "status": status,
+            "platformVersion": platform, "roleArn": "arn:role", "environmentVariables": {},
+            "agentRuntimeArtifact": {
+                "containerConfiguration": {"containerUri": "repo@sha256:live"}}}
+        if platform == "unreported":  # a runtime from before platform versions
+            del self.runtime["platformVersion"]
+
+    def list_agent_runtimes(self, **_kw):
+        return {"agentRuntimes": [self.runtime] if self.runtime else []}
+
+    def get_agent_runtime(self, agentRuntimeId):
+        return self.runtime
+
+    def update_agent_runtime(self, **params):
+        self.updates.append(params)
+        self.runtime["platformVersion"] = params["platformVersion"]
+        return self.runtime
+
+
+def _workspace(monkeypatch, iam, control, *, pushed=datetime(2026, 12, 1, tzinfo=UTC)):
+    ecr = SimpleNamespace(
+        describe_images=lambda **_kw: {"imageDetails": [{"imagePushedAt": pushed}]})
+    clients = {"iam": iam, "ecr": ecr}
+    for module in ("app.services.agentcore.client", "app.skill_lab.worker_scope"):
+        monkeypatch.setattr(f"{module}.control_client", lambda _ws: control)
+    return SimpleNamespace(
+        id=DEFAULT_WORKSPACE_ID, account_id=WORKSPACE.account_id, region=WORKSPACE.region,
+        partition="aws", resources=RESOURCES, client=lambda name, **_kw: clients[name])
+
+
+OWNED = {workspace_iam.WORKSPACE_TAG_KEY: DEFAULT_WORKSPACE_ID}
+
+
+@pytest.mark.parametrize(("tags", "platform", "scope"), [
+    (None, None, infra.SCOPE_SESSION),  # a new installation
+    (None, "V2", infra.SCOPE_SESSION),
+    (None, "V1", infra.SCOPE_PREFIX),  # the role was deleted, the old runtime was not
+    (OWNED, "V2", infra.SCOPE_PREFIX),  # an upgrade: never narrowed behind the operator
+    (OWNED | {infra.SCOPE_TAG: infra.SCOPE_SESSION}, "V2", infra.SCOPE_SESSION),
+    (OWNED | {infra.SCOPE_TAG: infra.SCOPE_PREFIX}, "V2", infra.SCOPE_PREFIX),
+])
+def test_bootstrap_keeps_the_scope_of_an_existing_role(monkeypatch, tags, platform, scope):
+    iam = Iam(tags and dict(tags))
+    ws = _workspace(monkeypatch, iam, Control(platform))
+    infra.ensure_worker_role(ws, DEFAULT_WORKSPACE_ID)
+    assert iam.scope == scope
+    assert infra.role_scope(ws) == scope  # the next bootstrap decides the same
+
+
+# ── the operator's switch ──────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def switch(monkeypatch, client):
+    """`worker_scope` against IAM and a worker that is held to the policy IAM has."""
+
+    def build(*, iam=None, control=None, session_key=True, **options):
+        iam = iam or Iam(dict(OWNED))
+        control = control or Control()
+        iam.policy = infra.worker_policy(WORKSPACE, infra.SCOPE_PREFIX)
+        ws = _workspace(monkeypatch, iam, control, **options)
+        asked: list[dict] = []
+
+        def invoke(_ws, _arn, session_id, payload, **_kw):
+            asked.append(payload)
+            key = payload["job_prefix"] + "/started.json"
+            sid = session_id if session_key else None
+            if allowed(iam.policy, sid, "s3:PutObject", key):
+                return {"ok": True, "harness_error": True}
+            return {"ok": False, "error": "ClientError: An error occurred (AccessDenied) when"}
+
+        monkeypatch.setattr(worker_scope.rt, "invoke_runtime_json", invoke)
+        monkeypatch.setattr(worker_scope, "data_client", lambda _ws, **_kw: SimpleNamespace(
+            stop_runtime_session=lambda **_k: {}))
+        monkeypatch.setattr(worker_scope, "CHECK_TIMEOUT_S", 0)
+        return SimpleNamespace(ws=ws, iam=iam, control=control, asked=asked)
+
+    return build
+
+
+def test_apply_narrows_the_role_and_checks_it(switch):
+    s = switch()
+    worker_scope.apply(s.ws, print, sleeper=lambda _s: None)
+    assert s.iam.scope == infra.SCOPE_SESSION
+    assert infra.role_scope(s.ws) == infra.SCOPE_SESSION
+    assert len(s.asked) == 2 and s.control.updates == []
+
+
+def test_apply_moves_a_v1_worker_first(switch):
+    s = switch(control=Control("unreported"))
+    worker_scope.apply(s.ws, print, sleeper=lambda _s: None)
+    (update,) = s.control.updates
+    assert update["platformVersion"] == "V2"
+    assert update["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"] == (
+        "repo@sha256:live")  # the same image
+    assert s.iam.scope == infra.SCOPE_SESSION
+
+
+def test_apply_puts_the_old_policy_back_when_the_check_fails(switch):
+    s = switch(session_key=False)
+    with pytest.raises(worker_scope.ScopeError, match="own files: refused"):
+        worker_scope.apply(s.ws, print, sleeper=lambda _s: None)
+    assert s.iam.scope == infra.SCOPE_PREFIX
+    assert infra.role_scope(s.ws) == infra.SCOPE_PREFIX
+
+
+@pytest.mark.parametrize(("options", "message"), [
+    ({"control": Control(status="UPDATING")}, "UPDATING"),
+    ({"pushed": datetime(2026, 9, 1, tzinfo=UTC)}, "before codex moved"),
+])
+def test_apply_refuses_what_would_break_jobs(switch, options, message):
+    s = switch(**options)
+    with pytest.raises(worker_scope.ScopeError, match=message):
+        worker_scope.apply(s.ws, print)
+    assert s.iam.scope == infra.SCOPE_PREFIX and s.asked == []
+
+
+def test_apply_waits_for_running_jobs(switch):
+    s = switch()
+    db = SessionLocal()
+    db.add(SkillLabJob(workspace_id=DEFAULT_WORKSPACE_ID, type="eval", status="running",
+                       taskset_id="ts"))
+    db.commit()
+    db.close()
+    with pytest.raises(worker_scope.ScopeError, match="queued or running"):
+        worker_scope.apply(s.ws, print)
+    assert s.iam.scope == infra.SCOPE_PREFIX
+
+
+def test_restore_and_plan(switch):
+    s = switch(iam=Iam(OWNED | {infra.SCOPE_TAG: infra.SCOPE_SESSION}))
+    plan = worker_scope.plan(s.ws)
+    assert plan["scope"] == infra.SCOPE_SESSION and plan["blockers"] == []
+    worker_scope.restore(s.ws, print)
+    assert s.iam.scope == infra.SCOPE_PREFIX
+    assert infra.role_scope(s.ws) == infra.SCOPE_PREFIX
+
+
+def test_the_worker_answers_the_check_as_the_switch_expects(sandbox):
+    """The real worker code, asked the way `worker_scope._try_files` asks."""
+    import subprocess
+
+    (sandbox.here / "policy.json").write_text(
+        json.dumps(infra.worker_policy(WORKSPACE, infra.SCOPE_SESSION)))
+    program = _child(sandbox.here, script="") + f"""
+me = "skillopt-exec-scope-check-1"
+worker._s3_client = lambda: S3(POLICY, me)
+for owner in (me, {VICTIM!r}):
+    print(json.dumps(worker.handle_payload({{
+        "action": "exec", "wait": True, "backend": "claude_code_exec", "bucket": "bkt",
+        "job_prefix": f"{PREFIX}/{{owner}}"}})))
+"""
+    ran = subprocess.run([PYTHON, "-c", program], capture_output=True, text=True, timeout=60,
+                         env={"PATH": os.environ["PATH"], "TMPDIR": str(sandbox.here)})
+    own, foreign = (json.loads(line) for line in ran.stdout.splitlines())
+    assert own["ok"] is True, ran.stderr
+    assert foreign["ok"] is False and "AccessDenied" in foreign["error"]
+
+
+# ── what a job may take its Skill from ─────────────────────────────────────────
+
+
+@pytest.fixture
+def alphas_skill():
+    """A Skill record the project `alpha` registered; requests here are another project's."""
+    _project("alpha")
+    db = SessionLocal()
+    with project_context("alpha"):
+        db.add(ResourceCreator(workspace_id=DEFAULT_WORKSPACE_ID, kind=creators.REGISTRY_SKILL,
+                               resource_id="rec-alpha"))
+        db.commit()
+    db.close()
+    return "rec-alpha"
+
+
+@pytest.mark.parametrize("body", [
+    {"type": "eval"}, {"type": "train"}, {"type": "taskgen"},
+    {"type": "taskgen", "skill_source": {"kind": "registry",
+                                         "record_ids": ["rec-1", "rec-alpha"]}},
+])
+def test_another_projects_skill_is_a_missing_record(lab, alphas_skill, body):  # noqa: F811
+    source = {"kind": "registry", "record_id": alphas_skill}
+    answer = _submit(lab, _taskset(lab, ["a"]) if body["type"] != "taskgen" else None,
+                     **{"skill_source": source, **body})
+    assert (answer.status_code, answer.json()["code"]) == (404, "aws.not_found"), answer.text
+    assert lab.get("/api/skill-lab/jobs").json() == []
+    assert not artifacts.JOBS_DIR.exists() or not list(artifacts.JOBS_DIR.iterdir())
+
+
+def test_a_job_does_not_publish_onto_another_projects_skill(
+    lab, alphas_skill, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(jobs, "publish_job", lambda *_a, **_k: pytest.fail("reached"))
+    db = SessionLocal()
+    row = SkillLabJob(workspace_id=DEFAULT_WORKSPACE_ID, type="train", status="succeeded",
+                      taskset_id="ts", skill_source={"kind": "registry",
+                                                     "record_id": alphas_skill})
+    with project_context(TEST_PROJECT):
+        db.add(row)
+        db.commit()
+        job_id = row.id
+    db.close()
+    answer = lab.post(f"/api/skill-lab/jobs/{job_id}/publish", json={})
+    assert (answer.status_code, answer.json()["code"]) == (404, "aws.not_found"), answer.text
+
+
+@pytest.mark.parametrize("bound", [
+    {"project_id": "alpha"}, {"workspace_id": "elsewhere"},
+])
+def test_an_upload_belongs_to_the_project_it_was_inspected_in(
+    lab, monkeypatch, bound  # noqa: F811
+):
+    monkeypatch.setitem(registry._staging, "stg", {"bundles": [], "expires": 9e18, **bound})
+    answer = _submit(lab, _taskset(lab, ["a"]),
+                     skill_source={"kind": "upload", "staging_id": "stg", "index": 0})
+    assert (answer.status_code, answer.json()["code"]) == (410, "registry.staging_expired")
+    assert lab.get("/api/skill-lab/jobs").json() == []
+

@@ -7156,6 +7156,22 @@ ECR repo, built by the shared CodeBuild project). Workspaces bootstrapped
 before this feature simply show Skill Lab as unprovisioned — the worker's
 resource keys are deliberately optional.
 
+**What a sandbox can reach.** The Skill's own code runs in the microVM and can use the
+worker role (`launchpad-skill-lab-worker`), so the role is held to one session. The
+runner puts a task's files under `skill-lab/exec-jobs/<session id>/`, and the role may
+read and write only `${aws:AgentCoreRuntimeSourceSid}/` below that prefix: AgentCore puts
+the session id in the credentials it gives a session, on platform version V2 only. A
+sandbox therefore cannot read, list, replace or answer for another task, of the same job
+or of another project's. Its other permissions are any Bedrock model, the worker's own
+log groups, and pulling images from the shared ECR repository. The backend stops the
+sessions a cancelled or interrupted job leaves behind. A role from before this version
+keeps access to the whole `skill-lab/` prefix until an operator runs
+`backend/scripts/scope_skill_lab_worker.py --apply`
+([upgrade.md](upgrade.md#skill-lab-narrow-the-worker-role),
+[ADR-0006](adr/0006-skill-lab-sandboxes-are-scoped-by-session-id.md)). A job takes its
+Skill by the Registry's rules: a record of another project or one hidden from the caller
+is a missing record, and an upload belongs to the project it was inspected in.
+
 **What comes back from a microVM** is an archive that the subprocess extracts on the
 backend host. `skill_lab/vendored_cli.py` starts every vendored script that does this
 (it replaces a few vendored functions as they are imported, without a patch in the vendored tree)

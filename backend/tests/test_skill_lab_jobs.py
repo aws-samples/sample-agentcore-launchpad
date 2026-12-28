@@ -432,20 +432,6 @@ def test_status_reports_effort_choices(lab):
     assert body["efforts"] == ["low", "medium", "high", "xhigh", "max"]
 
 
-def test_worker_role_policy_covers_codex_mantle_path():
-    """codex's amazon-bedrock provider calls bedrock-mantle (a separate IAM
-    service): without the statement a codex_exec rollout 401s at runtime."""
-    from app.services.workspace_iam import skill_lab_worker_role_policy
-
-    policy = skill_lab_worker_role_policy("bkt", "arn:aws:ecr:us-west-2:1:repository/r", "1")
-    statements = {s["Sid"]: s for s in policy["Statement"]}
-    mantle = statements["BedrockMantleInference"]
-    assert "bedrock-mantle:CreateInference" in mantle["Action"]
-    # Mantle models live outside the workspace region (sol is us-east-1-only),
-    # so the region segment must stay wildcarded.
-    assert mantle["Resource"].startswith("arn:aws:bedrock-mantle:*:")
-
-
 # ── lifecycle ──────────────────────────────────────────────────────────────
 
 

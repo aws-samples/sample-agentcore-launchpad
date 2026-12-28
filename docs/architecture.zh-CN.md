@@ -3266,6 +3266,18 @@ microVM 会话中（托管会话存储，5 分钟空闲 / 8 小时生命周期�
 `launchpad-agents` ECR 仓库，由共享的 CodeBuild 项目构建）。在此能力出现之前 bootstrap 过的
 workspace 只会把 Skill Lab 显示为未开通——worker 的 resource key 刻意是可选的。
 
+**沙箱能访问什么。** 技能自己的代码跑在 microVM 里，可以使用 worker 角色
+（`launchpad-skill-lab-worker`），所以这个角色只限于单个会话。任务的文件放在
+`skill-lab/exec-jobs/<会话 id>/` 下，角色只能读写该前缀下的
+`${aws:AgentCoreRuntimeSourceSid}/`：AgentCore 会把会话 id 写进发给该会话的凭证，仅限平台版本 V2。
+因此沙箱不能读取、列举、替换别的任务的文件，也不能替别的任务返回结果，无论它属于同一个作业还是别的项目。
+角色的其他权限是：调用任意 Bedrock 模型、写 worker 自己的日志组、从共享 ECR 仓库拉取镜像。
+作业被取消或中断后，后端会停掉它留下的会话。升级前就有的角色仍能访问整个 `skill-lab/` 前缀，直到运维人员运行
+`backend/scripts/scope_skill_lab_worker.py --apply`
+（[upgrade.zh-CN.md](upgrade.zh-CN.md#skill-lab收窄-worker-角色)、
+[ADR-0006](adr/0006-skill-lab-sandboxes-are-scoped-by-session-id.md)）。作业引用技能时遵守 Registry 的规则：
+别的项目的记录或对调用者隐藏的记录视为不存在，上传的技能只属于检查它时所在的项目。
+
 **microVM 传回的产物**是一个压缩包，由子进程在后端主机上解包。凡是会解包的内置脚本都由
 `skill_lab/vendored_cli.py` 启动（它在导入时替换几个内置函数，不需要改 vendor 里的代码），它在任何受支持的 Python 上都只接受普通文件和目录：只要含有
 链接、硬链接、特殊文件，或指向任务目录之外的文件名，就在写入任何内容之前拒收整个压缩包。任务目录内部的

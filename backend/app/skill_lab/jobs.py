@@ -30,7 +30,7 @@ from app.services import creators, visibility
 from app.services.child_process import kill_process_group
 from app.services.visibility import Viewer
 from app.services.workspace import context_for_workspace
-from app.skill_lab import artifacts, runner, task_assets
+from app.skill_lab import artifacts, runner, sessions, task_assets
 from app.skill_lab import tasksets as taskset_svc
 from app.skill_lab.models import SkillLabJob
 
@@ -1050,6 +1050,18 @@ def _cancel_requested(job_id: str) -> bool:
         db.close()
 
 
+def _stop_sessions(workspace_id: str, job_id: str, left: list[str]) -> None:
+    if not left:
+        return
+    try:
+        workspace = context_for_workspace(workspace_id)
+        sessions.stop(
+            workspace, job_id, left, lambda m: logger.info("%s: %s", job_id, m)
+        )
+    except Exception:  # noqa: BLE001 — never changes how the job ended
+        logger.info("skill-lab: worker sessions of %s not stopped", job_id, exc_info=True)
+
+
 def _run_job(job_id: str, command: list[str]) -> None:
     """Worker-thread body: spawn → wait → terminal transition. Never raises."""
     db = SessionLocal()
@@ -1073,6 +1085,7 @@ def _run_job(job_id: str, command: list[str]) -> None:
         _set_status(job_id, status="running", started_at=datetime.now(UTC), queue_position=0)
         log_path = artifacts.job_dir(job_id) / "log.txt"
         with open(log_path, "ab") as log_file:
+            env[sessions.LIVE_DIR_ENV] = str(sessions.live_dir(job_id))
             proc = runner.spawn(command, env, log_file)
             with _procs_lock:
                 _procs[job_id] = proc
@@ -1096,6 +1109,8 @@ def _run_job(job_id: str, command: list[str]) -> None:
         with _procs_lock:
             _procs.pop(job_id, None)
 
+    # Before the terminal status: from then on the job can be resumed, with new sessions.
+    _stop_sessions(workspace_id, job_id, sessions.live(job_id))
     if _cancel_requested(job_id):
         _set_status(job_id, status="cancelled", finished_at=datetime.now(UTC))
     elif returncode == 0:
@@ -1189,6 +1204,13 @@ def sweep_interrupted_jobs() -> None:
             )
             row.finished_at = datetime.now(UTC)
             shutil.rmtree(artifacts.job_dir(row.id) / "staging", ignore_errors=True)
+            # Listed now, stopped in the background: startup does not wait for AWS, and a
+            # job resumed meanwhile keeps its new sessions.
+            if left := sessions.live(row.id):
+                threading.Thread(
+                    target=_stop_sessions, args=(row.workspace_id or "", row.id, left),
+                    daemon=True, name=f"skill-lab-stop-{row.id}",
+                ).start()
         if rows:
             db.commit()
             logger.info("skill-lab: swept %d interrupted job(s)", len(rows))

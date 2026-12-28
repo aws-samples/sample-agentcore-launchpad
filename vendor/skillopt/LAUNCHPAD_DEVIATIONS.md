@@ -122,6 +122,19 @@ old 2,000-character preview. Scoring instructions and verdict parsing are unchan
 Markdown task outputs should use chat/auto judging; the binary artifact inspector
 does not support reading Markdown bodies.
 
+### 7. `skillopt/model/agentcore_runner.py` — files under the session id, live sessions
+
+`run_remote_exec` makes the session id before the S3 prefix and names the prefix after it
+(`<prefix>/<session id>/` instead of `<prefix>/<job id>/`), because the worker role is
+granted that prefix only (`docs/adr/0006-…`). Upstream computes both ids and the four keys
+inside this one function, so the launcher `vendored_cli.py` cannot change it from outside.
+The worker is unchanged: it takes the prefix from the request. Second, with
+`SKILLOPT_AGENTCORE_LIVE_SESSIONS_DIR` set, the function keeps an empty file per session it
+has not stopped, so that the backend can stop the sessions of a process it killed; unset =
+upstream behavior. When re-vendoring, re-apply both `# LAUNCHPAD PATCH` hunks;
+`backend/tests/test_skill_lab_isolation.py` fails without them. Upstream could take both
+as they are.
+
 ## Known v1 limitations (deliberate)
 
 - ~~Chat judge only~~ (lifted 2026-08-18): the host provisions `bwrap` and the
