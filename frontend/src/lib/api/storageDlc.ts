@@ -5,7 +5,7 @@
  * and the storage an architect proposal mounts. The two release calls are the
  * `/release/evaluate` and `/release/sign` routes with the storage flags added.
  */
-import { sendJson } from "../api";
+import { type ReleaseMoveSent, sendJson } from "../api";
 import type { ReleaseState } from "../dlc";
 import type { StorageDataClass, StorageMode } from "./storage";
 
@@ -91,6 +91,6 @@ export const storageDlcApi = {
   evaluateRelease: (agentId: string, body: { repeats?: number; confirm_cost?: boolean; confirm_storage?: boolean }) =>
     sendJson<ReleaseState>(`/api/agents/${enc(agentId)}/release/evaluate`, "POST", body),
   /** `/release/sign`; `storage_ack` acknowledges the read-write storage changes */
-  signRelease: (agentId: string, note: string, storageAck: boolean) =>
-    sendJson<ReleaseState>(`/api/agents/${enc(agentId)}/release/sign`, "POST", { note, storage_ack: storageAck }),
+  signRelease: (agentId: string, note: string, storageAck: boolean, sent: ReleaseMoveSent) =>
+    sendJson<ReleaseState>(`/api/agents/${enc(agentId)}/release/sign`, "POST", { note, storage_ack: storageAck, ...sent }),
 };

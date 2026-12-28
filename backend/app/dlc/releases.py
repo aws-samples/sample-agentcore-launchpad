@@ -25,7 +25,10 @@ production needs the runner's confirmation, recorded on the record.
 from __future__ import annotations
 
 import logging
+import threading
 import time as _time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -97,20 +100,118 @@ def gateable(agent: Agent) -> tuple[bool, str | None]:
 # ── endpoints ──────────────────────────────────────────────────────────────────
 
 
-def point_endpoint(control: Any, agent: Agent, name: str, version: str) -> dict[str, Any]:
-    """Create or re-point a named endpoint at `version` and wait until it serves it."""
+def point_endpoint(control: Any, agent: Agent, name: str, version: str, *,
+                   timeout_s: int = 600) -> dict[str, Any]:
+    """Create or re-point a named endpoint at `version` and wait until it serves it: seconds
+    on platform V1, minutes on V2, which prepares a snapshot of the version first."""
     if agent.method == "harness":
         from app.services.agentcore import harness as hc
 
         return hc.ensure_harness_endpoint(
             control, agent.resource_id, name, str(version),
-            description=f"Launchpad {name}",
+            description=f"Launchpad {name}", timeout_s=timeout_s,
         )
     from app.services.agentcore import runtime as rt
 
     return rt.ensure_runtime_endpoint(
-        control, runtime_id=agent.resource_id, endpoint_name=name, version=str(version)
+        control, runtime_id=agent.resource_id, endpoint_name=name, version=str(version),
+        timeout_s=timeout_s,
     )
+
+
+# ── one move of `live` at a time, and how it ended ─────────────────────────────
+#
+# A sign-off, a rollback and the first `live` endpoint wait for AWS inside the request, which
+# can outlast a proxy in front of the console: its user gets a gateway timeout while the move
+# goes on. So the running move, and for an hour the last one, can be asked for, and a second
+# request for the same agent is refused meanwhile. Kept by the process that does the move: a
+# restart ends the wait anyway, and doing it again then completes the ledger.
+
+_MOVES: dict[str, dict[str, Any]] = {}
+_MOVES_LOCK = threading.Lock()
+MOVE_SHOWN_FOR = timedelta(hours=1)
+
+
+@contextmanager
+def moving(agent_id: str, action: str, request_id: str | None = None) -> Iterator[None]:
+    """Around one such request, its commit included."""
+    with _MOVES_LOCK:
+        running = _MOVES.get(agent_id)
+        if running and running["status"] in ("checking", "running"):
+            raise AppError(
+                "release.in_progress",
+                "the live endpoint of this agent is being moved already — wait until that is "
+                "done", {"action": running["action"], "version": running["version"]},
+                status_code=409)
+        earlier = running
+        move = _MOVES[agent_id] = {
+            "action": action, "version": None, "status": "checking", "request_id": request_id,
+            "started_at": _now(), "finished_at": None, "error": None}
+    failed: BaseException | None = None
+    try:
+        yield
+    except BaseException as exc:
+        failed = exc
+        raise
+    finally:
+        with _MOVES_LOCK:
+            if move["status"] == "checking":  # refused before AWS was asked for anything
+                _MOVES.pop(agent_id)
+                if earlier:
+                    _MOVES[agent_id] = earlier
+            else:
+                move["status"] = "succeeded" if failed is None else "failed"
+                move["finished_at"] = _now()
+                if failed is not None:
+                    move["error"] = {
+                        "code": getattr(failed, "code", None) or type(failed).__name__,
+                        "message": str(getattr(failed, "message", None) or failed)[:500]}
+
+
+def _started(agent_id: str, version: str | None) -> None:
+    with _MOVES_LOCK:
+        move = _MOVES.get(agent_id)
+        if move and move["status"] == "checking":  # none when it is not a request
+            move["status"], move["version"] = "running", version
+
+
+def move_state(agent_id: str) -> dict[str, Any] | None:
+    """The running or last move of the agent's `live` endpoint, for the release page."""
+    with _MOVES_LOCK:
+        move = _MOVES.get(agent_id)
+        if move is None or move["status"] == "checking" or (
+                move["finished_at"] and _now() - move["finished_at"] > MOVE_SHOWN_FOR):
+            return None
+        return {**move, **{k: move[k].isoformat() if move[k] else None
+                           for k in ("started_at", "finished_at")}}
+
+
+def _point_live(control: Any, agent: Agent, version: str, *, role_changed: bool = False) -> None:
+    from app.services.agent_images import move_endpoint
+
+    try:
+        move_endpoint(lambda seconds: point_endpoint(
+            control, agent, LIVE, version, timeout_s=seconds), role_changed=role_changed)
+    except TimeoutError as exc:
+        raise AppError(
+            "release.endpoint_slow",
+            f"AWS has not finished moving the live endpoint to version {version}; it may still "
+            "do so. Look at the live version in a few minutes, and repeat this then",
+            {"version": version}, status_code=504) from exc
+    except RuntimeError as exc:
+        raise AppError(
+            "release.endpoint_failed",
+            f"the live endpoint could not be moved to version {version}: {exc}",
+            {"version": version}, status_code=502) from exc
+
+
+def _expect(what: str, shown: str | None, actual: str | None) -> None:
+    """The caller decided on what a page showed; it may have changed since."""
+    if shown is not None and str(shown) != str(actual or ""):
+        raise AppError(
+            "release.changed_meanwhile",
+            f"the {what} is version {actual or '?'} now, not {shown} — reload the page and "
+            "decide again", {"shown": shown, "actual": actual}, status_code=409)
 
 
 def endpoint_version(control: Any, agent: Agent, name: str) -> str | None:
@@ -142,7 +243,8 @@ def migrate_agent(db: Session, agent: Agent, control: Any, *, actor: str) -> Age
     if agent.status != "active":
         raise AppError("release.not_active", "migrate an active agent", status_code=409,
                        next=[next_step("agent.open", agent_id=agent.id)])
-    point_endpoint(control, agent, LIVE, agent.version)
+    _started(agent.id, agent.version)
+    _point_live(control, agent, agent.version)
     agent.endpoint_mode = "live"
     record_audit_event(workspace_id=agent.workspace_id, actor=actor,
                        action="release.migrate_live", target=agent.id, db=db)
@@ -700,9 +802,11 @@ def evaluate(db: Session, record: ReleaseRecord) -> dict[str, Any]:
 
 def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, actor: str,
          note: str = "", actor_user_id: str | None = None,
-         storage_ack: bool = False) -> ReleaseRecord:
+         storage_ack: bool = False, expect_version: str | None = None) -> ReleaseRecord:
     """Release the candidate. A storage change that needs sign-off (§8.1) needs
-    `storage_ack`: 409 `release.storage_ack_required` otherwise, with the changes."""
+    `storage_ack`: 409 `release.storage_ack_required` otherwise, with the changes.
+    `expect_version`: the candidate the signer saw."""
+    _expect("candidate", expect_version, record.candidate_version)
     report = record.gate_report or {}
     if report.get("verdict") != "PASS":
         raise AppError("release.gate_not_passed",
@@ -728,7 +832,8 @@ def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, acto
             )
         storage["acknowledged_by"], storage["acknowledged_at"] = actor, _now().isoformat()
         _set_attachment(record, STORAGE_EVIDENCE, storage)
-    point_endpoint(control, agent, LIVE, record.candidate_version)
+    _started(agent.id, record.candidate_version)
+    _point_live(control, agent, record.candidate_version)
     record.decision = "released"
     record.decided_by = actor
     record.decided_by_user_id = actor_user_id
@@ -780,8 +885,9 @@ def rollback_version(db: Session, agent: Agent) -> str | None:
 
 
 def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str = "",
-             actor_user_id: str | None = None) -> dict:
-    """Re-point `live` at the version it served before the last release."""
+             actor_user_id: str | None = None, expect_version: str | None = None) -> dict:
+    """Re-point `live` at the version it served before the last release. `expect_version`:
+    the live version the caller saw; without it, asking twice goes back twice."""
     if getattr(agent, "endpoint_mode", None) != "live":
         raise AppError("release.not_live", "this agent does not serve through a live endpoint",
                        status_code=409, next=[next_step("release.migrate", agent_id=agent.id)])
@@ -790,12 +896,14 @@ def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str =
         raise AppError("release.nothing_to_roll_back",
                        "no released version with a previous live version", status_code=409)
     current = endpoint_version(control, agent, LIVE)
+    _expect("live version", expect_version, current)
     from app.services import agent_images
     from app.services.workspace import context_for_workspace
 
-    agent_images.before_rollback(agent, context_for_workspace(agent.workspace_id), control,
-                                 last.previous_live_version)
-    point_endpoint(control, agent, LIVE, last.previous_live_version)
+    _started(agent.id, last.previous_live_version)
+    changed = agent_images.before_rollback(
+        agent, context_for_workspace(agent.workspace_id), control, last.previous_live_version)
+    _point_live(control, agent, last.previous_live_version, role_changed=changed)
     last.decision = "rolled_back"
     rolled = ReleaseRecord(
         workspace_id=agent.workspace_id, agent_id=agent.id,

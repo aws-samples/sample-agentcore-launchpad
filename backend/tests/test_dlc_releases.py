@@ -29,7 +29,7 @@ class FakeEndpoints:
 def ep(monkeypatch):
     fake = FakeEndpoints()
 
-    def point(control, agent, name, version):
+    def point(control, agent, name, version, **_):
         fake.calls.append((name, str(version)))
         fake.endpoints[name] = str(version)
         return {"liveVersion": str(version)}

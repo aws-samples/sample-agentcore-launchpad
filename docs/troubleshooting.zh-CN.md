@@ -50,6 +50,12 @@ English: [troubleshooting.md](troubleshooting.md)
   加载或刷新 Agent 时会重新读取该 harness——`READY` 则从 `deploy` 之后的阶段继续部署
   （注册表记录、版本戳）并把 Agent 置为 active；`*_FAILED` 则保持失败并显示 AWS 给出的
   原因；仍是 `UPDATING` 则保持原状，等下一次刷新。
+- **有的调用正常，有的约 130 秒后报 `Runtime initialization time exceeded` 或
+  `Runtime health check failed or timed out`，没有别的错误。** 请检查 Agent 的执行角色是否
+  还能拉取该端点所服务版本的镜像：对它的镜像库有 `ecr:BatchGetImage` 和
+  `ecr:GetDownloadUrlForLayer`，对 `*` 有 `ecr:GetAuthorizationToken`。AgentCore 的这个报错
+  不会提到权限。已经启动的实例还会继续应答几分钟甚至更久，所以单次测试可能成功；请同时
+  发起十几个新会话来判断。重新部署 Agent 会重新写入角色。
 - **容器镜像需要非 root 用户。** Claude CLI 的 `bypassPermissions` 模式拒绝以
   root 运行,因此方式A镜像以非 root 用户构建并运行——你自定义 Dockerfile 时请保留
   这一点。
@@ -215,6 +221,9 @@ English: [troubleshooting.md](troubleshooting.md)
 | `409 golden.holdout_sealed` | 保留集只编制一次，之后封存。正是这一点让它成为保留集；新用例请加到 `dev` 或 `regression` |
 | `409 golden.holdout_closed` | 样本准入与样本编辑永不写入保留集。请用 `dev` 或 `regression` |
 | `409 release.nothing_pending` | 没有等待判定的候选版本。`gated` 工作区里一次部署就会开出放行记录；`direct` 工作区根本不做门控（`PUT /api/release-policies/{workspace}` 的 `release_mode`） |
+| 签核、回滚或首次切换到 `live` 要几分钟，或以网关超时（`504`）结束 | 平台版本 V2 上，AWS 会先为端点准备该版本的快照：us-west-2 实测约 200 秒，V1 只要几秒。如果回滚前要给角色补权限，还会再等一分钟。代理放弃等待后（CloudFront 为 60 秒或更短），请求仍在后端继续，页面会一直跟到结束：不要重复操作，请查看生产版本。`GET /api/agents/{id}/release` 的 `operation` 也会说明 |
+| `409 release.in_progress` / `release.changed_meanwhile` | 另一个请求正在切换这个 Agent 的 `live`，或者页面打开之后 `live` 已经变了。请查看生产版本后重新决定；没有做任何改动 |
+| `502 release.endpoint_failed` / `504 release.endpoint_slow` | AWS 没能切换 `live`，或超过 10 分钟还没完成。账本没有变化。请查看生产版本：如果后来切换成功了，再执行一次即可记入账本 |
 | `409 release.not_gateable` 并附原因 | A2A 运行时不接受端点限定符；系统预置由平台放行；尚未部署的智能体没有可指向的版本 |
 | 放行报告显示“2 次放行运行未完成”，且是遥测超时 | 评估根本没看到这些会话。每个端点写自己的日志组，所以这通常是一个从未被调用过的新端点：先在该端点上调用一次，再重跑放行门 |
 | `409 run.cost_over_limit` / `run.cost_confirm_required` | 工作区的成本闸门。detail 带预估值；超过上限的运行只有管理员能发起，`confirm_cost: true` 表示已确认成本 |

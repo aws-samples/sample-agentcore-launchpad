@@ -29,7 +29,7 @@ whatever started it. A refusal never says whether the image exists or whose it i
 import logging
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -60,8 +60,17 @@ _MISSING = frozenset({"ImageNotFoundException", "RepositoryNotFoundException",
 _DENIED = frozenset({"AccessDenied", "AccessDeniedException"})
 # the clock of ECR against the one that stamped the agent
 _SKEW = timedelta(minutes=5)
-# until IAM has a changed role everywhere
-ROLE_CHANGE_S = 10
+# IAM names no time after which a changed policy is seen everywhere. Measured from inside a
+# running agent (us-west-2, 2026-12-28, 24 grants): the first "allowed" comes after 6 s, then
+# answers go back and forth, and the last "denied" was after 13 s in the median and 42 s at
+# worst (49 s for a permission taken away). Nothing we can ask proves that it is over: one
+# "allowed" does not, and on platform V1 an endpoint moves in seconds without starting the
+# version. So: this long before an endpoint moves, and again before each retry of a move that
+# failed (`move_endpoint`).
+ROLE_CHANGE_S = 60
+MOVE_RETRIES = 2
+# every attempt of one move together, with the waits between them
+MOVE_TIMEOUT_S = 600
 _sleep = time.sleep  # injectable in tests
 
 # whose an image of a platform repository is
@@ -470,12 +479,34 @@ def rollback_versions(agent: Any) -> list[str]:
     return [str(version) for version in found if version]
 
 
-def before_rollback(agent: Any, workspace: WorkspaceContext, control: Any, version: str) -> None:
-    """An endpoint is about to go back to ``version``: its role has what that one needs."""
+def before_rollback(agent: Any, workspace: WorkspaceContext, control: Any, version: str) -> bool:
+    """An endpoint is about to go back to ``version``: its role has what that one needs. True
+    when the role was changed for it (`move_endpoint`)."""
     from app.services import agent_iam
 
-    if agent_iam.allow_version(agent, workspace, control, version):
+    changed = agent_iam.allow_version(agent, workspace, control, version)
+    if changed:
         _sleep(ROLE_CHANGE_S)
+    return changed
+
+
+def move_endpoint(move: Callable[[int], Any], *, role_changed: bool = False) -> Any:
+    """``move(seconds it may take)``. After a change of the role a move that fails is tried
+    again: AWS may not have seen the change yet (platform V2 starts the version to prepare its
+    snapshot, so there a missing permission ends the move). One that takes too long is not."""
+    from app.services.agent_iam import is_iam_propagation_error
+
+    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    for left in range(MOVE_RETRIES if role_changed else 0, -1, -1):
+        try:
+            return move(max(1, int(deadline - time.monotonic())))
+        except Exception as exc:
+            again = isinstance(exc, RuntimeError) or is_iam_propagation_error(exc)
+            if not left or not again or time.monotonic() + ROLE_CHANGE_S >= deadline:
+                raise
+            logger.warning("an endpoint did not move after its role was changed, trying again: %s",
+                           exc)
+            _sleep(ROLE_CHANGE_S)
 
 
 # ── who else may use an image ────────────────────────────────────────────────

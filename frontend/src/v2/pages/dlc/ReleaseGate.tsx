@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAuth } from "../../../auth/auth-context";
 import { dlcApi, errorMessage } from "../../../lib/api";
+import { moveError, settleMove, useMoveWatch } from "../../../lib/releaseMove";
 import { storedWorkspaceId } from "../../../lib/workspace-header";
 import { type GateRow, type ReleaseState, type Waiver, canRunGate, gateTone, goldenVersionsLabel } from "../../../lib/dlc";
 import { useLoad, useV2Toast } from "../../hooks";
@@ -495,6 +496,17 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
       .finally(() => setBusy(false));
   };
 
+  // sign off, roll back and the first move to `live` wait for AWS, minutes on platform V2
+  const [moving, setMoving] = useState(false);
+  const operation = state.data?.operation ?? null;
+  const underWay = moving || operation?.status === "running";
+  const move = (fn: (requestId: string) => Promise<unknown>, okKey: string) => {
+    setMoving(true);
+    // read again also when it failed: the reason can be that the page was out of date
+    run(() => settleMove(agentId, fn).finally(() => { setMoving(false); setNonce((n) => n + 1); }), okKey);
+  };
+  useMoveWatch(moving ? null : operation, () => setNonce((n) => n + 1));
+
   if (state.loading && !state.data) return <Spin />;
   if (!state.data) return <Alert tone="error">{state.error ?? t("v2.dlc.release.notFound")}</Alert>;
   const live = state.data.state;
@@ -530,9 +542,9 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
               // moving production onto named endpoints is a release decision
               can("release.sign") ? (
                 <LinkButton
-                  disabled={busy || !live.gateable}
+                  disabled={busy || underWay || !live.gateable}
                   title={live.gateable_reason ?? undefined}
-                  onClick={() => run(() => dlcApi.migrateRelease(agentId), "v2.dlc.release.migrated")}
+                  onClick={() => move((id) => dlcApi.migrateRelease(agentId, id), "v2.dlc.release.migrated")}
                 >
                   {t("v2.dlc.release.migrate")}
                 </LinkButton>
@@ -544,6 +556,12 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
           </Alert>
         )}
         {live.error && <Alert tone="error">{live.error}</Alert>}
+        {underWay && <Alert tone="warn">{t("v2.dlc.release.moving")}</Alert>}
+        {!underWay && operation?.status === "failed" && (
+          <Alert tone="error">
+            {t("v2.dlc.release.moveFailed", { version: operation.version ?? "—", reason: moveError(operation).message })}
+          </Alert>
+        )}
       </Card>
 
       {pending ? (
@@ -661,7 +679,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
                   <>
                     <Button
                       kind="primary"
-                      disabled={busy || report.verdict !== "PASS"}
+                      disabled={busy || underWay || report.verdict !== "PASS"}
                       title={report.verdict !== "PASS" ? t("v2.dlc.release.onlyPassSigns") : undefined}
                       onClick={() => {
                         setNote("");
@@ -672,7 +690,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
                     </Button>
                     <Button
                       kind="danger"
-                      disabled={busy}
+                      disabled={busy || underWay}
                       onClick={() => {
                         setNote("");
                         setSigning("block");
@@ -708,7 +726,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
             <Button
               size="sm"
               kind="danger"
-              disabled={busy}
+              disabled={busy || underWay}
               onClick={() => {
                 setNote("");
                 setSigning("rollback");
@@ -764,9 +782,15 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
               onClick={() => {
                 const action = signing;
                 setSigning(null);
-                if (action === "sign") run(() => dlcApi.signRelease(agentId, note), "v2.dlc.release.signed");
+                if (action === "sign") {
+                  move((id) => dlcApi.signRelease(agentId, note, {
+                    request_id: id, expect_version: pending?.candidate_version ?? null }), "v2.dlc.release.signed");
+                }
                 else if (action === "block") run(() => dlcApi.blockRelease(agentId, note), "v2.dlc.release.blocked");
-                else if (action === "rollback") run(() => dlcApi.rollback(agentId, note), "v2.dlc.release.rolledBack");
+                else if (action === "rollback") {
+                  move((id) => dlcApi.rollback(agentId, note, {
+                    request_id: id, expect_version: live.live_version ?? null }), "v2.dlc.release.rolledBack");
+                }
               }}
             >
               {t("v2.common.confirm")}

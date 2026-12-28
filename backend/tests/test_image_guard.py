@@ -1247,6 +1247,19 @@ def test_an_mcp_server_goes_back_to_a_version_it_can_pull(world, monkeypatch):
     mcp_servers.run_rollback(context_for_workspace(DEFAULT_WORKSPACE_ID), agent_id, oldest,
                              actor="a")
     assert asked == [(agent_id, "1"), "moved"]
+    # after a change of the role a move that fails is tried again
+    asked.clear()
+
+    def once(*_args, timeout_s, **_kwargs):
+        asked.append(timeout_s)
+        if len(asked) == 1:
+            raise RuntimeError("endpoint live entered UPDATE_FAILED")
+
+    monkeypatch.setattr(agent_images, "before_rollback", lambda *a: True)
+    monkeypatch.setattr(mcp_servers.rt, "ensure_runtime_endpoint", once)
+    done = mcp_servers.run_rollback(context_for_workspace(DEFAULT_WORKSPACE_ID), agent_id,
+                                    oldest, actor="a")
+    assert done["status"] == "succeeded" and len(asked) == 2 and asked[0] <= 600
 
 
 @pytest.mark.parametrize("repository", ["x*", "x?", "x${aws:userid}", "*", "a/*"])

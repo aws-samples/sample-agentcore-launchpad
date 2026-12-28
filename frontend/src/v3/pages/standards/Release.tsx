@@ -15,6 +15,7 @@ import { useAuth } from "../../../auth/auth-context";
 import { ErrorCallout } from "../../../components/ErrorCallout";
 import { dlcApi } from "../../../lib/api";
 import { type GateRow, type ReleaseState, type Waiver, canRunGate, estimateValue, goldenVersionsLabel, waiverGapLabel } from "../../../lib/dlc";
+import { settleMove, useMoveWatch } from "../../../lib/releaseMove";
 import { useWorkspace } from "../../../workspace/workspace-context";
 import { useFailure } from "../../failure";
 import { useLoad, useToast } from "../../hooks";
@@ -296,6 +297,13 @@ export function Release({ agentId }: { agentId: string }) {
       .finally(() => setBusy(false));
   };
 
+  // the first move to `live` waits for AWS, minutes on platform V2
+  const [moving, setMoving] = useState(false);
+  const settled = () => { setMoving(false); setNonce((n) => n + 1); };
+  const operation = state.data?.operation ?? null;
+  const underWay = moving || operation?.status === "running";
+  useMoveWatch(moving ? null : operation, () => setNonce((n) => n + 1));
+
   if (state.loading && !state.data) return <Skeleton rows={6} />;
   if (!state.data) return <Notice s="act">{state.error ?? t("v2.dlc.release.notFound")}</Notice>;
   const live = state.data.state;
@@ -305,6 +313,7 @@ export function Release({ agentId }: { agentId: string }) {
     <div style={{ display: "grid", gap: 16 }}>
       <ErrorCallout error={failure} params={{ agent_id: agentId }} onDismiss={() => setFailure(null)}
         data-testid="v3-release-error" />
+      {underWay && <Notice s="wait">{t("v2.dlc.release.moving")}</Notice>}
       <div className="v3-grid c4">
         <Panel signal={live.endpoint_mode === "live" ? "ok" : "wait"}>
           <Stat label={t("v2.dlc.release.endpointModeLabel")} value={t(`v2.dlc.release.endpointMode.${live.endpoint_mode}`)} foot={t(`v2.dlc.release.mode.${state.data.release_mode}`)} />
@@ -323,7 +332,7 @@ export function Release({ agentId }: { agentId: string }) {
           {!live.gateable && live.gateable_reason ? ` ${live.gateable_reason}` : ""}{" "}
           {/* moving production onto named endpoints is a release decision */}
           {can("release.sign") && (
-            <Btn size="sm" busy={busy} disabled={!live.gateable} disabledReason={live.gateable_reason ?? t("story.reason.unavailable")}
+            <Btn size="sm" busy={busy || underWay} disabled={!live.gateable} disabledReason={live.gateable_reason ?? t("story.reason.unavailable")}
               onClick={() => setConfirmMigrate(true)}>
               {t("v2.dlc.release.migrate")}
             </Btn>
@@ -445,7 +454,7 @@ export function Release({ agentId }: { agentId: string }) {
       {confirmMigrate && (
         <Confirm title={t("v2.dlc.release.migrate")} confirmLabel={t("v2.dlc.release.migrate")} cancelLabel={t("v3.common.cancel")} busy={busy}
           onCancel={() => setConfirmMigrate(false)}
-          onConfirm={() => { setConfirmMigrate(false); run(() => dlcApi.migrateRelease(agentId), "v2.dlc.release.migrated"); }}>
+          onConfirm={() => { setConfirmMigrate(false); setMoving(true); run(() => settleMove(agentId, (id) => dlcApi.migrateRelease(agentId, id)).finally(settled), "v2.dlc.release.migrated"); }}>
           {t("v3.standards.migrateBody")}
         </Confirm>
       )}

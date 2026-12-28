@@ -76,7 +76,7 @@ def _snapshot(db, agent, version, spec, seq):
 def ep(monkeypatch):
     endpoints = {"live": "2"}
 
-    def point(control, agent, name, version):
+    def point(control, agent, name, version, **_):
         endpoints[name] = str(version)
         return {}
 

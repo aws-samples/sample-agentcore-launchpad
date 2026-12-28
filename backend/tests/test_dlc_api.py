@@ -396,7 +396,7 @@ def test_release_gate_blocks_a_red_line_and_signs_a_clean_candidate(engineer, ow
 
     endpoints: dict[str, str] = {"live": "1"}
     monkeypatch.setattr(release_svc, "point_endpoint",
-                        lambda control, agent, name, version: endpoints.update(
+                        lambda control, agent, name, version, **_: endpoints.update(
                             {name: str(version)}) or {"liveVersion": str(version)})
     monkeypatch.setattr(release_svc, "endpoint_version",
                         lambda control, agent, name: endpoints.get(name))

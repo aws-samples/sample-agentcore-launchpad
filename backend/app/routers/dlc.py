@@ -1063,6 +1063,15 @@ class ReleaseDecisionIn(BaseModel):
     # signing acknowledges the candidate's storage changes (storage-mounts §8.1);
     # block / rollback ignore it
     storage_ack: bool = False
+    # what the page showed when the user decided: the candidate for a sign-off, the live
+    # version for a rollback. 409 `release.changed_meanwhile` when it is another one now
+    expect_version: str | None = Field(default=None, max_length=32)
+    # chosen by the caller, to find this request again in `operation` when its answer is lost
+    request_id: str | None = Field(default=None, max_length=64)
+
+
+class ReleaseMigrateIn(BaseModel):
+    request_id: str | None = Field(default=None, max_length=64)
 
 
 class WaiverIn(BaseModel):
@@ -1099,6 +1108,8 @@ def _release_payload(db: Session, ws: WorkspaceScope, agent: Agent) -> dict[str,
         "agent_id": agent.id,
         "release_mode": release_svc.release_mode(ws.row),
         "state": release_svc.live_state(control, agent),
+        # the running or last move of `live`: a request can outlast the proxy in front of it
+        "operation": release_svc.move_state(agent.id),
         "criteria_set": criteria_svc.set_out(cset) if cset else None,
         "pending": release_svc.record_out(pending) if pending else None,
         "records": [release_svc.record_out(r)
@@ -1121,12 +1132,14 @@ def get_release(
 def migrate_to_live(
     agent_id: str,
     request: Request,
+    req: ReleaseMigrateIn | None = None,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
-    release_svc.migrate_agent(db, agent, control_client(ws.context), actor=_actor(request))
-    db.commit()
+    with release_svc.moving(agent.id, "migrate", req.request_id if req else None):
+        release_svc.migrate_agent(db, agent, control_client(ws.context), actor=_actor(request))
+        db.commit()
     return _release_payload(db, ws, agent)
 
 
@@ -1180,12 +1193,14 @@ def sign_release(
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
-    record = release_svc.pending_for(db, ws.id, agent.id)
-    if record is None:
-        raise NotFoundError("release.nothing_pending", "no release is open for this agent")
-    release_svc.sign(db, record, agent, control_client(ws.context), actor=_actor(request),
-                     note=req.note, storage_ack=req.storage_ack)
-    db.commit()
+    with release_svc.moving(agent.id, "sign", req.request_id):
+        record = release_svc.pending_for(db, ws.id, agent.id)
+        if record is None:
+            raise NotFoundError("release.nothing_pending", "no release is open for this agent")
+        release_svc.sign(db, record, agent, control_client(ws.context), actor=_actor(request),
+                         note=req.note, storage_ack=req.storage_ack,
+                         expect_version=req.expect_version)
+        db.commit()
     return _release_payload(db, ws, agent)
 
 
@@ -1198,11 +1213,12 @@ def block_release(
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
-    record = release_svc.pending_for(db, ws.id, agent.id)
-    if record is None:
-        raise NotFoundError("release.nothing_pending", "no release is open for this agent")
-    release_svc.block(db, record, actor=_actor(request), note=req.note)
-    db.commit()
+    with release_svc.moving(agent.id, "block"):  # not while it is being released
+        record = release_svc.pending_for(db, ws.id, agent.id)
+        if record is None:
+            raise NotFoundError("release.nothing_pending", "no release is open for this agent")
+        release_svc.block(db, record, actor=_actor(request), note=req.note)
+        db.commit()
     return _release_payload(db, ws, agent)
 
 
@@ -1215,9 +1231,11 @@ def rollback_release(
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
-    out = release_svc.rollback(db, agent, control_client(ws.context), actor=_actor(request),
-                               note=req.note)
-    db.commit()
+    with release_svc.moving(agent.id, "rollback", req.request_id):
+        out = release_svc.rollback(db, agent, control_client(ws.context),
+                                   actor=_actor(request), note=req.note,
+                                   expect_version=req.expect_version)
+        db.commit()
     return {**out, **_release_payload(db, ws, agent)}
 
 

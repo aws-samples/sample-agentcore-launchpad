@@ -893,9 +893,11 @@ def run_rollback(
             raise RuntimeError("the MCP server has no OAuth2 provider — re-deploy it")
         from app.services import agent_images
 
-        agent_images.before_rollback(agent, workspace, control_client(workspace), version)
-        rt.ensure_runtime_endpoint(control_client(workspace), runtime_id=agent.resource_id,
-                                   endpoint_name=LIVE, version=version)
+        changed = agent_images.before_rollback(
+            agent, workspace, control_client(workspace), version)
+        agent_images.move_endpoint(lambda seconds: rt.ensure_runtime_endpoint(
+            control_client(workspace), runtime_id=agent.resource_id, endpoint_name=LIVE,
+            version=version, timeout_s=seconds), role_changed=changed)
         with project_context(agent.project_id):
             db = SessionLocal()
             try:

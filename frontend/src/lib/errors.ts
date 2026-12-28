@@ -29,6 +29,7 @@ export const DETAIL_CODES: ReadonlySet<string> = new Set([
   "lambda_tool.invalid_schema",
   "memory.invalid_strategy",
   "registry.skill_invalid",
+  "release.endpoint_failed",
   "run.invalid_insight",
   "skill_lab.taskgen_bad_selection",
   "skill_lab.taskset_invalid",
