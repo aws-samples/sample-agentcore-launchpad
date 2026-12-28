@@ -302,7 +302,8 @@ def mint_candidate_version(
     def _on_pkg_ready(pkg_dir: Path) -> None:
         if edited_spec.code_bundle:
             write_bundle_files(edited_spec, pkg_dir)
-        bundle_skills(edited_spec, code, pkg_dir, log, workspace)
+        bundle_skills(edited_spec, code, pkg_dir, log, workspace,
+                      project_id=getattr(agent, "project_id", None))
 
     zip_path, repinned = build_agent_zip(
         edited_spec, code, build_dir, log=log, pip_runner=pip_runner,

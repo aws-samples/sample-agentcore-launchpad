@@ -528,6 +528,45 @@ After you upgrade:
 
 [Rolling back](#rollback) the code brings the canvas back. The ledger needs no change.
 
+## Skills of agents are checked
+
+An agent can only use Skills its project may use (see [architecture.md](architecture.md),
+"A Skill in a spec is a name to look up"). Agents keep running, and those that use their own
+project's, shared, workspace-level or preset Skills deploy and roll back as before: the first
+start records which Skills each project's agents already use. Start a single backend process
+for it: the new table is created then.
+
+What an older version deployed does not change by itself: neither the package nor the role.
+After the upgrade, list the agents to look at, from `backend/` with the backend's environment:
+
+```bash
+uv run python scripts/check_agent_skill_paths.py
+```
+
+It changes nothing, and prints workspace ids, agent ids and reasons only (`--help` explains
+them). It reads the Registry and the agents' own roles; `--ledger-only` makes no AWS call.
+Exit code 0 means nothing to look at. For each agent it lists: remove the Skill entry and
+deploy the agent again, which writes a new package and role, or delete the agent. An agent
+still on the shared execution role has no role of its own to check; see
+`scripts/migrate_agent_roles.py`.
+
+**Agents created between 2026-10-17 and 2026-10-22.** Versions from commit `9b4b39d6` up to,
+but not including, `c2d481d8` showed the Skills of every project in the create page. In a
+workspace with several projects, an agent created or edited with one of them may have a Skill
+that another project registered. It keeps running. Its next deploy, rollback or canary is
+refused with `409 agent.skill_other_project`, which names the Skill. The check above lists
+such agents with the reason `other_project`. For each one, either remove the Skill, or get its
+files from the other project, upload them in the agent's settings and deploy. Registered
+Skills cannot be shared between projects yet. Agents that an administrator moved to another
+project are not affected.
+
+A Skill that was uploaded in the create page before the upgrade but not deployed yet has to be
+uploaded again. The same is true for one uploaded while an older version was running again
+after a rollback.
+
+Knowledge bases: an existing data source is not changed. A new one can no longer point to one
+of the platform's own buckets.
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in
@@ -575,6 +614,7 @@ sign-on, cost tags, network profiles and storage are configured on their
 | A Skill Lab task set can no longer be saved or run because of a task's `id` | The id names a directory and cannot be used as one, for example `.` or `claude_raw.txt`: rename the task. Other ids a task set already has keep working; only new ones are limited to letters, digits, `.`, `_` and `-`. |
 | Every Skill Lab task fails after going back to an older version, with `produced no result.json` | The worker role is narrowed and the older backend does not use it that way. Run `scope_skill_lab_worker.py --restore`; see [Skill Lab: narrow the worker role](#skill-lab-narrow-the-worker-role). |
 | Saving an agent answers `agent.hidden_credentials`, or a tool's or an MCP record's URL shows `https://***@…` | The user name and password in such a URL are no longer shown; the deployed agent still uses them. Saving keeps them while the URL stays as it is or only its path or query changes; otherwise, for a new agent and for a canvas (Studio) agent, enter the complete URL. **Redeploy** agents with a REST tool: until then the running version writes the tool's complete URL into its runtime log when a call fails, and into the default description the model sees. Release bundles and project exports made after the upgrade do not contain them either. |
+| Deploying or rolling back an agent answers `agent.skill_path_invalid`, `agent.skill_not_found` or `agent.skill_other_project` | A Skill entry is not one Skill of this workspace, or not one this project may use. The running version is not affected. Open the agent, remove the Skill, and pick it from the list or upload it again. See [Skills of agents are checked](#skills-of-agents-are-checked). |
 | `curl /api/auth/status` reports the old `version.sha` | The process was not restarted, or it runs from another checkout: check `WorkingDirectory` with `systemctl cat launchpad-backend`. |
 
 ## Reference: the 2026-10-16 upgrade

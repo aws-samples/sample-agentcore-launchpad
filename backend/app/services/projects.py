@@ -1283,6 +1283,10 @@ def transfer_agent(
         moved = _derived_ids(db, agent_id, source.id)
         if jobs:
             moved[Job] = {j.id for j in jobs}
+        from app.services import skill_paths
+        from app.services.workspace import context_for_workspace
+
+        skill_paths.move(db, context_for_workspace(agent.workspace_id), agent, to_project_id)
         counts: dict[str, int] = {}
         for model, ids in moved.items():
             table = model.__table__

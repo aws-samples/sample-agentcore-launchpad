@@ -46,6 +46,8 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.errors import AppError, NotFoundError
+from app.core.iam_literals import is_iam_literal
+from app.services import project_storage
 from app.services.workspace import WorkspaceContext
 
 logger = logging.getLogger("launchpad.aws_context")
@@ -215,6 +217,12 @@ def _s3_prefix(location: str) -> str | None:
     return f"s3://{bucket}/{key}/" if key else f"s3://{bucket}/"
 
 
+def _grantable(ctx: WorkspaceContext, location: str) -> bool:
+    """A table's location is whatever its owner typed, and becomes a grant."""
+    return is_iam_literal(location) and not project_storage.is_platform_bucket(
+        ctx, location.removeprefix("s3://").split("/", 1)[0])
+
+
 def _glue_source(
     ctx: WorkspaceContext, database: str, skipped: list[str],
 ) -> dict[str, Any] | None:
@@ -223,7 +231,7 @@ def _glue_source(
     credentials) and are reported instead."""
     glue = ctx.client("glue")
     locations: list[str] = []
-    governed = 0
+    governed = refused = 0
     try:
         for page in glue.get_paginator("get_tables").paginate(DatabaseName=database):
             for table in page.get("TableList", []):
@@ -232,7 +240,9 @@ def _glue_source(
                     continue
                 prefix = _s3_prefix(str((table.get("StorageDescriptor") or {})
                                         .get("Location") or ""))
-                if prefix and prefix not in locations:
+                if prefix and not _grantable(ctx, prefix):
+                    refused += 1
+                elif prefix and prefix not in locations:
                     locations.append(prefix)
     except (ClientError, BotoCoreError) as exc:
         skipped.append(f"glue database {database}: tables unreadable ({type(exc).__name__})")
@@ -241,6 +251,11 @@ def _glue_source(
         skipped.append(
             f"glue database {database}: {governed} Lake Formation table(s) need a Lake "
             "Formation grant to the agent's role"
+        )
+    if refused:
+        skipped.append(
+            f"glue database {database}: {refused} table(s) have a location no agent is given "
+            "access to (a wildcard, or a bucket of the platform)"
         )
     if len(locations) > MAX_S3_LOCATIONS:
         # too many tables to list: grant their buckets' common roots instead

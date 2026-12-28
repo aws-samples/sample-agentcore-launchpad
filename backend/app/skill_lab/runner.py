@@ -198,8 +198,8 @@ def materialize_registry_skill(
     exactly what a user wants to evaluate (deliberate divergence from the
     APPROVED-only attachables path).
     """
-    from app.deployer.zip_runtime import bundle_skill_paths_into
-    from app.services import registry_console
+    from app.deployer.zip_runtime import bundle_skill_files_into
+    from app.services import registry_console, skill_paths
 
     record = registry_console.console_get(workspace, record_id)
     try:
@@ -208,19 +208,20 @@ def materialize_registry_skill(
         )
         name = str(definition["name"])
         path = str(definition["path"])
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        files = skill_paths.parse(path, skill_paths.bucket_of(workspace))
+        if files is None:
+            raise ValueError("its path names no Skill files")
+    except (AppError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise AppError(
             "skill_lab.skill_unreadable",
             f"record {record_id} is not a readable skill record ({exc})",
             status_code=400,
         ) from exc
-    bundle_skill_paths_into([path], dest_parent, log, workspace)
-    # The downloader names the directory after the S3 prefix tail (and refuses a
-    # tail that is not a valid skill name), so that — not the descriptor's `name`
-    # field — is where the bundle actually landed. They agree for records this
-    # platform registered; joining on the tail keeps a hand-written descriptor
-    # from either missing the dir or steering the path.
-    skill_dir = dest_parent / "skills" / path.rstrip("/").rsplit("/", 1)[-1]
+    bundle_skill_files_into([files], dest_parent, log, workspace)
+    # The bundle lands under the name its S3 prefix gives it (a valid skill name, or it is
+    # refused), not under the descriptor's `name` field: a hand-written descriptor cannot
+    # steer the path.
+    skill_dir = dest_parent / "skills" / files.name
     if not (skill_dir / "SKILL.md").is_file():
         raise AppError(
             "skill_lab.skill_unreadable",

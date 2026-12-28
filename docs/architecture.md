@@ -5399,6 +5399,44 @@ refuses a legacy unmanaged pin rather than reading it. The lifecycle routes list
 unmanaged memories as *not managed* and answer `404 memory.not_managed` on every
 per-id route; writes ride the revocable `perm:memory.manage`.
 
+**A Skill in a spec is a name to look up, not a place to read.** `spec.skills` holds S3
+prefixes; the backend packages what is under them with its own credentials (zip, container),
+and the agent's role may read them (Harness, converted runtimes). `services/skill_paths.py`
+decides both questions:
+
+- *Is it one Skill of this workspace?* `parse` takes exactly the forms the platform writes in
+  the workspace's artifacts bucket: `skills/<name>/`, `agent-skills/<upload>/<name>/`,
+  `system-skills/<name>/<release>/` and `assistant-skills/<digest>/`. A parent, a wildcard,
+  `..`, another bucket or another feature's prefix is `422 agent.skill_path_invalid`, and so
+  is any character outside a short ASCII list: spaces, invisible characters, encoded ones.
+- *May the project use it?* The Registry decides for `skills/` and `system-skills/`, by the
+  rules of its own list: a record of the project, one shared with it, or an approved one
+  without an owner.
+  Uploads and approved copies belong to the projects named in the `skill_paths` table, which
+  also keeps a Skill usable after its record is deleted and after an administrator moves the
+  agent to another project. Anything else is `404 agent.skill_not_found`, the answer for a
+  Skill that does not exist. If the project's agents already have a Skill that is now another
+  project's, the answer says so: `409 agent.skill_other_project`.
+
+An entry is read once. `parse` turns it into a `SkillFiles`, and the ownership check, the
+download and the policy all take that object; the settings are stored with the entry as it was
+parsed. Nothing trims, decodes or completes an entry, before or after.
+
+A name can be registered again, so ownership follows the files and not only the name. A Skill
+is not registered into a folder that still has files of another project
+(`409 registry.skill_files_exist`); an empty folder starts anew, and rows of its earlier users
+are dropped. A moved agent keeps the record it was moved with, not a later one of that name.
+
+`check` runs at create, re-publish, rollback, conversion, canary start, experiment promotion,
+isolation migration, an architect approval, a resource mapping and the resolve stage of a
+release. `require_known` runs before the first stage of every deploy job, whatever started it.
+The role policy names exactly the parsed prefixes or is not written. A canary's rollback is never refused: a bad entry is left
+out of the package. The table is filled once at the upgrade from what agents already use.
+
+**Values in a role policy are literal.** `core/iam_literals.iam_literal` refuses `*`, `?` and
+`${` in every value a policy takes from a spec or a request: model, memory, repository, mount
+and Knowledge Base bucket. The wildcards in a policy are the platform's own, next to it.
+
 **Extraction is not a console surface.** Turning short-term events into long-term
 records is a job the AgentCore Memory service runs itself, asynchronously, from the
 strategies configured on the resource — the platform never starts one.
@@ -6081,7 +6119,8 @@ dev's identifiers or rebuilding its artifact.
 
 **Logical resource mapping (T23).** `resource_mappings` (workspace-scoped, unique on
 `workspace_id, kind, name`) maps a logical name — `kb:hr-policy` — to the real id in *that*
-workspace. Kinds: `kb`, `memory`, `gateway`, `mcp_record`, `skill` (an `s3://` prefix).
+workspace. Kinds: `kb`, `memory`, `gateway`, `mcp_record`, `skill` (the `s3://` prefix of a
+Skill the project may use there, `services/skill_paths.py`).
 `services/resource_mapping.py` finds the environment-specific ids in a spec
 (`knowledge_bases[].kb_id`, `memory.memory_id`, gateway `config.gateway_id`/`record_id`,
 `s3://` skills), names each one — a mapping in the *source* workspace that already owns the

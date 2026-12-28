@@ -397,7 +397,8 @@ CONTAINER_SPEC = {
     "method": "container",
     "system_prompt": "hi",
     "tools": [{"type": "mcp", "name": "deepwiki", "config": {"url": "https://mcp.deepwiki.com/mcp"}}],
-    "skills": ["s3://bkt/skills/web-analyzer/", "s3://bkt/agent-skills/ab12cd34/notes/"],
+    "skills": ["s3://launchpad-artifacts-test/skills/web-analyzer/",
+               "s3://launchpad-artifacts-test/agent-skills/ab12cd34/notes/"],
     "filesystem": {
         "session_storage": {"mount_path": "/mnt/workspace"},
         "s3_files": [{
@@ -411,7 +412,23 @@ CONTAINER_SPEC = {
 }
 
 
-def test_create_container_agent_with_capabilities_and_fs(client):
+@pytest.fixture
+def container_skills(client, monkeypatch):
+    """The two Skills of CONTAINER_SPEC: a Registry record and an upload of the project."""
+    from app.models.skill_path import SkillPath
+    from app.services import registry_console
+
+    monkeypatch.setattr(registry_console, "skill_records", lambda ws, name: [
+        registry_console.SkillRecord(
+            "rec-1", "APPROVED", f"s3://launchpad-artifacts-test/skills/{name}/")])
+    db = SessionLocal()
+    db.add(SkillPath(workspace_id=DEFAULT_WORKSPACE_ID, prefix="agent-skills/ab12cd34/notes/",
+                     source="upload"))
+    db.commit()
+    db.close()
+
+
+def test_create_container_agent_with_capabilities_and_fs(client, container_skills):
     res = client.post("/api/agents", json=CONTAINER_SPEC)
     assert res.status_code == 202
     agent_id = res.json()["agent"]["id"]
@@ -425,7 +442,7 @@ def test_create_container_agent_with_capabilities_and_fs(client):
     assert spec["network"]["profile_id"].startswith("legacy-")
 
 
-def test_container_spec_without_agent_sdk_defaults_to_claude(client):
+def test_container_spec_without_agent_sdk_defaults_to_claude(client, container_skills):
     """Regression for every container agent stored before agent_sdk existed: the
     console's "Other Agent SDK" entrance has one member today, so an absent field
     must read back as it, with the Claude default model untouched."""
@@ -439,7 +456,7 @@ def test_container_spec_without_agent_sdk_defaults_to_claude(client):
     assert "anthropic.claude" in spec["model_id"]
 
 
-def test_container_agent_accepts_explicit_agent_sdk(client):
+def test_container_agent_accepts_explicit_agent_sdk(client, container_skills):
     res = client.post(
         "/api/agents",
         json={**CONTAINER_SPEC, "name": "sdk-explicit", "agent_sdk": "claude_agent_sdk"},
@@ -477,7 +494,7 @@ def test_container_agent_invalid_mount_422(client):
     assert res.status_code == 422
 
 
-def test_container_redeploy_preserves_fs_fields(client, no_real_deploy):
+def test_container_redeploy_preserves_fs_fields(client, container_skills, no_real_deploy):
     agent_id = client.post("/api/agents", json=CONTAINER_SPEC).json()["agent"]["id"]
     _activate(agent_id)
     edited = {**CONTAINER_SPEC, "filesystem": {**CONTAINER_SPEC["filesystem"],

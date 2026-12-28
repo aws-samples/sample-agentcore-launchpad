@@ -14,8 +14,10 @@ import time
 from app.deployer import zip_runtime
 from app.routers import auth as auth_router
 from app.routers.public_api import public_stream_event
-from app.services import mcp_reviews, memory
+from app.services import mcp_reviews, memory, skill_paths
 from app.services.sso_oidc import safe_return_to
+
+from .conftest import ws_ctx
 
 # ── /v1 SSE errors ──────────────────────────────────────────────────────────────
 
@@ -110,8 +112,8 @@ def test_a_skill_name_that_is_not_a_skill_name_never_becomes_a_directory(tmp_pat
             raise AssertionError("must not reach S3 for a rejected name")
 
     out = zip_runtime._download_named_skills(
-        [("../../keep", "s3://b/skills/x/")], tmp_path / "pkg" / "a", logs.append, None,
-        s3_client=_S3(),
+        [("../../keep", skill_paths.SkillFiles("registry", "x", "skills/x/"))],
+        tmp_path / "pkg" / "a", logs.append, ws_ctx({"artifacts_bucket": "b"}), s3_client=_S3(),
     )
     assert out["bundled"] == []
     assert (victim / "f").exists()

@@ -23,9 +23,10 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError, cleanup_error, is_not_found
+from app.core.iam_literals import iam_literal, is_iam_literal
 from app.core.project_scope import current_project, project_context
 from app.models.ledger import Agent
-from app.services import cost_tags, creators, kb_gateway, project_kb
+from app.services import cost_tags, creators, kb_gateway, project_kb, project_storage
 from app.services.agentcore.client import (
     agent_client,
     agent_runtime_client,
@@ -284,6 +285,8 @@ def _kb_role_name(workspace: WorkspaceContext) -> str:
 
 
 def _kb_policy_document(bucket: str, prefix: str) -> dict[str, Any]:
+    iam_literal(bucket, "bucket")
+    iam_literal(prefix, "prefix")
     list_stmt: dict[str, Any] = {
         "Effect": "Allow",
         "Action": ["s3:ListBucket"],
@@ -343,17 +346,31 @@ def _delete_kb_policy(
 _BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 
 
-def _validate_external_source(bucket: str, prefix: str) -> None:
-    if not _BUCKET_RE.match(bucket):
+def _validate_external_source(workspace: WorkspaceContext, bucket: str, prefix: str) -> None:
+    if not _BUCKET_RE.fullmatch(bucket):
         raise AppError(
             "kb.invalid_bucket",
             "invalid S3 bucket name — 3–63 chars, lowercase letters, digits, "
             "dots or hyphens only",
             status_code=400,
         )
-    if "*" in prefix:  # the prefix is a literal path, not an IAM/S3 wildcard
+    # the prefix is a literal path, not an IAM/S3 wildcard or variable
+    if not is_iam_literal(prefix):
         raise AppError(
             "kb.invalid_prefix", "S3 prefix must be a literal path, not a wildcard", status_code=400
+        )
+    # A knowledge base answers for everything it indexes, and the platform's buckets hold
+    # every project's files. A project's own session output is the one part it may index.
+    own_output = f"{project_storage.PROJECTS_PREFIX}{current_project()}/"
+    if project_storage.is_platform_bucket(workspace, bucket) and not (
+        current_project() and bucket == workspace.resources.get("agent_files_bucket")
+        and prefix.startswith(own_output) and ".." not in prefix.split("/")
+    ):
+        raise AppError(
+            "kb.platform_bucket",
+            "this bucket belongs to the platform — upload the files instead, or use a bucket "
+            "of your own",
+            status_code=400,
         )
 
 
@@ -380,7 +397,7 @@ def _resolve_source(
                 "kb.bucket_required", "an existing S3 source needs a bucket", status_code=400
             )
         prefix = (source.get("prefix") or "").strip().lstrip("/")
-        _validate_external_source(bucket, prefix)
+        _validate_external_source(workspace, bucket, prefix)
         return bucket, prefix
     raise AppError("kb.invalid_source", f"unsupported source mode '{mode}'", status_code=400)
 
@@ -656,6 +673,9 @@ def create_kb(
     *,
     creator: creators.Creator | None = None,
 ) -> dict[str, Any]:
+    # before anything is created: the data source itself is only made once the KB is ACTIVE
+    if (source or {}).get("mode") not in (None, "", "upload"):
+        _resolve_source(workspace, "", source)
     # an isolated project's KB takes the project role and prefix (§10.5, R10-kb);
     # every other one the workspace's shared role, as before
     placement = project_kb.placement_for_new_kb(workspace, current_project())

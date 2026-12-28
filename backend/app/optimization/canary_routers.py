@@ -22,7 +22,7 @@ from app.optimization import canary_harness, canary_infra, canary_service, servi
 from app.optimization.models import RUNTIME_CANARY_STAGES, Experiment, RuntimeCanary
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import AgentSpec
-from app.services import agent_access, creators, studio_agents, visibility
+from app.services import agent_access, creators, skill_paths, studio_agents, visibility
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
 from app.services.harness_convert import graft_config_bundle
@@ -362,7 +362,10 @@ def create_runtime_canary(
                 status_code=400,
             )
     edited_spec = _resolve_edited_spec(agent, candidate)
+    # the candidate is packaged from the agent's own Skills
+    checked = skill_paths.check(db, ws.context, agent.spec or {}, project_id=agent.project_id)
     evaluators, primary = _validate_evaluators(req, ws, db, viewer)
+    edited_spec = edited_spec.model_copy(update={"skills": checked.skills})
     canary_infra.storage_write_check(agent, edited_spec, confirmed=req.confirm_storage,
                                      actor=creator.name)
     row = canary_service.start_canary(

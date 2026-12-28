@@ -36,6 +36,15 @@ describe("one wording of an error for V2 and V3 (SG-5)", () => {
     expect(errorTitle(aws)).toBe(i18n.t("apiErrors.aws.validation"));
   });
 
+  it("copy that names a field of the detail, in the current language", async () => {
+    const other = new ApiError("agent.skill_other_project", "log text", { skill: "expense-reports" });
+    expect(errorText(other)).toContain("“expense-reports” is registered by another project");
+    expect(errorTitle(other)).toBe(errorText(other));
+    await i18n.changeLanguage("zh-CN");
+    expect(errorText(other)).toContain("技能“expense-reports”由其他项目注册");
+    expect(errorText(other)).toContain("上传自己的副本");
+  });
+
   it("an SSE / job {code, message} pair, and errors that are not ApiError", () => {
     expect(envelopeText("assistant.turn_superseded", "log text")).toBe(i18n.t("apiErrors.assistant.turn_superseded"));
     expect(envelopeText(null, "plain")).toBe("plain");

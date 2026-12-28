@@ -22,10 +22,11 @@ from app.core.project_scope import current_project, project_context
 from app.models.ledger import ManagedMemory, ReleaseBundle
 from app.routers.auth import Identity, current_identity
 from app.routers.workspaces import WorkspaceScope, authorized_workspace, require_workspace
-from app.services import access, agent_access, studio_agents
+from app.services import access, agent_access, skill_paths, studio_agents
 from app.services import promotion as promotion_service
 from app.services import resource_mapping as mapping_service
 from app.services.audit import record_audit_event
+from app.services.workspace import context_for_workspace
 
 router = APIRouter(prefix="/api", tags=["resource-mappings"])
 
@@ -70,8 +71,11 @@ def _authorize_scope(db: Session, identity: Identity, workspace_id: str, scope: 
 
 def _assert_reachable_resource(db: Session, workspace_id: str, kind: str, resource_id: str) -> None:
     """A mapping must not wire a promoted agent to another project's KB or memory (the
-    same rule as `agent_access.check_pins`, §5.4). Gateways, registry records and skill
-    prefixes are workspace-shared."""
+    same rule as `agent_access.check_pins`, §5.4), nor to Skill files it may not use
+    (`skill_paths`). Gateways and registry records are workspace-shared."""
+    if kind == mapping_service.KIND_SKILL:
+        skill_paths.check(db, context_for_workspace(workspace_id), {"skills": [resource_id]})
+        return
     if current_project() is None:
         return
     if kind == mapping_service.KIND_KB:
@@ -105,13 +109,14 @@ def put_resource_mapping(
     this project's own (`scope=project`, the default) or the workspace default every
     project falls back to (`scope=workspace`)."""
     _authorize_scope(db, identity, ws.id, scope)
-    _assert_reachable_resource(db, ws.id, kind, body.resource_id.strip())
+    resource_id = body.resource_id.strip()
+    _assert_reachable_resource(db, ws.id, kind, resource_id)
     row = mapping_service.upsert_mapping(
         db,
         workspace_id=ws.id,
         kind=kind,
         name=name,
-        resource_id=body.resource_id,
+        resource_id=resource_id,
         note=body.note,
         updated_by=identity.username,
         scope=scope,

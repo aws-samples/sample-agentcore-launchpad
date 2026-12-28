@@ -30,11 +30,13 @@ from botocore.exceptions import ClientError
 
 from app.models.project_isolation import KIND_ECR_REPO, KIND_S3_PREFIX, STATUS_READY
 from app.services import project_isolation as isolation
+from app.services.agentcore.filesystem_kinds import OUTPUTS_BUCKET_PREFIX
 
 logger = logging.getLogger(__name__)
 
 SHARED_ECR_REPO = "launchpad-agents"
 PROJECTS_PREFIX = "projects/"
+PLATFORM_BUCKET_PREFIXES = ("launchpad-artifacts-", OUTPUTS_BUCKET_PREFIX)
 
 
 def isolated(project_id: str | None) -> bool:
@@ -43,6 +45,14 @@ def isolated(project_id: str | None) -> bool:
     from app.services.project_telemetry import attributed
 
     return attributed(project_id)
+
+
+def is_platform_bucket(workspace: Any, bucket: str) -> bool:
+    """Whether the platform itself keeps files there — packages, uploads, knowledge base
+    documents, session output — of every project, in this workspace or another one."""
+    resources = getattr(workspace, "resources", None) or {}
+    return bucket in (resources.get("artifacts_bucket"), resources.get("agent_files_bucket")) \
+        or bucket.startswith(PLATFORM_BUCKET_PREFIXES)
 
 
 def s3_prefix(project_id: str) -> str:

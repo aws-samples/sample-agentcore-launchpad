@@ -329,6 +329,24 @@ sudo systemctl start launchpad-backend
 
 [回滚](#回滚)代码后画布会恢复，台账不需要改动。
 
+## 检查 Agent 使用的技能
+
+Agent 只能使用所属项目可用的技能（见 [architecture.zh-CN.md](architecture.zh-CN.md) 中“spec 里的技能只是一个待查的名字”）。现有 Agent 继续运行；使用本项目技能、共享技能、工作区级技能或预置技能的 Agent，部署和回滚与以前一样：首次启动时会登记每个项目的 Agent 已在使用的技能。首次启动只起一个后端进程，因为这时会建新表。
+
+旧版本已经部署的内容不会自动改变，包括代码包和角色。升级后，在 `backend/` 下使用后端的环境变量运行，列出需要查看的 Agent：
+
+```bash
+uv run python scripts/check_agent_skill_paths.py
+```
+
+它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。它会读取 Registry 和各 Agent 自己的角色；加 `--ledger-only` 则不调用 AWS。退出码 0 表示没有需要查看的。对列出的每个 Agent：移除该技能条目后重新部署（会重新生成代码包和角色），或删除该 Agent。仍在使用共享执行角色的 Agent 没有自己的角色可查，见 `scripts/migrate_agent_roles.py`。
+
+**2026-10-17 至 2026-10-22 之间创建的 Agent。** 从提交 `9b4b39d6` 起、到 `c2d481d8` 之前（不含）的版本，会在创建页列出所有项目的技能。在有多个项目的工作区里，用这些版本创建或编辑过的 Agent 可能带有其他项目注册的技能。它会继续运行，但下一次部署、回滚或金丝雀会被拒绝，返回 `409 agent.skill_other_project` 并写明是哪个技能。上面的检查会以原因 `other_project` 列出这些 Agent。逐个处理：移除该技能；或向对方项目索取文件，在 Agent 设置中上传后再部署。已注册的技能目前还不能在项目之间共享。管理员移动到其他项目的 Agent 不受影响。
+
+升级前在创建页上传、但还没有部署的技能需要重新上传。回滚到旧版本期间上传的技能，再次升级后也一样。
+
+知识库：已有的数据源不受影响；新的数据源不能再指向平台自己的存储桶。
+
 ## 新增的可选设置
 
 下面的设置都有默认值，升级时一个都不需要设置。每一项都是 `config/launchpad.yaml` 中的键，或单元环境中加 `LAUNCHPAD_` 前缀的大写名称。自 a7f550d 起新增（`backend/app/core/config.py`）：
@@ -369,6 +387,7 @@ sudo systemctl start launchpad-backend
 | 因为某个任务的 `id`，Skill Lab 任务集无法保存或运行 | 这个 id 用作目录名，但无法使用，例如 `.` 或 `claude_raw.txt`：请给任务改名。任务集里已有的其他 id 照常可用；只有新 id 限定为字母、数字、`.`、`_` 和 `-`。 |
 | 退回旧版本后，每个 Skill Lab 任务都失败并提示 `produced no result.json` | worker 角色已经收窄，而旧版后端不按这种方式使用它。运行 `scope_skill_lab_worker.py --restore`，见 [Skill Lab：收窄 worker 角色](#skill-lab收窄-worker-角色)。 |
 | 保存 Agent 时提示 `agent.hidden_credentials`，或工具、MCP 记录的 URL 显示为 `https://***@…` | 这类 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
+| 部署或回滚 Agent 时返回 `agent.skill_path_invalid`、`agent.skill_not_found` 或 `agent.skill_other_project` | 某个技能条目不是本工作区的一个技能，或本项目不能使用它。正在运行的版本不受影响。打开该 Agent，移除这个技能，再从列表中选择或重新上传。见[检查 Agent 使用的技能](#检查-agent-使用的技能)。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 
 ## 参考：2026-10-16 的升级

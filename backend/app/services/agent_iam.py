@@ -35,6 +35,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from app.core.errors import AppError, cleanup_error, is_not_found
+from app.core.iam_literals import iam_literal
 from app.core.regions import partition_for_region
 from app.models.ledger import Agent
 from app.schemas.agent import (
@@ -43,7 +44,7 @@ from app.schemas.agent import (
     byoc_model_target,
 )
 from app.schemas.strands_builder import uses_code_interpreter
-from app.services import studio_agents
+from app.services import skill_paths, studio_agents
 from app.services.workspace import WorkspaceContext
 from app.templates import agent_context_support, context_layer_support
 
@@ -245,6 +246,7 @@ def model_resources(model_id: str, ctx: RoleContext) -> list[str]:
     """
     if not model_id:
         return ["*"]
+    iam_literal(model_id, "model_id")
     profile_prefix = next(
         (p for p in _PROFILE_PREFIXES if model_id.startswith(p)), None
     )
@@ -460,7 +462,8 @@ def _agent_tool_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[str, 
     prefix = f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}:runtime/"
     refs = [
         ref for ref in spec.agent_tools
-        if ref.runtime_arn and ref.runtime_arn.startswith(prefix)
+        if ref.runtime_arn
+        and re.fullmatch(rf"{re.escape(prefix)}[A-Za-z0-9_-]{{1,100}}", ref.runtime_arn)
     ]
     if not refs:
         return []
@@ -700,7 +703,8 @@ def policy_document(
     # scoped_actor). A spec that pins its own memory (spec.memory.memory_id) gets
     # the grant scoped to that memory instead.
     if spec.memory.short_term or spec.memory.long_term:
-        selected_memory = spec.memory.memory_id or ctx.memory_id
+        selected_memory = iam_literal(
+            spec.memory.memory_id or ctx.memory_id or "", "memory_id")
         memory_resource = (
             f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}:memory/{selected_memory}"
             if selected_memory else "*"
@@ -856,7 +860,7 @@ def policy_document(
         # rather than the shared launchpad-agents repo
         if byoc_kind == "container_image" and spec.byoc and spec.byoc.image_uri:
             repo_name = spec.byoc.image_uri.split(".amazonaws.com/", 1)[1]
-            repo_name = repo_name.split("@", 1)[0].rsplit(":", 1)[0]
+            repo_name = iam_literal(repo_name.split("@", 1)[0].rsplit(":", 1)[0], "image_uri")
             repo_arn = (
                 f"arn:{ctx.partition}:ecr:{ctx.region}:{ctx.account_id}:repository/{repo_name}"
             )
@@ -906,8 +910,11 @@ def policy_document(
         })
 
     # ---- attached skill bundles: scoped to this agent's skills ----
-    if spec.skills and ctx.artifacts_bucket:
-        prefixes = sorted({_skill_prefix(path) for path in spec.skills})
+    # each one is the exact prefix of one Skill, or the policy is not written at all
+    prefixes = sorted(
+        files.prefix for files in skill_paths.named(spec, ctx.artifacts_bucket)
+    ) if ctx.artifacts_bucket else []
+    if prefixes:
         statements.append({
             "Sid": "SkillBundleObjects",
             "Effect": "Allow",
@@ -1042,15 +1049,6 @@ def policy_document(
         })
 
     return {"Version": "2012-10-17", "Statement": statements}
-
-
-def _skill_prefix(skill_path: str) -> str:
-    """`s3://bucket/skills/name/` or `skills/name/` → `skills/name/`."""
-    path = skill_path
-    if path.startswith("s3://"):
-        path = path.split("/", 3)[3] if path.count("/") >= 3 else ""
-    path = path.lstrip("/")
-    return path if path.endswith("/") else f"{path}/"
 
 
 # ---------------------------------------------------------------------------

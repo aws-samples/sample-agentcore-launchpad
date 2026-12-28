@@ -43,8 +43,10 @@ export const DETAIL_CODES: ReadonlySet<string> = new Set([
  * the pair without an `ApiError` (an SSE `error` event, a job's stored failure).
  * No code ⇒ the message as sent.
  */
-export function envelopeText(code: string | null | undefined, message: string): string {
-  return code ? messageWithRaw(code, message) : message;
+export function envelopeText(
+  code: string | null | undefined, message: string, detail?: unknown,
+): string {
+  return code ? messageWithRaw(code, message, detail) : message;
 }
 
 /**
@@ -52,12 +54,12 @@ export function envelopeText(code: string | null | undefined, message: string): 
  * `ApiError` was worded when it arrived). A fetch-level failure gets the network copy.
  */
 export function errorText(err: unknown): string {
-  if (err instanceof ApiError) return envelopeText(err.code, err.rawMessage);
+  if (err instanceof ApiError) return envelopeText(err.code, err.rawMessage, err.detail);
   return errorMessage(err);
 }
 
 /** The headline alone (no AWS text), for a title line above the details. */
 export function errorTitle(err: unknown): string {
-  if (err instanceof ApiError) return localizedMessage(err.code, err.rawMessage);
+  if (err instanceof ApiError) return localizedMessage(err.code, err.rawMessage, err.detail);
   return errorMessage(err);
 }

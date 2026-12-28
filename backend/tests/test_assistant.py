@@ -29,7 +29,7 @@ from app.models.assistant import (
 )
 from app.models.ledger import Agent, ApiKey, Deployment, Job, User, Workspace
 from app.routers.apikeys import hash_key
-from app.services import aws_clients
+from app.services import aws_clients, registry_console
 from app.services import users as users_service
 from app.system_agents.presets import ARCHITECT
 
@@ -67,8 +67,9 @@ CATALOG = {
          "reason": "multiple live Gateways expose the same endpoint"},
     ],
     "skills": [{"key": "meeting-summarizer", "name": "meeting-summarizer", "description": "",
-                "path": "s3://bucket/skills/meeting-summarizer/1.0.0/", "record_id": "rec-9",
-                "source_prefix": "s3://bucket/skills/meeting-summarizer/1.0.0/",
+                "path": "s3://launchpad-artifacts-test/skills/meeting-summarizer/",
+                "record_id": "rec-9",
+                "source_prefix": "s3://launchpad-artifacts-test/skills/meeting-summarizer/",
                 "content_digest": "d" * 64, "object_count": 3, "total_bytes": 30}],
     "knowledge_bases": [{"kb_id": "KB123ABC", "name": "hr-policies", "description": "policies"}],
     "warnings": [],
@@ -140,6 +141,10 @@ def no_aws_clients(monkeypatch):
 
     monkeypatch.setattr(aws_clients, "client", boom)
     monkeypatch.setattr(aws_clients, "get_session", boom)
+    # the Registry's record of the catalog's Skill
+    monkeypatch.setattr(registry_console, "skill_records", lambda workspace, name: [
+        registry_console.SkillRecord(s["record_id"], "APPROVED", s["path"])
+        for s in CATALOG["skills"] if s["name"] == name])
 
 
 class FakeStream:
@@ -488,7 +493,7 @@ def test_to_agent_spec_and_bindings_take_resource_identity_from_the_catalog_only
          "config": {"record_id": "rec-1", "gateway_id": "gw-1"}},
         {"type": "mcp", "name": "deepwiki", "config": {"url": "https://mcp.deepwiki.example/mcp"}},
     ]
-    assert spec.skills == ["s3://bucket/skills/meeting-summarizer/1.0.0/"]
+    assert spec.skills == ["s3://launchpad-artifacts-test/skills/meeting-summarizer/"]
     # "workspace" = the shared memory with all its strategies; both flags on, no id pin
     assert spec.memory.short_term and spec.memory.long_term and spec.memory.memory_id is None
     disabled = contract.to_agent_spec(
@@ -1350,6 +1355,17 @@ def test_reject_cannot_hide_an_executed_approval(client, ready, harness, monkeyp
 # ---------------------------------------------------------------------------
 
 
+def test_approval_asks_the_registry_for_the_skills_of_the_plan(
+    client, ready, harness, no_real_deploy, monkeypatch
+):
+    cid = _open(client)
+    r1 = _propose(client, harness, cid)
+    monkeypatch.setattr(registry_console, "skill_records", lambda workspace, name: [])
+    res = _approve(client, cid, r1)
+    assert (res.status_code, res.json()["code"]) == (404, "agent.skill_not_found"), res.text
+    assert no_real_deploy == []
+
+
 def test_approval_creates_exactly_one_regular_deploy_and_is_idempotent(
     client, ready, harness, no_real_deploy
 ):
@@ -1779,7 +1795,7 @@ def test_job_entry_guard_deploys_exactly_the_reviewed_bindings_or_fails_closed(
 
 def test_fetch_catalog_composes_live_identity_from_the_platform_helpers(monkeypatch, workspace):
     from app.assistant import tool_catalog
-    from app.services import knowledge, registry_console
+    from app.services import knowledge
 
     monkeypatch.setattr(tool_catalog, "remote_tool_names",
                         lambda name, url: [f"{name}_search"])
@@ -1794,7 +1810,7 @@ def test_fetch_catalog_composes_live_identity_from_the_platform_helpers(monkeypa
              "attachable": True, "attachability_reason": None, "auth_type": "none"},
         ],
         "skills": [{"name": "meeting-summarizer", "description": "", "record_id": "rec-9",
-                    "path": "s3://bucket/skills/meeting-summarizer/1.0.0/"}],
+                    "path": "s3://launchpad-artifacts-test/skills/meeting-summarizer/"}],
     })
     monkeypatch.setattr(registry_console, "resolve_gateway_attachments", lambda tools, ws: [
         {"gateway_id": "gw-1", "gateway_arn": GW_ARN, "gateway_name": "hr-tools-gw",
@@ -1808,8 +1824,9 @@ def test_fetch_catalog_composes_live_identity_from_the_platform_helpers(monkeypa
 
     class S3:
         def list_objects_v2(self, **kw):
-            assert kw == {"Bucket": "bucket", "Prefix": "skills/meeting-summarizer/1.0.0/"}
-            return {"Contents": [{"Key": "skills/meeting-summarizer/1.0.0/SKILL.md",
+            assert kw == {"Bucket": "launchpad-artifacts-test",
+                          "Prefix": "skills/meeting-summarizer/"}
+            return {"Contents": [{"Key": "skills/meeting-summarizer/SKILL.md",
                                   "ETag": '"abc"', "Size": 10}], "IsTruncated": False}
 
         def get_object(self, Bucket, Key):
@@ -1830,7 +1847,9 @@ def test_fetch_catalog_composes_live_identity_from_the_platform_helpers(monkeypa
 
     monkeypatch.setattr(workspace_mod.WorkspaceContext, "client", lambda self, name, **k: S3())
     monkeypatch.setattr(service, "control_client", lambda ws: Control())
-    ws = workspace.__class__(account_id="111122223333", region="us-west-2", resources=RESOURCES)
+    ws = workspace.__class__(account_id="111122223333", region="us-west-2",
+                             resources={**RESOURCES,
+                                        "artifacts_bucket": "launchpad-artifacts-test"})
     cat = service.fetch_catalog(ws)
     gw = next(t for t in cat["tools"] if t["kind"] == "gateway")
     assert gw["outbound_auth"] == OAUTH and gw["gateway_arn"] == GW_ARN
@@ -1839,7 +1858,7 @@ def test_fetch_catalog_composes_live_identity_from_the_platform_helpers(monkeypa
         "deepwiki_search",
     ]
     assert cat["skills"][0]["content_digest"] and cat["skills"][0]["object_count"] == 1
-    assert cat["skills"][0]["source_prefix"] == "s3://bucket/skills/meeting-summarizer/1.0.0/"
+    assert cat["skills"][0]["source_prefix"] == "s3://launchpad-artifacts-test/skills/meeting-summarizer/"
     assert cat["resources"]["kb_gateway"] == KB_GATEWAY_LIVE
     assert [k["kb_id"] for k in cat["knowledge_bases"]] == ["KB123ABC"]
     assert cat["resources"]["memory_arn"] == RESOURCES["memory_arn"]

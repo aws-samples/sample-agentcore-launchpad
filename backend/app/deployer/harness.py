@@ -21,6 +21,7 @@ from app.deployer.network import describe as describe_network
 from app.deployer.pipeline import StageContext, StageResult, register_method
 from app.harness_tool_access import gateway_target_selectors, selected_tool_patterns
 from app.models.ledger import Agent
+from app.models.skill_path import COPY
 from app.schemas.agent import (
     DEFAULT_GPT_MAX_TOKENS,
     AgentSpec,
@@ -36,6 +37,7 @@ from app.services import (
     project_memory,
     project_telemetry,
     registry_console,
+    skill_paths,
 )
 from app.services import kb_gateway as kbgw
 from app.services.agentcore import harness as hc
@@ -732,6 +734,10 @@ def _package_assistant_skills(ctx: StageContext, agent: Agent, pin: dict[str, An
         pinned_paths = (pin.get("bindings") or {}).get("skills") or []
         new_spec["skills"] = [copies.get(p, p) for p in pinned_paths]
         row.spec = new_spec
+        bucket = ctx.workspace.resources.get("artifacts_bucket")
+        skill_paths.remember(
+            db, ctx.workspace.id, row.project_id,
+            [skill_paths.parse(uri, bucket).prefix for uri in copies.values()], COPY)
         payload = dict(job.payload)
         payload["assistant"] = {**payload["assistant"], "skill_copies": copies}
         job.payload = payload

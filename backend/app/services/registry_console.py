@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -644,8 +644,10 @@ def _agents_mounting(workspace: WorkspaceContext, s3_path: str) -> list[str]:
     A Harness reads its Skills from S3 at session start, so their files must stay."""
     from app.core.db import SessionLocal
     from app.core.project_scope import project_context
+    from app.services import skill_paths
 
-    want = s3_path.rstrip("/")
+    bucket = workspace.resources.get("artifacts_bucket")
+    want = skill_paths.parse(s3_path, bucket)
     db = SessionLocal()
     try:
         with project_context(None):
@@ -654,7 +656,7 @@ def _agents_mounting(workspace: WorkspaceContext, s3_path: str) -> list[str]:
             ).all()
             return sorted(
                 a.name for a in agents
-                if any(str(p).rstrip("/") == want for p in (a.spec or {}).get("skills") or [])
+                if want in skill_paths.named(a.spec or {}, bucket, on_invalid=lambda exc: None)
             )
     finally:
         db.close()
@@ -1470,6 +1472,33 @@ def attachable_records(
     return {"mcp_servers": mcp_servers, "skills": skills}
 
 
+@dataclass(frozen=True)
+class SkillRecord:
+    record_id: str  # bare, as ownership is kept
+    status: str
+    path: str  # as the record has it, not parsed
+    created_at: datetime | None = None
+
+
+def skill_records(workspace: WorkspaceContext, name: str) -> list[SkillRecord]:
+    """Every Skill record of exactly this name, whatever its status."""
+    client, registry_id = registry_control_client(workspace), _registry_id(workspace)
+    out: list[SkillRecord] = []
+    for summary in reg.find_records(client, registry_id, name, "AGENT_SKILLS"):
+        record = reg.find_record_by_id(client, registry_id, str(summary.get("recordId") or ""))
+        try:
+            definition = json.loads(
+                record["descriptors"]["agentSkills"]["skillDefinition"]["inlineContent"])
+            path = str(definition["path"])
+        except (KeyError, TypeError, ValueError):
+            continue  # deleted meanwhile, or no readable definition
+        created = record.get("createdAt")
+        out.append(SkillRecord(
+            str(record["recordId"]).rsplit("/", 1)[-1], str(record.get("status") or ""), path,
+            created if isinstance(created, datetime) else None))
+    return out
+
+
 def _require_new_name(client: Any, registry_id: str, name: str, kind: str) -> None:
     if reg.find_record(client, registry_id, name, kind):
         raise AppError(
@@ -1561,6 +1590,9 @@ def register_skill_bundle(
         )
 
     s3 = workspace.client("s3")
+    from app.services import skill_paths
+
+    skill_paths.claim(workspace, s3, prefix)
     uploaded: list[str] = []
     try:
         upload_bundle_files(bundle, bucket, prefix, s3, uploaded=uploaded)

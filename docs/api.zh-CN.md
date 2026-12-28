@@ -676,7 +676,7 @@ URL 在保存时和每次发送时都会检查：`alert.webhook_not_https`、
 | 方法 | 路径 | 结果 |
 |---|---|---|
 | `GET` | `/api/knowledge-bases?status=` | 全部 MANAGED 知识库，字段为 `{kb_id, name, description, status, updated_at, data_source_count, attached_agents}`；`status` 是读取后再施加的可选精确匹配过滤（例如 `ACTIVE`） |
-| `POST` | `/api/knowledge-bases` | `202`——`CreateKnowledgeBase`（`{name, description?, source: {mode: "upload"\|"existing", bucket?, prefix?}}`）在知识库仍处于 `CREATING` 时就返回详情，并附 `source_pending`；数据源由后端线程在知识库变为 `ACTIVE` 之后（1.5–3 分钟）在请求之外创建，因此客户端轮询 `GET /{kb_id}` |
+| `POST` | `/api/knowledge-bases` | `202`——`CreateKnowledgeBase`（`{name, description?, source: {mode: "upload"\|"existing", bucket?, prefix?}}`）在知识库仍处于 `CREATING` 时就返回详情，并附 `source_pending`；数据源由后端线程在知识库变为 `ACTIVE` 之后（1.5–3 分钟）在请求之外创建，因此客户端轮询 `GET /{kb_id}`。`mode: "existing"` 使用你自己的存储桶：平台的存储桶返回 `400 kb.platform_bucket`（当前项目的会话输出 `projects/<pid>/` 除外），前缀含 `*`、`?` 或 `${` 时返回 `400 kb.invalid_prefix` |
 | `GET` | `/api/knowledge-bases/{kb_id}` | 详情：状态、ARN、时间戳、`failure_reasons`、`attached_agents`，以及每个数据源的桶/前缀、状态与最近 10 个 ingestion 作业 |
 | `PATCH` | `/api/knowledge-bases/{kb_id}` | `{description}`（≤1000 字符）→ `UpdateKnowledgeBase`，名称、角色与配置原样读回后回传；响应是刷新后的详情 |
 | `DELETE` | `/api/knowledge-bases/{kb_id}?force=` | 依次删除数据源、按知识库的网关 `Retrieve` 目标与按知识库的内联 S3 策略，然后 `DeleteKnowledgeBase`，最后尽力清除制品桶中控制台上传到 `kb/<kb_id>/`（项目知识库还有 `projects/<pid>/kb/<kb_id>/`）下的文件 → `{deleted, kb_id, files_removed}`。指向其他桶的 `existing` 数据源永远不会被动到。知识库仍为 `CREATING` 时在拆除任何资源之前返回 `409 kb.delete_conflict`；仍有 Agent 挂载时返回 `409 kb.has_attached_agents`；`force=true` 会先把它从每个挂载它的 Agent spec 里摘掉（并重新同步 harness 类 Agent 的 agentic 目标） |
@@ -913,6 +913,18 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 画布）在写入任何内容之前返回 `422 agent.studio_retired`，`detail` 为
 `{method, use: ["zip_runtime", "byoc", "harness"]}`。`studio` 仍是所有响应中 `method` 的取值（含 `/v1`），
 其余 Agent 路由对已有的 Studio Agent 照常可用。
+
+`spec.skills` 接受 `GET /api/registry/attachables` 与 `POST /api/agent-skills/import` 返回的 `path`，以及 Agent
+已有的值。创建、重新部署、回滚、转换、`POST /api/runtime-canaries` 与架构助手方案的审批都会检查：
+
+| 错误码 | 状态码 | 何时返回 |
+|---|---|---|
+| `agent.skill_path_invalid` | 422 | 不是本工作区的一个技能：上级目录、通配符、`..`、别的存储桶、其他功能的文件，或含有不该出现在路径里的字符（空格、不可见字符） |
+| `agent.skill_not_found` | 404 | 技能不存在，或属于没有共享给本项目的其他项目 |
+| `agent.skill_other_project` | 409 | 本项目的 Agent 已带有该技能，而 Registry 中它属于其他项目。`detail: {skill}`。移除该条目，或上传一份副本；正在运行的版本不受影响 |
+| `agent.iam_value_invalid` | 422 | spec 中另一个会写入角色策略的值含有 `*`、`?` 或 `${`；由部署作业报告 |
+
+保存的设置中，每个条目都是同一种写法：`s3://<bucket>/<prefix>/`。对 Harness 来说，不是 `s3://` 地址的条目表示 Agent 自己文件系统中的目录，不会带来任何权限；用它创建其他类型的 Agent 返回 `422 agent.skill_path_invalid`。
 
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
@@ -1909,7 +1921,7 @@ created_at, updated_at, role_arn}`；从不返回 `external_id`。删除或清�
 | `GET` | `/api/agents/discovery` | member | project | `{region, runtimes[…], harnesses[…], harness_scan_error}`：Workspace 账号中的 Runtime 与 Harness，被管理的标出管理它的 Agent；其他项目管理的 runtime 只显示“已被管理”。没有 Agent 管理的 runtime 只对持有 `agents.import` 的调用者列出 |
 | `POST` | `/api/agents/discovery/import` | `perm:agents.import` | project | 请求体 `{runtime_ids[], harness_ids[], project_id?}` → 按类型分桶的结果（已导入、已被管理、失败）。导入的 Agent 属于请求所在的业务项目（见下文）。受 prod 保护 |
 | `GET` | `/api/agents/eligible-projects?permission=agents.deploy` | member | workspace | `{projects[{id, name, department_id, department_name, is_workspace_default, is_default}], default_project_allowed}`：调用者持有 `permission`（`agents.deploy` / `agents.import` / `agents.convert`，否则 `422 agent.project_permission_invalid`）的业务项目（`active`、非 `default`、有部门）；管理员看到全部。智能体项目开关打开时（`default_project_allowed: true`，见 `/api/settings/agent-projects`），只要调用者在工作空间的 `default` 项目里持有 `permission`，该项目也会列出（`is_default: true`，`department_id: null`）。供创建表单的项目选择器使用 |
-| `POST` | `/api/agent-skills/import` | `perm:agents.deploy` | project | 请求体 `{staging_id, selections[]}` → 部署向导可挂载的 `{name, path}` 条目（上传到按请求划分的 S3 前缀）。单项失败不中止整批。上传是在别的 Workspace 或项目里检查的时，同样返回 `410 registry.staging_expired`。受 prod 保护 |
+| `POST` | `/api/agent-skills/import` | `perm:agents.deploy` | project | 请求体 `{staging_id, selections[]}` → 部署向导可挂载的 `{name, path}` 条目（上传到按请求划分的 S3 前缀）。上传属于当前项目：只有本项目的 Agent 能使用该 `path`。单项失败不中止整批。上传是在别的 Workspace 或项目里检查的时，同样返回 `410 registry.staging_expired`。受 prod 保护 |
 | `GET` | `/api/agents/{agent_id}/snapshots` | member | project | `{snapshots[…]}`：台账中的 spec 快照，最新在前，不含 spec |
 | `GET` | `/api/agents/{agent_id}/snapshots/{seq}` | member | project | 单个快照，含 `spec` |
 | `GET` | `/api/agents/{agent_id}/snapshots/diff?from_seq=&to_seq=` | member | project | `{from, to, changes[…]}`：两个快照 spec 的字段级差异 |
@@ -1955,7 +1967,7 @@ Workspace 必须绑定了发布包的项目，否则 `404 project.not_found`。
 | `GET` | `/api/release-policies/{workspace_id}` | member | ws | `{workspace_id, tier, policy, effective}`：目标 Workspace 的放行策略 |
 | `GET` | `/api/inbox` | admin | ws | `{items[{key, severity, count, to, sample[]}]}`：待审批账号、即将过期账号、需要处理的 Workspace，以及所选 Workspace 中失败的 Job 与待处理的发布申请 |
 | `GET` | `/api/resource-mappings` | member | project | `{workspace_id, kinds[], mappings[{id, key, kind, name, resource_id, note, scope: project\|workspace, project_id, workspace_id, updated_by, updated_at}]}`：本项目的映射与 Workspace 默认映射 |
-| `PUT` | `/api/resource-mappings/{kind}/{name}?scope=project\|workspace` | `perm:promotion.approve` | project | 请求体 `{resource_id, note?}` → 映射。`scope=project`（默认）写本项目的映射；`scope=workspace` 写所有项目回退使用的默认映射，在多项目 Workspace 中需要管理员（`403 mapping.workspace_scope_forbidden`）。指向其他项目知识库或记忆的 `resource_id` 视为不存在。记入审计 |
+| `PUT` | `/api/resource-mappings/{kind}/{name}?scope=project\|workspace` | `perm:promotion.approve` | project | 请求体 `{resource_id, note?}` → 映射。`scope=project`（默认）写本项目的映射；`scope=workspace` 写所有项目回退使用的默认映射，在多项目 Workspace 中需要管理员（`403 mapping.workspace_scope_forbidden`）。指向其他项目知识库、记忆或技能的 `resource_id` 视为不存在；`skill` 必须是本工作区的一个技能（`422 agent.skill_path_invalid`）。记入审计 |
 | `DELETE` | `/api/resource-mappings/{kind}/{name}?scope=` | `perm:promotion.approve` | project | `{deleted: true, key}`。`404 mapping.not_found` |
 
 ### 分享、评审与渠道链接；`/share` 接口
@@ -2109,7 +2121,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `GET` | `/api/traces/{session_id}?lookback_hours=` | member | project | 会话的 span 链路。在绑定多个项目的 Workspace 中，只能读取当前项目的对话会话（否则 `404 trace.not_found`） |
 | `GET` | `/api/registry/records/search?q=&search_type=&type=` | member | project | `{records[…], search_type, requested_search_type, truncated}`：注册中心检索（`search_type` 默认 `HYBRID`，可选 `SEMANTIC` / `KEYWORD`；`type` 为 `A2A` / `MCP` / `AGENT_SKILLS` 时在服务端筛选，未知类型 → `422 registry.bad_type`）；翻页最多取 100 条；`search_type` 为实际使用的排序方式（不支持语义检索的区域为 KEYWORD）；项目外 Agent 的 A2A 记录被去掉 |
 | `GET` | `/api/registry/attachables?refresh=` | member | project | 创建向导可挂载的已批准 MCP 服务器与技能，按 Workspace 缓存 60 秒 |
-| `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required`；URL 含 `***@` 时返回 `422 registry.hidden_credentials`。响应里 URL 的用户名和密码显示为 `https://***@…` |
+| `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required`；`409 registry.name_exists`，或在其他项目以前同名技能的文件还在时返回 `registry.skill_files_exist`；URL 含 `***@` 时返回 `422 registry.hidden_credentials`。响应里 URL 的用户名和密码显示为 `https://***@…` |
 | `PUT` | `/api/registry/records/{record_id}` | `infra` | project | `{description, url, skill_md, staging_id, index}` 中任意项 → 记录。改内容会递增记录版本；DEPRECATED、A2A 与系统托管的记录不可编辑。`400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`，`410 registry.staging_expired` |
 | `DELETE` | `/api/registry/records/{record_id}` | `infra` | project | `{deleted: true, record_id, files}`。id 不对应任何记录时返回 `404 registry.record_not_found`（先读取记录：`DeleteRegistryRecord` 对这种 id 本身不报错）。对 Skill，`files` = `{status, prefix?, agents?}`：平台写入的 `skills/<name>/` 对象会被删除（`deleted`），除非仍有东西在读取它们：本 hub 中存活的 Agent（`kept_in_use`，见 `agents`），或本 AWS 账号与区域内任何最新配置或端点所用版本挂载了该前缀的 Harness（`kept_in_use`，见 `harnesses`；共用账号的 hub 共用同一个桶；在有限并发下执行 ListHarnesses + GetHarness），或另一条同名记录共用这个前缀（`kept_shared`）；Harness 查询失败（权限不足、限流）时文件保留（`kept_unverified`，见 `reason`）；bundle 不是平台写入的为 `not_platform`，清理失败为 `failed`（两种情况下记录都已删除）。其他类型的记录为 `null` |
 | `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → 记录：重新获取 git 或 URL 来源的技能并递增版本。`400 registry.not_reimportable`，`422 registry.skill_invalid` / `registry.source_credentials_removed`（URL 需要密码，而密码不会保存），`503 registry.git_proxy_invalid` |
