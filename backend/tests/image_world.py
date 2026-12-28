@@ -158,9 +158,14 @@ class FakeControl:
     def update_agent_runtime(self, agentRuntimeId: str, **kwargs: Any) -> dict[str, Any]:
         runtime = self.runtimes[agentRuntimeId]
         version = str(len(runtime["versions"]) + 1)
-        runtime["versions"][version] = kwargs
+        before = runtime["versions"][str(len(runtime["versions"]))]
+        # AgentCore keeps the platform version when an update leaves it out
+        runtime["versions"][version] = {
+            **{k: before[k] for k in ("platformVersion",) if k in before}, **kwargs}
         runtime["endpoints"]["DEFAULT"] = version
         self._note(kwargs)
+        if self.on_start is not None:
+            self.on_start(self._answer(agentRuntimeId, version))
         return self._answer(agentRuntimeId, version)
 
     def _note(self, kwargs: dict[str, Any]) -> None:
@@ -179,6 +184,11 @@ class FakeControl:
             raise client_error("ThrottlingException", operation="GetAgentRuntime")
         latest = str(len(self.runtimes[agentRuntimeId]["versions"]))
         return self._answer(agentRuntimeId, agentRuntimeVersion or latest)
+
+    def list_agent_runtimes(self, **_: Any) -> dict[str, Any]:
+        return {"agentRuntimes": [
+            {"agentRuntimeId": i, "agentRuntimeName": i.rpartition("-")[0]}
+            for i in self.runtimes]}
 
     def list_agent_runtime_endpoints(self, agentRuntimeId: str, **_: Any) -> dict[str, Any]:
         if self.fail_reads:

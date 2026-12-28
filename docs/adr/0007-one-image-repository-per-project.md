@@ -7,7 +7,8 @@ Deploying only a project's own images (`services/agent_images.py`) does not chan
 
 Each project gets `launchpad-agents/<project>`, and each of the platform's runtimes that runs
 other people's code gets `launchpad-agents/platform/<runtime>`. A role is granted the
-repository of the version being deployed and of the versions its endpoints serve, nothing else.
+repository of the version being deployed, of the versions its endpoints serve and of the one a
+rollback goes to next, nothing else.
 A workspace is switched over by an operator, step by step
 (`backend/scripts/scope_agent_images.py`); isolated projects already had such a repository.
 
@@ -43,7 +44,12 @@ A workspace is switched over by an operator, step by step
 
 - Agents of one project can still read each other's images.
 - The shared repository stays readable for a role until none of its endpoints serves a version
-  from there. A `live` endpoint keeps it until the release is signed.
+  from there and the last release cannot be taken back to one. A `live` endpoint keeps it until
+  the release is signed, a rollback target until the release after that. Going back further
+  opens the role, and the boundary of an isolated project, before the endpoint moves.
+- The script that narrows the Skill Lab worker ([ADR-0006](0006-skill-lab-sandboxes-are-scoped-by-session-id.md))
+  and this one write the same role. Each changes only its part: this one the repositories, that
+  one takes them from the resource map, also when it puts a saved policy back.
 - An agent on the shared execution role is not covered; `migrate_agent_roles.py` comes first.
 - An image that is brought from the shared repository is copied into the project's. Otherwise
   naming one's own old image would be a way to be granted the whole repository.

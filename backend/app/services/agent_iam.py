@@ -169,6 +169,8 @@ def _with_image_repositories(
     versions from now on (`_leave_role`)."""
     if not (pulls_image(spec) or spec.method == "byoc"):
         return ctx
+    from app.services import project_storage
+
     found = []
     if agent.resource_id:
         from app.services import agent_images
@@ -191,6 +193,10 @@ def _with_image_repositories(
     serving = tuple(dict.fromkeys(
         _repository_arn(ctx, ref) for ref in found
         if (ref.account_id, ref.region) == (ctx.account_id, ctx.region)))
+    shared = project_storage.shared_repo(workspace)
+    if any(ref.repository == shared for ref in found):
+        # the boundary is written after this, and must not be without it
+        project_storage.mark_shared_left(str(agent.project_id), workspace.id, False)
     return replace(ctx, serving_ecr_repo_arns=serving,
                    image_repo_arn=_repository_arn(ctx, image) if image else "")
 
@@ -263,7 +269,7 @@ def allow_version(
     role of their own that has it."""
     if not agent.resource_id or getattr(agent, "system_key", None):
         return False
-    from app.services import agent_images
+    from app.services import agent_images, image_repositories, project_iam, project_storage
 
     try:
         detail = _version_detail(control, agent, version)
@@ -285,6 +291,10 @@ def allow_version(
                 bool(_memories_of_another_project(workspace, [memory_id], agent.project_id)))
         if not needs:
             return False
+        if ref is not None and ref.repository == project_storage.shared_repo(workspace) and (
+                project_iam.has_left_shared_images(str(agent.project_id), workspace.id)):
+            image_repositories.set_boundary(workspace, str(agent.project_id), shared=True,
+                                            log=logger.info)
         iam = workspace.client("iam")
         documents = {name: iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
                      for name in iam.list_role_policies(RoleName=role)["PolicyNames"]}

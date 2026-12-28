@@ -8,17 +8,23 @@ Usage (from backend/):
     uv run python scripts/scope_agent_images.py [--workspace <id>] --restore
 
 Without an option it changes nothing: it prints where the workspace is, what every agent that
-runs an image needs, and what stands in the way. The others CHANGE AWS, one step each:
+runs an image still needs, and what stands in the way. The others CHANGE AWS, one step each:
 
     --apply      creates one ECR repository per project and sends new builds there. Agents
-                 that run are not touched; deploy each listed one again afterwards
-    --narrow     takes the shared repository from the roles of agents that no longer use it
+                 that run are not touched; deploy each listed one again afterwards. Stops
+                 when the build role cannot be updated; add --build-role-checked if it may
+                 push to the new repositories already
+    --narrow     takes the shared repository from the roles of agents that neither run a
+                 version from there nor can be rolled back to one
     --platform   moves the image of the Skill Lab worker or the coding runtime to a
-                 repository of its own, and updates that runtime (a few minutes)
+                 repository of its own, and updates that runtime (a few minutes). Its role
+                 keeps everything else it has: this script never narrows or widens what a
+                 Skill Lab worker reaches, see scope_skill_lab_worker.py
     --restore    back to the shared repository; always do it before going back to an older
-                 version
+                 version, and deploy the agents it lists again before that
 
-Every step can be run again after an interruption. No image and no repository is deleted.
+Every step can be run again after an interruption or a failure, and completes what is missing.
+No image and no repository is deleted.
 
 Exit status: 0 nothing left to do, 1 something is left, stands in the way or failed,
 2 unknown workspace.
@@ -39,8 +45,8 @@ Before --apply, make sure that
 Costs: ECR has no charge per repository. An image layer is stored once per repository, so the
 base layers of each project's images are stored again ($0.10 per GB-month in most Regions),
 and the images in the shared repository stay until an administrator deletes them. Delete them
-only when no agent is listed as `deploy` any more: AgentCore pulls an image again whenever it
-starts a version."""
+only when no agent is listed any more: AgentCore pulls an image again whenever it starts a
+version, also for a rollback."""
 
 
 def _show(workspace) -> int:
@@ -77,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--platform", choices=("skill-lab", "coding"),
                         help="move one of the platform's own runtimes")
     action.add_argument("--restore", action="store_true", help="back to the shared repository")
+    parser.add_argument("--build-role-checked", action="store_true",
+                        help="with --apply: CodeBuild may push to the new repositories already")
     args = parser.parse_args(argv)
 
     # app imports after argparse, so --help works without config or AWS
@@ -91,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if args.apply:
-            repos.enable(workspace, print)
+            repos.enable(workspace, print, build_role_checked=args.build_role_checked)
         elif args.narrow:
             repos.narrow(workspace, print)
         elif args.platform:
@@ -101,8 +109,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise repos.RepositoryError("this workspace does not have that runtime")
             repos.move_platform(workspace, key, print)
         elif args.restore:
-            repos.restore(workspace, print)
-            return 0
+            left = repos.restore(workspace, print)
+            for agent_id in left:
+                print(f"  agent {agent_id}: deploy it again with THIS version, and sign the "
+                      "release if it has a gate, before going back to an older one")
+            return 1 if left else 0
         return _show(workspace)
     except Exception as exc:  # noqa: BLE001 — an operator reads this, not a traceback
         print(f"FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)

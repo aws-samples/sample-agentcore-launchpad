@@ -167,6 +167,24 @@ def ensure_build_repo(workspace: Any, project_id: str | None, log: Any) -> str:
     return ecr_repo(workspace, project_id)
 
 
+def mark_shared_left(project_id: str, workspace_id: str, left: bool) -> None:
+    """Whether the project's boundary is without the shared repository
+    (`image_repositories.set_boundary`)."""
+    from app.core.db import SessionLocal
+    from app.models.project_isolation import ProjectResource
+
+    db = SessionLocal()
+    try:
+        row = db.get(ProjectResource, (project_id, workspace_id, KIND_ECR_REPO))
+        if row is None:
+            return
+        detail = {k: v for k, v in (row.detail or {}).items() if k != "shared_left"}
+        row.detail = {**detail, "shared_left": True} if left else detail
+        db.commit()
+    finally:
+        db.close()
+
+
 def make_repository(
     workspace: WorkspaceContext, name: str, tags: dict[str, str], log: Any,
 ) -> dict[str, Any]:

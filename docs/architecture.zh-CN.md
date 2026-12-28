@@ -623,8 +623,8 @@ V2 和 V3 的 Agent 详情都会显示存储的平台版本，V1 会标注"即�
 **每个项目一个镜像库。** 以上管的是能部署什么。运行中的 Agent 能读到什么，取决于它的角色：AgentCore 用 Agent 自己的执行角色拉镜像，而 ECR 只能按镜像库授权，不能按标签。只要各项目共用 `launchpad-agents`，能拉其中一个镜像的角色就能拉全部。`services/image_repositories.py` 可以把一个工作区分步切换过去，由运维人员执行（`backend/scripts/scope_agent_images.py`；见 [upgrade.zh-CN.md](upgrade.zh-CN.md) 的“每个项目一个镜像库”和 [ADR-0007](adr/0007-one-image-repository-per-project.md)）：
 
 - 资源表里写入 `image_repositories: per_project`。之后构建、发布和自带镜像都进入 `launchpad-agents/<project>`，该镜像库在项目第一次构建时创建。仍在共享镜像库里的自带镜像会按摘要复制一份，并从副本部署，所以填写这样的地址不会让角色得到共享镜像库。
-- 角色得到的是正在部署的版本所用的镜像库，以及各端点仍在服务的版本所用的镜像库（`agent_iam._with_image_repositories`）。因此共享镜像库会在再下一次部署时自动去掉，也可以用 `--narrow` 立即去掉。隔离项目的权限边界会在项目内没有 Agent 需要它之后跟着收窄。
-- Skill Lab worker 和编码 Runtime 也在运行别人的代码，它们的角色同样能拉镜像。它们会移到 `launchpad-agents/platform/…`（`--platform`）。
+- 角色得到的是正在部署的版本所用的镜像库，以及正在服务的版本和下一次回滚会回到的版本所用的镜像库（`agent_iam._with_image_repositories`）。因此共享镜像库迟早会自动去掉；一旦没有这样的版本，也可以用 `--narrow` 立即去掉。隔离项目的权限边界会在项目内没有 Agent 需要它之后跟着收窄。
+- Skill Lab worker 和编码 Runtime 也在运行别人的代码，它们的角色同样能拉镜像。它们会移到 `launchpad-agents/platform/…`（`--platform`），角色里只改镜像库这一项。
 
 **安全模型。** 开发者无需任何 IAM:他们把 zip 交给持有 `perm:agents.deploy`
 控制台权限的人(上传接口使用同一权限)。每个 Agent 拥有独立的最小权限执行角色

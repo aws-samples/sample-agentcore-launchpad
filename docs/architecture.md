@@ -1021,12 +1021,13 @@ project"; [ADR-0007](adr/0007-one-image-repository-per-project.md)):
   then go to `launchpad-agents/<project>`, made with the project's first build. A brought image
   that is still in the shared repository is copied, by digest, and deployed from the copy, so
   naming one does not give the role that repository.
-- A role gets the repository of the version being deployed and those of the versions its
-  endpoints serve (`agent_iam._with_image_repositories`), so the shared one drops out by
-  itself with the deploy after next, or at once with `--narrow`. The boundary of an isolated
-  project follows when none of its agents needs it.
+- A role gets the repository of the version being deployed and those of the versions that serve
+  or that a rollback goes to (`agent_iam._with_image_repositories`), so the shared one drops out
+  by itself in time, or with `--narrow` as soon as no such version is in it. The boundary of an
+  isolated project follows when none of its agents needs it.
 - The Skill Lab worker and the coding runtime run other people's code with roles that pull
-  images as well. They move to `launchpad-agents/platform/…` (`--platform`).
+  images as well. They move to `launchpad-agents/platform/…` (`--platform`), which changes the
+  repositories in their roles and nothing else.
 
 **Telemetry.** Observability and evaluation read the spans an agent exports to
 `aws/spans`, which AgentCore Runtime does only under the ADOT

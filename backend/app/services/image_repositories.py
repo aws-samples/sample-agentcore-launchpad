@@ -15,28 +15,31 @@ The steps, each of which can be run again and leaves every agent running:
    and from the shared one only while an endpoint still serves a version from there
    (`agent_iam._with_image_repositories`).
 3. `narrow` takes the shared repository from the roles that no longer need it, without a
-   deploy, and from the boundary of an isolated project none of whose agents does.
-4. `move_platform` moves one of the platform's own runtimes.
+   deploy, and from the boundary of an isolated project none of whose agents does. A version
+   the release gate can still roll back to needs it as much as one that serves.
+4. `move_platform` moves one of the platform's own runtimes. In its role it changes the
+   statement for pulling images and nothing else: what a Skill Lab worker reaches is up to
+   `skill_lab.worker_scope`, which in turn leaves the repositories to the resource map.
 
-`restore` turns new builds back to the shared repository. Nothing here deletes an image or a
-repository. Run by an operator through `backend/scripts/scope_agent_images.py`; nothing in
-the platform calls it.
+`restore` turns new builds back to the shared repository. It does every step again each time,
+and fails when one did. Nothing here deletes an image or a repository. Run by an operator
+through `backend/scripts/scope_agent_images.py`; the platform itself only calls `set_boundary`,
+to open a boundary for a version that is needed again.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlalchemy import select
 
+from app.core import ecr_images
 from app.core.db import SessionLocal
 from app.core.project_scope import project_context
 from app.models.ledger import Agent, Job
-from app.models.project_isolation import KIND_ECR_REPO, ProjectResource
-from app.schemas.agent import AgentSpec
 from app.services import agent_iam, agent_images, project_storage
 from app.services.agentcore.client import control_client
 from app.services.project_storage import (
@@ -46,21 +49,25 @@ from app.services.project_storage import (
     PLATFORM_REPOS,
     SKILL_LAB_REPO,
 )
-from app.services.runtime_discovery import DISCOVERED_METHOD
 from app.services.workspace import WorkspaceContext, merge_workspace_resources
 
 Log = Callable[[str], None]
 
 # what `agents` finds
-OWN = "own"  # pulls from its project's repositories only
-NARROW = "narrow"  # no version in use is in the shared repository, but the role reaches it
-DEPLOY = "deploy"  # an endpoint serves a version from the shared repository
+# "another repository": of the platform and not the project's own, so the shared one, or,
+# from before that was refused, another project's
+OWN = "own"  # pulls from its project's repository only
+NARROW = "narrow"  # no version in use is in another repository, but the role reaches one
+DEPLOY = "deploy"  # an endpoint serves a version from another repository
+ROLLBACK = "rollback"  # only a version a rollback goes to is in another repository
 SHARED_ROLE = "shared_role"  # runs with the workspace's shared execution role
 UNREADABLE = "unreadable"
 STATES = {
     OWN: "done",
     NARROW: "its role can be narrowed: --narrow",
     DEPLOY: "deploy it again; with a release gate, sign the release as well",
+    ROLLBACK: "the version a rollback goes to is still in the shared repository: done with the "
+              "release after this one",
     SHARED_ROLE: "it has no role of its own: see scripts/migrate_agent_roles.py first",
     UNREADABLE: "its runtime or role could not be read: run this again, or deploy it twice",
 }
@@ -88,25 +95,18 @@ def _projects(workspace: WorkspaceContext) -> list[str]:
 
 
 def _image_agents(workspace: WorkspaceContext) -> list[Agent]:
-    """The live agents whose runtime is started from an image."""
+    """The live agents whose runtime can have a version that was started from an image."""
     db = SessionLocal()
     try:
         with project_context(None):
             rows = list(db.scalars(select(Agent).where(
                 Agent.workspace_id == workspace.id, Agent.status != "deleted",
-                Agent.method != DISCOVERED_METHOD, Agent.resource_id.is_not(None),
+                Agent.resource_id.is_not(None),
                 Agent.method.in_(("container", "byoc"))).order_by(Agent.id)))
             db.expunge_all()
+            return rows
     finally:
         db.close()
-    return [row for row in rows if _pulls_image(row)]
-
-
-def _pulls_image(agent: Agent) -> bool:
-    try:
-        return agent_iam.pulls_image(AgentSpec(**(agent.spec or {})))
-    except ValueError:  # settings an older version accepted: its runtime tells
-        return True
 
 
 def _pull_statements(iam: Any, role: str) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
@@ -127,22 +127,34 @@ def _resources(statement: dict[str, Any]) -> list[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
+def _another_repository(workspace: WorkspaceContext, project_id: str | None, name: str) -> bool:
+    ref = ecr_images.ImageRef(workspace.account_id, workspace.region, name)
+    return agent_images.in_platform_repository(workspace, ref) and (
+        name != project_storage.project_repo_name(workspace, str(project_id)))
+
+
 def agent_state(workspace: WorkspaceContext, agent: Agent) -> str:
-    shared = project_storage.shared_repo(workspace)
-    role = agent_iam.role_name_for(agent.name, agent.id)
+    role = agent_iam.role_name_of(agent)
+
+    def another(repositories: Any) -> bool:
+        return any(_another_repository(workspace, agent.project_id, r) for r in repositories)
+
     try:
-        runtime_role = str(control_client(workspace).get_agent_runtime(
+        control = control_client(workspace)
+        runtime_role = str(control.get_agent_runtime(
             agentRuntimeId=agent.resource_id).get("roleArn") or "")
         if runtime_role.rsplit("/", 1)[-1] != role:
             return SHARED_ROLE
-        if any(ref.repository == shared for ref in agent_images.in_use(
-                control_client(workspace), agent.resource_id)):
+        if another(ref.repository for ref in agent_images.in_use(control, agent.resource_id)):
             return DEPLOY
+        if another(ref.repository for ref in agent_images.in_use(
+                control, agent.resource_id, *agent_images.rollback_versions(agent))):
+            return ROLLBACK
         granted = [_repository(arn) for *_, statement in _pull_statements(
             workspace.client("iam"), role) for arn in _resources(statement)]
     except Exception:  # noqa: BLE001 — a state of its own, listed for the operator
         return UNREADABLE
-    return NARROW if shared in granted else OWN
+    return NARROW if another(granted) else OWN
 
 
 def agents(workspace: WorkspaceContext) -> list[AgentState]:
@@ -188,15 +200,24 @@ def _may_push(workspace: WorkspaceContext, repository: str) -> None:
             "stack (infra/spoke/) first. Nothing was switched over") from exc
 
 
-def enable(workspace: WorkspaceContext, log: Log) -> None:
-    """Step 1. The switch is the last thing written: until then builds go on as before."""
+def enable(
+    workspace: WorkspaceContext, log: Log, *, build_role_checked: bool = False,
+) -> None:
+    """Step 1. The switch is the last thing written: until then builds go on as before.
+    ``build_role_checked``: the operator says that CodeBuild may push to the repositories of
+    the projects, although its role could not be updated from here."""
     from app.services import workspace_bootstrap
     from app.services.project_telemetry import project_tags
 
     _require_no_blockers(workspace)
     if not workspace_bootstrap.ensure_codebuild_project_repos(workspace, log):
-        log("the build role could not be updated. A stack deployed by the CDK of this version "
-            "has the permission already; otherwise the next build says so")
+        if not build_role_checked:
+            raise RepositoryError(
+                "the build role could not be updated, so image builds might fail afterwards. "
+                "Nothing was switched over. If the role allows pushing to "
+                f"{project_storage.shared_repo(workspace)}/* already, as one deployed by the CDK "
+                "stack of this version does, add --build-role-checked")
+        log("the build role was not updated; going on, because it was checked")
     names = []
     for project_id in _projects(workspace):
         name = project_storage.project_repo_name(workspace, project_id)
@@ -213,10 +234,10 @@ def enable(workspace: WorkspaceContext, log: Log) -> None:
 
 
 def _narrow_agent(workspace: WorkspaceContext, agent: Agent, log: Log) -> None:
-    iam, role = workspace.client("iam"), agent_iam.role_name_for(agent.name, agent.id)
-    shared = project_storage.shared_repo(workspace)
+    iam, role = workspace.client("iam"), agent_iam.role_name_of(agent)
     for name, document, statement in _pull_statements(iam, role):
-        kept = [arn for arn in _resources(statement) if _repository(arn) != shared]
+        kept = [arn for arn in _resources(statement) if not _another_repository(
+            workspace, agent.project_id, _repository(arn))]
         if not kept:
             log(f"agent {agent.id}: its role pulls from the shared repository only, so it is "
                 "left as it is — deploy it again")
@@ -244,23 +265,29 @@ def narrow(workspace: WorkspaceContext, log: Log) -> list[AgentState]:
     return states
 
 
-def _leave_shared(workspace: WorkspaceContext, project_id: str, log: Log) -> None:
+def set_boundary(
+    workspace: WorkspaceContext, project_id: str, *, shared: bool, log: Log,
+) -> bool:
+    """Whether the project's images may still be in the shared repository: in the boundary of
+    an isolated project first, then in the ledger, so that a failed write is tried again.
+    Opening is never skipped: the ledger may not know that the boundary was closed. False
+    when there was nothing to close."""
     from app.services import project_iam
 
-    db = SessionLocal()
-    try:
-        row = db.get(ProjectResource, (project_id, workspace.id, KIND_ECR_REPO))
-        if row is None or (row.detail or {}).get("shared_left"):
-            return
-        row.detail = {**(row.detail or {}), "shared_left": True}
-        db.commit()
-    finally:
-        db.close()
+    if not shared and project_iam.has_left_shared_images(project_id, workspace.id):
+        return False
     if project_iam.isolated_project(project_id):
         project_iam.ensure_boundary_policy(
-            workspace.client("iam"), project_iam.inputs_for(project_id, workspace),
+            workspace.client("iam"),
+            replace(project_iam.inputs_for(project_id, workspace), shared_images=shared),
             workspace.id, log)
-    log(f"project {project_id}: none of its agents uses the shared repository any more")
+    project_storage.mark_shared_left(project_id, workspace.id, not shared)
+    return True
+
+
+def _leave_shared(workspace: WorkspaceContext, project_id: str, log: Log) -> None:
+    if set_boundary(workspace, project_id, shared=False, log=log):
+        log(f"project {project_id}: none of its agents uses the shared repository any more")
 
 
 # ── the platform's own runtimes ──────────────────────────────────────────────
@@ -269,39 +296,17 @@ _IMAGE_KEYS = {
     SKILL_LAB_REPO: ("skill_lab_worker_image_tag", "skill_lab_worker_image_digest"),
     CODING_REPO: ("coding_runtime_image_tag", "coding_runtime_image_digest"),
 }
+_RUNTIME_KEYS = {SKILL_LAB_REPO: "skill_lab_worker_runtime_id",
+                 CODING_REPO: "coding_runtime_id"}
 
 
 def installed(workspace: WorkspaceContext) -> list[str]:
     """The platform runtimes this workspace has."""
-    return [key for key, (_, digest) in _IMAGE_KEYS.items() if workspace.resources.get(digest)]
+    return [key for key, runtime in _RUNTIME_KEYS.items() if workspace.resources.get(runtime)]
 
 
 def moved(workspace: WorkspaceContext, key: str) -> bool:
     return bool(workspace.resources.get(key)) and not workspace.resources.get(f"{key}_from")
-
-
-def _reconcile(workspace: WorkspaceContext, key: str, log: Log) -> None:
-    """Role, image and runtime as the bootstrap writes them, from the resource map."""
-    if key == SKILL_LAB_REPO:
-        from app.skill_lab import infra as skill_lab
-
-        values = skill_lab.ensure_skill_lab_worker(workspace, workspace.id, log)
-    else:
-        from app.coding import infra as coding
-
-        values = coding.ensure_coding_runtime(
-            workspace, workspace.id, lambda stage, message: log(f"{stage}: {message}"))
-    merge_workspace_resources(workspace, values)
-
-
-def _current_tag(key: str) -> str:
-    if key == SKILL_LAB_REPO:
-        from app.skill_lab import worker_build
-
-        return worker_build.image_tag()
-    from app.coding import image_build
-
-    return image_build.image_tag()
 
 
 def _require_idle(workspace: WorkspaceContext, key: str) -> None:
@@ -321,23 +326,73 @@ def _require_idle(workspace: WorkspaceContext, key: str) -> None:
         db.close()
 
 
+def _set_pull(
+    workspace: WorkspaceContext, role: str, repositories: list[str], log: Log,
+) -> None:
+    """The repositories a platform runtime's role pulls from. Only that statement: the role
+    may be narrowed or not, and stays so."""
+    iam = workspace.client("iam")
+    found = _pull_statements(iam, role)
+    if len(found) != 1:
+        raise RepositoryError(f"role {role} has {len(found)} statements for pulling images, not "
+                              "one: it was edited by hand. Nothing was changed")
+    ((name, document, statement),) = found
+    before = _resources(statement)
+    prefix = before[0].partition(":repository/")[0]
+    after = [f"{prefix}:repository/{repository}" for repository in repositories]
+    if before != after:
+        statement["Resource"] = after if len(after) > 1 else after[0]
+        iam.put_role_policy(RoleName=role, PolicyName=name, PolicyDocument=json.dumps(document))
+        log(f"role {role} pulls from {', '.join(repositories)}")
+
+
+def _update_image(
+    workspace: WorkspaceContext, key: str, detail: dict[str, Any], uri: str, log: Log,
+) -> None:
+    """The runtime as it is, with this image."""
+    role = str(detail["roleArn"])
+    if key == SKILL_LAB_REPO:
+        from app.skill_lab import infra as skill_lab
+
+        skill_lab.ensure_worker_runtime(workspace, image_uri=uri, role_arn=role, log=log)
+    else:
+        from app.coding import infra as coding
+
+        coding.ensure_runtime(workspace, image_uri=uri, role_arn=role, log=log,
+                              environment=dict(detail.get("environmentVariables") or {}))
+
+
 def _move(workspace: WorkspaceContext, key: str, target: str | None, log: Log) -> None:
     from app.services import artifact_copy
+    from app.services.agentcore import runtime as rt
 
     _require_idle(workspace, key)
-    source = project_storage.platform_repo(workspace, key)
     into = target or project_storage.shared_repo(workspace)
-    tag, digest = (str(workspace.resources.get(k) or "") for k in _IMAGE_KEYS[key])
-    if source != into:
-        ecr = workspace.client("ecr")
+    detail = rt.get_runtime(control_client(workspace),
+                            str(workspace.resources[_RUNTIME_KEYS[key]]))
+    image = ecr_images.parse(((detail.get("agentRuntimeArtifact") or {}).get(
+        "containerConfiguration") or {}).get("containerUri"))
+    if image is None or image.digest is None:
+        raise RepositoryError("the runtime does not run an image by digest: run the bootstrap "
+                              "(Skill Lab) or Repair (coding runtime) first")
+    role = str(detail.get("roleArn") or "").rsplit("/", 1)[-1]
+    # where the running version and, after an interruption, the resource map have it
+    others = [r for r in dict.fromkeys(
+        [image.repository, *project_storage.platform_repos(workspace, key)]) if r != into]
+    if image.repository != into:
+        ecr, (tag, digest) = workspace.client("ecr"), (
+            str(workspace.resources.get(k) or "") for k in _IMAGE_KEYS[key])
         status = artifact_copy.copy_image(
-            ecr, ecr, src_repo=source, dst_repo=into, digest=digest, tag=tag)
-        log(f"image {digest[:19]}… {status} in {into}")
-        # from here the role pulls from both, so the running version keeps starting
-        merge_workspace_resources(workspace, {key: target, f"{key}_from": source})
-    _reconcile(workspace, key, log)
+            ecr, ecr, src_repo=image.repository, dst_repo=into, digest=image.digest,
+            tag=tag if digest == image.digest else f"moved-{image.digest[7:19]}")
+        log(f"image {image.digest[:19]}… {status} in {into}")
+    # from here the role pulls from both, so the running version keeps starting
+    _set_pull(workspace, role, [into, *others], log)
+    merge_workspace_resources(workspace, {key: target,
+                                          f"{key}_from": others[0] if others else None})
+    _update_image(workspace, key, detail, replace(image, repository=into).uri, log)
+    _set_pull(workspace, role, [into], log)
     merge_workspace_resources(workspace, {f"{key}_from": None})
-    _reconcile(workspace, key, log)  # and now from its own only
 
 
 def move_platform(workspace: WorkspaceContext, key: str, log: Log) -> None:
@@ -347,10 +402,7 @@ def move_platform(workspace: WorkspaceContext, key: str, log: Log) -> None:
     from app.services.project_telemetry import project_tags
 
     _require_no_blockers(workspace)
-    if workspace.resources.get(_IMAGE_KEYS[key][0]) != _current_tag(key):
-        raise RepositoryError(
-            "the runtime does not run the image of this version: run the bootstrap (Skill Lab) "
-            "or Repair (coding runtime) first, so that the move changes nothing else")
+    _require_idle(workspace, key)
     name = f"{project_storage.shared_repo(workspace)}/{PLATFORM_REPOS[key]}"
     project_storage.make_repository(
         workspace, name, project_tags(PLATFORM_PROJECT, workspace_id=workspace.id), log)
@@ -358,46 +410,67 @@ def move_platform(workspace: WorkspaceContext, key: str, log: Log) -> None:
     log(f"done: this runtime pulls from {name} only")
 
 
-def restore(workspace: WorkspaceContext, log: Log) -> None:
+# ── the way back ─────────────────────────────────────────────────────────────
+
+
+def _reopen_role(workspace: WorkspaceContext, agent: Agent, log: Log) -> None:
+    iam, shared = workspace.client("iam"), project_storage.shared_repo(workspace)
+    role = agent_iam.role_name_of(agent)
+    if agent_state(workspace, agent) == SHARED_ROLE:
+        return
+    for name, document, statement in _pull_statements(iam, role):
+        arns = _resources(statement)
+        if any(_repository(arn) == shared for arn in arns):
+            continue
+        prefix = arns[0].partition(":repository/")[0]
+        statement["Resource"] = [*arns, f"{prefix}:repository/{shared}"]
+        iam.put_role_policy(RoleName=role, PolicyName=name, PolicyDocument=json.dumps(document))
+        log(f"agent {agent.id}: its role pulls from the shared repository again")
+
+
+def restore(workspace: WorkspaceContext, log: Log) -> list[str]:
     """Back to the shared repository, before going back to an older version: new builds go
-    there, the platform's runtimes too, and every role may pull from it again."""
+    there, the platform's runtimes too, and every role and boundary may pull from it again.
+    Every step is done each time, so running it again completes what failed. Returns the
+    agents that still run a version from their project's repository: an older version writes
+    roles without it, so they are deployed again with this version first."""
     _require_no_blockers(workspace)
+    merge_workspace_resources(workspace, {KEY_MODE: None})
+    failed: list[str] = []
+
+    def attempt(what: str, step: Callable[[], Any]) -> None:
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 — the others still get theirs
+            message = str(exc) if isinstance(exc, RepositoryError) else agent_images.error_code(exc)
+            log(f"FAILED {what}: {message}")
+            failed.append(what)
+
     for key in installed(workspace):
         if workspace.resources.get(key) or workspace.resources.get(f"{key}_from"):
-            _move(workspace, key, None, log)
-    merge_workspace_resources(workspace, {KEY_MODE: None})
-    iam, shared = workspace.client("iam"), project_storage.shared_repo(workspace)
-    for agent in _image_agents(workspace):
-        role = agent_iam.role_name_for(agent.name, agent.id)
-        try:
-            for name, document, statement in _pull_statements(iam, role):
-                arns = _resources(statement)
-                if any(_repository(arn).startswith(f"{shared}/") for arn in arns) and not any(
-                        _repository(arn) == shared for arn in arns):
-                    prefix = arns[0].partition(":repository/")[0]
-                    statement["Resource"] = [*arns, f"{prefix}:repository/{shared}"]
-                    iam.put_role_policy(RoleName=role, PolicyName=name,
-                                        PolicyDocument=json.dumps(document))
-        except Exception as exc:  # noqa: BLE001 — the others still get theirs
-            log(f"agent {agent.id}: its role was left as it is ({agent_images.error_code(exc)})")
-    from app.services import project_iam
+            attempt(PLATFORM_REPOS[key], lambda key=key: _move(workspace, key, None, log))
+    for project_id in _projects(workspace):
+        attempt(f"the boundary of project {project_id}", lambda project_id=project_id:
+                set_boundary(workspace, project_id, shared=True, log=log))
+    found = _image_agents(workspace)
+    for agent in found:
+        attempt(f"the role of agent {agent.id}",
+                lambda agent=agent: _reopen_role(workspace, agent, log))
+    if failed:
+        raise RepositoryError(
+            f"new builds go to the shared repository again, but {len(failed)} step(s) failed: "
+            + "; ".join(failed) + ". Do not go back to an older version yet: run --restore again")
+    log("done: new builds, roles and the platform's runtimes use the shared repository again")
+    return [agent.id for agent in found if _runs_from_its_projects(workspace, agent)]
 
-    reopened = []
-    db = SessionLocal()
+
+def _runs_from_its_projects(workspace: WorkspaceContext, agent: Agent) -> bool:
+    if project_storage.isolated(agent.project_id):
+        return False  # an older version knows the repository of an isolated project
+    own = project_storage.project_repo_name(workspace, str(agent.project_id))
     try:
-        with project_context(None):
-            for row in db.scalars(select(ProjectResource).where(
-                    ProjectResource.workspace_id == workspace.id,
-                    ProjectResource.kind == KIND_ECR_REPO)):
-                if (row.detail or {}).get("shared_left"):
-                    row.detail = {k: v for k, v in row.detail.items() if k != "shared_left"}
-                    reopened.append(row.project_id)
-            db.commit()
-    finally:
-        db.close()
-    for project_id in reopened:
-        if project_iam.isolated_project(project_id):
-            project_iam.ensure_boundary_policy(
-                iam, project_iam.inputs_for(project_id, workspace), workspace.id, log)
-    log("done: new builds go to the shared repository. Agents that run a version from their "
-        "project's repository keep it; deploy them again with the older version")
+        return any(ref.repository == own for ref in agent_images.in_use(
+            control_client(workspace), agent.resource_id,
+            *agent_images.rollback_versions(agent)))
+    except Exception:  # noqa: BLE001 — listed, so that somebody looks
+        return True
