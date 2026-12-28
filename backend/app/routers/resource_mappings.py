@@ -22,7 +22,7 @@ from app.core.project_scope import current_project, project_context
 from app.models.ledger import ManagedMemory, ReleaseBundle
 from app.routers.auth import Identity, current_identity
 from app.routers.workspaces import WorkspaceScope, authorized_workspace, require_workspace
-from app.services import access, agent_access
+from app.services import access, agent_access, studio_agents
 from app.services import promotion as promotion_service
 from app.services import resource_mapping as mapping_service
 from app.services.audit import record_audit_event
@@ -184,5 +184,5 @@ def bundle_resolution(
         "complete": resolution.complete,
         "resolved": resolution.resolved,
         "unmapped": resolution.unmapped,
-        "spec": url_credentials.mask_spec(resolution.spec),
+        "spec": studio_agents.hide_keys(url_credentials.mask_spec(resolution.spec)),
     }

@@ -2409,6 +2409,8 @@
     "agent.not_studio": "只有用 Strands Studio 画布创建的智能体才能这样重新部署。",
     "agent.stored_spec_invalid": "这个智能体保存的设置不符合现在的校验规则。管理员可以用 scripts/migrate_pin_requirements.py 锁定它的依赖版本。",
     "agent.studio_no_code": "这个 Studio 智能体没有保存代码，不能再次发布。",
+    "agent.studio_key_masked": "收到的是 ****** 这样的占位符，不是密钥。请填写真实的密钥；留空则保留已保存的密钥。",
+    "agent.studio_model_invalid": "请填写准确的 Bedrock 模型 ID 或 ARN，用逗号分隔。不接受模型名称和通配符。",
     "agent.studio_models_unresolved": "无法从代码中读出这个 Studio 智能体调用的全部模型。请在它的设置页填写后重新部署。",
     "agent.project_required": "新智能体必须归属一个业务项目，请先选择项目。",
     "agent.project_not_found": "在这个工作空间中找不到该项目，或你不是该项目的成员。",
@@ -19144,6 +19146,7 @@
     "models": "代码调用的 Bedrock 模型，智能体的角色只授权这些：",
     "modelsLabel": "代码调用的模型",
     "modelsHint": "有些模型无法从代码中读出（{{places}}）。请填写准确的 Bedrock 模型 ID，用逗号分隔；不填的话，部署后调用会被拒绝。",
+    "modelsExtraHint": "这些模型是以前重新部署时手工填写的。可以在这里改正；清空后，只授权代码中能读出的模型。",
     "blockedNoCode": "这个智能体没有保存代码，不能重新部署：部署会把它换成通用模板。它会照常运行；要修改请新建一个智能体。"
   }
 }

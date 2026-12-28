@@ -150,10 +150,11 @@ def test_chat_and_v1_invoke_and_list_it(client, studio_agent, monkeypatch):
 
 
 def test_redeploy_without_a_code_change_keeps_code_flow_and_env(client, studio_agent, launched):
-    """What the console's "Redeploy" sends: the stored spec, read back and posted as is."""
+    """What an API client sends: the spec it read, with the key it holds itself."""
     stored = _spec(studio_agent)
-    detail = client.get(f"/api/agents/{studio_agent}").json()
-    res = client.post(f"/api/agents/{studio_agent}/redeploy", json=detail["spec"])
+    spec = client.get(f"/api/agents/{studio_agent}").json()["spec"]
+    spec["env"] = stored["env"]
+    res = client.post(f"/api/agents/{studio_agent}/redeploy", json=spec)
     assert res.status_code == 202, res.text
     assert launched == [res.json()["job_id"]]
     assert _spec(studio_agent) == stored

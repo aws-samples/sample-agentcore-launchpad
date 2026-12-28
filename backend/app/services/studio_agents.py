@@ -11,12 +11,13 @@ This module answers what a re-publish of that code needs:
   while the code picks a model in a way that cannot be read, since that deploy would
   succeed and then be refused at the first call. The caller then names the models
   (``AgentSpec.allowed_models``);
-* **where its provider keys are** (`drop_replaced_node_keys`, `hide_keys`) — the canvas
-  stored a key in ``env`` and again on the node.
+* **where its provider keys are** (`drop_replaced_node_keys`, `hide_keys`,
+  `refuse_masked_keys`) — the canvas stored a key in ``env`` and again on the node.
 """
 
 import ast
 import copy
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -72,7 +73,8 @@ def _is_exact(model_id: str) -> bool:
 
 
 class _Reader:
-    """One pass over the stored module. Follows a name to its assignments, and
+    """One pass over the stored module. The canvas wrote every id as a literal; code edited
+    by hand may not. A name is followed to its assignments, and
     ``os.environ.get("X", "default")`` through the agent's own ``env``; anything less
     direct is reported rather than guessed."""
 
@@ -83,32 +85,123 @@ class _Reader:
         self.mantle = False
         self.seen = False
         self.assigned: dict[str, list[ast.expr]] = {}
+        self.varies: set[str] = set()  # names also bound to something not readable here
         self.kinds = {"BedrockModel": "bedrock", **dict.fromkeys(_OTHER_MODELS, "other")}
-        self.varies: set[str] = set()  # names also bound where no value can be read
+        self.runtime_client: ast.AST | None = None
+        self.runtime_call = False
         nodes = list(ast.walk(tree))
-        for node in nodes:
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        self.assigned.setdefault(target.id, []).append(node.value)
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                self.assigned.setdefault(_name(node.target), []).append(node.value)
-            elif isinstance(node, ast.arg):
-                self.varies.add(node.arg)
-            elif isinstance(node, ast.For | ast.AsyncFor | ast.AugAssign | ast.NamedExpr):
-                self.varies.add(_name(node.target))
-            elif isinstance(node, ast.ImportFrom | ast.Import):
-                for alias in node.names:
-                    if alias.asname and alias.name in self.kinds:
-                        self.kinds[alias.asname] = self.kinds[alias.name]
-            elif isinstance(node, ast.ClassDef):
-                # the generated Mantle adapter subclasses OpenAIResponsesModel
-                for base in node.bases:
-                    if _name(base) in self.kinds:
-                        self.kinds[node.name] = self.kinds[_name(base)]
+        self.names_mantle = any(
+            isinstance(n, ast.Constant) and "bedrock-mantle" in str(n.value) for n in nodes)
+        self._bindings(nodes)
         for node in nodes:
             if isinstance(node, ast.Call):
                 self._call(node)
+            elif isinstance(node, ast.Assign):
+                self._config_item(node)
+        if self.runtime_client is not None and not self.runtime_call:
+            self._miss(self.runtime_client, "bedrock-runtime is used, but no modelId was found")
+
+    # ── names ──
+
+    def _bindings(self, nodes: list[ast.AST]) -> None:
+        readable: set[int] = set()
+
+        def bind(target: ast.AST, value: ast.expr) -> None:
+            if isinstance(target, ast.Name):
+                readable.add(id(target))
+                self.assigned.setdefault(target.id, []).append(value)
+            elif isinstance(target, ast.Tuple | ast.List) and isinstance(
+                value, ast.Tuple | ast.List
+            ) and len(target.elts) == len(value.elts) and not any(
+                isinstance(e, ast.Starred) for e in [*target.elts, *value.elts]
+            ):
+                for left, right in zip(target.elts, value.elts, strict=True):
+                    bind(left, right)
+
+        for node in nodes:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    bind(target, node.value)
+            elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+                bind(node.target, node.value)
+        for node in nodes:
+            # every other way a name gets a value: loops, unpacking, `with … as`, imports,
+            # parameters, definitions, `except … as`, `match`
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                if id(node) not in readable:
+                    self.varies.add(node.id)
+            elif isinstance(node, ast.arg):
+                self.varies.add(node.arg)
+            elif isinstance(node, ast.AugAssign):
+                self.varies.add(_name(node.target))
+            elif isinstance(node, ast.ImportFrom | ast.Import):
+                for alias in node.names:
+                    self.varies.add(alias.asname or alias.name.split(".")[0])
+                    if alias.asname and alias.name in self.kinds:
+                        self.kinds[alias.asname] = self.kinds[alias.name]
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                self.varies.add(node.name)
+                # the generated Mantle adapter subclasses OpenAIResponsesModel
+                for base in getattr(node, "bases", ()):
+                    if _name(base) in self.kinds:
+                        self.kinds[node.name] = self.kinds[_name(base)]
+            elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+                self.varies.add(node.name)
+
+    def _values(self, name: str) -> list[ast.expr] | None:
+        """Everything a name is ever assigned, or None when part of that is not readable."""
+        return None if name in self.varies else self.assigned.get(name)
+
+    def _text(self, node: ast.expr | None, depth: int = 0) -> list[str] | None:
+        """Every string ``node`` can be, or None when that cannot be read."""
+        if isinstance(node, ast.Constant):
+            return [node.value] if isinstance(node.value, str) else None
+        if depth > 5:
+            return None
+        if isinstance(node, ast.Name):
+            return self._all(self._values(node.id), depth)
+        if isinstance(node, ast.IfExp):
+            return self._all([node.body, node.orelse], depth)
+        if isinstance(node, ast.Call) and (variable := self._variable(node, depth)):
+            if value := self.env.get(variable):
+                return [value]
+            return self._text(node.args[1], depth + 1) if len(node.args) > 1 else None
+        return None
+
+    def _all(self, nodes: list[ast.expr] | None, depth: int) -> list[str] | None:
+        found = [self._text(node, depth + 1) for node in nodes or []]
+        if not found or any(texts is None for texts in found):
+            return None
+        return [text for texts in found for text in texts or []]
+
+    def _variable(self, node: ast.Call, depth: int = 0) -> str | None:
+        """The name in ``os.getenv(…)`` / ``os.environ.get(…)``, when this spec sets it:
+        LAUNCHPAD_* and the like come from the platform."""
+        owner = node.func.value if isinstance(node.func, ast.Attribute) else None
+        called = _name(node.func)
+        if not node.args or not (
+            called == "getenv" or (called == "get" and _name(owner) == "environ")
+        ):
+            return None
+        key = self._text(node.args[0], depth + 1)
+        return None if not key or key[0].startswith(("LAUNCHPAD_", "AWS_")) else key[0]
+
+    def _mentions(self, node: ast.AST, word: str, depth: int = 0) -> bool:
+        """Whether ``word`` is in a string ``node`` holds, names being followed."""
+        for part in ast.walk(node):
+            if isinstance(part, ast.Constant) and word in str(part.value):
+                return True
+            if isinstance(part, ast.Call) and (variable := self._variable(part)):
+                if word in variable or word in self.env.get(variable, ""):
+                    return True
+            if isinstance(part, ast.Name) and depth < 5 and any(
+                self._mentions(value, word, depth + 1)
+                for value in self.assigned.get(part.id, [])
+            ):
+                return True
+        return False
+
+    # ── calls ──
 
     def _miss(self, node: ast.AST, why: str) -> None:
         self.unresolved[f"line {getattr(node, 'lineno', 0)}: {why}"] = None
@@ -119,54 +212,52 @@ class _Reader:
         else:
             self._miss(node, f"{model_id[:120]!r} is not a Bedrock model id")
 
-    def _text(self, node: ast.expr | None, depth: int = 0) -> list[str] | None:
-        """Every string ``node`` can be, or None when that cannot be read."""
-        if isinstance(node, ast.Constant):
-            return [node.value] if isinstance(node.value, str) else None
-        if depth > 5:
-            return None
-        if isinstance(node, ast.Name):
-            values = self.assigned.get(node.id)
-            if not values or node.id in self.varies:
-                return None
-            found = [self._text(value, depth + 1) for value in values]
-            return None if any(f is None for f in found) else [t for f in found for t in f or []]
-        if isinstance(node, ast.IfExp):
-            both = [self._text(node.body, depth + 1), self._text(node.orelse, depth + 1)]
-            return None if None in both else [t for b in both for t in b or []]
-        if isinstance(node, ast.Call):
-            owner = node.func.value if isinstance(node.func, ast.Attribute) else None
-            called = _name(node.func)
-            if called == "getenv" or (called == "get" and _name(owner) == "environ"):
-                key = self._text(node.args[0], depth + 1) if node.args else None
-                # LAUNCHPAD_* and the like are set by the platform, not by this spec
-                if not key or key[0].startswith(("LAUNCHPAD_", "AWS_")):
-                    return None
-                if value := self.env.get(key[0]):
-                    return [value]
-                return self._text(node.args[1], depth + 1) if len(node.args) > 1 else None
-        return None
+    def _read(self, node: ast.AST, value: ast.expr | None, what: str) -> None:
+        """Grant what ``value`` says, or report that ``what`` could not be read."""
+        texts = self._text(value)
+        if texts is None:
+            self._miss(node, f"{what} could not be read")
+        for text in texts or []:
+            self._grant(node, text)
+
+    def _keywords(self, node: ast.Call) -> tuple[dict[str, ast.expr], bool]:
+        """(keyword arguments, whether there may be more): ``**params`` is opened when
+        ``params`` is a dict written out in the module."""
+        given: dict[str, ast.expr] = {}
+        more = False
+        for keyword in node.keywords:
+            if keyword.arg:
+                given[keyword.arg] = keyword.value
+                continue
+            source = keyword.value
+            if isinstance(source, ast.Name):
+                values = self._values(source.id) or []
+                source = values[0] if len(values) == 1 else source
+            if isinstance(source, ast.Dict) and all(
+                isinstance(k, ast.Constant) for k in source.keys
+            ):
+                given.update({
+                    str(k.value): v for k, v in zip(source.keys, source.values, strict=True)
+                    if isinstance(k, ast.Constant)
+                })
+            elif isinstance(source, ast.Call) and _name(source.func) == "dict" and not (
+                source.args or any(k.arg is None for k in source.keywords)
+            ):
+                given.update({k.arg: k.value for k in source.keywords if k.arg})
+            else:
+                more = True
+        return given, more
 
     def _call(self, node: ast.Call) -> None:
         name = _name(node.func)
-        given = {k.arg: k.value for k in node.keywords if k.arg}
-        if kind := self.kinds.get(name):
+        given, more = self._keywords(node)
+        kind = self.kinds.get(name)
+        if kind == "bedrock":
             self.seen = True
-            if kind == "bedrock":
-                texts = self._text(given.get("model_id"))
-                if texts is None:
-                    self._miss(node, f"{name} does not name its model_id literally")
-                for text in texts or []:
-                    self._grant(node, text)
-                return
-            markers = ast.dump(node)
-            if "bedrock_mantle_config" in given or "bedrock-mantle" in markers or (
-                "BEDROCK_API_KEY" in markers
-            ):
-                self.mantle = True
-            for text in self._text(given.get("model_id")) or []:
-                if text.startswith("bedrock/"):  # LiteLLM's own route to Bedrock
-                    self._grant(node, text.rsplit("/", 1)[-1])
+            self._read(node, given.get("model_id"), f"the model_id of {name}")
+        elif kind == "other":
+            self.seen = True
+            self._other_model(node, given)
         elif name == "Agent":
             self.seen = True
             model = given.get("model", node.args[0] if node.args else None)
@@ -174,25 +265,67 @@ class _Reader:
                 self._miss(node, "an Agent names no model, so the SDK's default is used")
             else:
                 self._agent_model(node, model)
-        elif name in _RUNTIME_CALLS and "modelId" in given:
+        elif name == "update_config" and ("model_id" in given or more):
+            if not self._is_other(node.func):
+                self.seen = True
+                self._read(node, given.get("model_id"), "the model_id of update_config()")
+        elif "modelId" in given or (name in _RUNTIME_CALLS and more):
+            self.seen = self.runtime_call = True
+            self._read(node, given.get("modelId"), f"the modelId of {name or 'a call'}()")
+        elif "Bedrock" in name and not name.startswith(("BedrockAgentCore", "BedrockModel")):
+            # another SDK's Bedrock client, e.g. ChatBedrock
             self.seen = True
-            texts = self._text(given["modelId"])
-            if texts is None:
-                self._miss(node, f"{name}() does not name its modelId literally")
-            for text in texts or []:
-                self._grant(node, text)
+            model = next((given[k] for k in ("model_id", "model", "modelId") if k in given), None)
+            self._read(node, model, f"the model of {name}")
+        elif name in ("client", "resource") and self._mentions(node, "bedrock-runtime"):
+            self.runtime_client = node
+
+    def _other_model(self, node: ast.Call, given: dict[str, ast.expr]) -> None:
+        """A provider's model: no Bedrock grant, unless its client is pointed at Bedrock."""
+        address = given.get("client_args", ast.Constant(value=None))
+        if "bedrock_mantle_config" in given or self._mentions(node, "bedrock-mantle") or (
+            self._mentions(node, "BEDROCK_API_KEY")
+        ) or (
+            # built from something not readable here, in a module that names Mantle
+            self.names_mantle and any(
+                isinstance(n, ast.Name) and self._values(n.id) is None
+                for n in ast.walk(address) if _name(n) != "os"
+            )
+        ):
+            self.mantle = True
+        elif self._mentions(address, "bedrock-runtime"):
+            self._read(node, given.get("model_id"), "the model_id of a bedrock-runtime client")
+        for text in self._text(given.get("model_id")) or []:
+            if text.startswith("bedrock/"):  # LiteLLM's own route to Bedrock
+                self._grant(node, text.rsplit("/", 1)[-1])
+
+    def _is_other(self, func: ast.expr) -> bool:
+        """Whether ``x`` in ``x.method`` is always a model of another provider."""
+        owner = func.value if isinstance(func, ast.Attribute) else None
+        values = self._values(owner.id) if isinstance(owner, ast.Name) else None
+        return bool(values) and all(
+            isinstance(v, ast.Call) and self.kinds.get(_name(v.func)) == "other"
+            for v in values or []
+        )
+
+    def _config_item(self, node: ast.Assign) -> None:
+        """``model.config["model_id"] = …``"""
+        for target in node.targets:
+            if (
+                isinstance(target, ast.Subscript) and _name(target.value) == "config"
+                and isinstance(target.slice, ast.Constant) and target.slice.value == "model_id"
+                and isinstance(target.value, ast.Attribute) and not self._is_other(target.value)
+            ):
+                self.seen = True
+                self._read(node, node.value, 'config["model_id"]')
 
     def _agent_model(self, node: ast.Call, model: ast.expr) -> None:
         """An Agent's ``model``: a model object (read where it is made) or an id string."""
-        values = self.assigned.get(model.id, []) if isinstance(model, ast.Name) else [model]
+        values = self._values(model.id) if isinstance(model, ast.Name) else [model]
         for value in values or [model]:
             if isinstance(value, ast.Call) and _name(value.func) in self.kinds:
                 continue
-            texts = self._text(value)
-            if texts is None:
-                self._miss(node, "an Agent's model could not be read")
-            for text in texts or []:
-                self._grant(node, text)
+            self._read(node, value, "an Agent's model")
 
 
 def _flow_nodes(flow: Any) -> list[dict[str, Any]]:
@@ -204,9 +337,8 @@ def _data(node: dict[str, Any]) -> dict[str, Any]:
     return node["data"] if isinstance(node.get("data"), dict) else {}
 
 
-def models(spec: AgentSpec) -> StudioModels:
-    """The models ``spec`` calls. ``allowed_models`` settles what could not be read: the
-    caller named them, so nothing is left unresolved."""
+def _read_models(spec: AgentSpec) -> StudioModels:
+    """What the stored code, or failing that the flow, says ``spec`` calls."""
     reader = None
     unresolved: dict[str, None] = {}
     if spec.code:
@@ -236,10 +368,17 @@ def models(spec: AgentSpec) -> StudioModels:
                 unresolved[f"flow node {str(label)[:80]!r} names no model"] = None
         if not bedrock and not unresolved and "bedrock" in (spec.code or "").lower():
             unresolved["the code uses Bedrock, but no model id was found in it"] = None
-    if spec.allowed_models:
-        bedrock.update(dict.fromkeys(spec.allowed_models))
-        unresolved = {}
     return StudioModels(tuple(bedrock), mantle, tuple(unresolved))
+
+
+def models(spec: AgentSpec) -> StudioModels:
+    """The models ``spec`` calls. ``allowed_models`` settles what could not be read: the
+    caller named them, so nothing is left unresolved."""
+    found = _read_models(spec)
+    if not spec.allowed_models:
+        return found
+    named = tuple(dict.fromkeys([*found.bedrock, *spec.allowed_models]))
+    return StudioModels(named, found.mantle)
 
 
 def require_code(spec: AgentSpec) -> None:
@@ -284,20 +423,22 @@ def added_models(live: AgentSpec, candidate: AgentSpec) -> list[str]:
 
 
 def publish_view(spec: dict[str, Any]) -> dict[str, Any]:
-    """What the console shows before a redeploy (``GET /api/agents/{id}``, studio only)."""
+    """What the console shows before a redeploy (``GET /api/agents/{id}``, studio only).
+    ``unresolved`` stays after the models were named, so the page keeps offering to
+    correct ``allowed_models``."""
+    view: dict[str, Any] = {
+        "has_code": bool((spec.get("code") or "").strip()), "models": [], "mantle": False,
+        "unresolved": [], "allowed_models": spec.get("allowed_models") or [],
+    }
     try:
         parsed = AgentSpec.model_validate(spec)
     except ValueError:  # the redeploy itself says what is wrong with it
-        return {"has_code": bool((spec.get("code") or "").strip()), "models": [],
-                "mantle": False, "unresolved": []}
-    found = models(parsed)
-    per_agent = get_settings().per_agent_execution_roles
-    return {
-        "has_code": bool((parsed.code or "").strip()),
-        "models": list(found.bedrock),
-        "mantle": found.mantle,
-        "unresolved": list(found.unresolved) if per_agent else [],
-    }
+        return view
+    granted = models(parsed)
+    view.update(models=list(granted.bedrock), mantle=granted.mantle)
+    if get_settings().per_agent_execution_roles:
+        view["unresolved"] = list(_read_models(parsed).unresolved)
+    return view
 
 
 # ── provider keys ────────────────────────────────────────────────────────────
@@ -330,6 +471,32 @@ def drop_replaced_node_keys(spec: AgentSpec, stored: dict[str, Any]) -> AgentSpe
     return spec if flow is spec.studio_flow else spec.model_copy(update={"studio_flow": flow})
 
 
+# what stands in for a value somewhere it is shown: `HIDDEN`, a URL's `***`, a review
+# diff's `‹hidden›`, a password field's dots
+_MASKED = re.compile(r"\s*(?:[*•●·…]{2,}|[‹<\[]\s*(?:hidden|redacted|masked)\s*[›>\]])\s*", re.I)
+
+
+def refuse_masked_keys(spec: AgentSpec) -> None:
+    """Refuse to store a placeholder as a provider key: a spec read from the console, a
+    snapshot or an export and sent back carries `HIDDEN` where the key was."""
+    if spec.method != METHOD:
+        return
+    masked = [n for n in PROVIDER_KEYS.values() if _MASKED.fullmatch(spec.env.get(n) or "")]
+    if not masked and any(
+        _MASKED.fullmatch(str(_data(node).get("apiKey") or ""))
+        for node in _flow_nodes(spec.studio_flow)
+    ):
+        masked = ["studio_flow"]
+    if masked:
+        raise AppError(
+            "agent.studio_key_masked",
+            f"{', '.join(masked)} holds a placeholder that was shown instead of the key — "
+            "send the key itself, or use studio-redeploy, which keeps the stored one",
+            {"fields": masked},
+            status_code=422,
+        )
+
+
 def _hide_env(env: Any) -> Any:
     names = set(PROVIDER_KEYS.values())
     if not isinstance(env, dict):
@@ -338,8 +505,9 @@ def _hide_env(env: Any) -> Any:
 
 
 def hide_keys(spec: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A studio agent's spec as a history or an export shows it, provider keys hidden: a
-    snapshot or a bundle outlives the key it was published with. Any other spec as it is."""
+    """A studio agent's spec as it is shown, provider keys hidden: nobody needs to read one
+    back, and a snapshot or a bundle outlives the key it was published with. Any other spec
+    as it is."""
     if not isinstance(spec, dict) or spec.get("method") != METHOD:
         return spec
     out = {**spec, **({"env": _hide_env(spec["env"])} if "env" in spec else {})}

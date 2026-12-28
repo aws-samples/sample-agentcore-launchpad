@@ -157,15 +157,65 @@ def test_an_unpinned_canvas_requirement_takes_the_platforms_version(client, name
     assert _spec(agent_id)["requirements"] == [f"strands-agents[openai]=={version}"]
 
 
-def test_only_a_bare_name_the_platform_pins_is_filled_in(client, launched):
+@pytest.mark.parametrize("stored", ["==1.47.0", ">=1.47,<2", "==1.68.0"])
+@pytest.mark.parametrize("way", ["studio-redeploy", "redeploy", "rollback", "new key"])
+def test_an_older_pin_takes_the_platforms_version_too(client, stored, way):
+    """``migrate_pin_requirements.py --apply`` wrote down the version of its day. Kept, it
+    cannot be installed beside the platform's own pin: the build failed and the agent was
+    left ``failed``, which neither the console nor /v1 invokes."""
+    agent_id = _store(STORED[OPENAI], requirements=[f"strands-agents[openai]{stored}"])
+    url = f"/api/agents/{agent_id}/"
+    res = {
+        "studio-redeploy": lambda: _post(client, agent_id),
+        "redeploy": lambda: client.post(url + "redeploy", json=_spec(agent_id)),
+        "rollback": lambda: client.post(url + "snapshots/1/rollback"),
+        "new key": lambda: _post(client, agent_id, {"provider_keys": {"OPENAI_API_KEY": "n"}}),
+    }[way]()
+    assert res.status_code == 202, res.text
+    assert _versions(_spec(agent_id)) == {PINNED[0].partition("==")[2]}
+
+
+def _versions(spec: dict) -> set[str]:
+    """Every strands-agents version the package stage would ask for together."""
+    asked = zip_runtime._method_requirements(AgentSpec(**spec))
+    return {r.partition("==")[2] for r in asked if re.match(r"strands-agents(\[|=)", r)}
+
+
+def test_a_later_platform_upgrade_needs_nothing_from_the_agent(client, monkeypatch):
+    """The redeploy stores today's version; the next platform release must not trip on it."""
+    agent_id = _store(STORED[OPENAI])
+    assert _post(client, agent_id).status_code == 202
+    today = PINNED[0].partition("==")[2]
+    assert _spec(agent_id)["requirements"] == [f"strands-agents[openai]=={today}"]
+    _settle(agent_id)
+
+    later = [line.replace(f"=={today}", "==1.99.0") for line in base_requirements()]
+    monkeypatch.setattr("app.templates.strands_agent.base_requirements", lambda: later)
+    monkeypatch.setattr(zip_runtime, "base_requirements", lambda: later)
+    # also for a job that was queued before the upgrade and builds after it
+    assert _versions(_spec(agent_id)) == {"1.99.0"}
+    assert _post(client, agent_id).status_code == 202
+    assert _spec(agent_id)["requirements"] == ["strands-agents[openai]==1.99.0"]
+
+
+def test_only_projects_the_platform_pins_are_changed(client, launched):
     """Anything else could install something the code was never run with: refused, naming
     the entry, and the agent is left as it was."""
     from app.schemas.requirements import pin_to_platform
 
     platform = ["strands-agents[otel]==1.68.0", "mcp>=1.23.0,<2", "bedrock-agentcore==1.30.*"]
-    for entry in ("strands-agents>=1.0", "mcp", "bedrock-agentcore", "requests",
-                  "strands-agents[openai]; python_version>'3'", "strands-agents\n-i x"):
+    for entry in ("mcp", "mcp==1.20.0", "bedrock-agentcore", "requests", "requests==2.32.3",
+                  "strands-agents\n-i x", "strands-agents-extra==1.0", "strands-agents; -i x",
+                  "strands-agents @ git+https://example.com/x@" + "a" * 40,
+                  "https://example.com/strands-agents.whl#sha256=" + "a" * 64):
         assert pin_to_platform([entry], platform) == [entry]
+    for entry, pinned in {
+        "Strands_Agents[openai, a2a] >= 1.0 ,<2": "Strands_Agents[openai, a2a]==1.68.0",
+        "strands-agents==1.47.*": "strands-agents==1.68.0",
+        "strands-agents[openai]==1.47.0 ; python_version>'3'":
+            "strands-agents[openai]==1.68.0; python_version>'3'",
+    }.items():
+        assert pin_to_platform([entry], platform) == [pinned]
     agent_id = _store(STORED[OLD], requirements=["requests", "strands-agents[openai]"])
     before = _spec(agent_id)
     res = _post(client, agent_id)
@@ -190,6 +240,7 @@ def test_a_canary_mints_from_the_stored_shape(client, runtime, name):
 # ── 1: models that cannot be read are a refusal before the deploy ────────────
 
 
+BEDROCK = "from strands.models import BedrockModel\n"
 UNREADABLE = {
     "default-model": "from strands import Agent\nagent = Agent(system_prompt='x')\n",
     "computed-id": ("from strands.models import BedrockModel\nimport cfg\n"
@@ -199,6 +250,25 @@ UNREADABLE = {
                            "    boto3.client('bedrock-runtime').converse(modelId=m)\n"),
     "display-name": "from strands.models import BedrockModel\nBedrockModel(model_id='Claude 5')\n",
     "not-python": "def main(:\n",
+    "unpacked-over": (f"{BEDROCK}M = 'us.amazon.nova-pro-v1:0'\n(M, n) = pick()\n"
+                      "BedrockModel(model_id=M)\n"),
+    "loop-over": (f"{BEDROCK}M = 'us.amazon.nova-pro-v1:0'\n"
+                  "for M in ids():\n    BedrockModel(model_id=M)\n"),
+    "imported-over": (f"{BEDROCK}M = 'us.amazon.nova-pro-v1:0'\nfrom cfg import M\n"
+                      "BedrockModel(model_id=M)\n"),
+    "with-as": (f"{BEDROCK}M = 'us.amazon.nova-pro-v1:0'\nwith pick() as M:\n"
+                "    BedrockModel(model_id=M)\n"),
+    "update-config": (f"{BEDROCK}m = BedrockModel(model_id='us.amazon.nova-pro-v1:0')\n"
+                      "m.update_config(model_id=pick())\n"),
+    "update-config-kwargs": (f"{BEDROCK}m = BedrockModel(model_id='us.amazon.nova-pro-v1:0')\n"
+                             "m.update_config(**settings())\n"),
+    "converse-kwargs": ("import boto3\nc = boto3.client('bedrock-runtime')\n"
+                        "def ask(params):\n    return c.converse(**params)\n"),
+    "runtime-client-only": ("from strands import Agent\nimport boto3\n"
+                            "a = Agent(model='us.amazon.nova-pro-v1:0')\n"
+                            "run(boto3.client('bedrock-runtime'))\n"),
+    "other-sdk": ("from langchain_aws import ChatBedrock\nfrom strands import Agent\n"
+                  "a = Agent(model='us.amazon.nova-pro-v1:0')\nChatBedrock(**settings())\n"),
 }
 
 
@@ -229,7 +299,32 @@ def test_unreadable_models_are_refused_until_they_are_named(client, launched, co
                                  "arn:aws:bedrock:us-west-2:1:application-inference-profile/x"])
 def test_a_named_model_must_be_exact(client, bad):
     agent_id = _store(STORED[OLD])
-    assert _post(client, agent_id, {"allowed_models": [bad]}).status_code == 422
+    res = _post(client, agent_id, {"allowed_models": [bad]})
+    assert res.status_code == 422
+    assert res.json()["code"] == "agent.studio_model_invalid"  # not "pin your dependencies"
+    assert "is not an exact Bedrock model id" in res.json()["message"]
+
+
+def test_a_wrong_model_can_be_corrected_and_forgotten(client):
+    """A well-formed but misspelt id deploys; the page must still offer to change it."""
+    agent_id = _store({**STORED[OLD], "code": UNREADABLE["default-model"]})
+
+    def named(models) -> dict:
+        assert _post(client, agent_id, {"allowed_models": models}).status_code == 202
+        _settle(agent_id)
+        return client.get(f"/api/agents/{agent_id}").json()["studio"]
+
+    view = named(["global.anthropic.claude-sonet-5"])
+    assert view["allowed_models"] == view["models"] == ["global.anthropic.claude-sonet-5"]
+    assert view["unresolved"]  # the code still does not say, so the field stays
+    view = named(["global.anthropic.claude-sonnet-5"])
+    assert view["models"] == ["global.anthropic.claude-sonnet-5"]  # replaced, not added to
+    assert _post(client, agent_id).status_code == 202  # and kept when not named again
+    _settle(agent_id)
+    for nothing in (None, []):
+        res = _post(client, agent_id, {"allowed_models": nothing})
+        assert res.json()["code"] == "agent.studio_models_unresolved"
+    assert _spec(agent_id)["allowed_models"] == ["global.anthropic.claude-sonnet-5"]
 
 
 def test_the_provision_stage_refuses_what_the_save_missed():
@@ -252,6 +347,20 @@ CODES = {
     "either": 'BedrockModel(model_id="us.amazon.nova-pro-v1:0" if x else "deepseek.v3.2")',
     "runtime-call": 'client.converse(modelId="us.amazon.nova-pro-v1:0")',
     "litellm": 'LiteLLMModel(model_id="bedrock/us.amazon.nova-pro-v1:0")',
+    "unpacked": 'M, n = "us.amazon.nova-pro-v1:0", 3\nBedrockModel(model_id=M)',
+    "update-config": ('m = BedrockModel(model_id="deepseek.v3.2")\n'
+                      'm.update_config(model_id="us.amazon.nova-pro-v1:0")'),
+    "config-item": ('m = BedrockModel(model_id="deepseek.v3.2")\n'
+                    'm.config["model_id"] = "us.amazon.nova-pro-v1:0"'),
+    "kwargs-dict": ('P = {"modelId": "us.amazon.nova-pro-v1:0", "messages": []}\n'
+                    'boto3.client("bedrock-runtime").converse(**P)'),
+    "kwargs-call": 'P = dict(model_id="us.amazon.nova-pro-v1:0")\nBedrockModel(**P)',
+    "bound-method": ('ask = boto3.client("bedrock-runtime").converse\n'
+                     'ask(modelId="us.amazon.nova-pro-v1:0")'),
+    "other-sdk": 'ChatBedrock(model="us.amazon.nova-pro-v1:0")',
+    "bedrock-openai-endpoint": (
+        'U = "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1"\n'
+        'OpenAIModel(client_args={"base_url": U}, model_id="us.amazon.nova-pro-v1:0")'),
 }
 
 
@@ -262,6 +371,33 @@ def test_ids_the_code_states_indirectly_are_followed(code):
     found = studio_agents.models(spec)
     assert "us.amazon.nova-pro-v1:0" in found.bedrock and not found.unresolved
     assert "a.b" not in found.bedrock  # the env value wins over the code's default
+
+
+MANTLE = "https://bedrock-mantle.us-east-1.api.aws/openai/v1"
+MANTLE_CODES = {
+    "variable": f'U = "{MANTLE}"\nOpenAIResponsesModel(client_args={{"base_url": U}})',
+    "dict": f'A = {{"base_url": "{MANTLE}"}}\nOpenAIResponsesModel(client_args=A)',
+    "f-string": ('R = "us-east-1"\nOpenAIResponsesModel(client_args={"base_url": '
+                 'f"https://bedrock-mantle.{R}.api.aws/openai/v1"})'),
+    "env": 'import os\nOpenAIResponsesModel(client_args={"base_url": os.environ.get("URL")})',
+    "function": (f'def url():\n    return "{MANTLE}"\n'
+                 'OpenAIResponsesModel(client_args={"base_url": url()})'),
+}
+
+
+@pytest.mark.parametrize("code", MANTLE_CODES.values(), ids=MANTLE_CODES)
+def test_mantle_is_recognised_through_a_variable(code):
+    spec = AgentSpec(name="flow-agent", method="studio", system_prompt="x", code=code,
+                     env={"URL": MANTLE})
+    assert studio_agents.models(spec) == studio_agents.StudioModels(mantle=True)
+
+
+def test_other_providers_need_no_grant_and_no_question():
+    code = ('m = OpenAIModel(client_args={"api_key": os.environ.get("OPENAI_API_KEY")}, '
+            'model_id="gpt-4.1")\nm.update_config(model_id="gpt-4o")\n'
+            'm.config["model_id"] = pick()\na = Agent(model=m)\napp = BedrockAgentCoreApp()\n')
+    spec = AgentSpec(name="flow-agent", method="studio", system_prompt="x", code=code)
+    assert studio_agents.models(spec) == studio_agents.StudioModels()
 
 
 def test_a_parameter_is_not_mistaken_for_the_constant_of_its_name():
@@ -318,7 +454,7 @@ def test_an_empty_canvas_publishes_from_the_code_alone(client, flow):
     detail = client.get(f"/api/agents/{agent_id}").json()
     assert detail["studio"] == {
         "has_code": True, "models": ["global.anthropic.claude-sonnet-5"],
-        "mantle": False, "unresolved": [],
+        "mantle": False, "unresolved": [], "allowed_models": [],
     }
     assert _post(client, agent_id).status_code == 202
     resources, _ = _granted(_spec(agent_id))
@@ -373,8 +509,7 @@ def test_a_replaced_key_leaves_no_copy_behind(client, name, variable, old, way):
         "release export": now, "earlier release export": earlier,
         "promotion diff": json.dumps(difference),
     }
-    assert [where for where, text in shown.items() if old in text] == []
-    assert [w for w, text in shown.items() if "new-key" in text] == ["detail", "list"]
+    assert [where for where, text in shown.items() if old in text or "new-key" in text] == []
     changed = {c["field"] for c in json.loads(shown["diff"])["changes"]}
     assert {f"env.{variable}", "studio_flow"} <= changed  # still told apart
 
@@ -383,6 +518,65 @@ def test_an_unchanged_key_leaves_the_stored_flow_alone(client):
     agent_id = _store(STORED[OPENAI])
     assert _post(client, agent_id).status_code == 202
     assert _spec(agent_id)["studio_flow"] == STORED[OPENAI]["studio_flow"]
+
+
+PLACEHOLDERS = ["***", "******", " ****** ", "••••••••", "‹hidden›", "<redacted>"]
+
+
+@pytest.mark.parametrize("masked", PLACEHOLDERS)
+def test_a_placeholder_is_never_stored_as_a_key(client, launched, masked):
+    agent_id = _store(STORED[OPENAI])
+    before = _spec(agent_id)
+    node_only = json.loads(json.dumps(before).replace("sk-old-node-key", masked))
+    node_only["env"] = before["env"]
+    for res in (
+        _post(client, agent_id, {"provider_keys": {"OPENAI_API_KEY": masked}}),
+        client.post(f"/api/agents/{agent_id}/redeploy",
+                    json={**before, "env": {"OPENAI_API_KEY": masked}}),
+        client.post(f"/api/agents/{agent_id}/redeploy", json=node_only),
+    ):
+        assert res.status_code == 422, res.text
+        assert res.json()["code"] == "agent.studio_key_masked"
+    assert _spec(agent_id) == before and launched == []
+
+
+@pytest.mark.parametrize("path", ["", "/snapshots/1"])
+def test_what_was_read_is_refused_when_sent_back_not_stored(client, path):
+    agent_id = _store(STORED[OPENAI])
+    read = client.get(f"/api/agents/{agent_id}{path}")
+    assert "sk-old-node-key" not in read.text
+    assert "sk-old-node-key" not in client.get("/api/agents").text
+    shown = read.json()["spec"]
+    res = client.post(f"/api/agents/{agent_id}/redeploy", json=shown)
+    assert res.status_code == 422 and res.json()["code"] == "agent.studio_key_masked"
+    # with the key put back it is an ordinary redeploy
+    shown["env"]["OPENAI_API_KEY"] = "sk-new"
+    assert client.post(f"/api/agents/{agent_id}/redeploy", json=shown).status_code == 202
+    assert "******" not in json.dumps(_spec(agent_id))
+
+
+def test_blank_keys_are_refused_and_real_ones_are_trimmed(client):
+    agent_id = _store(STORED[OPENAI])
+    assert _post(client, agent_id, {"provider_keys": {"OPENAI_API_KEY": "  "}}).status_code == 422
+    assert _post(client, agent_id, {"provider_keys": {"OPENAI_API_KEY": " k* "}}).status_code \
+        == 202
+    assert _spec(agent_id)["env"]["OPENAI_API_KEY"] == "k*"
+
+
+def test_the_mapped_spec_of_a_release_does_not_show_the_keys(client):
+    agent_id = _store(STORED[OPENAI])
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+        bundle = promotion.build_bundle(
+            db, agent, workspace_id=agent.workspace_id, created_by="t")
+        bundle.project_id = TEST_PROJECT
+        db.add(bundle)
+        db.commit()
+        bundle_id = bundle.id
+    res = client.get(f"/api/release-bundles/{bundle_id}/resolution"
+                     f"?target_workspace_id={DEFAULT_WORKSPACE_ID}")
+    assert res.status_code == 200, res.text
+    assert "******" in res.text and "sk-old-node-key" not in res.text
 
 
 def test_a_project_export_and_a_canary_do_not_show_the_keys(client, runtime):
@@ -400,6 +594,15 @@ def test_a_project_export_and_a_canary_do_not_show_the_keys(client, runtime):
             row = db.execute(table.select()).first()
             assert "sk-old-node-key" not in json.dumps(
                 project_purge._row_dict(table, row), default=str)
+
+
+def test_an_error_about_a_stored_spec_does_not_quote_its_keys():
+    """A promotion stores this text as its error."""
+    with pytest.raises(ValueError) as refused:
+        AgentSpec.model_validate({**STORED[OPENAI], "allowed_models": ["*"],
+                                  "env": {"OPENAI_API_KEY": "sk-old-node-key"}})
+    assert "is not an exact Bedrock model id" in str(refused.value)
+    assert "sk-old-node-key" not in str(refused.value)
 
 
 def test_only_studio_specs_are_changed_for_display():

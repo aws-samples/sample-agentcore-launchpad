@@ -45,19 +45,21 @@ export function studioKeyNames(spec: StudioSpec): string[] {
 /**
  * The body of a redeploy: only what changes. The backend re-publishes the code, flow and
  * settings it has stored — the page never sends them back, since what it read may have
- * been masked. `networkId`: `undefined` = untouched, `""` = public.
+ * been masked. `networkId`: `undefined` = untouched, `""` = public. `models` is the whole
+ * field, which opens with the ids in `storedModels`; emptied, it clears them.
  */
 export function studioRedeployBody(
   change: { networkId?: string; keys?: Record<string, string>; models?: string } = {},
+  storedModels: string[] = [],
 ): StudioRedeployInput {
   const keys = Object.fromEntries(
     Object.entries(change.keys ?? {}).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v),
   );
-  const models = modelIds(change.models ?? "");
+  const models = change.models === undefined ? storedModels : modelIds(change.models);
   return {
     ...(change.networkId === undefined ? {} : { network: change.networkId ? { profile_id: change.networkId } : null }),
     ...(Object.keys(keys).length ? { provider_keys: keys } : {}),
-    ...(models.length ? { allowed_models: models } : {}),
+    ...(models.join() === storedModels.join() ? {} : { allowed_models: models.length ? models : null }),
   };
 }
 

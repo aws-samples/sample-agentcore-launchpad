@@ -1577,10 +1577,11 @@ OpenAIResponsesModel(bedrock_mantle_config={"region": MANTLE_REGION}, model_id=M
 
 **Studio Agent 的执行角色按已保存的代码授权。** 它的 spec 不带模型（`spec.model_id` 始终是
 `AgentSpec` 的默认值），Flow 节点也可能没有写模型：画布当时把自己的默认模型写进了代码，而这个默认值改过。
-因此 `services/studio_agents.models` 直接读代码——每个 `BedrockModel`、每个 `Agent` 的模型、对
-`bedrock-runtime` 的直接调用——`allowed_model_resources` 只授权这些 ID。OpenAI 上的模型不需要授权；Mantle
+因此 `services/studio_agents.models` 直接读代码——每个 `BedrockModel`、每个 `Agent` 的模型、之后的
+`update_config`、对 `bedrock-runtime` 的直接调用、其他 SDK 的 Bedrock 客户端——`allowed_model_resources`
+只授权这些 ID。变量会追到它的赋值处，写在模块里的 `**params` 字典也会展开。OpenAI 上的模型不需要授权；Mantle
 上的模型会加上 Mantle 相关语句。只有代码里看不出模型用法时才参考 Flow 节点。代码没有写明的模型（没有指定
-模型的 `Agent`、计算得出的 ID）会让重新发布返回 `422 agent.studio_models_unresolved`，直到调用方在
+模型的 `Agent`、计算得出的 ID、同时被循环、参数或 import 赋值的变量）会让重新发布返回 `422 agent.studio_models_unresolved`，直到调用方在
 `allowed_models` 中写明：只接受准确的 ID，不接受通配。关闭按 Agent 的执行角色时没有可收窄的范围，因此不会
 拒绝。金丝雀候选使用线上角色，代码新增了模型的候选会被拒绝（`canary.candidate_models`）。
 

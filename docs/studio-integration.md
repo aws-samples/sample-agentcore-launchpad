@@ -46,9 +46,9 @@ Everything is in the `Agent.spec` JSON column, and no migration touches it:
 | `method` | `"studio"`; still a value of every API that returns a method, `/v1/agents` included |
 | `code` | the generated module (≤ 200,000 characters) |
 | `studio_flow` | the graph `{nodes, edges, graphMode}`. The canvas no longer draws it; its nodes' models are read only when the code shows none |
-| `requirements` | `strands-agents[openai]`, without a version, when a node used the OpenAI or Mantle provider. Wherever the spec is read it takes the version of the platform's own `strands-agents` pin, the only one a build could install; the next re-publish stores it |
+| `requirements` | `strands-agents[openai]` when a node used the OpenAI or Mantle provider: without a version, or with the one an earlier re-publish or `migrate_pin_requirements.py` wrote down. Wherever the spec is read it takes the version of the platform's own `strands-agents` pin, the only one a build can install, so a platform upgrade needs nothing from the agent |
 | `env` | `OPENAI_API_KEY` / `BEDROCK_API_KEY` when a node carried a key. The canvas stored the key on the node too; replacing it in `env` empties the node's copy |
-| `allowed_models` | Bedrock ids the code calls but does not state, named by whoever re-published it. Absent on a spec the canvas wrote |
+| `allowed_models` | Bedrock ids the code calls but does not state, named by whoever re-published it; **Edit** offers them for correction. Absent on a spec the canvas wrote |
 
 The console's **Edit** page sends only the changes to
 `POST /api/agents/{id}/studio-redeploy`, and the backend applies them to the stored spec

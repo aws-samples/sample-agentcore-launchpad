@@ -917,13 +917,15 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`。
-被更换的密钥也会从已保存的 Flow 中清除。`GET /api/agents/{id}` 带有
-`studio: {has_code, models, mantle, unresolved}`：角色将授权哪些模型，以及哪些模型无法从代码中读出。以下错误
-适用于所有会重新发布 Studio Agent 的路由：
+被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。`GET /api/agents/{id}` 带有
+`studio: {has_code, models, mantle, unresolved, allowed_models}`：角色将授权哪些模型、哪些模型无法从代码中
+读出，以及为它们保存的 ID。`allowed_models` 会替换已保存的列表，`null` 或 `[]` 表示清空。以下错误适用于所有会重新发布 Studio Agent 的路由：
 
 | 错误码 | 状态 | 何时出现 |
 |---|---|---|
 | `agent.studio_models_unresolved` | 422 | 无法读出代码调用的某个模型；`detail: {unresolved, models}`。请用 `allowed_models` 提供准确的 Bedrock ID |
+| `agent.studio_model_invalid` | 422 | `allowed_models` 中有内容不是准确的 Bedrock 模型 ID 或 ARN |
+| `agent.studio_key_masked` | 422 | 模型服务密钥是 `***`、`******` 之类的占位符，例如把读到的设置原样发了回来。请发送真实的密钥，或调用 `studio-redeploy` 且不带密钥 |
 | `agent.studio_no_code` | 422 | 该 Agent 没有保存代码 |
 | `agent.stored_spec_invalid` | 422 | 已保存的设置不符合现在的校验规则，例如另有未锁定版本的依赖；`detail.errors`。用 `scripts/migrate_pin_requirements.py --apply` 锁定 |
 | `agent.not_studio` | 422 | 对其他方式的 Agent 调用 `studio-redeploy` |

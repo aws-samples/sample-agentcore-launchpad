@@ -183,13 +183,15 @@ def seed_bundle(
     method: str = "harness",
     score: float | None = 0.9,
     artifact: dict | None = None,
+    extra: dict | None = None,
 ) -> str:
     """A bundle in the test project with (optionally) a completed evaluation run pinned to it."""
+    stored = {**spec(prompt, method), **(extra or {})}
     db = SessionLocal()
     try:
         agent = Agent(
             workspace_id=DEFAULT_WORKSPACE_ID, name=NAME, method=method, status="active",
-            spec=spec(prompt, method),
+            spec=stored,
         )
         db.add(agent)
         db.flush()
@@ -209,10 +211,10 @@ def seed_bundle(
         artifact = artifact or {"aws_version": "1"}
         bundle = ReleaseBundle(
             workspace_id=DEFAULT_WORKSPACE_ID, agent_id=agent.id, agent_name=NAME,
-            method=method, spec=spec(prompt, method), artifact=artifact,
+            method=method, spec=stored, artifact=artifact,
             evaluation=evaluation, policy={},
             digest=promotion_service.bundle_digest(
-                agent_name=NAME, method=method, spec=spec(prompt, method), artifact=artifact
+                agent_name=NAME, method=method, spec=stored, artifact=artifact
             ),
         )
         db.add(bundle)
@@ -524,6 +526,21 @@ def test_a_failing_smoke_test_stops_the_run_and_says_where(admin, world):
     assert body["promotion"]["failed_stage"] == "smoke"
     assert any(line["level"] == "error" and line["stage"] == "smoke" for line in body["log"])
     assert SessionLocal().get(Job, row.job_id).status == "failed"
+
+
+@pytest.mark.parametrize(("extra", "why"), [
+    ({}, "has no stored code"),
+    ({"code": "from strands import Agent\nagent = Agent()\n"}, "names no model"),
+])
+def test_a_studio_agent_that_cannot_be_published_stops_before_a_build(admin, world, extra, why):
+    """Released as it is, it would become the platform's template, or run under a role
+    without the model it calls."""
+    promotion_id = seed_promotion(seed_bundle(method="studio", extra=extra))
+    assert execute(admin, promotion_id).status_code == 202
+    row = promotion_row(promotion_id)
+    assert row.status == "failed" and row.error.startswith("resolve:") and why in row.error
+    assert set(list(stage_status(promotion_id).values())[1:]) == {"pending"}
+    assert target_agent() is None and world["invoke"] == []
 
 
 def test_a_failing_deploy_is_reported_at_the_deploy_stage(admin, world, monkeypatch):

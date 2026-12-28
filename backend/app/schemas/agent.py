@@ -20,6 +20,7 @@ from app.schemas.runtime_config import (
 )
 from app.schemas.strands_builder import (
     CODE_INTERPRETER_ID_RE,
+    STRANDS_TOOLS_REQUIREMENT,
     AgentToolRef,
     ConversationConfig,
     CustomTool,
@@ -760,6 +761,20 @@ def parse_ecr_image_uri(uri: str) -> tuple[str, str] | None:
 BYOC_BUILTIN_IAM_TOOLS = frozenset({"browser", "code-interpreter"})
 
 
+def exact_model_ids(model_ids: list[str]) -> list[str]:
+    """Literal Bedrock model ids or ARNs, trimmed and deduped, or ``ValueError`` naming
+    the first that a role could not be scoped to."""
+    cleaned = list(dict.fromkeys(model_id.strip() for model_id in model_ids))
+    for model_id in cleaned:
+        try:
+            _, target = byoc_model_target(model_id)
+        except ValueError:
+            target = ""
+        if "." not in target:
+            raise ValueError(f"{model_id[:120]!r} is not an exact Bedrock model id")
+    return cleaned
+
+
 class ByocProvenance(BaseModel):
     """Who uploaded what — stamped by the SERVER from the stored upload manifest
     (or, for container_image, from the describe_images check), never taken from
@@ -909,6 +924,9 @@ class McpServerConfig(BaseModel):
 
 
 class AgentSpec(BaseModel):
+    # a job or promotion error quotes str(ValidationError), whose input shows env values
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     # The immutable slug — it names every AWS resource the agent owns.
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{2,47}$")
     # Human-facing label (any Unicode, e.g. Chinese). Stored in the JSON spec only —
@@ -1445,7 +1463,8 @@ class AgentSpec(BaseModel):
     def _studio_requirements(cls, data: Any) -> Any:
         """The Studio canvas stored a bare ``strands-agents[openai]`` and left its version
         to the platform's own strands-agents pin. Stored specs, snapshots and bundles
-        still carry it, so it is written down here, where every one of them is read."""
+        carry it bare, or at the pin of the day it was written down. Wherever one is read
+        it takes today's, so a later platform upgrade needs nothing from the agent."""
         if not isinstance(data, dict) or data.get("method") != "studio":
             return data
         entries = data.get("requirements")
@@ -1453,7 +1472,8 @@ class AgentSpec(BaseModel):
             return data
         from app.templates.strands_agent import base_requirements  # imports this module
 
-        return {**data, "requirements": pin_to_platform(entries, base_requirements())}
+        platform = [*base_requirements(), STRANDS_TOOLS_REQUIREMENT]
+        return {**data, "requirements": pin_to_platform(entries, platform)}
 
     @model_validator(mode="after")
     def _allowed_models_shape(self) -> "AgentSpec":
@@ -1464,12 +1484,7 @@ class AgentSpec(BaseModel):
                 "allowed_models applies to existing studio agents only — byoc has its own "
                 "byoc.allowed_models"
             )
-        cleaned = list(dict.fromkeys(model_id.strip() for model_id in self.allowed_models))
-        for model_id in cleaned:
-            _, target = byoc_model_target(model_id)
-            if "." not in target:
-                raise ValueError(f"allowed_models: {model_id!r} is not a Bedrock model id")
-        self.allowed_models = cleaned
+        self.allowed_models = exact_model_ids(self.allowed_models)
         return self
 
     @model_validator(mode="after")

@@ -2409,6 +2409,8 @@
     "agent.not_studio": "Only an agent built on the Strands Studio canvas is redeployed this way.",
     "agent.stored_spec_invalid": "This agent's stored settings do not pass today's checks. An administrator can pin its dependencies with scripts/migrate_pin_requirements.py.",
     "agent.studio_no_code": "This Studio agent has no stored code, so it cannot be published again.",
+    "agent.studio_key_masked": "A placeholder such as ****** was sent instead of a key. Enter the real key, or leave the field empty to keep the stored one.",
+    "agent.studio_model_invalid": "Enter exact Bedrock model ids or ARNs, separated by commas. Names and wildcards are not accepted.",
     "agent.studio_models_unresolved": "Not every model this Studio agent calls could be read from its code. Name them on its settings page and redeploy.",
     "agent.project_required": "A new agent must belong to a business project. Choose one.",
     "agent.project_not_found": "That project was not found in this workspace, or you are not a member of it.",
@@ -19144,6 +19146,7 @@
     "models": "Bedrock models the code calls; the agent's role will allow exactly these:",
     "modelsLabel": "Models the code calls",
     "modelsHint": "Not every model could be read from the code ({{places}}). Enter the exact Bedrock model ids, separated by commas; without them the calls would be refused after the deploy.",
+    "modelsExtraHint": "Models added by hand on an earlier redeploy. Correct them here, or clear the field to allow only what the code shows.",
     "blockedNoCode": "This agent has no stored code, so it cannot be redeployed: a deploy would replace it with a generic template. It keeps running as it is; to change it, create a new agent."
   }
 }

@@ -222,14 +222,18 @@ included, and the other agent routes work on existing Studio agents.
 `202 {agent, job_id, deployment_id}` re-publishes a Studio agent's stored code. The body
 names only what changes, and `{}` changes nothing:
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`.
-A replaced key is also removed from the stored flow. `GET /api/agents/{id}` carries
-`studio: {has_code, models, mantle, unresolved}`: what the role will grant, and which
-models could not be read from the code. Refusals, on every route that re-publishes a Studio
+A replaced key is also removed from the stored flow. No response shows a Studio agent's provider
+keys: they read as `******`. `GET /api/agents/{id}` carries
+`studio: {has_code, models, mantle, unresolved, allowed_models}`: what the role will grant,
+which models could not be read from the code, and the ids stored for them. `allowed_models`
+replaces the stored list; `null` or `[]` clears it. Refusals, on every route that re-publishes a Studio
 agent:
 
 | Code | Status | When |
 |---|---|---|
 | `agent.studio_models_unresolved` | 422 | A model the code calls could not be read; `detail: {unresolved, models}`. Send `allowed_models` with exact Bedrock ids |
+| `agent.studio_model_invalid` | 422 | `allowed_models` holds something other than an exact Bedrock model id or ARN |
+| `agent.studio_key_masked` | 422 | A provider key is a placeholder such as `***` or `******`, for example because a spec was sent back as it was read. Send the real key, or `studio-redeploy` without it |
 | `agent.studio_no_code` | 422 | The agent has no stored code |
 | `agent.stored_spec_invalid` | 422 | The stored settings do not pass today's checks, for example another unpinned dependency; `detail.errors`. `scripts/migrate_pin_requirements.py --apply` pins them |
 | `agent.not_studio` | 422 | `studio-redeploy` on an agent of another method |

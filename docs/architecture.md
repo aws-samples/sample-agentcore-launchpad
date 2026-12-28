@@ -3033,10 +3033,12 @@ knowing:
 (`spec.model_id` is always `AgentSpec`'s default), and a flow node may name none either:
 the canvas then wrote its default of that day into the code, and that default has changed.
 `services/studio_agents.models` therefore reads the code — each `BedrockModel`, each
-`Agent`'s model, direct `bedrock-runtime` calls — and `allowed_model_resources` grants
-exactly those ids. A model on OpenAI needs no grant; one on Mantle adds the Mantle
+`Agent`'s model, a later `update_config`, direct `bedrock-runtime` calls, another SDK's
+Bedrock client — and `allowed_model_resources` grants exactly those ids. It follows a name
+to its assignments and opens a `**params` dict written out in the module. A model on OpenAI needs no grant; one on Mantle adds the Mantle
 statements. The flow's nodes count only when the code shows no model use. An id the code
-does not state (an `Agent` without a model, a computed id) stops the re-publish with
+does not state (an `Agent` without a model, a computed id, a name also bound by a loop, a
+parameter or an import) stops the re-publish with
 `422 agent.studio_models_unresolved` until the caller names it in `allowed_models`: exact
 ids only, never a wildcard. With per-agent execution roles off there is nothing to scope,
 so nothing is refused. A canary candidate runs under the live role, so one whose code adds

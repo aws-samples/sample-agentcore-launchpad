@@ -381,13 +381,14 @@ upgrade does not change them or the ledger.**
 |---|---|---|
 | List, detail, chat, `/v1` API, evaluation, gated release, versions, observability, delete | works | unchanged |
 | Redeploy without changing the code | from the canvas, which wrote the code anew | **Edit** → **Redeploy**: the stored code, with a role for exactly the models it calls |
-| Redeploy, inbound auth, rollback, canary or promotion of a flow with an OpenAI or Mantle node | refused since 2026-08-03: its stored dependency has no version | works: the dependency takes the version the platform installs |
+| Redeploy, inbound auth, rollback, canary or promotion of a flow with an OpenAI or Mantle node | refused since 2026-08-03: its stored dependency has no version | works: the dependency takes the version the platform installs, also where an older version was stored |
 | Inbound auth, rollback, canary or promotion of another flow | worked, but a node without a model could leave the role on a newer default than the code calls | works, with the models of the code |
 | Redeploy, inbound auth, rollback or promotion when the code does not state a model | deployed; the calls could be refused | refused before the deploy, until you name the models |
 | Any of these, or a canary, on an agent without stored code | deployed the platform's generic template | refused; the agent keeps running |
 | A canary whose edited code adds a model | started; its calls were refused | refused; redeploy with that code instead |
 | Change the network or a provider API key | on the canvas; for an OpenAI or Mantle flow refused since 2026-08-03 | **Edit** (`BEDROCK_API_KEY` only where one is stored). The old key is also removed from the stored flow |
 | Generated code | view, copy, download | view, copy, download under **Edit**; the deployed package under **Code** |
+| Read a provider API key in the agent's settings, a snapshot or an export | shown | `******`. An API client that sends a whole spec to `/redeploy` must fill in the real key |
 | Change the flow, a prompt on a node or a model | on the canvas | not in the console. A canary or `POST /api/agents/{id}/redeploy` still takes edited `code` |
 | Create a new one, also through `POST /api/agents` | works | `422 agent.studio_retired`. Use Strands (`zip_runtime`), your own code (`byoc`) or the managed Harness |
 

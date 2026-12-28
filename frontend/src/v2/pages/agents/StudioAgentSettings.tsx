@@ -45,7 +45,8 @@ export function StudioAgentSettings({ agent }: { agent: AgentInfo }) {
   }));
   const [networkTouched, setNetworkTouched] = useState(false);
   const [keys, setKeys] = useState<Record<string, string>>({});
-  const [models, setModels] = useState("");
+  const storedModels = agent.studio?.allowed_models ?? [];
+  const [models, setModels] = useState(storedModels.join(", "));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,7 +62,7 @@ export function StudioAgentSettings({ agent }: { agent: AgentInfo }) {
     try {
       await api.redeployStudioAgent(
         agent.id,
-        studioRedeployBody({ networkId: networkTouched ? form.networkProfileId : undefined, keys, models }),
+        studioRedeployBody({ networkId: networkTouched ? form.networkProfileId : undefined, keys, models }, storedModels),
       );
       toast("success", t("studioRetired.started", { name: agent.display_name || agent.name }));
       back();
@@ -114,11 +115,15 @@ export function StudioAgentSettings({ agent }: { agent: AgentInfo }) {
                   {t("studioRetired.models")} <span className="mono">{view.models.join(", ")}</span>
                 </div>
               )}
-              {!!view?.has_code && view.unresolved.length > 0 && (
+              {!!view?.has_code && (view.unresolved.length > 0 || storedModels.length > 0) && (
                 <Field
                   label={t("studioRetired.modelsLabel")}
-                  required
-                  hint={t("studioRetired.modelsHint", { places: view.unresolved.join("; ") })}
+                  required={view.unresolved.length > 0}
+                  hint={
+                    view.unresolved.length > 0
+                      ? t("studioRetired.modelsHint", { places: view.unresolved.join("; ") })
+                      : t("studioRetired.modelsExtraHint")
+                  }
                 >
                   <input
                     className="v2-input mono"

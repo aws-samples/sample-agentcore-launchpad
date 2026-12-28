@@ -112,8 +112,16 @@ describe("studioRedeployBody", () => {
     expect(modelIds("a.b，c.d")).toEqual(["a.b", "c.d"]);
   });
 
+  it("replaces the named models only when they were changed, and clears them when emptied", () => {
+    const stored = ["a.b", "c.d"];
+    expect(studioRedeployBody({}, stored)).toEqual({});
+    expect(studioRedeployBody({ models: "a.b, c.d" }, stored)).toEqual({});
+    expect(studioRedeployBody({ models: "a.x, c.d" }, stored)).toEqual({ allowed_models: ["a.x", "c.d"] });
+    expect(studioRedeployBody({ models: " " }, stored)).toEqual({ allowed_models: null });
+  });
+
   it("is blocked without code, and until unread models are named", () => {
-    const view = { has_code: true, models: [], mantle: false, unresolved: [] as string[] };
+    const view = { has_code: true, models: [], mantle: false, unresolved: [] as string[], allowed_models: [] };
     expect(studioBlocked(view, "")).toBeNull();
     expect(studioBlocked(undefined, "")).toBeNull();
     expect(studioBlocked({ ...view, has_code: false }, "a.b")).toBe("noCode");
@@ -159,7 +167,7 @@ describe("a Studio agent's settings page", () => {
   });
 
   const submit = (html: string) => html.match(/<button[^>]*data-testid="v2-studio-redeploy-submit"[^>]*>/)?.[0] ?? "";
-  const view = { has_code: true, models: ["global.anthropic.claude-sonnet-5"], mantle: false, unresolved: [] };
+  const view = { has_code: true, models: ["global.anthropic.claude-sonnet-5"], mantle: false, unresolved: [], allowed_models: [] };
 
   it("shows the models the role will allow", async () => {
     const html = await render("en", { studio: view });
@@ -176,6 +184,15 @@ describe("a Studio agent's settings page", () => {
     const empty = await render("zh-CN", { studio: { ...view, has_code: false, models: [] } });
     expect(empty).toContain("没有保存代码，不能重新部署");
     expect(submit(empty)).toMatch(/ disabled/);
+  });
+
+  it("keeps offering models named earlier, so a wrong one can be corrected", async () => {
+    for (const unresolved of [["line 2: an Agent names no model"], []]) {
+      const html = await render("en", { studio: { ...view, unresolved, allowed_models: ["a.wrong-id", "c.d"] } });
+      expect(html.match(/<input[^>]*v2-studio-models-input[^>]*>/)?.[0]).toContain('value="a.wrong-id, c.d"');
+      expect(submit(html)).not.toMatch(/ disabled/);
+      expect(html.includes("clear the field")).toBe(!unresolved.length);
+    }
   });
 
   it("locks the settings while a deploy runs and says so when no code is stored", async () => {

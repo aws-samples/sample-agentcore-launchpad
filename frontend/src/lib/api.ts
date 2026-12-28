@@ -85,13 +85,16 @@ export interface StudioPublishView {
   mantle: boolean;
   /** places whose model could not be read from the code; the redeploy needs them named */
   unresolved: string[];
+  /** the ids stored for them so far; may be corrected, or cleared once nothing is unresolved */
+  allowed_models: string[];
 }
 
 /** `POST /api/agents/{id}/studio-redeploy`: what changes; the rest stays as stored. */
 export interface StudioRedeployInput {
   network?: { profile_id: string } | null;
   provider_keys?: Record<string, string>;
-  allowed_models?: string[];
+  /** replaces the stored list; null clears it */
+  allowed_models?: string[] | null;
 }
 
 export interface AgentInfo {

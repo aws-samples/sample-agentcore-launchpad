@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
@@ -46,6 +46,7 @@ from app.schemas.agent import (
     NetworkProfileRef,
     RuntimeImportRequest,
     display_name_of,
+    exact_model_ids,
 )
 from app.schemas.inbound_auth import JWT_CAPABLE_METHODS, InboundAuth
 from app.services import (
@@ -136,7 +137,7 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         # an error stored before errors were masked may quote an address
         "error": url_credentials.mask_text(
             agent.error or "", url_credentials.spec_addresses(agent.spec)) or None,
-        "spec": url_credentials.mask_spec(agent.spec),
+        "spec": studio_agents.hide_keys(url_credentials.mask_spec(agent.spec)),
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.
         "system": system_agents.system_projection(agent),
@@ -1175,14 +1176,18 @@ def redeploy_agent(
     return _redeploy_spec(db, ws, request, viewer, agent, spec)
 
 
+ProviderKey = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
+
+
 class StudioProviderKeys(BaseModel):
     """The keys the canvas took on its nodes, by the environment variable the generated
     code reads. A key left out stays as stored."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    OPENAI_API_KEY: str | None = Field(default=None, min_length=1, max_length=4096)
-    BEDROCK_API_KEY: str | None = Field(default=None, min_length=1, max_length=4096)
+    OPENAI_API_KEY: ProviderKey | None = None
+    BEDROCK_API_KEY: ProviderKey | None = None
 
 
 class StudioRedeploy(BaseModel):
@@ -1193,8 +1198,9 @@ class StudioRedeploy(BaseModel):
     # `{"profile_id": …}`, or null for the public network
     network: NetworkProfileRef | None = None
     provider_keys: StudioProviderKeys = Field(default_factory=StudioProviderKeys)
-    # Bedrock model ids the stored code calls but does not show (`studio.unresolved`)
-    allowed_models: list[str] | None = Field(default=None, min_length=1, max_length=20)
+    # Bedrock model ids the stored code calls but does not show (`studio.unresolved`);
+    # replaces the ones named before, and null forgets them
+    allowed_models: list[str] | None = Field(default=None, max_length=20)
 
 
 @router.post("/agents/{agent_id}/studio-redeploy", status_code=202)
@@ -1225,8 +1231,11 @@ def redeploy_studio_agent(
         changes["env"] = {**(stored.get("env") or {}), **keys}
     if "network" in body.model_fields_set:
         changes["network"] = body.network.model_dump() if body.network else None
-    if body.allowed_models is not None:
-        changes["allowed_models"] = body.allowed_models
+    if "allowed_models" in body.model_fields_set:
+        try:
+            changes["allowed_models"] = exact_model_ids(body.allowed_models or []) or None
+        except ValueError as exc:
+            raise AppError("agent.studio_model_invalid", str(exc), status_code=422) from exc
     try:
         spec = AgentSpec.model_validate({**stored, **changes})
     except ValidationError as exc:
@@ -1397,6 +1406,7 @@ def _start_redeploy(
     # stored code: it must exist, and its models must be known before the role is written
     studio_agents.require_publishable(spec)
     spec = studio_agents.drop_replaced_node_keys(spec, agent.spec or {})
+    studio_agents.refuse_masked_keys(spec)
     spec = AgentSpec.model_validate(carry_runtime_config(spec.model_dump(), agent.spec or {}))
     # the CPU architecture is fixed at create (AWS cannot change it; never recreated)
     cpu_architecture_gate(context_for_workspace(agent.workspace_id), spec,
