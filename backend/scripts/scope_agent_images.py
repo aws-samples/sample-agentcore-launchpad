@@ -17,11 +17,13 @@ runs an image still needs, and what stands in the way. The others CHANGE AWS, on
     --narrow     takes the shared repository from the roles of agents that neither run a
                  version from there nor can be rolled back to one
     --platform   moves the image of the Skill Lab worker or the coding runtime to a
-                 repository of its own, and updates that runtime (a few minutes). Its role
+                 repository of its own, and updates that runtime (about 5 minutes: AWS has
+                 to see the change of its role first). Its role
                  keeps everything else it has: this script never narrows or widens what a
                  Skill Lab worker reaches, see scope_skill_lab_worker.py
     --restore    back to the shared repository; always do it before going back to an older
-                 version, and deploy the agents it lists again before that
+                 version, and deploy the agents it lists again before that. The policy that
+                 --apply put on CodeBuild's role stays; the CDK stack grants the same
 
 Every step can be run again after an interruption or a failure, and completes what is missing.
 No image and no repository is deleted.

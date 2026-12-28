@@ -504,7 +504,8 @@ upgrade itself changes nothing here. Repeat them for every workspace.
    first; until then it keeps the shared execution role, which reads the shared repository.
 5. **Move the platform's own runtimes**, if the workspace has them. Both run code that is not
    the platform's. The image is copied, not built again, and the runtime is updated, which
-   takes a few minutes; no job or turn may be running. In the role only the repository
+   takes about 5 minutes: the script waits a minute until AWS has seen the change of the role,
+   and tries again when it is refused for that reason. No job or turn may be running. In the role only the repository
    changes: whether the Skill Lab worker is
    [narrowed](#skill-lab-narrow-the-worker-role) stays as it is, and the two scripts can be
    run in any order.
@@ -542,14 +543,18 @@ A step that failed says so and ends with exit code 1.
 **Rollback.** Do this before going back to an older version, which builds into the shared
 repository and writes the roles of ordinary projects for it only:
 
-1. Run the script with `--restore`. It sends new builds back, opens every role and boundary for
-   the shared repository again, and moves the platform's runtimes back. If something failed,
-   run it again until it says `done`.
+1. Run the script with `--restore`. It sends new builds back, lets the roles that pull from
+   their project's repository and every boundary use the shared repository again, and moves the
+   platform's runtimes back, about 5 minutes each. An agent that never had an image in either
+   gets no new permission. If something failed, run it again until it says `done`.
 2. It lists the agents that still run a version from their project's repository. Deploy them
    again **with this version**, and sign the release where there is a gate. This version keeps
    both repositories in the role while that goes on; the older one would not. Repeat until none
    is listed.
-3. Now go back to the older version. No repository is deleted.
+3. Now go back to the older version. No repository is deleted, and the inline policy
+   `launchpad-agent-builder`, which `--apply` put on the role of the CodeBuild project, stays:
+   CodeBuild may go on pushing to `launchpad-agents/*`. The CDK stack grants the same in a
+   policy of its own. Where the role has that one, you can delete the inline policy.
 
 ## Several instances or Regions
 

@@ -301,7 +301,7 @@ sudo systemctl start launchpad-backend
    ```
 
    如果列出的 Agent 没有自己的角色，请先用 `scripts/migrate_agent_roles.py` 处理；在此之前它一直使用共享执行角色，而那个角色能读共享镜像库。
-5. **移动平台自有的 Runtime**（如果工作区有）。这两个 Runtime 运行的都不是平台自己的代码。镜像是复制过去的，不会重新构建；随后更新 Runtime，需要几分钟，期间不能有正在运行的作业或对话。角色里只改镜像库这一项：Skill Lab worker 是否已[收窄](#skill-lab收窄-worker-角色)保持不变，两个脚本可以按任意顺序执行。
+5. **移动平台自有的 Runtime**（如果工作区有）。这两个 Runtime 运行的都不是平台自己的代码。镜像是复制过去的，不会重新构建；随后更新 Runtime，约 5 分钟：脚本会先等一分钟，让 AWS 看到角色的变化；如果仍因此被拒绝，会再试。期间不能有正在运行的作业或对话。角色里只改镜像库这一项：Skill Lab worker 是否已[收窄](#skill-lab收窄-worker-角色)保持不变，两个脚本可以按任意顺序执行。
 
    ```bash
    uv run python scripts/scope_agent_images.py --workspace default --platform skill-lab
@@ -323,9 +323,9 @@ sudo systemctl start launchpad-backend
 
 **回滚。** 旧版本会构建到共享镜像库，并且只给普通项目的角色写入共享镜像库，所以退回之前要先做：
 
-1. 用 `--restore` 运行脚本。它会让新的构建回到共享镜像库，把共享镜像库重新加入每个角色和权限边界，并把平台自有的 Runtime 移回去。如果有步骤失败，再运行一次，直到显示 `done`。
+1. 用 `--restore` 运行脚本。它会让新的构建回到共享镜像库，把共享镜像库重新加入正在使用项目镜像库的角色和每个权限边界，并把平台自有的 Runtime 移回去，每个约 5 分钟。从来没有用过这两类镜像库的 Agent 不会得到新权限。如果有步骤失败，再运行一次，直到显示 `done`。
 2. 它会列出仍在运行项目镜像库中版本的 Agent。用**本版本**重新部署它们，有发布闸门的还要签核。这期间本版本会在角色里同时保留两个镜像库，旧版本不会。重复执行，直到不再列出。
-3. 然后再退回旧版本。不会删除任何镜像库。
+3. 然后再退回旧版本。不会删除任何镜像库。`--apply` 加在 CodeBuild 项目角色上的内联策略 `launchpad-agent-builder` 也会保留：CodeBuild 仍能推送到 `launchpad-agents/*`。CDK 堆栈在它自己的策略里给了同样的权限；如果角色上有那一份，可以删除这条内联策略。
 
 ## 多实例与多区域
 

@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError
 
 from app.core.config import get_settings
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
@@ -15,6 +16,7 @@ from app.models.ledger import Agent, Job
 from app.models.project_isolation import KIND_ECR_REPO, ProjectResource
 from app.services import (
     agent_iam,
+    agent_images,
     artifact_copy,
     project_iam,
     project_storage,
@@ -489,7 +491,9 @@ def test_a_workspace_that_publishes_directly_again_can_be_finished(gated, monkey
     assert states() == {mine: repos.OWN} and w.pull_statement(role("mine", mine)) == [OWN]
 
 
-def test_an_agent_that_moved_is_finished_without_the_repository_it_came_from(repositories):
+def test_an_agent_that_moved_is_finished_without_the_repository_it_came_from(
+    repositories, monkeypatch, capsys,
+):
     w = repositories
     repos.enable(ctx(), print)
     agent_id, _ = build(w, "mover", project=OTHER)
@@ -506,6 +510,11 @@ def test_an_agent_that_moved_is_finished_without_the_repository_it_came_from(rep
     assert new != old and w.pull_statement(new) == [OWN] and w.pull_statement(old) == [theirs]
     repos.narrow(ctx(), print)
     assert states()[agent_id] == repos.OWN
+    # a rollback that goes there is named for what it is, not as the shared repository
+    with monkeypatch.context() as m:
+        m.setattr(agent_images, "rollback_versions", lambda agent: ["1"])
+        assert states()[agent_id] == repos.ROLLBACK_MOVED
+        assert "the project the agent came from" in show(capsys)[1]
     # going back to the version from before opens nothing: it runs with the role it had
     assert not agent_iam.allow_version(agent_row(agent_id), ctx(), w.control, "1")
     assert w.pull_statement(new) == [OWN]
@@ -607,6 +616,29 @@ def test_the_way_back_before_an_older_version(repositories, capsys):
     assert {OWN} <= set(w.ecr.tags)  # nothing was deleted
     show(capsys, "--apply")
     assert deployed(w, redeploy(w, mine, container("mine"))).startswith(f"{REGISTRY}/{OWN}@")
+
+
+def test_going_back_gives_no_role_what_it_never_needed(repositories, monkeypatch, capsys):
+    """Only a role that pulls from its project's repository, whose next build is in the shared
+    one, gets that one again."""
+    w = repositories
+    w.ecr.push("team/my-app", "v1")
+    brought = create(w, "brought", uri("team/my-app", "v1"))
+    deployed(w, brought)
+    kept, _ = build(w, "kept")  # stays on the shared repository all along
+    repos.enable(ctx(), print)
+    turned, _ = build(w, "turned")
+    alone, _ = build(w, "alone", project=OTHER)
+    ids = {"brought": brought.json()["agent"]["id"], "kept": kept, "turned": turned,
+           "alone": alone}
+    before = {name: w.pull_statement(role(name, i)) for name, i in ids.items()}
+    assert before == {"brought": ["team/my-app"], "kept": [SHARED], "turned": [OWN],
+                      "alone": [f"{SHARED}/{OTHER}"]}
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: pid == OTHER)
+    for _ in range(2):  # also when it is run again
+        show(capsys, "--restore")
+        assert {name: w.pull_statement(role(name, i)) for name, i in ids.items()} == {
+            **before, "turned": [OWN, SHARED]}
 
 
 def _failing(monkeypatch, target, name, times=1):
@@ -875,6 +907,67 @@ def test_a_platform_runtime_moves_and_its_role_follows_after_the_new_version_ser
     # and back
     repos.restore(ctx(), lambda m: None)
     assert platform(w, key) == ([SHARED], rest, SHARED) and not repos.moved(ctx(), key)
+
+
+def _aws_sees_roles_late(w, monkeypatch, seconds: float, error=None) -> list[str]:
+    """As measured: an update is refused until the change of the role is known everywhere."""
+    refused, changed = [], []
+    put, update = w.iam.put_role_policy, w.control.update_agent_runtime
+
+    def put_role_policy(**kwargs):
+        changed[:] = [sum(w.slept)]
+        return put(**kwargs)
+
+    def update_agent_runtime(agentRuntimeId, **kwargs):
+        if changed and sum(w.slept) - changed[0] < seconds:
+            refused.append(agentRuntimeId)
+            raise error or client_error(
+                "ValidationException", "Access denied while validating ECR URI 'x'. The execution "
+                "role requires permissions for ecr:BatchGetImage", operation="UpdateAgentRuntime")
+        return update(agentRuntimeId, **kwargs)
+
+    monkeypatch.setattr(w.iam, "put_role_policy", put_role_policy)
+    monkeypatch.setattr(w.control, "update_agent_runtime", update_agent_runtime)
+    # the coding runtime's installer has short retries of its own around the update
+    monkeypatch.setattr(agent_iam.retry_iam_propagation, "__defaults__",
+                        (6, 10, w.slept.append))
+    return refused
+
+
+@pytest.mark.parametrize("key", list(RUNTIMES))
+@pytest.mark.parametrize("seconds,refusals", [(42, 0), (100, 1), (170, 2)])
+def test_a_move_waits_until_aws_has_seen_the_role(runtimes, monkeypatch, key, seconds, refusals):
+    w = runtimes
+    _, rest, _ = platform(w, key)
+    refused = _aws_sees_roles_late(w, monkeypatch, seconds)
+    repos.move_platform(ctx(), key, lambda m: None)
+    assert platform(w, key) == ([RUNTIMES[key][2]], rest, RUNTIMES[key][2])
+    assert w.slept[0] == 60 and sum(w.slept) < 600
+    if key == SKILL_LAB_REPO:
+        assert len(refused) == refusals and w.slept == [60] * (refusals + 1)
+    repos.restore(ctx(), lambda m: None)  # in one go as well
+    assert platform(w, key) == ([SHARED], rest, SHARED)
+
+
+def test_a_move_gives_up_when_the_permission_never_comes(runtimes, monkeypatch, capsys):
+    w, key = runtimes, SKILL_LAB_REPO
+    refused = _aws_sees_roles_late(w, monkeypatch, 10_000)
+    code, text = show(capsys, "--platform", "skill-lab")
+    assert code == 1 and "Access denied while validating" in text and len(refused) == 3
+    pulled, _, running = platform(w, key)
+    assert running == SHARED and SHARED in pulled  # what runs can be started
+
+
+def test_a_move_does_not_wait_for_what_waiting_does_not_help(runtimes, monkeypatch):
+    w = runtimes
+    refused = _aws_sees_roles_late(w, monkeypatch, 10_000, client_error("ConflictException"))
+    with pytest.raises(ClientError):
+        repos.move_platform(ctx(), SKILL_LAB_REPO, lambda m: None)
+    assert len(refused) == 1 and w.slept == [60]
+    # run again: the role is as it has to be, so there is nothing to wait for
+    with pytest.raises(ClientError):
+        repos.move_platform(ctx(), SKILL_LAB_REPO, lambda m: None)
+    assert len(refused) == 2 and w.slept == [60]
 
 
 @pytest.mark.parametrize("key", list(RUNTIMES))

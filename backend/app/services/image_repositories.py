@@ -59,7 +59,8 @@ Log = Callable[[str], None]
 OWN = "own"  # pulls from its project's repository only
 NARROW = "narrow"  # no version in use is in another repository, but the role reaches one
 DEPLOY = "deploy"  # an endpoint serves a version from another repository
-ROLLBACK = "rollback"  # only a version a rollback goes to is in another repository
+ROLLBACK = "rollback"  # only a version a rollback goes to is in the shared repository
+ROLLBACK_MOVED = "rollback_moved"  # … in that of the project the agent was moved out of
 SHARED_ROLE = "shared_role"  # runs with the workspace's shared execution role
 UNREADABLE = "unreadable"
 STATES = {
@@ -68,6 +69,9 @@ STATES = {
     DEPLOY: "deploy it again; with a release gate, sign the release as well",
     ROLLBACK: "the version a rollback goes to is still in the shared repository: done with the "
               "release after this one",
+    ROLLBACK_MOVED: "the version a rollback goes to is in the repository of the project the agent "
+                    "came from, and runs with the role it had there: done with the release after "
+                    "this one",
     SHARED_ROLE: "it has no role of its own: see scripts/migrate_agent_roles.py first",
     UNREADABLE: "its runtime or role could not be read: run this again, or deploy it twice",
 }
@@ -147,9 +151,11 @@ def agent_state(workspace: WorkspaceContext, agent: Agent) -> str:
             return SHARED_ROLE
         if another(ref.repository for ref in agent_images.in_use(control, agent.resource_id)):
             return DEPLOY
-        if another(ref.repository for ref in agent_images.in_use(
-                control, agent.resource_id, *agent_images.rollback_versions(agent))):
-            return ROLLBACK
+        kept = [ref.repository for ref in agent_images.in_use(
+            control, agent.resource_id, *agent_images.rollback_versions(agent))]
+        if another(kept):
+            return (ROLLBACK if project_storage.shared_repo(workspace) in kept
+                    else ROLLBACK_MOVED)
         granted = [_repository(arn) for *_, statement in _pull_statements(
             workspace.client("iam"), role) for arn in _resources(statement)]
     except Exception:  # noqa: BLE001 — a state of its own, listed for the operator
@@ -330,9 +336,9 @@ def _require_idle(workspace: WorkspaceContext, key: str) -> None:
 
 def _set_pull(
     workspace: WorkspaceContext, role: str, repositories: list[str], log: Log,
-) -> None:
+) -> bool:
     """The repositories a platform runtime's role pulls from. Only that statement: the role
-    may be narrowed or not, and stays so."""
+    may be narrowed or not, and stays so. True when it was changed."""
     iam = workspace.client("iam")
     found = _pull_statements(iam, role)
     if len(found) != 1:
@@ -346,6 +352,7 @@ def _set_pull(
         statement["Resource"] = after if len(after) > 1 else after[0]
         iam.put_role_policy(RoleName=role, PolicyName=name, PolicyDocument=json.dumps(document))
         log(f"role {role} pulls from {', '.join(repositories)}")
+    return before != after
 
 
 def _update_image(
@@ -389,10 +396,18 @@ def _move(workspace: WorkspaceContext, key: str, target: str | None, log: Log) -
             tag=tag if digest == image.digest else f"moved-{image.digest[7:19]}")
         log(f"image {image.digest[:19]}… {status} in {into}")
     # from here the role pulls from both, so the running version keeps starting
-    _set_pull(workspace, role, [into, *others], log)
+    changed = _set_pull(workspace, role, [into, *others], log)
     merge_workspace_resources(workspace, {key: target,
                                           f"{key}_from": others[0] if others else None})
-    _update_image(workspace, key, detail, replace(image, repository=into).uri, log)
+    # AWS checks the permission when the runtime is updated, and refuses while it has not
+    # seen the new one everywhere (`agent_images.ROLE_CHANGE_S`)
+    if changed:
+        log(f"waiting {agent_images.ROLE_CHANGE_S}s for the change of the role to be seen")
+        agent_images._sleep(agent_images.ROLE_CHANGE_S)
+    agent_iam.retry_iam_propagation(
+        lambda: _update_image(workspace, key, detail, replace(image, repository=into).uri, log),
+        log, attempts=1 + agent_images.MOVE_RETRIES, delay_s=agent_images.ROLE_CHANGE_S,
+        sleeper=agent_images._sleep)
     _set_pull(workspace, role, [into], log)
     merge_workspace_resources(workspace, {f"{key}_from": None})
 
@@ -416,13 +431,17 @@ def move_platform(workspace: WorkspaceContext, key: str, log: Log) -> None:
 
 
 def _reopen_role(workspace: WorkspaceContext, agent: Agent, log: Log) -> None:
-    iam, shared = workspace.client("iam"), project_storage.shared_repo(workspace)
-    role = agent_iam.role_name_of(agent)
-    if agent_state(workspace, agent) == SHARED_ROLE:
+    """Only a role that pulls from its project's repository: its next build is in the shared
+    one again. One that never had to do with either gets nothing, and the builds of an isolated
+    project stay in the project's."""
+    if project_storage.isolated(agent.project_id) or agent_state(workspace, agent) == SHARED_ROLE:
         return
+    iam, shared = workspace.client("iam"), project_storage.shared_repo(workspace)
+    own = project_storage.project_repo_name(workspace, str(agent.project_id))
+    role = agent_iam.role_name_of(agent)
     for name, document, statement in _pull_statements(iam, role):
         arns = _resources(statement)
-        if any(_repository(arn) == shared for arn in arns):
+        if {_repository(arn) for arn in arns} & {own, shared} != {own}:
             continue
         prefix = arns[0].partition(":repository/")[0]
         statement["Resource"] = [*arns, f"{prefix}:repository/{shared}"]
@@ -432,7 +451,8 @@ def _reopen_role(workspace: WorkspaceContext, agent: Agent, log: Log) -> None:
 
 def restore(workspace: WorkspaceContext, log: Log) -> list[str]:
     """Back to the shared repository, before going back to an older version: new builds go
-    there, the platform's runtimes too, and every role and boundary may pull from it again.
+    there, the platform's runtimes too, and the roles that need it and every boundary may
+    pull from it again. What CodeBuild may push to is not taken back.
     Every step is done each time, so running it again completes what failed. Returns the
     agents that still run a version from their project's repository: an older version writes
     roles without it, so they are deployed again with this version first."""
