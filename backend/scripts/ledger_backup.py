@@ -10,7 +10,8 @@ Copies the ledger with SQLite's online backup API (`sqlite3.Connection.backup`),
 reads under a shared lock, so a write committing mid-copy cannot tear the result the way
 a `cp` of the live file can (the engine runs the default rollback journal). The copy is
 `<ledger>.bak-<UTC YYYYmmdd-HHMMSS>` next to the ledger (or in `--dest`); it is written
-under a `.partial` name and renamed only once `PRAGMA integrity_check` returns `ok`.
+under a `.partial` name and renamed only once `PRAGMA integrity_check` returns `ok`. Only
+its owner can read it (mode 600).
 A copy that fails the check is kept as `….corrupt` for inspection and nothing is pruned.
 
 Without `--db` the path comes from `settings.database_url` (so `LAUNCHPAD_DATABASE_URL`
@@ -33,6 +34,7 @@ Exit code:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sqlite3
 import sys
@@ -111,6 +113,12 @@ def take_backup(ledger: Path, dest_dir: Path, *, now: datetime, timeout: float) 
         raise BackupError(f"{final} already exists")
     partial = final.with_name(final.name + ".partial")
     partial.unlink(missing_ok=True)  # leftover of an interrupted run
+    # The ledger holds accounts and password hashes: only its owner may read a copy, from
+    # the first byte on and whatever the umask. SQLite writes into the file it finds.
+    try:
+        os.close(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError as exc:
+        raise BackupError(f"cannot write {partial}: {exc.strerror}") from exc
     deadline = time.monotonic() + timeout
 
     def _progress(status: int, _remaining: int, _total: int) -> None:

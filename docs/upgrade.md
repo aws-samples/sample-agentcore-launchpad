@@ -127,7 +127,10 @@ safe while the backend is serving (a plain `cp` of the live file is not). It wri
 `data/launchpad.db.bak-<UTC YYYYmmdd-HHMMSS>`, runs `PRAGMA integrity_check` on the
 copy and prints its path, size and the `agents` / `jobs` / `eval_runs` row counts.
 Exit `0` = written and verified; `1` = no backup; `2` = the copy failed the integrity
-check (kept as `….corrupt`) — do not continue until you understand why.
+check (kept as `….corrupt`) — do not continue until you understand why. Only its owner can
+read the copy (mode 600, also of the configuration that `upgrade.sh` puts next to it). Copies
+from earlier versions can be readable for every user of the host: run
+`chmod 600 data/launchpad.db.bak-*` once.
 
 - **A version that predates the script** can run the new version's copy with the
   system `python3` (with `--db` the script needs no virtual environment):

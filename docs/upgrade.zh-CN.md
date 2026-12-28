@@ -82,7 +82,7 @@ df -h .                                        # 空闲磁盘（见下文）
 (cd backend && uv run python scripts/ledger_backup.py); echo "backup exit=$?"   # 不是 0 就停下
 ```
 
-`ledger_backup.py` 用 SQLite 的在线备份 API 复制正在使用的台账，后端运行时也安全（直接 `cp` 正在使用的文件则不安全）。它写出 `data/launchpad.db.bak-<UTC YYYYmmdd-HHMMSS>`，对副本运行 `PRAGMA integrity_check`，并打印路径、大小以及 `agents` / `jobs` / `eval_runs` 的行数。退出码 `0` = 已写出并校验通过；`1` = 没有备份；`2` = 副本未通过完整性检查（保留为 `….corrupt`），弄清原因之前不要继续。
+`ledger_backup.py` 用 SQLite 的在线备份 API 复制正在使用的台账，后端运行时也安全（直接 `cp` 正在使用的文件则不安全）。它写出 `data/launchpad.db.bak-<UTC YYYYmmdd-HHMMSS>`，对副本运行 `PRAGMA integrity_check`，并打印路径、大小以及 `agents` / `jobs` / `eval_runs` 的行数。退出码 `0` = 已写出并校验通过；`1` = 没有备份；`2` = 副本未通过完整性检查（保留为 `….corrupt`），弄清原因之前不要继续。副本只有属主能读（权限 600，`upgrade.sh` 放在旁边的配置副本也一样）。旧版本留下的备份可能对主机上所有用户可读，请执行一次 `chmod 600 data/launchpad.db.bak-*`。
 
 - **没有该脚本的旧版本**可以用系统自带的 `python3` 运行新版本中的脚本（带 `--db` 时不需要虚拟环境）：
 

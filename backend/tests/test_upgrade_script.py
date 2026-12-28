@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -171,7 +172,12 @@ def test_upgrades_to_the_latest_console_v3(host):
     assert (host["live"] / "frontend" / "dist.prev" / "index.html").read_text() == "c1"
     [backup] = backups(host)
     assert backup.name.endswith(f"-preupgrade-{host['c1'][:8]}")
-    assert (backup.parent / f"{backup.name}.launchpad.yaml").is_file()
+    config = backup.parent / f"{backup.name}.launchpad.yaml"
+    # accounts, password hashes, credentials: for the owner alone, whatever the source was
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (backup, config)] == [0o600, 0o600]
+    source = host["live"] / "config" / "launchpad.yaml"
+    assert config.read_bytes() == source.read_bytes()
+    assert int(config.stat().st_mtime) == int(source.stat().st_mtime)
     conn = sqlite3.connect(backup)
     assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
     conn.close()
