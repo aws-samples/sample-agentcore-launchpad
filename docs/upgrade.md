@@ -372,10 +372,31 @@ permission. Repeat steps 2 and 3 for every workspace with a worker.
 1. **Upgrade and restart the backend.** It works with the old and the new role and with
    the old and the new worker image. Do not go on while an older backend is still in use:
    with the new role it would lose every job.
-2. **Redeploy the agents that may invoke every runtime of the account**: A2A agents, and
-   agents with Delegation and no allow-list. AgentCore puts a caller into the running
-   sandbox whose session id it names. Roles written by this version leave out the Skill Lab
-   worker and the coding runtime; a role is written when its agent is deployed.
+2. **Redeploy the agents that may invoke every runtime of the account.** AgentCore puts a
+   caller into the running sandbox whose session id it names. Roles written by this version
+   leave out the Skill Lab worker and the coding runtime, but a role is written only when
+   its agent is deployed. Three kinds of agents need it:
+
+   - A2A agents;
+   - agents with Delegation and no allow-list;
+   - agents that still use the **shared execution role**, from before every agent got a role
+     of its own. That role keeps its grant on every runtime, so such an agent has to move to
+     its own role, whatever its settings are.
+
+   The first two have the setting in their configuration. The third kind is listed, from
+   `backend/`, by a script that changes nothing:
+
+   ```bash
+   uv run python scripts/migrate_agent_roles.py
+   ```
+
+   Redeploy each agent under `still on the shared role` from the console, or with
+   `POST /api/agents/{id}/redeploy`, and run the script again: the list has to be empty.
+   Look yourself at the agents under `could not read the live role`. A redeploy refuses
+   Python requirements without a version; `scripts/migrate_pin_requirements.py --apply`
+   adds the versions first. The script covers the `default` workspace only, and with
+   `per_agent_execution_roles: false` there is no role to move to: turn that on first. See
+   [setup.md](setup.md) for both scripts.
 3. **Look**, from `backend/`. This writes nothing. It prints the state of the role, the
    policy it has now against the narrow one, the checklist below, and what stands in the
    way (jobs in progress, a worker image from before 2026-09-26):
@@ -407,6 +428,10 @@ permission. Repeat steps 2 and 3 for every workspace with a worker.
 6. **Run `--apply` once more after a few minutes.** It checks the role again.
 7. **Run one small evaluation** for each CLI you use (`claude` and `codex`), and check
    that the worker's log group still receives log lines.
+
+To check beforehand on real AWS what these steps rely on, without touching the worker, use
+`scripts/check_skill_lab_sandbox.py`. Without an option it prints what it would create, what
+it costs and what it deletes again.
 
 **After an interruption** (the host went down, for example), look again: the script tells
 from the role how far it got. `--apply` goes on from there and `--restore` goes back.

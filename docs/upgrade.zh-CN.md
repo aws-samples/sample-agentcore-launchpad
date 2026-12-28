@@ -232,7 +232,19 @@ sudo systemctl start launchpad-backend
 只适用于已经有 Skill Lab worker 的安装；新安装一开始就是收窄的。完成之前，沙箱里的技能代码可以读取和修改该工作区所有 Skill Lab 作业的文件，包括别的项目的。升级本身不改动任何 AWS 权限。每个有 worker 的工作区都要做第 2、3 步。
 
 1. **升级并重启后端。** 新后端同时兼容新旧角色和新旧 worker 镜像。只要还有旧版后端在用，就不要继续：它配上新角色后，所有作业都会失败。
-2. **重新部署能调用账号内所有 runtime 的 Agent**：A2A Agent，以及启用了委派但没有白名单的 Agent。AgentCore 会把调用方带进它所指定的会话，也就是正在运行的那个沙箱。这个版本写出的角色排除了 Skill Lab worker 和编码 runtime；角色在部署 Agent 时写入。
+2. **重新部署能调用账号内所有 runtime 的 Agent。** AgentCore 会把调用方带进它所指定的会话，也就是正在运行的那个沙箱。这个版本写出的角色排除了 Skill Lab worker 和编码 runtime，但角色只在部署 Agent 时写入。有三类 Agent 需要处理：
+
+   - A2A Agent；
+   - 启用了委派但没有白名单的 Agent；
+   - 仍在使用**共享执行角色**的 Agent，它们创建于每个 Agent 都有自己的角色之前。共享角色仍可调用所有 runtime，所以不论这类 Agent 的设置如何，都要换成自己的角色。
+
+   前两类看配置就能认出。第三类用下面的脚本列出，在 `backend/` 下运行，它不做任何改动：
+
+   ```bash
+   uv run python scripts/migrate_agent_roles.py
+   ```
+
+   把 `still on the shared role` 下的每个 Agent 在控制台重新部署，或调用 `POST /api/agents/{id}/redeploy`，然后再运行一次脚本，直到这个列表为空。`could not read the live role` 下的 Agent 需要自己核实。重新部署会拒绝没有写版本号的 Python 依赖，可以先用 `scripts/migrate_pin_requirements.py --apply` 补上版本号。脚本只检查 `default` 工作区；如果设置了 `per_agent_execution_roles: false`，就没有可以换的角色，请先打开它。两个脚本的说明见 [setup.zh-CN.md](setup.zh-CN.md)。
 3. **先查看**，在 `backend/` 下运行。这一步不写任何东西，只打印角色的状态、现有策略与收窄策略的 diff、下面的确认清单，以及阻碍（正在进行的作业、2026-09-26 之前的 worker 镜像）：
 
    ```bash
@@ -254,6 +266,8 @@ sudo systemctl start launchpad-backend
    它让一个真实的 worker 会话分别访问自己的文件和别的会话的文件，不调用模型，直到连续三次都是“自己的允许、别人的拒绝”。如果五分钟内做不到，或脚本被中止，就放回原来的策略并报告失败。
 6. **几分钟后再运行一次 `--apply`。** 它会重新检查一遍。
 7. **各跑一个小评估**，覆盖你使用的每种 CLI（`claude` 和 `codex`），并确认 worker 的日志组仍有新日志。
+
+如果想事先在真实 AWS 上验证这些步骤所依赖的行为，又不碰现有的 worker，可以用 `scripts/check_skill_lab_sandbox.py`。不带参数时，它只打印会创建什么、费用多少、最后删除什么。
 
 **中途断掉之后**（例如主机宕机），再查看一次：脚本能从角色本身看出停在哪一步。`--apply` 从那里继续，`--restore` 退回。
 
