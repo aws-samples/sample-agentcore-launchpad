@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import logging
+import re
 import sys
 import types
 import zipfile
@@ -361,6 +362,19 @@ def test_a_hidden_one_cannot_be_moved_to_another_field(client, config):
         **SPEC, "tools": [{"type": "mcp", "name": "docs", "config": config}]})
     assert refused.json()["code"] == "agent.hidden_credentials" and PW not in refused.text
     assert _stored(agent_id) == before
+
+
+@pytest.mark.parametrize("host", [
+    f"{HOST}\\@{EVIL}", f"{HOST}'@{EVIL}", f"{HOST}\t.{EVIL}", f"{HOST}:x", f"{HOST}:99999",
+    f"{HOST}[", f"{HOST}\u3002{EVIL}",
+])
+def test_the_result_is_read_again_by_two_parsers(monkeypatch, host):
+    """The second guard, on its own: were the pattern to let one of these through."""
+    monkeypatch.setattr(uc, "_PLAIN", re.compile(
+        r"(?P<scheme>https)://(?P<userinfo>[^@]+)@(?P<host>mcp\.example\.test)(?P<port>)"
+        r"(?P<rest>.*)", re.DOTALL))
+    assert uc.restore_url(f"https://***@{HOST}/x", URL) == f"https://mcpuser:{PW}@{HOST}/x"
+    assert uc.restore_url(f"https://***@{host}/x", URL) is None
 
 
 def test_random_addresses_lead_to_the_stored_server_or_nowhere():
@@ -846,7 +860,6 @@ def test_a_rest_tool_names_only_its_host(url, answer):
     import asyncio
     import contextlib
     import os
-    import re
     import threading
     import time
 
