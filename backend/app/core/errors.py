@@ -237,11 +237,23 @@ def aws_error_message(exc: ClientError) -> str:
     """The AWS message without botocore's `An error occurred (…)` framing.
 
     Falls back to `str(exc)` (prefix stripped) when the response carries no
-    message, so the envelope never reads as an empty string.
+    message, so the envelope never reads as an empty string. AWS quotes a value it refuses:
+    a user name and password in a URL is hidden.
     """
+    from app.core.url_credentials import mask_text  # it raises AppError, so not at the top
+
     error = exc.response.get("Error", {}) if isinstance(exc.response, dict) else {}
     message = str(error.get("Message") or "") or str(exc)
-    return _BOTO_PREFIX.sub("", message).strip()
+    return mask_text(_BOTO_PREFIX.sub("", message).strip())
+
+
+def _hide_url_credentials(exc: ClientError) -> None:
+    """The same in the exception itself: one that is raised again ends in the log."""
+    from app.core.url_credentials import mask_text, mask_value
+
+    exc.args = tuple(mask_text(arg) if isinstance(arg, str) else arg for arg in exc.args)
+    if isinstance(exc.response, dict):
+        exc.response = mask_value(exc.response)
 
 
 def mapped_aws_error(exc: BaseException) -> tuple[int, str] | None:
@@ -373,6 +385,7 @@ async def client_error_handler(request: Request, exc: ClientError) -> JSONRespon
     # Imported here: `core` must not take a startup dependency on `services`.
     from app.services.aws_clients import assume_role_diagnostic, is_assume_role_failure
 
+    _hide_url_credentials(exc)
     if is_assume_role_failure(exc):
         request_id = request_id_for(request)
         logger.info(

@@ -33,11 +33,11 @@ _IN_LINE = re.compile(
 _ADDRESS_KEY = re.compile(r"(?:url|uri|endpoint)s?$", re.IGNORECASE)
 _ABSOLUTE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 
-# The only URL that may keep its hidden credentials with another path or query. Every
+# The only URL whose path or query may change while something hidden is put back. Every
 # parser must read the same server out of it: ASCII, no fragment, and no character that one
 # of them drops, ends a host at, or turns into another.
 _PLAIN = re.compile(
-    r"(?P<scheme>https?)://(?P<userinfo>[A-Za-z0-9._~!$&()*+,;=:%-]+)@"
+    r"(?P<scheme>https?)://(?:(?P<userinfo>[A-Za-z0-9._~!$&()*+,;=:%-]+)@)?"
     r"(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?P<port>:[0-9]{1,5})?"
     r"(?P<rest>(?:/[A-Za-z0-9._~!$&()*+,;=:@%/-]*)?(?:\?[A-Za-z0-9._~!$&()*+,;=:@%/?-]*)?)"
 )
@@ -81,6 +81,8 @@ def _split(url: str) -> tuple[str, str, str] | None:
     if not scheme:  # `//u:p@h`, `u:p@h`, `https:/u:p@h`, `https:\\u:p@h`
         start = re.match(r"(?:[A-Za-z][A-Za-z0-9+.-]*:(?=[/\\]))?[/\\]*", url).end()
         end = url.rfind("@") + 1
+        if re.match(r"sha[0-9]+:[0-9a-f]", url[end:]):  # an image digest: `repo@sha256:…`
+            return None
         return (url[:start], url[start:end], url[end:]) if end > start + 1 else None
     start = scheme.end()
     authority = re.match(r"[^/?#]*", url[start:])[0]
@@ -215,6 +217,20 @@ def _server(url: str) -> tuple[Any, ...] | None:
     return sent.scheme, sent.host, sent.port, sent.username, sent.password
 
 
+def _same_server(url: Any, stored: Any) -> bool:
+    """Whether both are the same address, or plain ones of one scheme, host and port."""
+    if not isinstance(url, str) or not isinstance(stored, str):
+        return False
+    if url == stored:
+        return True
+    new, old = _PLAIN.fullmatch(url), _PLAIN.fullmatch(stored)
+    if not new or not old or (new["scheme"], new["host"].lower(), new["port"]) != (
+            old["scheme"], old["host"].lower(), old["port"]):
+        return False
+    read, before = _server(url), _server(stored)
+    return read is not None and before is not None and read[:3] == before[:3]
+
+
 def restore_url(url: str, stored: str | None, others: Iterable[str] = ()) -> str | None:
     """The complete URL for one that was sent with a hidden user name and password, or None.
 
@@ -227,10 +243,9 @@ def restore_url(url: str, stored: str | None, others: Iterable[str] = ()) -> str
         return same.pop()
     new, old = _PLAIN.fullmatch(url), _PLAIN.fullmatch(stored or "")
     if (
-        not new or not old or new["userinfo"] != MASK or MASK in new["rest"]
-        or "//" in new["rest"]  # no address inside the address
-        or (new["scheme"], new["host"].lower(), new["port"])
-        != (old["scheme"], old["host"].lower(), old["port"])
+        not new or not old or new["userinfo"] != MASK or not old["userinfo"]
+        or MASK in new["rest"] or "//" in new["rest"]  # no address inside the address
+        or not _same_server(url, stored)
     ):
         return None
     restored = f"{old['scheme']}://{old['userinfo']}@{old['host']}{old['port'] or ''}{new['rest']}"
@@ -264,18 +279,22 @@ def _restore_fields(
     new: dict[str, Any], old: dict[str, Any], others: list[str], known: list[str], where: str
 ) -> dict[str, Any]:
     """The fields of one tool or MCP server: ``url`` by :func:`restore_url`, the rest only
-    when they are unchanged."""
-    out = {}
+    when they are unchanged and still go to the same server. An entry without a ``url`` (a
+    local command) gets them only when nothing in it changed."""
+    out = dict(new)
+    url, before = new.get("url"), old.get("url")
+    if isinstance(url, str) and MASK in url and url != before:
+        out["url"] = restore_url(url, before if isinstance(before, str) else None, others)
+        if out["url"] is None:
+            raise HiddenCredentialsError(f"the URL of {where}")
     for key, value in new.items():
-        before = old.get(key)
-        if key == "url" and isinstance(value, str):
-            if MASK in value and value != before:
-                value = restore_url(value, before if isinstance(before, str) else None, others)
-                if value is None:
-                    raise HiddenCredentialsError(f"the URL of {where}")
-        else:
-            value = _same(value, before, known, f"{where} ({key})")
-        out[key] = value
+        if (key == "url" and isinstance(value, str)) or not _hidden(value) or (
+                value == old.get(key)):
+            continue
+        if not (_same_server(out["url"], before) if isinstance(out.get("url"), str)
+                else new == mask_value(old, known)):
+            raise HiddenCredentialsError(f"{where} ({key})")
+        out[key] = _same(value, old.get(key), known, f"{where} ({key})")
     return out
 
 

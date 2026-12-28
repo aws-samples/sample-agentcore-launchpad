@@ -3186,14 +3186,17 @@ exports, promotion diffs, and deploy and promotion logs and errors. In a spec th
 `env`, `code`, `code_bundle` and `studio_flow`. The files of a member's own upload (`byoc`) are
 shown as they are.
 
-**A redeploy that sends `***` back** gets the stored ones only when nobody could use it to read
-them or to send them elsewhere:
+**A redeploy that sends `***` back** gets the stored ones only as a whole and for the server they
+belong to:
 
 - A value that is exactly what was shown is replaced as a whole by the stored value.
 - The `url` of a tool, or of a server in `LAUNCHPAD_MCP_SERVERS`, may differ in its path and query.
   The entry has the same name, both URLs are plain ones (ASCII, no fragment, no quote, space or
   backslash, no second address inside), and `urllib` and httpx both read the same scheme, host,
   port, user name and password out of the result.
+- The other fields of a tool or server (a header, a body) are put back only while its `url` stays on
+  the same scheme, host and port; those of an entry without a `url` (a local command) only when
+  nothing in the entry changed.
 - Everything else with `***@` in it is refused with `422 agent.hidden_credentials`, also on a new
   agent. Nothing is ever filled into a text.
 - A canvas (`studio`) agent is hidden, but not restored: it is published again only with the
@@ -3208,8 +3211,9 @@ page that was loaded before an upgrade keeps working. The stored spec is as befo
 URL and no `record_id`. A client that sends a complete URL needs no record. Editing a record
 follows the rule for a tool's `url`.
 
-Someone who may edit the agent can still send the user name and password to another path of the
-same server. The REST tools of a running agent name only the host in their log, in their default
+This keeps the values out of the console. It does not keep them from somebody who decides what the
+agent runs: who may deploy it can send the user name and password to another path of the same
+server, or change its code or a command so that it reads its own configuration. The REST tools of a running agent name only the host in their log, in their default
 description and in an error.
 
 ### Spec snapshots and rollback

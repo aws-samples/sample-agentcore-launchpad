@@ -168,8 +168,9 @@ def _models_by_table() -> dict[str, Any]:
 
 
 def _row_dict(table: Any, row: Any) -> dict[str, Any]:
+    # an error or a note stored before they were masked may quote an address
     return {
-        c: url_credentials.mask_specs(getattr(row, c))
+        c: url_credentials.mask_value(url_credentials.mask_specs(getattr(row, c)))
         for c in table.c.keys() if not _SECRET_COLUMN.search(c)
     }
 

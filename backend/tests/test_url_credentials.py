@@ -25,7 +25,7 @@ from app.core import url_credentials as uc
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.deployer import pipeline
 from app.main import create_app
-from app.models.ledger import Agent, Deployment, Job, Promotion, ReleaseBundle
+from app.models.ledger import Agent, Deployment, Job, Promotion, ReleaseBundle, SpecSnapshot
 from app.services import policy_guardrails, project_purge
 from app.services.workspace import WorkspaceContext
 from tests.conftest import TEST_PROJECT, set_default_resources
@@ -199,8 +199,12 @@ def test_the_harness_configuration_hides_it(client, monkeypatch, url, shown):
 def test_release_and_project_exports_hide_it(client, monkeypatch, tmp_path):
     monkeypatch.setattr(project_purge, "EXPORT_DIR", tmp_path)
     agent_id = _create(client)
+    image = "111122223333.dkr.ecr.us-west-2.amazonaws.com/repo@sha256:" + "a" * 64
     with SessionLocal() as db:
-        spec = db.get(Agent, agent_id).spec
+        # as an earlier version stored them
+        db.get(Agent, agent_id).error = f"ValidationException: Value '{URL}' failed"
+        db.query(SpecSnapshot).filter_by(agent_id=agent_id).one().note = f"moved to {URL}"
+        spec = {**db.get(Agent, agent_id).spec, "byoc": {"image_uri": image}}
         bundle = ReleaseBundle(
             workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT, agent_id=agent_id,
             agent_name="url-agent", method="zip_runtime", digest="d" * 64, spec=spec, artifact={})
@@ -234,6 +238,9 @@ def test_release_and_project_exports_hide_it(client, monkeypatch, tmp_path):
         content = {name: files.read(name).decode() for name in files.namelist()}
     assert any(HOST in text for name, text in content.items() if name.endswith(".jsonl"))
     assert [name for name, text in content.items() if PW in text] == []
+    assert f"Value '{SHOWN}' failed" in content["tables/agents.jsonl"]
+    assert f"moved to {SHOWN}" in content["tables/spec_snapshots.jsonl"]
+    assert image in content["tables/release_bundles.jsonl"]  # a digest is no password
 
 
 def test_a_deploy_error_that_quotes_the_address_hides_it(client, monkeypatch, caplog):
@@ -375,6 +382,75 @@ def test_the_result_is_read_again_by_two_parsers(monkeypatch, host):
         r"(?P<rest>.*)", re.DOTALL))
     assert uc.restore_url(f"https://***@{HOST}/x", URL) == f"https://mcpuser:{PW}@{HOST}/x"
     assert uc.restore_url(f"https://***@{host}/x", URL) is None
+
+
+PLAIN = f"https://{HOST}/mcp"  # the same server, without credentials of its own
+EXTRAS = {"headers": {"X-Upstream": URL}, "body": json.dumps({"callback": URL})}
+
+
+@pytest.mark.parametrize("extra", EXTRAS)
+@pytest.mark.parametrize("stored,url,kept", [
+    (URL, SHOWN, True),
+    (URL, f"{SHOWN}/v2?x=1", True),  # the usual edit: another path, everything else as it was
+    (URL, URL, True),
+    (URL, f"https://other:{PW}2@{HOST}/mcp", True),
+    (PLAIN, f"{PLAIN}/v2", True),
+    (URL, f"https://{EVIL}/mcp", False),
+    (URL, f"https://x:y@{EVIL}/mcp", False),
+    (PLAIN, f"https://{EVIL}/mcp", False),
+    (PLAIN, f"http://{HOST}/mcp", False),
+    (PLAIN, f"https://{HOST}:8443/mcp", False),
+    (PLAIN, f"https://{EVIL}\\@{HOST}/mcp", False),  # a browser's parser goes to the first one
+    (PLAIN, f"https://{HOST}\\@{EVIL}/mcp", False),
+    (PLAIN, f"https://{HOST}\t.{EVIL}/mcp", False),
+    (PLAIN, f"https://{HOST}@{EVIL}/mcp", False),
+])
+def test_other_fields_of_a_tool_stay_with_its_server(client, extra, stored, url, kept):
+    tool = {"type": "rest", "name": "docs", "config": {"url": stored, extra: EXTRAS[extra]}}
+    agent_id = _create(client, {**SPEC, "tools": [tool]})
+    before = _stored(agent_id)
+    edited = client.get(f"/api/agents/{agent_id}").json()["spec"]
+    assert PW not in json.dumps(edited)
+    edited["tools"][0]["config"]["url"] = url
+    saved = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
+    if kept:
+        assert saved.status_code == 202, saved.text
+        assert _stored(agent_id)["tools"][0]["config"][extra] == EXTRAS[extra]
+    else:
+        assert (saved.status_code, saved.json()["code"]) == (422, "agent.hidden_credentials")
+        assert _stored(agent_id) == before
+    assert PW not in saved.text
+
+
+@pytest.mark.parametrize("entry,change,kept", [
+    ({"type": "http", "url": URL, "headers": {"X": URL}}, {"url": f"{SHOWN}/v2"}, True),
+    ({"type": "http", "url": URL, "headers": {"X": URL}}, {"url": f"https://{EVIL}/"}, False),
+    ({"type": "http", "url": URL, "headers": {"X": URL}}, {"url": None}, False),
+    ({"command": "server", "args": ["-v"], "env": {"UP": URL}}, {"command": "sh"}, False),
+    ({"command": "server", "args": ["-v"], "env": {"UP": URL}}, {"args": ["-c", "x"]}, False),
+    ({"command": "server", "env": {"UP": URL}}, {"env": {"UP": SHOWN, "PRELOAD": "x"}}, False),
+    ({"command": "server", "env": {"UP": URL}}, {"url": f"https://{EVIL}/"}, False),
+    ({"command": "server", "env": {"UP": URL}}, {}, True),
+], ids=range(8))
+def test_other_fields_of_an_mcp_server_stay_with_it(client, entry, change, kept):
+    env = {"LAUNCHPAD_MCP_SERVERS": json.dumps({"docs": entry})}
+    agent_id = _create(client, {**SPEC, "method": "container", "tools": [], "env": env})
+    edited = client.get(f"/api/agents/{agent_id}").json()["spec"]
+    servers = json.loads(edited["env"]["LAUNCHPAD_MCP_SERVERS"])
+    servers["docs"].update(change)
+    servers["more"] = {"command": "other"}  # so that the text as a whole is not the same
+    edited["env"]["LAUNCHPAD_MCP_SERVERS"] = json.dumps(servers)
+    saved = client.post(f"/api/agents/{agent_id}/redeploy", json=edited)
+    stored = json.loads(_stored(agent_id)["env"]["LAUNCHPAD_MCP_SERVERS"])["docs"]
+    if kept:
+        assert saved.status_code == 202, saved.text
+        assert "***" not in json.dumps(stored)
+        assert stored.get("headers") == entry.get("headers")
+        assert stored.get("env") == entry.get("env")
+    else:
+        assert (saved.status_code, saved.json()["code"]) == (422, "agent.hidden_credentials")
+        assert stored == entry
+    assert PW not in saved.text
 
 
 def test_random_addresses_lead_to_the_stored_server_or_nowhere():
@@ -833,6 +909,102 @@ def test_the_inbox_and_the_plan_hide_it(client):
         response = client.get(path)
         assert response.status_code == 200 and "RuntimeError" in response.text
         assert PW[:5] not in response.text and "mcpuser" not in response.text
+
+
+# longer than what is kept of an error: cut first, the password would be left without its "@"
+LONG = f"{'x' * 440} '{URL}' failed"
+
+
+@pytest.mark.parametrize("module", ["canary_service", "service"])
+def test_a_failed_canary_or_experiment_action_is_stored_without_it(client, monkeypatch, module):
+    import importlib
+
+    from app.optimization import service as experiments
+    from app.optimization.models import Experiment, RuntimeCanary
+
+    actions = importlib.import_module(f"app.optimization.{module}")
+    monkeypatch.setattr(experiments, "_spawn", lambda run: run())
+    agent_id = _create(client)
+    owned = {"workspace_id": DEFAULT_WORKSPACE_ID, "project_id": TEST_PROJECT, "artifacts": {}}
+    row = Experiment(name="e", agent_id=agent_id, agent_name="url-agent", **owned) \
+        if module == "service" else RuntimeCanary(
+            name="c", champion_agent_id=agent_id, champion_agent_name="url-agent",
+            challenger_agent_id=agent_id, challenger_agent_name="url-agent", **owned)
+    model = type(row)
+    with SessionLocal() as db:
+        db.add(row)
+        db.commit()
+        row_id = row.id
+    for text in (f"Value '{URL}' failed", LONG):
+        def refuse(_progress, text=text):
+            raise RuntimeError(text)
+
+        actions.run_action(row_id, "setup", refuse)
+        with SessionLocal() as db:
+            error = db.get(model, row_id).error
+        assert error.startswith("setup: RuntimeError: ")
+        assert "mcpuser" not in error and PW[:4] not in error
+
+
+def test_a_failed_smoke_test_is_reported_without_it(monkeypatch):
+    from app.services import promotion_exec
+
+    logged = []
+    run = types.SimpleNamespace(
+        promotion_id="p", target=None, project_id=None, log=lambda text, **_: logged.append(text))
+    monkeypatch.setattr(promotion_exec, "_execution", lambda _: {"target_agent_id": "a"})
+    monkeypatch.setattr(promotion_exec, "_patch_execution", lambda *a, **kw: None)
+    monkeypatch.setattr(promotion_exec, "_sleep", lambda _: None)
+    texts = [f"Value '{URL}' failed", f"{'x' * 120} '{URL}' failed"]  # 160 characters are kept
+    monkeypatch.setattr(promotion_exec, "_smoke_prompts", lambda _: texts)
+    for transient in (False, True):
+        monkeypatch.setattr(
+            "app.evaluation.service.transient_invoke_error", lambda exc, t=transient: t)
+
+        def refuse(_agent, prompt, _workspace):
+            raise RuntimeError(prompt)
+
+        monkeypatch.setattr(promotion_exec, "_invoke", refuse)
+        with pytest.raises(promotion_exec.StageFailed) as failed:
+            promotion_exec._run_smoke(run, "smoke")
+        told = f"{failed.value}{logged}"
+        assert "2/2" in told and SHOWN in told
+        assert "mcpuser" not in told and PW[:4] not in told
+    assert logged  # the attempt that is tried again
+
+
+@pytest.mark.parametrize("code,status", [("ValidationException", 400), ("NotMappedException", 500)])
+def test_an_aws_error_that_quotes_it_is_answered_and_logged_without_it(
+    server, monkeypatch, caplog, code, status
+):
+    """Whatever route it comes from: one handler answers all of them."""
+    from botocore.exceptions import ClientError
+
+    sent = json.dumps({"remotes": [{"url": URL}, {"url": UNREADABLE}]})
+
+    def refuse(*args, **kwargs):
+        raise ClientError({"Error": {
+            "Code": code, "Message": f"1 validation error detected: Value '{sent}' failed"},
+            "ResponseMetadata": {"RequestId": "r-1"}}, "UpdateRegistryRecord")
+
+    monkeypatch.setattr("app.routers.registry.console.console_get", refuse)
+    answer = server.get("/api/registry/records/r1")
+    assert answer.status_code == status
+    assert "UpdateRegistryRecord" in caplog.text and SHOWN in caplog.text
+    assert PW not in caplog.text and PW not in answer.text
+    if status == 400:
+        assert SHOWN in answer.json()["message"]
+        assert answer.json()["detail"]["aws_request_id"] == "r-1"
+
+
+def test_an_aws_message_used_elsewhere_hides_it():
+    """Some callers put it into an answer of their own, before the handler sees the error."""
+    from botocore.exceptions import ClientError
+
+    from app.core.errors import aws_error_message
+
+    error = {"Code": "ValidationException", "Message": f"Value '{URL}' failed"}
+    assert aws_error_message(ClientError({"Error": error}, "Op")) == f"Value '{SHOWN}' failed"
 
 
 def test_a_discovery_document_that_does_not_fit_is_refused_without_it(server, monkeypatch, caplog):

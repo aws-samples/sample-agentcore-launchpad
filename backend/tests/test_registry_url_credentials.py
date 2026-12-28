@@ -154,6 +154,28 @@ def test_editing_a_record_keeps_it_or_refuses(client, registry, sent, stored):
         assert PW not in registry.records[rid]["description"]
 
 
+def test_an_edit_that_aws_refuses_does_not_answer_with_it(client, registry, monkeypatch, caplog):
+    """The complete URL is put back before the call, and AWS quotes what it refuses."""
+    from botocore.exceptions import ClientError
+
+    caplog.set_level("INFO")
+    rid = registry.add("docs", URL)
+
+    def refuse(*args, descriptors, **kwargs):
+        sent = descriptors["mcp"]["server"]["inlineContent"]
+        assert PW in sent
+        raise ClientError({"Error": {"Code": "ValidationException", "Message": (
+            f"1 validation error detected: Value '{sent}' failed to satisfy constraint: "
+            "Member must have length less than or equal to 100")}}, "UpdateRegistryRecord")
+
+    monkeypatch.setattr(registry_console.reg, "upsert_record", refuse)
+    refused = client.put(f"/api/registry/records/{rid}", json={
+        "url": f"https://***@{HOST}/{'a' * 300}"})
+    assert refused.status_code == 400 and "failed to satisfy" in refused.json()["message"]
+    assert "UpdateRegistryRecord" in caplog.text
+    assert PW not in refused.text and PW not in caplog.text
+
+
 @pytest.mark.parametrize("send_record_id", [True, False])
 @pytest.mark.parametrize("method", ["zip_runtime", "harness", "container"])
 def test_an_agent_is_created_from_the_picked_server(client, registry, method, send_record_id):
