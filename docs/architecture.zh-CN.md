@@ -122,6 +122,7 @@ generate → package → provision → deploy → register
 | `SkillBundle*` | 挂载了 skill | **本 agent 的**前缀 |
 | `ManagedKbRetrieval` | 挂载了知识库 | **已挂载的** KB ARN |
 | `A2AInvokePeerRuntimes` | `protocol == "a2a"` | 账号内 runtime |
+| `NoPlatformRuntimes`（拒绝） | 授权范围是账号内所有 runtime 时 | Skill Lab worker 和编码 runtime |
 | `DelegationDiscover`、`DelegationInvoke*` | 设置了 `delegation` | 工作空间注册中心；白名单中的 ARN，白名单为空时为账号内的 runtime 与 harness（见[委派](#委派agentspecdelegation)） |
 | `Telemetry` | 总是 | runtime 日志组 |
 | BYO 挂载策略 | 配置了挂载 | **本 agent 的**接入点 |
@@ -3265,6 +3266,21 @@ Agent rollout 各自跑在 `launchpad_skill_lab_worker` runtime 上自己的 Age
 microVM 会话中（托管会话存储，5 分钟空闲 / 8 小时生命周期，镜像按内容寻址进共享的
 `launchpad-agents` ECR 仓库，由共享的 CodeBuild 项目构建）。在此能力出现之前 bootstrap 过的
 workspace 只会把 Skill Lab 显示为未开通——worker 的 resource key 刻意是可选的。
+
+**沙箱能访问什么。** 技能自己的代码跑在 microVM 里，可以使用 worker 角色
+（`launchpad-skill-lab-worker`），所以这个角色只限于单个会话。任务的文件放在
+`skill-lab/exec-jobs/<会话 id>/` 下，角色只能读写该前缀下的
+`${aws:AgentCoreRuntimeSourceSid}/`：AgentCore 会把会话 id 写进发给该会话的凭证，仅限平台版本 V2。
+因此沙箱不能读取、列举、替换别的任务的文件，也不能替别的任务返回结果，无论它属于同一个作业还是别的项目。
+角色的其他权限是：调用任意 Bedrock 模型、写 worker 自己的日志组、从共享 ECR 仓库拉取镜像（其中有该工作区所有 Agent
+的镜像，也就包含它们的代码）。会话 id 由调用方指定，因此授权范围是 `runtime/*` 的 Agent 角色都带有针对 worker 的拒绝语句
+（`NoPlatformRuntimes`），worker 也不能列出日志流，因为日志流名称里带有会话 id。
+`backend/scripts/check_skill_lab_sandbox.py` 可以在真实 AWS 上验证这几点。
+作业被取消或中断后，后端会停掉它留下的会话。升级前就有的角色仍能访问整个 `skill-lab/` 前缀，直到运维人员运行
+`backend/scripts/scope_skill_lab_worker.py --apply`
+（[upgrade.zh-CN.md](upgrade.zh-CN.md#skill-lab收窄-worker-角色)、
+[ADR-0006](adr/0006-skill-lab-sandboxes-are-scoped-by-session-id.md)）。作业引用技能时遵守 Registry 的规则：
+别的项目的记录或对调用者隐藏的记录视为不存在，上传的技能只属于检查它时所在的项目。
 
 **microVM 传回的产物**是一个压缩包，由子进程在后端主机上解包。凡是会解包的内置脚本都由
 `skill_lab/vendored_cli.py` 启动（它在导入时替换几个内置函数，不需要改 vendor 里的代码），它在任何受支持的 Python 上都只接受普通文件和目录：只要含有

@@ -227,6 +227,56 @@ sudo systemctl start launchpad-backend
 
 如果复制过 `data/sso-secret.key`，请与它所属的台账一起恢复。
 
+## Skill Lab：收窄 worker 角色
+
+只适用于已经有 Skill Lab worker 的安装；新安装一开始就是收窄的。完成之前，沙箱里的技能代码可以读取和修改该工作区所有 Skill Lab 作业的文件，包括别的项目的。升级本身不改动任何 AWS 权限。每个有 worker 的工作区都要做第 2、3 步。
+
+1. **升级并重启后端。** 新后端同时兼容新旧角色和新旧 worker 镜像。只要还有旧版后端在用，就不要继续：它配上新角色后，所有作业都会失败。
+2. **重新部署能调用账号内所有 runtime 的 Agent。** AgentCore 会把调用方带进它所指定的会话，也就是正在运行的那个沙箱。这个版本写出的角色排除了 Skill Lab worker 和编码 runtime，但角色只在部署 Agent 时写入。有三类 Agent 需要处理：
+
+   - A2A Agent；
+   - 启用了委派但没有白名单的 Agent；
+   - 仍在使用**共享执行角色**的 Agent，它们创建于每个 Agent 都有自己的角色之前。共享角色仍可调用所有 runtime，所以不论这类 Agent 的设置如何，都要换成自己的角色。
+
+   前两类看配置就能认出。第三类用下面的脚本列出，在 `backend/` 下运行，它不做任何改动：
+
+   ```bash
+   uv run python scripts/migrate_agent_roles.py
+   ```
+
+   把 `still on the shared role` 下的每个 Agent 在控制台重新部署，或调用 `POST /api/agents/{id}/redeploy`，然后再运行一次脚本，直到这个列表为空。`could not read the live role` 下的 Agent 需要自己核实。重新部署会拒绝没有写版本号的 Python 依赖，可以先用 `scripts/migrate_pin_requirements.py --apply` 补上版本号。脚本只检查 `default` 工作区；如果设置了 `per_agent_execution_roles: false`，就没有可以换的角色，请先打开它。两个脚本的说明见 [setup.zh-CN.md](setup.zh-CN.md)。
+3. **先查看**，在 `backend/` 下运行。这一步不写任何东西，只打印角色的状态、现有策略与收窄策略的 diff、下面的确认清单，以及阻碍（正在进行的作业、2026-09-26 之前的 worker 镜像）：
+
+   ```bash
+   uv run python scripts/scope_skill_lab_worker.py --workspace default
+   ```
+
+4. **逐项确认。**
+   - 后端运行的是这个版本，没有旧版后端在用。脚本看不出这一点。
+   - 脚本从后端自己的检出目录运行：它从那份台账读取正在进行的作业，路径会打印出来。
+   - 完成之前没有人提交 Skill Lab 作业，并且在 `tmux` 或 `screen` 里运行。
+   - 平台版本为 V1 的 worker 会迁到 V2，需要几分钟；检查失败时不会退回 V1。
+   - diff 的起点是你预期的策略。如果手工改过，脚本会把它保存到 `data/skill-lab/worker-role/`，需要放回时原样放回。
+5. **执行。** 这一步会改动 AWS 权限，使用运行引导的凭证即可。
+
+   ```bash
+   uv run python scripts/scope_skill_lab_worker.py --workspace default --apply
+   ```
+
+   它让一个真实的 worker 会话分别访问自己的文件和别的会话的文件，不调用模型，直到连续三次都是“自己的允许、别人的拒绝”。如果五分钟内做不到，或脚本被中止，就放回原来的策略并报告失败。
+6. **几分钟后再运行一次 `--apply`。** 它会重新检查一遍。
+7. **各跑一个小评估**，覆盖你使用的每种 CLI（`claude` 和 `codex`），并确认 worker 的日志组仍有新日志。
+
+如果想事先在真实 AWS 上验证这些步骤所依赖的行为，又不碰现有的 worker，可以用 `scripts/check_skill_lab_sandbox.py`。不带参数时，它只打印会创建什么、费用多少、最后删除什么。
+
+**中途断掉之后**（例如主机宕机），再查看一次：脚本能从角色本身看出停在哪一步。`--apply` 从那里继续，`--restore` 退回。
+
+角色失去的权限：`s3:DeleteObject` 和 `s3:ListBucket`、会话以外的整个 `skill-lab/`、worker 自己以外的所有日志组、`logs:DescribeLogGroups` 和 `logs:DescribeLogStreams`、X-Ray 和 CloudWatch 指标、Bedrock Mantle。保留的权限：调用任意 Bedrock 模型、从共享 ECR 仓库拉取镜像。**这个仓库里有该工作区所有 Agent 的镜像，包含其他项目的代码**，镜像标签可以由 Agent 名称推出。
+
+**引导不会收窄已有的角色。** 升级后 `make bootstrap` 会重建 worker 镜像，因为有一个内置文件变了；上面的步骤不需要重建。**进行中的作业**和以往一样会被重启中断；训练作业可以续跑，续跑时使用新的存放方式。已完成的作业存在后端主机上，不受影响；`skill-lab/exec-jobs/` 下的旧传输文件七天后过期。
+
+**回滚。** 退回旧版本之前，先用 `--restore` 运行脚本，否则旧版本上的作业会全部失败。如果旧版本已经在运行，从本版本的检出目录运行 `--restore`。旧版本自己的引导也能让作业恢复，但角色上仍留着“已收窄”的标记，`--restore` 会更正它。
+
 ## 多实例与多区域
 
 每个部署（例如每个区域一个）都是独立的控制台，有自己的检出目录、台账和工作区，彼此不共享任何东西。请逐个升级：先对第一个完成备份、演练、升级和验证，让它运行一段时间，再升级下一个。每台主机演练一次的成本很低（在 workshop 台账上 `init_db` 远不到一秒），而且能发现只有那份台账才有的数据问题。
@@ -317,6 +367,7 @@ sudo systemctl start launchpad-backend
 | 续跑 Skill Lab 训练作业被拒绝，提示 `entries that are not plain files or directories` | 它的 `out/` 目录里有链接，来自压缩包开始检查之前，或来自会建硬链接的工具（例如某些备份工具）。没有删除任何内容。请重新提交训练作业，并在删除旧作业之前查清链接的来源。`find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` 会列出所有作业里的链接，正常应该没有输出。 |
 | Skill Lab 任务失败，提示 `larger than … MB`、`more than … files and directories` 或 `not enough free disk space` | 这是以前没有的上限，提示里写明是哪一项。如果确实需要这些产物，请调高对应设置（见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)）；否则让技能删掉不需要的内容。磁盘空间不足时，请删除旧作业或扩容。 |
 | 因为某个任务的 `id`，Skill Lab 任务集无法保存或运行 | 这个 id 用作目录名，但无法使用，例如 `.` 或 `claude_raw.txt`：请给任务改名。任务集里已有的其他 id 照常可用；只有新 id 限定为字母、数字、`.`、`_` 和 `-`。 |
+| 退回旧版本后，每个 Skill Lab 任务都失败并提示 `produced no result.json` | worker 角色已经收窄，而旧版后端不按这种方式使用它。运行 `scope_skill_lab_worker.py --restore`，见 [Skill Lab：收窄 worker 角色](#skill-lab收窄-worker-角色)。 |
 | 保存 Agent 时提示 `agent.hidden_credentials`，或工具、MCP 记录的 URL 显示为 `https://***@…` | 这类 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 

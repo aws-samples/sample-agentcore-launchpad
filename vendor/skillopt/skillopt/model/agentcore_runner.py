@@ -213,7 +213,10 @@ def run_remote_exec(
     runtime, s3 = _make_clients(cfg["region"], read_timeout=120)
 
     job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:12]}"
-    job_prefix = f"{cfg['prefix']}/{job_id}"
+    # LAUNCHPAD PATCH: the objects live under the session's own id, not the job's. The
+    # worker role is granted `<prefix>/${aws:AgentCoreRuntimeSourceSid}/*` only.
+    session_id = f"skillopt-exec-{job_id}-{uuid.uuid4().hex}"
+    job_prefix = f"{cfg['prefix']}/{session_id}"
     in_key = f"{job_prefix}/in.tar.gz"
     started_key = f"{job_prefix}/started.json"
     result_key = f"{job_prefix}/result.json"
@@ -237,13 +240,20 @@ def run_remote_exec(
         "exec_config": remote_config,
         "sync_interval": cfg["sync_interval"],
     }
-    session_id = f"skillopt-exec-{job_id}-{uuid.uuid4().hex}"
 
     # The worker enforces the harness timeout per attempt; wall clock can reach
     # attempts x timeout plus cold-start/transfer overhead before result.json
     # lands. Sessions cap out at AgentCore's 8h maxLifetime.
     attempts = max(1, int(exec_config.get("empty_response_retries", 1) or 0) + 1)
     result_deadline = time.time() + attempts * int(timeout) + 600
+
+    # LAUNCHPAD PATCH: a file per live session, so that whoever ends this process can
+    # also end the sessions it leaves behind.
+    marker = None
+    if live_dir := os.environ.get("SKILLOPT_AGENTCORE_LIVE_SESSIONS_DIR", "").strip():
+        os.makedirs(live_dir, exist_ok=True)
+        marker = os.path.join(live_dir, session_id)
+        open(marker, "w").close()
 
     def _stop_session() -> None:
         try:
@@ -252,6 +262,8 @@ def run_remote_exec(
                 qualifier=cfg["qualifier"],
                 runtimeSessionId=session_id,
             )
+            if marker:
+                os.unlink(marker)
         except Exception:  # noqa: BLE001 - best-effort cost saving
             pass
 

@@ -14,9 +14,11 @@ from starlette.background import BackgroundTask
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.errors import AppError
+from app.core.errors import AppError, NotFoundError
+from app.routers import registry
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import claude_features
+from app.services.agentcore.registry import is_bare_record_id
 from app.services.creators import Creator
 from app.services.visibility import Viewer, require_viewer
 from app.skill_lab import artifacts as artifacts_svc
@@ -127,6 +129,58 @@ def _gate_job(db: Session, ws: WorkspaceScope, job_id: str, viewer: Viewer) -> N
         jobs_svc.get_job(db, ws.id, job_id, viewer=viewer)
 
 
+def _record_id(value: Any, name: str) -> str:
+    if not is_bare_record_id(value):
+        raise AppError(
+            "skill_lab.bad_params", f"{name} must be a registry record id, not an ARN",
+            status_code=422,
+        )
+    return value
+
+
+def _skill_source(ws: WorkspaceScope, viewer: Viewer, source: dict[str, Any]) -> dict[str, Any]:
+    """Where a job takes its Skill from, with nothing in it but checked values: only this
+    goes on to the services.
+
+    The Registry's own rules apply. A record this caller cannot see (hidden, or another
+    project's) is a missing one, and an upload belongs to the workspace and project it was
+    inspected in. A `kind` that is neither is refused by the service.
+    """
+    kind = source.get("kind")
+    if kind == "registry":
+        checked: dict[str, Any] = {"kind": kind}
+        named = []
+        if source.get("record_id") is not None:
+            checked["record_id"] = _record_id(source["record_id"], "skill_source.record_id")
+            named.append(checked["record_id"])
+        if (record_ids := source.get("record_ids")) is not None:
+            if not isinstance(record_ids, list):
+                raise AppError(
+                    "skill_lab.bad_params",
+                    "skill_source.record_ids must be a list of registry record ids",
+                    status_code=422,
+                )
+            checked["record_ids"] = [
+                _record_id(rid, "every skill_source.record_ids entry") for rid in record_ids]
+            named += checked["record_ids"]
+        if not registry._hidden_record_ids(ws, viewer).isdisjoint(named):
+            raise NotFoundError("aws.not_found", "registry record not found")
+        return checked
+    if kind == "upload":
+        staging_id, index = source.get("staging_id"), source.get("index") or 0
+        if type(index) is not int:
+            raise AppError(
+                "skill_lab.bad_params", "skill_source.index must be an integer", status_code=422)
+        if not isinstance(staging_id, str) or registry._staged_for(staging_id, ws) is None:
+            raise AppError(
+                "registry.staging_expired",
+                "staging session expired or unknown — re-inspect the source",
+                status_code=410,
+            )
+        return {"kind": kind, "staging_id": staging_id, "index": index}
+    return {}
+
+
 @router.get("/tasksets")
 def list_tasksets(
     ws: WorkspaceScope = Depends(require_workspace),
@@ -234,12 +288,13 @@ def create_job(
     creator = Creator.of_request(request)
     if body.type in ("eval", "train") and not body.taskset_id:
         raise AppError("skill_lab.bad_params", "taskset_id is required", status_code=422)
+    skill_source = _skill_source(ws, viewer, body.skill_source)
     if body.type == "eval":
         return jobs_svc.submit_eval_job(
             db,
             ws.id,
             ws.context,
-            skill_source=body.skill_source,
+            skill_source=skill_source,
             taskset_id=body.taskset_id,
             split=body.split,
             params=body.params,
@@ -257,7 +312,7 @@ def create_job(
             db,
             ws.id,
             ws.context,
-            skill_source=body.skill_source,
+            skill_source=skill_source,
             taskset_id=body.taskset_id,
             params=body.params,
             creator=creator,
@@ -274,7 +329,7 @@ def create_job(
             db,
             ws.id,
             ws.context,
-            skill_source=body.skill_source,
+            skill_source=skill_source,
             taskset_id=body.taskset_id,
             target_split=body.target_split,
             params=body.params,
@@ -467,7 +522,10 @@ def publish_job(
     db: Session = Depends(get_db),
     viewer: Viewer = Depends(require_viewer),
 ) -> dict[str, Any]:
-    _gate_job(db, ws, job_id, viewer)
+    # The job's own Skill: its record may have moved out of sight since it was submitted.
+    row = jobs_svc.get_job(db, ws.id, job_id, viewer=viewer)
+    if (record_id := (row.skill_source or {}).get("record_id")) is not None:
+        _skill_source(ws, viewer, {"kind": "registry", "record_id": record_id})
     return jobs_svc.publish_job(db, ws.id, ws.context, job_id, reapprove=body.reapprove)
 
 

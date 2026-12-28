@@ -412,7 +412,9 @@ CLIs run as **subprocesses** on the backend host, each task's agent rollout runs
 in its own AgentCore Runtime microVM session on `launchpad_skill_lab_worker`,
 and the LLM judge calls Bedrock directly. `make bootstrap` provisions both
 halves — the dedicated interpreter and the worker image — so the settings below
-tune a provisioned Skill Lab rather than switch it on.
+tune a provisioned Skill Lab rather than switch it on. A worker from an older version
+has a role that reaches every job's files; narrow it once with
+[these steps](upgrade.md#skill-lab-narrow-the-worker-role).
 
 | Setting | Default | Effect |
 |---|---|---|

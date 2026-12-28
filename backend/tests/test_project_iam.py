@@ -317,6 +317,8 @@ def test_every_identity_grant_survives_the_boundary():
             docs.append(agent_iam.fs_policy_document(spec))
         for doc in docs:
             for statement in doc["Statement"]:
+                if statement["Effect"] == "Deny":  # not a grant (`NoPlatformRuntimes`)
+                    continue
                 for action in _as_list(statement["Action"]):
                     for resource in _as_list(statement["Resource"]):
                         if resource == "*":

@@ -618,6 +618,11 @@ def _preset_kb_oauth_statements(spec: AgentSpec, ctx: RoleContext) -> list[dict[
     ]
 
 
+# Runtimes of the platform itself, whose sandboxes hold other projects' files
+# (`skill_lab.infra.WORKER_RUNTIME_NAME`, `coding.infra.RUNTIME_NAME`).
+PLATFORM_RUNTIMES = ("launchpad_skill_lab_worker", "launchpad_coding_runtime")
+
+
 def policy_document(
     spec: AgentSpec,
     ctx: RoleContext,
@@ -1024,6 +1029,17 @@ def policy_document(
 
     for build in EXTRA_STATEMENT_BUILDERS:
         statements.extend(build(spec, ctx) or [])
+
+    # The caller chooses the session id, and AgentCore puts it into that session's sandbox:
+    # with `runtime/*` an agent could join a running Skill Lab or coding session.
+    account = f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}"
+    if any(f"{account}:runtime/*" in statement["Resource"] for statement in statements):
+        statements.append({
+            "Sid": "NoPlatformRuntimes",
+            "Effect": "Deny",
+            "Action": ["bedrock-agentcore:InvokeAgentRuntime*"],
+            "Resource": [f"{account}:runtime/{name}-*" for name in PLATFORM_RUNTIMES],
+        })
 
     return {"Version": "2012-10-17", "Statement": statements}
 

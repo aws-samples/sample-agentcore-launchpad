@@ -26,9 +26,15 @@ from app.services.workspace import WorkspaceContext
 from app.skill_lab import worker_build
 
 WORKER_RUNTIME_NAME = "launchpad_skill_lab_worker"  # runtime names disallow hyphens
+POLICY_NAME = "launchpad-skill-lab-worker"
 S3_PREFIX = "skill-lab"
 EXEC_JOBS_PREFIX = f"{S3_PREFIX}/exec-jobs"
 WORKER_LIFECYCLE = {"idleRuntimeSessionTimeout": 300, "maxLifetime": 28800}  # 5min/8h
+# Recorded on the worker role: which of its two policies it has (`worker_policy`). The
+# workspace role may read role tags but not policies.
+SCOPE_TAG = "launchpad:skill-lab-s3-scope"
+SCOPE_SESSION = "session"
+SCOPE_PREFIX = "prefix"
 SESSION_STORAGE_MOUNT = "/mnt/workspace"
 VENV_DIR = DATA_DIR / "skill-lab-venv"
 VENV_STAMP = VENV_DIR / ".requirements.sha256"
@@ -46,11 +52,13 @@ def worker_runtime_environment(region: str) -> dict[str, str]:
     }
 
 
-def ensure_worker_role(
-    workspace: WorkspaceContext,
-    workspace_id: str,
-    log: Callable[[str], None] = lambda _m: None,
-) -> str:
+def role_name(workspace: WorkspaceContext) -> str:
+    return workspace_iam.regional_role_name(workspace_iam.SKILL_LAB_ROLE_BASE, workspace.region)
+
+
+def worker_policy(workspace: WorkspaceContext, scope: str) -> dict[str, Any]:
+    """The worker role's inline policy: `SCOPE_SESSION` (each session reaches its own
+    objects) or `SCOPE_PREFIX` (what roles had before, the whole `skill-lab/` prefix)."""
     bucket = str(workspace.resources.get("artifacts_bucket") or "")
     repo_uri = str(workspace.resources.get("ecr_repo_uri") or "")
     repo = str(workspace.resources.get("ecr_repo") or "")
@@ -62,21 +70,100 @@ def ensure_worker_role(
     ecr_repo_arn = (
         f"arn:{workspace.partition}:ecr:{workspace.region}:{workspace.account_id}:repository/{repo}"
     )
+    if scope == SCOPE_SESSION:
+        return workspace_iam.skill_lab_worker_role_policy(
+            bucket, ecr_repo_arn, workspace.account_id, workspace.region,
+            exec_prefix=EXEC_JOBS_PREFIX, runtime_name=WORKER_RUNTIME_NAME,
+        )
+    return workspace_iam.skill_lab_worker_prefix_policy(
+        bucket, ecr_repo_arn, workspace.account_id, s3_prefix=f"{S3_PREFIX}/"
+    )
+
+
+def is_v2(detail: dict[str, Any]) -> bool:
+    """Platform version V2, the only one with a session id in the role's credentials. A
+    runtime from before platform versions reports none and is V1."""
+    return detail.get("platformVersion") == "V2"
+
+
+def role_scope(workspace: WorkspaceContext) -> str:
+    """The scope the worker role has, or gets when it does not exist yet.
+
+    Bootstrap never narrows an existing role: a backend that still runs the previous
+    version would lose every job. `worker_scope.apply` does it, after checking.
+    """
+    try:
+        tags = workspace_iam.role_tags(workspace.client("iam"), role_name(workspace))
+    except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
+        if "NoSuchEntity" not in f"{type(exc).__name__}{exc}":
+            raise
+        from app.services.agentcore.client import control_client
+
+        client = control_client(workspace)
+        existing = _find_runtime(client)
+        if existing and not is_v2(rt.get_runtime(client, existing["agentRuntimeId"])):
+            return SCOPE_PREFIX
+        return SCOPE_SESSION
+    if tags.get(SCOPE_TAG) != SCOPE_SESSION:
+        return SCOPE_PREFIX
+    try:
+        document = role_document(workspace)
+    except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
+        if "AccessDenied" not in f"{type(exc).__name__}{exc}":
+            raise
+        return SCOPE_SESSION  # a workspace role may read the tag only
+    # An older version's bootstrap writes its policy and leaves the tag.
+    return SCOPE_PREFIX if document and reaches_every_job(document) else SCOPE_SESSION
+
+
+def role_document(workspace: WorkspaceContext) -> dict[str, Any] | None:
+    """The policy the worker role really has; None if it has none under our name."""
+    try:
+        return workspace.client("iam").get_role_policy(
+            RoleName=role_name(workspace), PolicyName=POLICY_NAME
+        )["PolicyDocument"]
+    except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
+        if "NoSuchEntity" in f"{type(exc).__name__}{exc}":
+            return None
+        raise
+
+
+def reaches_every_job(document: dict[str, Any]) -> bool:
+    """Whether a policy allows S3 beyond one session's own objects. Not a comparison with
+    `worker_policy`: that may change with a version, and a narrow role stays narrow."""
+    for statement in document["Statement"]:
+        actions, resources = (
+            [value] if isinstance(value, str) else value
+            for value in (statement.get("Action", []), statement.get("Resource", []))
+        )
+        if statement.get("Effect") == "Allow" and any(
+            action == "*" or action.startswith("s3:") for action in actions
+        ) and not all("${aws:AgentCoreRuntimeSourceSid}/" in resource for resource in resources):
+            return True
+    return False
+
+
+def ensure_worker_role(
+    workspace: WorkspaceContext,
+    workspace_id: str,
+    log: Callable[[str], None] = lambda _m: None,
+) -> str:
+    scope = role_scope(workspace)
+    if scope == SCOPE_PREFIX:
+        log(
+            "the worker role still reaches every job's files — see "
+            "backend/scripts/scope_skill_lab_worker.py"
+        )
     return workspace_iam.ensure_role(
         workspace.client("iam"),
         workspace_id=workspace_id,
-        role_name=workspace_iam.regional_role_name(
-            workspace_iam.SKILL_LAB_ROLE_BASE, workspace.region
-        ),
+        role_name=role_name(workspace),
         trust_policy=workspace_iam.service_trust_policy(
             "bedrock-agentcore.amazonaws.com", workspace.account_id
         ),
-        inline_policies={
-            "launchpad-skill-lab-worker": workspace_iam.skill_lab_worker_role_policy(
-                bucket, ecr_repo_arn, workspace.account_id, s3_prefix=f"{S3_PREFIX}/"
-            )
-        },
+        inline_policies={POLICY_NAME: worker_policy(workspace, scope)},
         description="Assumed by the Launchpad Skill Lab exec-worker runtime",
+        extra_tags={SCOPE_TAG: scope},
         log=log,
     )
 
@@ -93,11 +180,13 @@ def ensure_worker_runtime(
     *,
     image_uri: str,
     role_arn: str,
+    move_to_v2: bool = False,
     log: Callable[[str], None] = lambda _m: None,
 ) -> dict[str, str]:
     """Create the worker runtime, or update it only when image/env drifted —
     an unconditional update would publish a new version (and reset managed
-    session storage) on every bootstrap run."""
+    session storage) on every bootstrap run. `move_to_v2` also updates a runtime on
+    platform version V1; otherwise an existing runtime keeps its platform version."""
     from app.services.agentcore.client import control_client
 
     client = control_client(workspace)
@@ -129,7 +218,10 @@ def ensure_worker_runtime(
             .get("containerUri", "")
         )
         current_env = detail.get("environmentVariables") or {}
-        in_sync = current_uri == image_uri and current_env == environment
+        platform_drift = move_to_v2 and not is_v2(detail)
+        in_sync = (
+            current_uri == image_uri and current_env == environment and not platform_drift
+        )
         if in_sync and str(detail.get("status") or "") == "READY":
             log(f"runtime {WORKER_RUNTIME_NAME} up to date · {runtime_id}")
             arn = detail.get("agentRuntimeArn", existing.get("agentRuntimeArn", ""))
@@ -149,6 +241,7 @@ def ensure_worker_runtime(
                 environment=environment,
                 filesystem_configurations=filesystem,
                 lifecycle=WORKER_LIFECYCLE,
+                platform_version="V2" if platform_drift else None,
             )
             log(f"updated runtime {WORKER_RUNTIME_NAME} · {runtime_id} (new version)")
 

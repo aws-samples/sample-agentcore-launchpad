@@ -262,18 +262,17 @@ def execution_role_policy(
     }
 
 
-def skill_lab_worker_role_policy(
+def skill_lab_worker_prefix_policy(
     artifacts_bucket: str,
     ecr_repo_arn: str,
     account_id: str,
     s3_prefix: str = "skill-lab/",
 ) -> dict[str, Any]:
-    """Execution role for the Skill Lab exec-worker runtime.
+    """What the Skill Lab worker role had before ``skill_lab_worker_role_policy``.
 
-    Same six capability groups as the upstream SkillOpt worker role, but S3 is
-    scoped to the skill-lab/ prefix of the shared artifacts bucket and ECR pull
-    to the shared launchpad-agents repository. Bedrock model access stays a
-    wildcard — the model id is a per-job user input.
+    Kept for roles that are not narrowed yet, and to go back to: every session can
+    read, change and list the whole ``skill-lab/`` prefix, so every job can reach every
+    other job of the workspace. ``app/skill_lab/worker_scope.py`` moves a role over.
     """
     bucket_arn = f"arn:aws:s3:::{artifacts_bucket}"
     return {
@@ -353,6 +352,85 @@ def skill_lab_worker_role_policy(
                 "Action": ["s3:ListBucket"],
                 "Resource": bucket_arn,
                 "Condition": {"StringLike": {"s3:prefix": f"{s3_prefix}*"}},
+            },
+        ],
+    }
+
+
+def skill_lab_worker_role_policy(
+    artifacts_bucket: str,
+    ecr_repo_arn: str,
+    account_id: str,
+    region: str,
+    *,
+    exec_prefix: str,
+    runtime_name: str,
+) -> dict[str, Any]:
+    """Execution role of the Skill Lab exec worker.
+
+    The Skill's own code runs in the microVM and can use these credentials, so the
+    role holds what a task needs and nothing that reaches another one:
+
+    * S3: the session's own objects. AgentCore puts the session id in the credentials
+      it vends to a session (``aws:AgentCoreRuntimeSourceSid``, platform version V2
+      only), and the vendored runner names the prefix after that id. Without the key —
+      on V1 — the variable has no value and the statement grants nothing.
+    * Logs: the worker's own log groups, so a Skill cannot write into the logs that
+      other agents are observed and evaluated by. No X-Ray or CloudWatch metrics for
+      the same reason; the image has no instrumentation that would send any. No
+      DescribeLogStreams either: the names contain the ids of other jobs' sessions.
+    * Bedrock: any model, since the model id is a per-job input. No Mantle: codex in
+      the image uses the bedrock-runtime provider.
+    * ECR: pulling the shared repository, which AgentCore does with this role.
+    """
+    log_group = f"arn:aws:logs:{region}:{account_id}:log-group:" \
+        f"/aws/bedrock-agentcore/runtimes/{runtime_name}-*"
+    return {
+        "Version": "2012-10-17",  # policy variables need this version
+        "Statement": [
+            {
+                "Sid": "EcrAuth",
+                "Effect": "Allow",
+                "Action": ["ecr:GetAuthorizationToken"],
+                "Resource": "*",
+            },
+            {
+                "Sid": "EcrPull",
+                "Effect": "Allow",
+                "Action": [
+                    "ecr:BatchGetImage",
+                    "ecr:GetDownloadUrlForLayer",
+                    "ecr:BatchCheckLayerAvailability",
+                ],
+                "Resource": ecr_repo_arn,
+            },
+            {
+                "Sid": "Logs",
+                "Effect": "Allow",
+                "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents",
+                ],
+                "Resource": [log_group, f"{log_group}:log-stream:*"],
+            },
+            {
+                "Sid": "BedrockModels",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock:InvokeModel",
+                    "bedrock:InvokeModelWithResponseStream",
+                ],
+                "Resource": "*",
+            },
+            {
+                "Sid": "SessionObjects",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:PutObject"],
+                "Resource": (
+                    f"arn:aws:s3:::{artifacts_bucket}/{exec_prefix}/"
+                    "${aws:AgentCoreRuntimeSourceSid}/*"
+                ),
             },
         ],
     }
@@ -753,7 +831,7 @@ def _is_already_exists(exc: Exception) -> bool:
     return "EntityAlreadyExists" in f"{type(exc).__name__}{exc}"
 
 
-def _tags(iam: Any, role_name: str) -> dict[str, str]:
+def role_tags(iam: Any, role_name: str) -> dict[str, str]:
     return {
         str(tag.get("Key")): str(tag.get("Value"))
         for tag in iam.list_role_tags(RoleName=role_name).get("Tags", [])
@@ -788,6 +866,7 @@ def ensure_role(
     trust_policy: dict[str, Any],
     inline_policies: dict[str, dict[str, Any]],
     description: str,
+    extra_tags: dict[str, str] | None = None,
     log: Callable[[str], None] = lambda _m: None,
 ) -> str:
     """Create or reconcile one workspace service role; return its ARN.
@@ -798,7 +877,8 @@ def ensure_role(
     deployment this job did not make (the CDK stack, or another install in the
     same account), and adopting it would hand two environments one role. A tag
     naming a different workspace is adopted and re-stamped: only one workspace
-    can exist per (account, region), so the previous owner is gone.
+    can exist per (account, region), so the previous owner is gone. `extra_tags` are
+    set when the role is created, not on an existing one.
     """
     try:
         created = iam.create_role(
@@ -809,6 +889,7 @@ def ensure_role(
                 {"Key": WORKSPACE_TAG_KEY, "Value": workspace_id},
                 {"Key": "launchpad:managed", "Value": "true"},
                 *_shared_cost_tags(),
+                *({"Key": k, "Value": v} for k, v in (extra_tags or {}).items()),
             ],
         )
         role_arn = created["Role"]["Arn"]
@@ -816,7 +897,7 @@ def ensure_role(
     except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific
         if not _is_already_exists(exc):
             raise
-        tags = _tags(iam, role_name)
+        tags = role_tags(iam, role_name)
         owner = tags.get(WORKSPACE_TAG_KEY)
         if owner is None:
             raise ForeignResourceError(

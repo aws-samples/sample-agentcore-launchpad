@@ -19,6 +19,7 @@ from app.routers.registry import (
     ImportSelection,
     _drop_staging,
     _match_bundle,
+    _staged_for,
     _staging,
     _sweep_staging,
 )
@@ -48,23 +49,31 @@ def import_for_agent(
     """Upload each selected staged bundle to a per-request S3 prefix and return
     attachable ``{name, path}`` entries. Mirrors the registry import semantics:
     per-item failures never abort the batch; staging survives any failure so
-    the user can retry without re-uploading."""
+    the user can retry without re-uploading. An upload can be used only in the workspace
+    and project it was inspected in."""
+    if _staged_for(req.staging_id, ws) is None:
+        raise _staging_expired()
     return import_staged_skills(req.staging_id, req.selections, ws.context)
+
+
+def _staging_expired() -> AppError:
+    return AppError(
+        "registry.staging_expired",
+        "staging session expired or unknown — re-inspect the source",
+        status_code=410,
+    )
 
 
 def import_staged_skills(
     staging_id: str, selections: list[ImportSelection], workspace: WorkspaceContext,
     *, consume: bool = True,
 ) -> dict[str, Any]:
-    """Shared validated upload path for the create wizard and assistant preparation."""
+    """Shared validated upload path for the create wizard and assistant preparation. The
+    caller has checked whose upload it is."""
     _sweep_staging()
     entry = _staging.get(staging_id)
     if entry is None:
-        raise AppError(
-            "registry.staging_expired",
-            "staging session expired or unknown — re-inspect the source",
-            status_code=410,
-        )
+        raise _staging_expired()
     bucket = workspace.resources.get("artifacts_bucket")
     if not bucket:
         raise RuntimeError(
