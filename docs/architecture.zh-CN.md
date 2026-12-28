@@ -625,7 +625,7 @@ V2 和 V3 的 Agent 详情都会显示存储的平台版本，V1 会标注"即�
 **安全模型。** 开发者无需任何 IAM:他们把 zip 交给持有 `perm:agents.deploy`
 控制台权限的人(上传接口使用同一权限)。每个 Agent 拥有独立的最小权限执行角色
 (`services/agent_iam.py`);BYOC 容器类型额外获得按镜像仓库收敛的
-`ecr:BatchGetImage`/`GetDownloadUrlForLayer`(所部署镜像的仓库、各端点正在服务的版本所用的仓库,以及下一次回滚会回到的版本所用的仓库;回滚包括发布闸门和 MCP 服务器的工具审核,见 `agent_images.rollback_versions`)。AgentCore 每次启动一个版本都会拉取镜像,所以只有当这些版本都不在某个仓库里时,才会去掉它;如果读不到这些版本,部署会停下,角色保持原样。回滚到更早的版本时,会先把该版本的仓库加回角色。角色的 `bedrock:InvokeModel`
+`ecr:BatchGetImage`/`GetDownloadUrlForLayer`(所部署镜像的仓库、各端点正在服务的版本所用的仓库,以及下一次回滚会回到的版本所用的仓库;回滚包括发布闸门和 MCP 服务器的工具审核,见 `agent_images.rollback_versions`)。AgentCore 每次启动一个版本都会拉取镜像,所以只有当这些版本都不在某个仓库里时,才会去掉它;如果读不到这些版本,部署会停下,角色保持原样。回滚到更早的版本时,会先把该版本的仓库加回角色。其他项目的仓库从不加入。管理员移动 Agent 之后,正在服务的版本所用的镜像可能还在原项目的仓库里:该版本保留它发布时的角色,之后的版本使用另一个角色 `launchpad-agent-<name>-<id8>-2`(`agents.execution_roles`、`agent_iam.role_name_of`)。这样旧版本能继续启动,新代码也读不到原项目的镜像。两个角色都随 Agent 一起删除。角色的 `bedrock:InvokeModel`
 语句精确覆盖 `spec.byoc.allowed_models`(1–20 个 ID;缺省 ⇒ `[spec.model_id]`)
 ——即每个条目的基础模型 + 推理配置文件 ARN 的并集,去重,绝不使用通配符。第
 `[0]` 个条目是主模型(= `spec.model_id`);部署器把它以环境变量 `MODEL_ID`、完整

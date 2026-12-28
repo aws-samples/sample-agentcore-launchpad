@@ -71,6 +71,8 @@ class FakeEcr:
     def list_tags_for_resource(self, resourceArn: str) -> dict[str, Any]:
         self._allow("ListTagsForResource")
         repository = resourceArn.partition(":repository/")[2]
+        if repository not in self.tags:
+            raise client_error("RepositoryNotFoundException", operation="ListTagsForResource")
         return {"tags": [{"Key": k, "Value": v} for k, v in self.tags[repository].items()]}
 
     def batch_get_image(self, repositoryName: str, imageIds: list[dict], **_: Any) -> dict:

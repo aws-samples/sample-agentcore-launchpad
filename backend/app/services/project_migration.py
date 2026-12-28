@@ -237,10 +237,10 @@ class IamGranter:
     """The default grants, on the agent's own execution role."""
 
     def _role(self, ctx: MigrationContext, agent: Agent) -> tuple[Any, str, bool]:
-        from app.services.agent_iam import role_name_for
+        from app.services.agent_iam import role_name_of
 
         iam = ctx.workspace.client("iam")
-        name = role_name_for(agent.name, agent.id)
+        name = role_name_of(agent)
         try:
             iam.get_role(RoleName=name)
         except Exception as exc:  # noqa: BLE001 — the SDK's typed error is client-specific

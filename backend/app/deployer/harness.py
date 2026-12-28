@@ -592,7 +592,7 @@ def _execution_role_arn(ctx: StageContext, agent: Agent) -> str:
     """The role the harness request must carry.
 
     The provision stage's result is preferred; a resumed job whose scratch was lost
-    re-derives the deterministic per-agent role name (`agent_iam.role_name_for`)
+    re-derives the deterministic per-agent role name (`agent_iam.role_name_of`)
     instead of silently falling back to the shared workspace role. System presets
     fail closed: they are never created or updated on the shared role.
     """
@@ -601,7 +601,7 @@ def _execution_role_arn(ctx: StageContext, agent: Agent) -> str:
         if get_settings().per_agent_execution_roles:
             arn = (
                 f"arn:{ctx.workspace.partition}:iam::{ctx.workspace.account_id}:role/"
-                f"{agent_iam.role_name_for(agent.name, agent.id)}"
+                f"{agent_iam.role_name_of(agent)}"
             )
         else:
             arn = agent_iam.shared_role_arn(ctx.workspace)

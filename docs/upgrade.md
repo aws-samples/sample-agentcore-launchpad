@@ -611,7 +611,7 @@ An agent can only be deployed from an image its project may use (see
 running, and nothing in AWS changes at the upgrade. Images your own agents built, images in
 repositories of your own, and images a release copied deploy and roll back as before. The first
 start records images that were pushed by hand to `launchpad-agents` and are in use. Start a
-single backend process for it: a new table is created then.
+single backend process for it: a new table and a new column are created then.
 
 What may need you:
 
@@ -637,12 +637,24 @@ uv run python scripts/check_agent_images.py
 It changes nothing, and prints workspace ids, agent ids and reasons only (`--help` explains
 them). Exit code 0 means nothing to look at. For each agent it lists: give it another image and
 deploy it again, or delete it. `in_use_earlier` goes on working; look at who pushed the image.
-`foreign_repository` is put right by deploying the agent again.
+`foreign_repository` is put right by deploying the agent again, and signing the release where
+there is a gate.
+
+**An agent that is moved to another project** keeps serving. If its image is in the repository
+of the project it came from, the next deploy gives its new versions a role of their own, whose
+name ends in `-2`; the version from before keeps its role and can still be started and rolled
+back to. Nothing has to be done. Both roles are deleted with the agent.
+
+**A rollback of a release is refused** when the role lacks what that version needs and cannot
+be given it: `release.role_not_updated` (try again) or `release.version_of_another_project`
+(roll back the settings instead). `live` stays where it is.
 
 In a workspace of another account, the `launchpad:project` tag of your own repositories is only
 read once its role may do so; until then such a repository is open to every project, as before.
 
-A backend that goes back to an older version ignores the new table. An image a release copied
+A backend that goes back to an older version ignores the new table and the new column. An agent
+with a second role goes back to its first one with its next deploy; the second is left in IAM,
+tagged `launchpad:agent-id`. An image a release copied
 while the older version ran has to be released again after the next upgrade.
 
 ## New optional settings

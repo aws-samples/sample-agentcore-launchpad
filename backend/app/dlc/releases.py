@@ -772,6 +772,17 @@ def last_released(db: Session, agent_id: str) -> ReleaseRecord | None:
     ).first()
 
 
+def rollback_version(db: Session, agent: Agent) -> str | None:
+    """The version `rollback` goes back to next, for which the agent's role keeps what the
+    version needs. None once something was published past the gate since the last release:
+    that release may be long ago, and going back over it gives the role what it needs first
+    (`agent_images.before_rollback`)."""
+    last = last_released(db, agent.id)
+    if last is None or live_version(db, agent) != last.candidate_version:
+        return None
+    return last.previous_live_version
+
+
 def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str = "",
              actor_user_id: str | None = None) -> dict:
     """Re-point `live` at the version it served before the last release."""

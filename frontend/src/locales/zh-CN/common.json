@@ -2873,6 +2873,8 @@
     "release.not_open": "这个版本已经决定过了。",
     "release.nothing_pending": "没有等待放行决定的候选版本。",
     "release.nothing_pending_why": "迁移到 live 之后重新部署，才会产生放行门要评估的候选版本。",
+    "release.version_of_another_project": "该版本使用的镜像在另一个项目的镜像库里，这个智能体已不能读取。请改为在版本历史里回滚设置。",
+    "release.role_not_updated": "没能给智能体的角色补上该版本需要的权限，因此没有切换。请重试。",
     "release.nothing_to_roll_back": "没有可以回滚到的上一个 live 版本。",
     "release.self_sign": "申请人不能签署自己的放行。",
     "release.self_sign_why": "签署放行需要另一个人来决定。",

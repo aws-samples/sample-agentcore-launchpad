@@ -246,6 +246,8 @@ def _another_projects_repository(
         code = error_code(exc)
         if code in _DENIED:
             return None
+        if code in _MISSING:
+            return False  # nothing left to read; asked for a version that ran from it
         raise AppError(
             "byoc.image_unreadable",
             f"the tags of the repository of {ref.uri} could not be read ({code}) — try again",
@@ -314,6 +316,31 @@ def pulled_from(workspace: WorkspaceContext, ref: ImageRef, project_id: str | No
             shared, f"{shared}/{project_id}"):
         return ref.repository
     return project_storage.ecr_repo(workspace, project_id)
+
+
+def of_another_project(
+    workspace: WorkspaceContext, refs: Iterable[ImageRef], project_id: str | None,
+) -> list[ImageRef]:
+    """Those of the images whose repository no role of this project is given: any of the
+    platform's but the shared one and the project's own, and one tagged for another project."""
+    from app.core.db import SessionLocal
+
+    shared = project_storage.shared_repo(workspace)
+    found: dict[str, bool] = {}
+    refs = list(refs)
+    db = SessionLocal()
+    try:
+        for ref in refs:
+            if ref.repository not in found:
+                found[ref.repository] = (
+                    ref.repository not in (shared, f"{shared}/{project_id}")
+                    if in_platform_repository(workspace, ref)
+                    else (ref.account_id, ref.region) == (workspace.account_id, workspace.region)
+                    and bool(_another_projects_repository(
+                        db, workspace, ref, project_id, workspace.client("ecr"))))
+    finally:
+        db.close()
+    return [ref for ref in refs if found[ref.repository]]
 
 
 def _named_as(ref: ImageRef) -> str:
@@ -386,8 +413,17 @@ def adopt(
 
 
 def in_use(control_client: Any, runtime_id: str, *also: str | None) -> list[ImageRef]:
-    """The images of the versions a runtime's endpoints serve or are moving to, and of the
-    versions ``also``: AgentCore pulls again whenever it starts one."""
+    """The images of `versions_in_use`."""
+    return list(dict.fromkeys(
+        ref for ref, _ in versions_in_use(control_client, runtime_id, *also)))
+
+
+def versions_in_use(
+    control_client: Any, runtime_id: str, *also: str | None,
+) -> list[tuple[ImageRef, str]]:
+    """The images, and the names of the roles, of the versions a runtime's endpoints serve or
+    are moving to and of the versions ``also``: AgentCore pulls again whenever it starts one,
+    with the role that version was published with."""
     from app.services.agentcore import runtime as rt
 
     versions: dict[str, None] = {}
@@ -400,7 +436,7 @@ def in_use(control_client: Any, runtime_id: str, *also: str | None) -> list[Imag
         if not is_not_found(exc):
             raise
     versions.update({str(version): None for version in also if version})
-    found: dict[ImageRef, None] = {}
+    found: dict[tuple[ImageRef, str], None] = {}
     for version in versions:
         try:
             detail = rt.get_runtime(control_client, runtime_id, version=version)
@@ -411,7 +447,7 @@ def in_use(control_client: Any, runtime_id: str, *also: str | None) -> list[Imag
         artifact = detail.get("agentRuntimeArtifact") or {}
         ref = parse((artifact.get("containerConfiguration") or {}).get("containerUri"))
         if ref is not None:
-            found[ref] = None
+            found[(ref, str(detail.get("roleArn") or "").rsplit("/", 1)[-1])] = None
     return list(found)
 
 
@@ -419,14 +455,13 @@ def rollback_versions(agent: Any) -> list[str]:
     """The versions a rollback goes to next: of the release gate, and of an MCP server's tool
     review. Going back further gives the repository back first (`before_rollback`)."""
     from app.core.db import SessionLocal
-    from app.dlc.releases import last_released
+    from app.dlc.releases import rollback_version
     from app.services import mcp_reviews
 
     db = SessionLocal()
     try:
         with project_context(None):
-            released = last_released(db, agent.id)
-            found = [released.previous_live_version] if released is not None else []
+            found = [rollback_version(db, agent)]
             if (agent.spec or {}).get("protocol") == "mcp":
                 # the newest two: one of them can be the one that serves
                 found += [r.version for r in mcp_reviews.approved_versions(db, agent.id)[:2]]

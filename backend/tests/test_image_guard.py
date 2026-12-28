@@ -3,6 +3,7 @@
 Every case goes through the real route and the real deploy job, up to the address that
 AgentCore is given; ECR, IAM and AgentCore are the stand-ins of `image_world.py`."""
 
+import json
 import random
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -666,7 +667,8 @@ def test_a_role_pulls_from_what_is_deployed_and_what_still_serves(
     monkeypatch.setattr(agent_iam, "_project_boundary", lambda *a, **k: None)
     monkeypatch.setattr(agent_iam, "_refuse_shared_role_if_isolated", lambda pid: None)
     own = _own_repository(MINE)
-    agent = SimpleNamespace(id="a" * 32, name="mine", project_id=MINE, resource_id=None,
+    agent = SimpleNamespace(id="a" * 32, name="mine", version=None,
+                            project_id=MINE, resource_id=None,
                             workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="container")
     if serving:
         agent.resource_id = "mine-1"
@@ -731,7 +733,8 @@ def test_the_version_an_endpoint_is_moving_to_is_in_use(world):
 
 
 def test_an_agent_that_becomes_a_code_package_keeps_the_image_that_still_serves(world):
-    agent = SimpleNamespace(id="b" * 32, name="mine", project_id=MINE, resource_id="mine-1",
+    agent = SimpleNamespace(id="b" * 32, name="mine", version=None,
+                            project_id=MINE, resource_id="mine-1",
                             workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="byoc")
     world.control.add("mine-1", uri(SHARED, "mine-v1"), live="1")
     code = {"method": "byoc", "byoc": {"artifact_kind": "code_zip", "upload_id": "u1"}}
@@ -741,7 +744,8 @@ def test_an_agent_that_becomes_a_code_package_keeps_the_image_that_still_serves(
 
 
 def test_a_role_is_never_written_from_the_address_in_the_settings(world):
-    agent = SimpleNamespace(id="c" * 32, name="mine", project_id=MINE, resource_id=None,
+    agent = SimpleNamespace(id="c" * 32, name="mine", version=None,
+                            project_id=MINE, resource_id=None,
                             workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="byoc")
     asked = byoc("mine", uri(f"{SHARED}/{OTHER}", "v1"))
     with pytest.raises(AppError) as err:
@@ -749,6 +753,359 @@ def test_a_role_is_never_written_from_the_address_in_the_settings(world):
     assert err.value.code == "agent.iam_value_invalid"
     assert not any(world.iam.policies.values())
     assert provision(world, agent, uri(SHARED, digest_of("x")), **asked) == [SHARED]
+
+
+# ── an agent that moved to another project ───────────────────────────────────
+
+
+def _pulls(w, agent_id) -> dict[str, list[str]]:
+    """What each role of the agent pulls from."""
+    return {name: w.pull_statement(name) for name in agent_iam.role_names_of(agent_row(agent_id))}
+
+
+def _moved(w, monkeypatch, *, live: bool) -> tuple[str, str]:
+    """An agent whose image is in the repository of the isolated project it came from:
+    (agent id, that repository)."""
+    from app.dlc import releases
+
+    monkeypatch.setattr(releases, "release_mode", lambda workspace: "gated")
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: pid == OTHER)
+    theirs = _own_repository(OTHER)
+    w.ecr.push(theirs, "v1")
+    agent_id = seed(w, "mine", uri(theirs, "v1"), project=OTHER)
+    deployed(w, redeploy(w, agent_id, byoc("mine", uri(theirs, "v1")), project=OTHER))
+    if live:
+        set_agent(agent_id, endpoint_mode="live")
+        w.control.runtimes["mine-1"]["endpoints"]["live"] = "2"
+    _move(w, agent_id, MINE, out_of=OTHER)
+    for repository in ("team/v2", "team/v3", "team/v4"):
+        w.ecr.push(repository, "v")
+    return agent_id, theirs
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_an_agent_that_moved_runs_new_code_without_the_repository_it_came_from(
+    world, monkeypatch, live,
+):
+    agent_id, theirs = _moved(world, monkeypatch, live=live)
+    before = json.dumps(world.iam.policies)
+    old = agent_iam.role_name_for(unique("mine"), agent_id)
+    started = world.starts_only_what_the_role_pulls()
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v2", "v"))))
+    versions = world.control.runtimes["mine-1"]
+    new = agent_iam.role_name_of(agent_row(agent_id))
+    assert new != old and len(new) <= 64
+    assert _pulls(world, agent_id) == {old: [theirs], new: ["team/v2"]}
+    assert versions["versions"]["3"]["roleArn"].endswith(f"/{new}")
+    # the version that served until now can still be started, with the role it had
+    assert json.loads(before)[old] == world.iam.policies[old]
+    assert versions["versions"]["2"]["roleArn"].endswith(f"/{old}")
+    assert not live or versions["endpoints"]["live"] == "2"
+    for version in ("2", "3"):
+        world.control.on_start(world.control._answer("mine-1", version))
+    # and so it goes on, with the same role
+    for n in (3, 4):
+        set_agent(agent_id, status="active")
+        deployed(world, redeploy(world, agent_id, byoc("mine", uri(f"team/v{n}", "v"))))
+        assert theirs not in world.pull_statement(new)
+        assert agent_row(agent_id).execution_roles == [new]
+        assert world.pull_statement(old) == [theirs]
+    assert started
+
+
+def test_a_moved_agent_can_be_taken_back_to_the_version_it_came_with(world, monkeypatch):
+    agent_id, theirs = _moved(world, monkeypatch, live=True)
+    old = agent_iam.role_name_for(unique("mine"), agent_id)
+    started = world.starts_only_what_the_role_pulls()
+    release(world, agent_id, "team/v2")
+    release(world, agent_id, "team/v3")
+    new = agent_iam.role_name_of(agent_row(agent_id))
+    assert roll_back(world, agent_id) == "3"
+    assert roll_back(world, agent_id) == "2"  # from before the move
+    assert started[-1].startswith(f"{REGISTRY}/{theirs}@")
+    assert theirs not in world.pull_statement(new) and world.pull_statement(old) == [theirs]
+
+
+def test_a_role_that_no_version_of_the_former_project_runs_with_is_kept(world, monkeypatch):
+    """The agent moves on; the version it came with is not in use any more."""
+    agent_id, theirs = _moved(world, monkeypatch, live=False)
+    world.control.runtimes["mine-1"]["endpoints"]["DEFAULT"] = "3"
+    world.control.runtimes["mine-1"]["versions"]["3"] = world.control._version(
+        uri("team/v3", "v"))
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v2", "v"))))
+    assert agent_row(agent_id).execution_roles is None
+    role = agent_iam.role_name_for(unique("mine"), agent_id)
+    assert world.pull_statement(role) == ["team/v2", "team/v3"]
+
+
+def test_an_agent_that_moves_on_and_back_never_gets_a_role_that_is_in_use(world, monkeypatch):
+    agent_id, theirs = _moved(world, monkeypatch, live=False)
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: True)
+    mine = _own_repository(MINE)
+    names = []
+    started = world.starts_only_what_the_role_pulls()
+    for project, home in ((MINE, mine), (OTHER, theirs), (MINE, mine)):
+        world.ecr.push(home, "next")
+        set_agent(agent_id, status="active")
+        deployed(world, redeploy(world, agent_id, byoc("mine", uri(home, "next")),
+                                 project=project))
+        names.append(agent_iam.role_name_of(agent_row(agent_id)))
+        assert world.pull_statement(names[-1]) == [home]
+        for version in agent_row(agent_id).version, str(int(agent_row(agent_id).version) - 1):
+            world.control.on_start(world.control._answer("mine-1", version))
+        _move(world, agent_id, OTHER if project == MINE else MINE, out_of=project)
+    assert len(set(names)) == 3 and agent_row(agent_id).execution_roles == names
+    assert len(started) >= 6
+
+
+def test_a_job_that_is_resumed_goes_on_with_the_new_role(world, monkeypatch):
+    agent_id, _ = _moved(world, monkeypatch, live=True)
+    real = world.iam.put_role_policy
+
+    def stop(**_):
+        raise TimeoutError("stopped")
+
+    monkeypatch.setattr(world.iam, "put_role_policy", stop)
+    assert run(redeploy(world, agent_id, byoc("mine", uri("team/v2", "v")))).status == "failed"
+    (new,) = agent_row(agent_id).execution_roles
+    monkeypatch.setattr(world.iam, "put_role_policy", real)
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v2", "v"))))
+    assert agent_row(agent_id).execution_roles == [new]
+    assert world.pull_statement(new) == ["team/v2"]
+
+
+def test_the_new_role_is_in_the_ledger_before_anything_is_created_in_aws(world, monkeypatch):
+    """Whatever ends the process after that: the next job uses the same role, and every
+    place that asks for the agent's roles knows both."""
+    from app.services import cost_tags
+
+    agent_id, _ = _moved(world, monkeypatch, live=True)
+    seen = []
+
+    def create_role(RoleName, **_):
+        seen.append((RoleName, agent_row(agent_id).execution_roles))
+        raise TimeoutError("the process ended")
+
+    monkeypatch.setattr(world.iam, "create_role", create_role)
+    with pytest.raises(TimeoutError):
+        provision(world, agent_row(agent_id), uri("team/v2", "v"))
+    ((name, stored),) = seen
+    assert stored == [name]
+    db = SessionLocal()
+    try:
+        found = cost_tags.plan_resources(
+            db, context_for_workspace(DEFAULT_WORKSPACE_ID),
+            cost_tags.Scope(agent_ids=(agent_id,)), SimpleNamespace(
+                runtime_endpoints=lambda *a: [], log_groups=lambda *a: []))
+    finally:
+        db.close()
+    assert {r["name"] for r in found if r["kind"] == cost_tags.IAM_ROLE} == {
+        name, agent_iam.role_name_for(unique("mine"), agent_id)}
+
+
+def test_an_earlier_role_is_given_back_what_it_dropped(world, monkeypatch):
+    """A version from before the move that its own role had let go."""
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: pid == OTHER)
+    theirs = _own_repository(OTHER)
+    world.ecr.push(theirs, "v")
+    agent_id = gate(world, monkeypatch)
+    for repository in ("team/v2", "team/v3"):
+        release(world, agent_id, repository)
+    old = agent_iam.role_name_for(unique("mine"), agent_id)
+    versions = world.control.runtimes["mine-1"]
+    versions["versions"]["4"]["agentRuntimeArtifact"] = world.control._version(
+        uri(theirs, "v"))["agentRuntimeArtifact"]
+    release(world, agent_id, "team/v3")
+    new = agent_iam.role_name_of(agent_row(agent_id))
+    document = next(iter(world.iam.policies[old].values()))
+    (statement,) = [s for s in document["Statement"] if s.get("Sid") == "EcrPull"]
+    statement["Resource"] = [r for r in statement["Resource"] if not r.endswith("team/v1")]
+    before = world.pull_statement(new)
+    started = world.starts_only_what_the_role_pulls()
+    versions["versions"]["4"]["agentRuntimeArtifact"] = world.control._version(
+        uri("team/v3", "v"))["agentRuntimeArtifact"]  # else the way back stops here
+    for _ in range(3):
+        roll_back(world, agent_id)
+    assert started[-1].startswith(f"{REGISTRY}/team/v1@")
+    assert "team/v1" in world.pull_statement(old) and world.pull_statement(new) == before
+
+
+def test_execution_roles_is_migrated_onto_an_old_agents_table(tmp_path):
+    import sqlalchemy as sa
+
+    from app.core import db as db_module
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    db_module.Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE agents DROP COLUMN execution_roles"))
+        conn.execute(sa.text("DROP TABLE project_images"))
+    db_module.Base.metadata.create_all(bind=engine)
+    db_module._migrate(engine)
+    assert db_module.schema_drift(engine) == {}
+
+
+def test_deleting_a_moved_agent_deletes_both_roles(world, monkeypatch):
+    agent_id, _ = _moved(world, monkeypatch, live=False)
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v2", "v"))))
+    gone = []
+
+    class Iam:
+        def list_role_policies(self, RoleName):
+            return {"PolicyNames": []}
+
+        def delete_role(self, RoleName):
+            gone.append(RoleName)
+            if len(gone) == 1:
+                raise RuntimeError("throttled")
+
+    assert not agent_iam.delete_role(Iam(), agent_row(agent_id))  # reported, and the other goes
+    assert gone == agent_iam.role_names_of(agent_row(agent_id)) and len(gone) == 2
+
+
+def test_an_image_of_a_repository_tagged_for_the_former_project_is_left_behind_too(world):
+    world.ecr.push("team/theirs", "v1")
+    world.ecr.tags["team/theirs"]["launchpad:project"] = OTHER
+    world.ecr.push("team/v2", "v")
+    agent_id = seed(world, "mine", uri("team/theirs", "v1"), project=OTHER)
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/theirs", "v1")),
+                             project=OTHER))
+    _move(world, agent_id, MINE, out_of=OTHER)
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v2", "v"))))
+    old, new = agent_iam.role_names_of(agent_row(agent_id))
+    assert _pulls(world, agent_id) == {old: ["team/theirs"], new: ["team/v2"]}
+
+
+def test_a_rollback_never_gives_a_role_the_repository_of_another_project(world, monkeypatch):
+    """A version on the same role, from before roles were kept apart: nothing is moved."""
+    agent_id = gate(world, monkeypatch)
+    theirs = f"{SHARED}/{OTHER}"
+    release(world, agent_id, "team/v2")
+    role = agent_iam.role_name_for(unique("mine"), agent_id)
+    versions = world.control.runtimes["mine-1"]
+    versions["versions"]["2"] = {**world.control._version(uri(theirs, "v")),
+                                 "roleArn": f"arn:aws:iam::1:role/{role}"}
+    before = world.pull_statement(role)
+    response = world.client_.post(f"/api/agents/{agent_id}/release/rollback", json={"note": ""},
+                                  headers={"X-Project": MINE})
+    assert response.status_code == 409
+    assert response.json()["code"] == "release.version_of_another_project"
+    assert versions["endpoints"]["live"] == "3" and world.pull_statement(role) == before
+
+
+def test_a_rollback_stops_when_the_role_cannot_be_given_what_it_lacks(world, monkeypatch):
+    from .conftest import client_error
+
+    agent_id = gate(world, monkeypatch)
+    release(world, agent_id, "team/v2")
+    release(world, agent_id, "team/v3")
+    deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v3", "v"))))
+    roll_back(world, agent_id)
+    real = world.iam.put_role_policy
+
+    def denied(**_):
+        raise client_error("Throttling")
+
+    monkeypatch.setattr(world.iam, "put_role_policy", denied)
+    response = world.client_.post(f"/api/agents/{agent_id}/release/rollback", json={"note": ""},
+                                  headers={"X-Project": MINE})
+    assert response.status_code == 502 and "Throttling" in response.json()["message"]
+    assert world.control.runtimes["mine-1"]["endpoints"]["live"] == "3"
+    monkeypatch.setattr(world.iam, "put_role_policy", real)
+    assert roll_back(world, agent_id) == "2"
+
+
+def test_a_direct_publish_after_a_release_lets_the_older_repository_go(world, monkeypatch):
+    """The release before it is no longer what a role is kept ready for; a rollback over the
+    direct versions gives the repository back first."""
+    from app.dlc import releases
+
+    agent_id = gate(world, monkeypatch)
+    release(world, agent_id, "team/v2")
+    role = agent_iam.role_name_for(unique("mine"), agent_id)
+    monkeypatch.setattr(releases, "release_mode", lambda workspace: "direct")
+    # team/v2 is still on the candidate endpoint
+    for expected in (["team/v3", "team/v2", "team/v1"], ["team/v3", "team/v2"]):
+        set_agent(agent_id, status="active")
+        deployed(world, redeploy(world, agent_id, byoc("mine", uri("team/v3", "v"))))
+        assert world.pull_statement(role) == expected
+    started = world.starts_only_what_the_role_pulls()
+    assert roll_back(world, agent_id) == "2"
+    assert started == [uri("team/v1", digest_of("team/v1:v"))] and world.slept
+
+
+@pytest.mark.parametrize("seed_", range(12))
+def test_for_any_moves_and_releases_no_new_code_reads_another_projects_images(
+    world, monkeypatch, seed_,
+):
+    """Moves, deploys, signatures and rollbacks in any order: whatever `live` serves starts,
+    and the role a version runs with never pulls from the repository of a project the agent
+    was in before. (A project that takes an agent over runs what it came with as its own.)"""
+    from app.dlc import releases
+
+    rng = random.Random(3000 + seed_)
+    monkeypatch.setattr(releases, "release_mode", lambda workspace: "gated")
+    isolated = {MINE, OTHER} if seed_ % 2 else {OTHER}
+    monkeypatch.setattr(project_storage, "isolated", lambda pid: pid in isolated)
+    homes = {p: _own_repository(p) if p in isolated else SHARED for p in (MINE, OTHER)}
+    agent_id = seed(world, "mine", uri("team/plain", "v"), resource_id=None, arn=None,
+                    version=None, status="draft")
+    world.ecr.push("team/plain", "v")
+    world.control.runtimes.clear()
+    started = world.starts_only_what_the_role_pulls()
+    project, published, done = MINE, {}, set()
+    for step in range(40):
+        agent = agent_row(agent_id)
+        action = rng.choice(["deploy", "deploy", "sign", "back", "move"])
+        if action == "deploy" or agent.resource_id is None:
+            place = rng.choice([homes[project], "team/plain"])
+            tag = f"s{step}" if place != "team/plain" else "v"
+            if place != "team/plain":
+                give(project, world.ecr.push(place, tag))
+            deployed(world, redeploy(world, agent_id, byoc("mine", uri(place, tag)),
+                                     project=project))
+            row = agent_row(agent_id)
+            published[row.version] = project
+            if row.endpoint_mode != "live":
+                set_agent(agent_id, endpoint_mode="live")
+                world.control.runtimes[row.resource_id]["endpoints"]["live"] = row.version
+        elif action == "move":
+            to = OTHER if project == MINE else MINE
+            _move(world, agent_id, to, out_of=project)
+            project = to
+        else:
+            db = SessionLocal()
+            try:
+                with project_context(None):
+                    row = db.get(Agent, agent_id)
+                    pending = releases.pending_for(db, DEFAULT_WORKSPACE_ID, agent_id)
+                    last = releases.last_released(db, agent_id)
+                    if action == "sign" and pending is not None:
+                        pending.gate_report = {"verdict": "PASS"}
+                        releases.sign(db, pending, row, world.control, actor="signer")
+                    elif action == "back" and last is not None:
+                        releases.rollback(db, row, world.control, actor="signer")
+                    else:
+                        continue
+                    db.commit()
+            finally:
+                db.close()
+        done.add(action)
+        resource = agent_row(agent_id).resource_id
+        for version, by in published.items():
+            detail = world.control.runtimes[resource]["versions"][version]
+            pulled = world.pull_statement(detail["roleArn"].rpartition("/")[2])
+            other = OTHER if by == MINE else MINE
+            role = detail["roleArn"]
+            taken_over = any(
+                p == other and int(v) > int(version)
+                and world.control.runtimes[resource]["versions"][v]["roleArn"] == role
+                for v, p in published.items())
+            assert taken_over or homes[other] == SHARED or homes[other] not in pulled, (
+                step, action, version)
+        live = world.control.runtimes[resource]["endpoints"]["live"]
+        world.control.on_start(world.control._answer(resource, live))  # a cold start
+    assert done == {"deploy", "sign", "back", "move"} and started
 
 
 # ── going back ───────────────────────────────────────────────────────────────
@@ -836,7 +1193,8 @@ def test_a_rollback_is_not_held_up_by_a_role_that_cannot_be_read(world, monkeypa
 
 def test_a_role_without_any_image_gets_one_back_for_a_rollback(world):
     """The version that serves is code, the one to go back to is an image."""
-    agent = SimpleNamespace(id="d" * 32, name="mine", project_id=MINE, resource_id=None,
+    agent = SimpleNamespace(id="d" * 32, name="mine", version=None,
+                            project_id=MINE, resource_id=None,
                             workspace_id=DEFAULT_WORKSPACE_ID, spec={}, method="byoc")
     code = {"method": "byoc", "byoc": {"artifact_kind": "code_zip", "upload_id": "u1"}}
     assert provision(world, agent, None, **code) == []
@@ -928,7 +1286,8 @@ def through_the_job(w, body, project=MINE) -> tuple[str, list[str]]:
     """What the stages of a deploy job do with an image: (the address AgentCore is given,
     the repositories the role may pull from)."""
     ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
-    agent = SimpleNamespace(id="e" * 32, name="asks", project_id=project, resource_id=None,
+    agent = SimpleNamespace(id="e" * 32, name="asks", version=None,
+                            project_id=project, resource_id=None,
                             workspace_id=ctx.id, spec=AgentSpec(**body).model_dump(),
                             method="byoc", system_key=None)
     stage = SimpleNamespace(scratch={}, workspace=ctx, session=SessionLocal,

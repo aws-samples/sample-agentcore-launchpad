@@ -154,14 +154,19 @@ def _repository_arn(ctx: RoleContext, ref: ecr_images.ImageRef) -> str:
 
 def _with_image_repositories(
     ctx: RoleContext, agent: Agent, spec: AgentSpec, workspace: WorkspaceContext,
-    image: ecr_images.ImageRef | None,
+    image: ecr_images.ImageRef | None, log: Callable[[str], None] = lambda _m: None,
 ) -> RoleContext:
     """The repositories the role pulls from: that of ``image``, which is being deployed, and
     those of the versions that serve or that the release gate can roll back to. AgentCore
     pulls with this role whenever it starts a version, so a repository goes only when no such
     version is in it. A runtime whose versions cannot be read stops the deploy: nothing has
     been changed yet, and a guess would either take a repository from a version in use or
-    leave one that is not needed."""
+    leave one that is not needed.
+
+    Never the repository of another project: a role is given a whole repository, and the code
+    that is being deployed runs with it. A version from before the agent moved has its image
+    there: that version keeps the role it runs with, and the agent gets another one for the
+    versions from now on (`_leave_role`)."""
     if not (pulls_image(spec) or spec.method == "byoc"):
         return ctx
     found = []
@@ -170,12 +175,19 @@ def _with_image_repositories(
         from app.services.agentcore.client import control_client
 
         try:
-            found = agent_images.in_use(control_client(workspace), agent.resource_id,
-                                        *agent_images.rollback_versions(agent))
+            in_use = agent_images.versions_in_use(
+                control_client(workspace), agent.resource_id,
+                *agent_images.rollback_versions(agent))
         except Exception as exc:
             raise RuntimeError(
                 "the versions this agent serves could not be read, so its role was left as it "
                 f"is ({agent_images.error_code(exc)}) — deploy it again") from exc
+        found = list(dict.fromkeys(ref for ref, _ in in_use))
+        foreign = agent_images.of_another_project(
+            workspace, [ref for ref in found if ref != image], agent.project_id)
+        if any(ref in foreign and role in ("", role_name_of(agent)) for ref, role in in_use):
+            _leave_role(agent, log)
+        found = [ref for ref in found if ref not in foreign]
     serving = tuple(dict.fromkeys(
         _repository_arn(ctx, ref) for ref in found
         if (ref.account_id, ref.region) == (ctx.account_id, ctx.region)))
@@ -218,48 +230,65 @@ def _image_pull_statements(repo_arns: list[str]) -> list[dict[str, Any]]:
 def allow_image_of_version(
     agent: Agent, workspace: WorkspaceContext, control: Any, version: str,
 ) -> bool:
-    """Before an endpoint goes back to an earlier version: its role pulls from the
-    repository of that version again. True when the role was changed. Never raises: a
-    rollback is not held up by a role that cannot be read, and that has the repository in
-    every ordinary case (`_with_image_repositories`)."""
+    """Before an endpoint goes back to an earlier version: the role that version runs with
+    pulls from its repository again. True when the role was changed.
+
+    What cannot be read does not hold up a rollback: in every ordinary case the role has the
+    repository (`_with_image_repositories`). A role that is known to be without it does (409,
+    502): the endpoint would go to a version that does not start. The repository of another
+    project is not given back; versions from before the agent moved run with a role of their
+    own that has it."""
     if agent.method not in ("container", "byoc") or not agent.resource_id:
         return False
     from app.services import agent_images
     from app.services.agentcore import runtime as rt
 
-    role = role_name_for(agent.name, agent.id)
     try:
         detail = rt.get_runtime(control, agent.resource_id, version=version)
         ref = ecr_images.parse(((detail.get("agentRuntimeArtifact") or {}).get(
             "containerConfiguration") or {}).get("containerUri"))
-        if ref is None or str(detail.get("roleArn") or "").rsplit("/", 1)[-1] != role:
+        role = str(detail.get("roleArn") or "").rsplit("/", 1)[-1]
+        if ref is None or role not in role_names_of(agent):
             return False
         arn = (f"arn:{workspace.partition}:ecr:{ref.region}:{ref.account_id}:repository/"
                f"{ref.repository}")
         iam = workspace.client("iam")
         documents = {name: iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
                      for name in iam.list_role_policies(RoleName=role)["PolicyNames"]}
-        for name, document in documents.items():
-            for statement in document["Statement"]:
-                if statement.get("Sid") != "EcrPull":
-                    continue
-                granted = statement["Resource"]
-                granted = [granted] if isinstance(granted, str) else granted
-                if arn in granted:
-                    return False
-                statement["Resource"] = [*granted, arn]
-                iam.put_role_policy(RoleName=role, PolicyName=name,
-                                    PolicyDocument=json.dumps(document))
-                return True
-        name = capability_policy_name(agent.name)
-        documents[name]["Statement"] += _image_pull_statements([arn])
-        iam.put_role_policy(RoleName=role, PolicyName=name,
-                            PolicyDocument=json.dumps(documents[name]))
-        return True
+        statement = next((s for document in documents.values() for s in document["Statement"]
+                          if s.get("Sid") == "EcrPull"), None)
+        granted = (statement or {}).get("Resource") or []
+        granted = [granted] if isinstance(granted, str) else granted
+        if arn in granted:
+            return False
+        foreign = agent_images.of_another_project(workspace, [ref], agent.project_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("agent %s: whether its role may pull version %s could not be checked: %s",
                        agent.id, version, agent_images.error_code(exc))
         return False
+    if foreign:
+        raise AppError(
+            "release.version_of_another_project",
+            f"version {version} runs an image in the repository of another project, which this "
+            "agent's role may no longer read — publish the settings of that version again "
+            "instead (version history, roll back)",
+            {"version": version}, status_code=409)
+    name = capability_policy_name(agent.name)
+    if statement is None:
+        documents[name]["Statement"] += _image_pull_statements([arn])
+    else:
+        statement["Resource"] = [*granted, arn]
+        name = next(n for n, d in documents.items() if statement in d["Statement"])
+    try:
+        iam.put_role_policy(RoleName=role, PolicyName=name,
+                            PolicyDocument=json.dumps(documents[name]))
+    except Exception as exc:
+        raise AppError(
+            "release.role_not_updated",
+            f"the role of this agent may not pull the image of version {version}, and could "
+            f"not be changed ({agent_images.error_code(exc)}) — nothing was moved; try again",
+            {"version": version}, status_code=502) from exc
+    return True
 
 
 def pulls_image(spec: AgentSpec) -> bool:
@@ -315,7 +344,7 @@ def shared_role_arn(workspace: WorkspaceContext) -> str:
 # naming
 # ---------------------------------------------------------------------------
 
-def role_name_for(agent_name: str, agent_id: str) -> str:
+def role_name_for(agent_name: str, agent_id: str, *, room: int = _ROLE_NAME_MAX) -> str:
     """`launchpad-agent-{name}-{id8}`, inside IAM's 64-character limit.
 
     The id suffix is not decoration: agent names are user-supplied, so truncating
@@ -324,9 +353,44 @@ def role_name_for(agent_name: str, agent_id: str) -> str:
     IAM console map a role back to a ledger row.
     """
     suffix = (agent_id or "")[:_ID_SUFFIX_LEN] or "00000000"
-    room = _ROLE_NAME_MAX - len(_ROLE_PREFIX) - 1 - len(suffix)
+    room -= len(_ROLE_PREFIX) + 1 + len(suffix)
     stem = _SANITISE_RE.sub("-", agent_name or "agent").strip("-")[:room] or "agent"
     return f"{_ROLE_PREFIX}{stem}-{suffix}"
+
+
+def role_names_of(agent: Any) -> list[str]:
+    """Every role the agent's versions can run with, the current one last."""
+    return [role_name_for(agent.name, agent.id), *(getattr(agent, "execution_roles", None) or [])]
+
+
+def role_name_of(agent: Any) -> str:
+    """The role the agent's next version gets."""
+    return role_names_of(agent)[-1]
+
+
+def _leave_role(agent: Agent, log: Callable[[str], None]) -> None:
+    """A version that runs with the agent's role, and serves or can be rolled back to, has its
+    image in the repository of another project, as a rule because the agent moved. AgentCore
+    keeps the role a version was published with, so that role stays as it is, and from now on
+    versions get another one, which no version has yet. All go when the agent is deleted. Kept
+    in the ledger before IAM is asked for anything: a job that is resumed goes on with it."""
+    from sqlalchemy import update
+
+    from app.core.db import SessionLocal
+
+    left, roles = role_name_of(agent), getattr(agent, "execution_roles", None) or []
+    suffix = f"-{len(roles) + 2}"
+    name = role_name_for(agent.name, agent.id, room=_ROLE_NAME_MAX - len(suffix)) + suffix
+    agent.execution_roles = [*roles, name]
+    db = SessionLocal()
+    try:
+        db.execute(update(Agent).where(Agent.id == agent.id).values(
+            execution_roles=agent.execution_roles))
+        db.commit()
+    finally:
+        db.close()
+    log(f"a version in use has its image in the repository of another project: new versions "
+        f"get the role {name}, and the versions from before keep {left}")
 
 
 def fs_policy_name(agent_name: str) -> str:
@@ -1242,7 +1306,7 @@ def verify_workshop_role(iam, agent: Agent, spec: AgentSpec, ctx: RoleContext,
 
     require(isinstance(role_id, str) and role_id.strip())
     expected_boundary = agent_role_boundary(spec, ctx)
-    name = role_name_for(agent.name, agent.id)
+    name = role_name_of(agent)
     policy = capability_policy_name(agent.name)
     role = iam.get_role(RoleName=name)["Role"]
     require(
@@ -1296,7 +1360,7 @@ def ensure_role(
     `isolated`-tagged CreateRole without one — and re-applied with the tags on adopt,
     so a role made before its project was isolated gets it too.
     """
-    name = role_name_for(agent.name, agent.id)
+    name = role_name_of(agent)
     trust = json.dumps(trust_policy(ctx, runtime_arn))
     extra: dict[str, Any] = {}
     workshop_boundary = ""
@@ -1464,7 +1528,7 @@ def provision_execution_role(
         iam = workspace.client("iam")
     project_id = getattr(agent, "project_id", None)
     ctx = _with_image_repositories(role_context(workspace, project_id), agent, spec,
-                                   workspace, image)
+                                   workspace, image, log)
     from app.deployer.model_profile import profile_arns
 
     if profiles := profile_arns(project_id, spec, workspace, log):
@@ -1476,7 +1540,7 @@ def provision_execution_role(
         iam, agent, spec, ctx, log, boundary=boundary,
         **({"pin_role": pin_role} if spec.refund_workshop else {}),
     )
-    name = role_name_for(agent.name, agent.id)
+    name = role_name_of(agent)
     # cost-tags §1.2: the role carries the agent's cost tags, set on every provision
     # (create and update); best-effort, never fails the deploy. Late import: cycle.
     from app.services import cost_tags
@@ -1596,13 +1660,16 @@ def delete_execution_role(
 def delete_role(
     iam: Any, agent: Agent, log: Callable[[str], None] = lambda _m: None
 ) -> bool:
-    """Delete the agent's role and its inline policies. Never raises.
+    """Delete the agent's roles and their inline policies. Never raises.
 
     A failed delete must not block deleting the agent, but it must leave the role
     **findable** — hence the log line naming it, and the `launchpad:managed` tag that
     lets `scripts/teardown.py` sweep orphans.
     """
-    name = role_name_for(agent.name, agent.id)
+    return all([_delete_role(iam, agent, name, log) for name in role_names_of(agent)])
+
+
+def _delete_role(iam: Any, agent: Agent, name: str, log: Callable[[str], None]) -> bool:
     try:
         listed = iam.list_role_policies(RoleName=name).get("PolicyNames", [])
     except Exception as exc:  # noqa: BLE001

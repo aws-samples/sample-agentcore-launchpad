@@ -172,6 +172,10 @@ class Agent(ProjectShared, Base):
     # detection against the project's current boundary. NULL = no boundary attached
     # (a shared-mode project, or an isolated one not yet migrated).
     isolation_applied: Mapped[str | None] = mapped_column(String(16), default=None)
+    # The execution roles made for the agent after it moved to another project, oldest
+    # first; the last one is its role now (`agent_iam.role_name_of`). NULL = only the one
+    # named after the agent. An earlier role stays as it was: versions still run with it.
+    execution_roles: Mapped[list[str] | None] = mapped_column(JSON, default=None)
     # Set when a delete removed the console row but AWS still held the resource
     # (`agent.teardown_pending`, e.g. canary or release endpoints still DELETING):
     # `dlc.scheduler.sweep_deleted_resources` retries every such row, whatever its

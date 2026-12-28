@@ -1032,7 +1032,13 @@ scoped to the image's repository, and to those of the versions its endpoints ser
 rollback goes to next (`agent_images.rollback_versions`: the release gate, the tool review of
 an MCP server). AgentCore pulls whenever it starts a version, so a repository goes only when
 no such version is in it; if the versions cannot be read, the deploy stops and the role stays
-as it is. A rollback further back gives the role that version's repository first. The role's `bedrock:InvokeModel` statement
+as it is. A rollback further back gives the role that version's repository first.
+Never the repository of another project. After an administrator moved an agent, the version
+that serves can still have its image in the repository of the project it came from. That
+version keeps the role it was published with, and versions from then on get another one,
+`launchpad-agent-<name>-<id8>-2` (`agents.execution_roles`, `agent_iam.role_name_of`), so
+the old version keeps starting and new code never reads the other project's images. Both roles
+go with the agent. The role's `bedrock:InvokeModel` statement
 covers exactly `spec.byoc.allowed_models` (1–20 ids; absent ⇒ `[spec.model_id]`)
 — the union of each entry's foundation-model + inference-profile ARNs, deduped,
 never a model wildcard. Literal IDs, foundation-model ARNs and system

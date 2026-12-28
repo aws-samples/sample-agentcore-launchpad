@@ -370,7 +370,7 @@ uv run python scripts/check_agent_skill_paths.py
 
 ## 检查 Agent 使用的容器镜像
 
-Agent 只能用所属项目有权使用的镜像部署（见 [architecture.zh-CN.md](architecture.zh-CN.md) 中“spec 里的镜像地址只是一个待查的名字”）。现有 Agent 继续运行，升级不改变 AWS 里的任何东西。本项目 Agent 构建的镜像、你自己镜像库里的镜像、发布时复制过来的镜像，部署和回滚与以前一样。首次启动时会登记那些手工推送到 `launchpad-agents` 且正在使用的镜像。首次启动只起一个后端进程，因为这时会建新表。
+Agent 只能用所属项目有权使用的镜像部署（见 [architecture.zh-CN.md](architecture.zh-CN.md) 中“spec 里的镜像地址只是一个待查的名字”）。现有 Agent 继续运行，升级不改变 AWS 里的任何东西。本项目 Agent 构建的镜像、你自己镜像库里的镜像、发布时复制过来的镜像，部署和回滚与以前一样。首次启动时会登记那些手工推送到 `launchpad-agents` 且正在使用的镜像。首次启动只起一个后端进程，因为这时会建一张新表和一个新列。
 
 可能需要你处理的情况：
 
@@ -385,11 +385,15 @@ Agent 只能用所属项目有权使用的镜像部署（见 [architecture.zh-CN
 uv run python scripts/check_agent_images.py
 ```
 
-它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。退出码 0 表示没有需要查看的。对列出的每个 Agent：换一个镜像后重新部署，或删除该 Agent。`in_use_earlier` 可以继续使用，请确认镜像是谁推送的。`foreign_repository` 重新部署一次即可。
+它不做任何修改，只打印工作区编号、Agent 编号和原因（含义见 `--help`）。退出码 0 表示没有需要查看的。对列出的每个 Agent：换一个镜像后重新部署，或删除该 Agent。`in_use_earlier` 可以继续使用，请确认镜像是谁推送的。`foreign_repository` 重新部署一次即可，有发布闸门的还要签核。
+
+**被移到另一个项目的 Agent** 会继续服务。如果它的镜像在原项目的镜像库里，下一次部署会给新版本一个单独的角色，名称以 `-2` 结尾；之前的版本保留原来的角色，仍能启动，也能回滚回去。不需要做任何操作。两个角色都随 Agent 一起删除。
+
+**发布回滚会被拒绝**，如果角色缺少目标版本需要的权限、又补不上：`release.role_not_updated`（请重试）或 `release.version_of_another_project`（请改为回滚设置）。`live` 保持不动。
 
 在其他账号的工作区里，只有当工作区角色获得权限后，才会读取你自己镜像库的 `launchpad:project` 标签；在此之前，这类镜像库和以前一样对所有项目开放。
 
-退回旧版本时，旧版后端会忽略这张新表。旧版本运行期间由发布复制的镜像，再次升级后需要重新发布。
+退回旧版本时，旧版后端会忽略这张新表和这个新列。有第二个角色的 Agent，在旧版本下一次部署时会用回第一个角色；第二个角色留在 IAM 里，带有 `launchpad:agent-id` 标签。旧版本运行期间由发布复制的镜像，再次升级后需要重新发布。
 
 ## 新增的可选设置
 
