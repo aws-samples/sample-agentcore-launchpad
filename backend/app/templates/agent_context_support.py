@@ -32,6 +32,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from app.core.iam_literals import is_iam_literal
+
 # The MCP server / tool group name every method mounts the Agent Context under.
 SERVER_NAME = "aws_context"
 MCP_SIGNING_SERVICE = "context-mcp"
@@ -130,6 +132,8 @@ def source_grants(spec: Mapping[str, Any] | Any) -> dict[str, list[str]]:
     for source in _field(ref, "sources", None) or []:
         kind = _field(source, "kind", "")
         arn = str(_field(source, "arn", "") or "")
+        if not is_iam_literal(arn):
+            continue
         if kind == "knowledge_base" and arn:
             out["kb"].append(arn)
         elif kind == "glue_database" and arn:
@@ -138,6 +142,9 @@ def source_grants(spec: Mapping[str, Any] | Any) -> dict[str, list[str]]:
             out["glue"] += [f"{head}:catalog", arn, f"{head}:table/{database}/*"]
             partition = arn.split(":")[1]
             for location in _field(source, "s3_locations", None) or []:
+                # a table's location is whatever its owner typed
+                if not is_iam_literal(str(location)):
+                    continue
                 bucket, _, key = str(location).removeprefix("s3://").partition("/")
                 out["s3_objects"].append(f"arn:{partition}:s3:::{bucket}/{key}*")
                 out["s3_buckets"].append(f"arn:{partition}:s3:::{bucket}")

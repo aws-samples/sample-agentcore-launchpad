@@ -99,6 +99,8 @@ WORKSPACE_SCOPED_TABLES = (
     "agent_context_gateways",
     "coding_repos",
     "coding_turns",
+    # the Skill files each project may use (models/skill_path.py)
+    "skill_paths",
 )
 
 # Project boundary (design §4). STRICT rows always belong to one project; SHARED rows
@@ -117,7 +119,7 @@ PROJECT_STRICT_TABLES = (
     "assistant_proposals", "assistant_evaluation_plans", "evaluation_asset_operations",
     "criteria", "criterion_results", "annotations", "skill_lab_jobs",
     "mcp_tool_reviews", "mcp_servers", "lambda_tool_targets", "external_mcp_targets",
-    "greenlight_conversations", "greenlight_changes",
+    "greenlight_conversations", "greenlight_changes", "skill_paths",
 )
 PROJECT_SHARED_TABLES = (
     # a system preset's deployments and spec snapshots belong to no project, like it
@@ -131,7 +133,7 @@ PROJECT_SHARED_TABLES = (
 _PROJECT_BACKFILL_DIRECT = (
     "agents", "jobs", "managed_memories", "api_keys", "resource_creators", "eval_datasets",
     "eval_pipelines", "skill_lab_tasksets", "assistant_conversations",
-    "greenlight_conversations",
+    "greenlight_conversations", "skill_paths",
 )
 # (table, parent column, parent table) — parents always listed before children
 _PROJECT_BACKFILL_DERIVED = (
@@ -242,6 +244,7 @@ def init_db(bind=None) -> None:
     from app.models import resource_mapping as _mapping_models  # noqa: F401
     from app.models import selfservice as _selfservice_models  # noqa: F401 — T35/T36
     from app.models import shares as _share_models  # noqa: F401 — projects §11.2
+    from app.models import skill_path as _skill_path_models  # noqa: F401
     from app.models import sso as _sso_models  # noqa: F401 — console SSO (sso §2.1)
     from app.models import storage as _storage_models  # noqa: F401 — storage-mounts §4
     from app.models import system_update as _update_models  # noqa: F401 — OU-1, hub-global
@@ -271,6 +274,9 @@ def init_db(bind=None) -> None:
     _backfill_sod_user_ids(bind)
     assert_every_row_has_a_project(bind)
     convert_inline_networks(bind)
+    from app.services import skill_paths
+
+    skill_paths.backfill(bind)
 
 
 # Console-account journal actions (routers/users.py, routers/auth.py,
@@ -1543,6 +1549,7 @@ def _migrate_workspace_columns(bind) -> None:
         ),
         # born with the column (projects §15.6); listed so the scoped-tables drift test holds
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN workspace_id VARCHAR(32)",
+        "skill_paths": "ALTER TABLE skill_paths ADD COLUMN workspace_id VARCHAR(32)",
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN workspace_id VARCHAR(32)",
         "lambda_tool_targets": (
@@ -1817,6 +1824,7 @@ def _migrate_project_columns(bind) -> None:
         ),
         # born with the column (projects §15.6)
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN project_id VARCHAR(32)",
+        "skill_paths": "ALTER TABLE skill_paths ADD COLUMN project_id VARCHAR(32)",
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN project_id VARCHAR(32)",
         "lambda_tool_targets": "ALTER TABLE lambda_tool_targets ADD COLUMN project_id VARCHAR(32)",

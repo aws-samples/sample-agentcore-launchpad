@@ -45,7 +45,7 @@ from app.optimization.models import Experiment, RuntimeCanary
 from app.optimization.providers import evidence as rec_evidence
 from app.optimization.providers.base import OptimizeRequest
 from app.schemas.agent import AgentSpec
-from app.services import creators, visibility
+from app.services import creators, skill_paths, visibility
 from app.services.agentcore.client import api_data_client as data_client
 from app.services.agentcore.client import control_client
 from app.services.agentcore.gateway import sigv4_post
@@ -2030,6 +2030,9 @@ def act_promote(exp_id: str, progress: Progress) -> dict[str, Any]:
                 tool_description_overrides=overrides,
             )
             spec = spec.model_copy(update={"code_bundle": bundle})
+        workspace = context_for_workspace(agent.workspace_id)
+        skill_files = skill_paths.check(db, workspace, spec, project_id=agent.project_id)
+        skill_paths.remember(db, workspace.id, agent.project_id, skill_files)
         agent.spec = spec.model_dump()
         agent.status = "deploying"
         agent.error = None

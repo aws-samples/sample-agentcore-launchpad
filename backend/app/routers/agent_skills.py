@@ -5,7 +5,9 @@ source through the registry's ``/api/registry/skills/inspect`` (same staging,
 validation caps and error matrix), then imports the selected bundles HERE —
 files land under a non-registry S3 prefix (``agent-skills/{uid8}/{name}/``)
 and the returned ``path`` plugs straight into ``spec.skills``. No registry
-record is created; the registry catalog is untouched.
+record is created; the registry catalog is untouched. The upload belongs to the
+project it was made in (``services/skill_paths``): no other project's agent can
+name it.
 """
 
 import uuid
@@ -14,7 +16,10 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.project_scope import current_project
+from app.models.skill_path import UPLOAD
 from app.routers.registry import (
     ImportSelection,
     _drop_staging,
@@ -24,6 +29,7 @@ from app.routers.registry import (
     _sweep_staging,
 )
 from app.routers.workspaces import WorkspaceScope, require_workspace
+from app.services import skill_paths
 from app.services.registry_console import _delete_keys, upload_bundle_files
 from app.services.skill_ingest import (
     SKILL_NAME_RE,
@@ -62,6 +68,16 @@ def _staging_expired() -> AppError:
         "staging session expired or unknown — re-inspect the source",
         status_code=410,
     )
+
+
+def _own(workspace: WorkspaceContext, prefix: str) -> None:
+    """The files are the current project's: only its agents may name them."""
+    db = SessionLocal()
+    try:
+        skill_paths.remember(db, workspace.id, current_project(), [prefix], UPLOAD)
+        db.commit()
+    finally:
+        db.close()
 
 
 def import_staged_skills(
@@ -106,6 +122,7 @@ def import_staged_skills(
             uploaded: list[str] = []
             try:
                 upload_bundle_files(bundle, bucket, prefix, s3, uploaded=uploaded)
+                _own(workspace, prefix)
             except Exception:
                 _delete_keys(s3, bucket, uploaded)  # no half-uploaded prefixes
                 raise

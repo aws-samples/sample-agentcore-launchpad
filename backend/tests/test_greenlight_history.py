@@ -589,7 +589,7 @@ def test_the_harness_gets_the_memory_and_its_role_a_grant_scoped_to_exactly_it(w
     assert params["memory"] == {"agentCoreMemoryConfiguration": {"arn": arn}}
 
     ctx = agent_iam.RoleContext(account_id="123456789012", region="us-east-1",
-                                artifacts_bucket="b", ecr_repo_arn="arn:ecr",
+                                artifacts_bucket="bucket", ecr_repo_arn="arn:ecr",
                                 memory_id="launchpad_memory-shared")
     policy = agent_iam.policy_document(wired, ctx, system_preset=True)
     (grant,) = [s for s in policy["Statement"] if s["Sid"] == "AgentCoreMemory"]

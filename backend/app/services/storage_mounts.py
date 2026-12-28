@@ -53,6 +53,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
+from app.core.iam_literals import iam_literal
 from app.core.project_scope import project_context
 from app.models.ledger import Agent
 from app.models.storage import ProjectStorageMount, StorageMount
@@ -70,6 +71,7 @@ from app.services.agentcore.filesystem_kinds import (
     S3_BUCKET_KIND,
     SCOPE_PER_SESSION,
     SCOPE_SHARED,
+    SOURCE_SID_VAR,
     iam_prefix,
     member_kind,
     mounted_prefix,
@@ -1598,8 +1600,10 @@ def bucket_iam_statements(grants: list[dict[str, Any]],
     objects: dict[tuple[str, str], set[str]] = {}
     keys: dict[str, set[str]] = {"ro": set(), "rw": set()}
     for grant in grants:
-        bucket, mode = grant["bucket"], grant["mode"]
+        bucket, mode = iam_literal(grant["bucket"], "bucket"), grant["mode"]
+        # the session token is the only variable, and the platform's own
         prefix = iam_prefix(grant["prefix"] or "")
+        iam_literal(prefix.replace(SOURCE_SID_VAR, ""), "prefix")
         arn = f"arn:{partition}:s3:::{bucket}"
         objects.setdefault((bucket, mode), set()).add(f"{arn}/{prefix}*")
         if not prefix:
@@ -1608,7 +1612,7 @@ def bucket_iam_statements(grants: list[dict[str, Any]],
             known = listing.setdefault(bucket, [])
             known.extend(p for p in (f"{prefix}*", prefix.rstrip("/")) if p not in known)
         if grant.get("kms_key_arn"):
-            keys[mode].add(grant["kms_key_arn"])
+            keys[mode].add(iam_literal(grant["kms_key_arn"], "kms_key_arn"))
     statements: list[dict[str, Any]] = []
     for bucket in sorted(listing):
         statement: dict[str, Any] = {"Effect": "Allow", "Action": "s3:ListBucket",
@@ -1722,17 +1726,18 @@ def storage_iam_statements(spec: Any, resources: dict[str, dict[str, Any]] | Non
     groups: dict[str, dict[str, list[str]]] = {
         kind: {"rw": [], "ro": []} for kind in ("s3files", "efs")
     }
+    # an ARN in a condition matches like one in `Resource`: `*` would name them all
     for m in spec.filesystem.s3_files:
-        groups["s3files"]["rw"].append(m.access_point_arn)
+        groups["s3files"]["rw"].append(iam_literal(m.access_point_arn, "access_point_arn"))
     for m in spec.filesystem.efs:
-        groups["efs"]["rw"].append(m.access_point_arn)
+        groups["efs"]["rw"].append(iam_literal(m.access_point_arn, "access_point_arn"))
     for m in spec.filesystem.mounts:
         kind, arn = m.kind, m.access_point_arn
         if not (kind and arn):
             known = resources.get(m.storage_id) or {}
             kind, arn = known.get("kind"), known.get("access_point_arn")
         if kind in groups and arn:
-            groups[kind][m.mode].append(arn)
+            groups[kind][m.mode].append(iam_literal(arn, "access_point_arn"))
     statements: list[dict[str, Any]] = []
     s3 = groups["s3files"]
     s3_all = [*s3["rw"], *(a for a in s3["ro"] if a not in s3["rw"])]

@@ -355,6 +355,8 @@ from app.schemas.agent import AgentSpec  # noqa: E402
 
 from .conftest import ws_ctx  # noqa: E402
 
+BKT = ws_ctx({"artifacts_bucket": "bkt"})
+
 STUDIO_CODE_TWO_SKILLS = '''
 import os
 from pathlib import Path
@@ -433,7 +435,7 @@ def test_bundle_skills_puts_referenced_skills_in_zip(tmp_path):
         tmp_path / "build",
         pip_runner=fake_pip_ok,
         on_pkg_ready=lambda pkg: bundle_skills(
-            spec, STUDIO_CODE_TWO_SKILLS, pkg, logs.append, ws_ctx(),
+            spec, STUDIO_CODE_TWO_SKILLS, pkg, logs.append, BKT,
             skill_records=records, s3_client=stub_s3,
         ),
     )
@@ -451,7 +453,7 @@ def test_bundle_skills_skips_missing_record_without_failing(tmp_path):
     pkg.mkdir()
     logs: list[str] = []
     result = bundle_skills(
-        spec, code, pkg, logs.append, ws_ctx(),
+        spec, code, pkg, logs.append, BKT,
         skill_records={}, s3_client=StubS3({}, {}),
     )
     assert result["bundled"] == []
@@ -472,7 +474,7 @@ def test_bundle_skills_enforces_size_cap(tmp_path):
     )
     logs: list[str] = []
     result = bundle_skills(
-        spec, code, pkg, logs.append, ws_ctx(),
+        spec, code, pkg, logs.append, BKT,
         skill_records={"huge-skill": "s3://bkt/skills/huge-skill/"},
         s3_client=stub_s3,
     )
@@ -507,7 +509,7 @@ def test_bundle_skills_uses_explicit_paths_for_generated_zip_runtimes(
     pkg = tmp_path / "pkg"
     pkg.mkdir()
     result = bundle_skills(
-        spec, "generated template", pkg, lambda _m: None, ws_ctx(), s3_client=stub_s3
+        spec, "generated template", pkg, lambda _m: None, BKT, s3_client=stub_s3
     )
 
     assert result == {"bundled": ["pirate-speak"], "files": 2, "bytes": 17}
@@ -519,7 +521,7 @@ def test_bundle_skills_noop_for_generated_zip_without_selected_skills(tmp_path):
     spec = AgentSpec(name="tmpl-x", method="zip_runtime", system_prompt="s")
     pkg = tmp_path / "pkg"
     pkg.mkdir()
-    result = bundle_skills(spec, "generated template", pkg, lambda _m: None, ws_ctx())
+    result = bundle_skills(spec, "generated template", pkg, lambda _m: None, BKT)
 
     assert result == {"bundled": [], "files": 0, "bytes": 0}
     assert not (pkg / "skills").exists()
@@ -548,7 +550,7 @@ def test_bundle_skills_skips_failed_explicit_path_without_failing(tmp_path):
     logs: list[str] = []
 
     result = bundle_skills(
-        spec, "generated template", pkg, logs.append, ws_ctx(), s3_client=stub_s3
+        spec, "generated template", pkg, logs.append, BKT, s3_client=stub_s3
     )
 
     assert result == {"bundled": [], "files": 0, "bytes": 0}
@@ -568,11 +570,11 @@ def test_bundle_skills_skips_invalid_explicit_path_name(tmp_path):
     pkg.mkdir()
     logs: list[str] = []
 
-    result = bundle_skills(spec, "generated template", pkg, logs.append, ws_ctx())
+    result = bundle_skills(spec, "generated template", pkg, logs.append, BKT)
 
     assert result == {"bundled": [], "files": 0, "bytes": 0}
     assert not (pkg / "skills").exists()
-    assert logs == ["skill path has invalid name '..' — skipped"]
+    assert logs == ["a skill path does not name the files of one skill — skipped"]
 
 
 def test_bundle_skills_noop_for_converted_code_bundle(tmp_path):
@@ -593,7 +595,7 @@ def test_bundle_skills_noop_for_converted_code_bundle(tmp_path):
     pkg = tmp_path / "pkg"
     pkg.mkdir()
 
-    result = bundle_skills(spec, code, pkg, lambda _m: None, ws_ctx())
+    result = bundle_skills(spec, code, pkg, lambda _m: None, BKT)
 
     assert result == {"bundled": [], "files": 0, "bytes": 0}
     assert not (pkg / "skills").exists()

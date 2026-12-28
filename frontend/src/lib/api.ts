@@ -1371,11 +1371,15 @@ export const AUTH_UNAUTHORIZED_EVENT = "launchpad-unauthorized";
  * console has copy for gets that copy instead, so the ~90 catch branches that
  * toast `err.message` show a translated string without each one mapping codes.
  * Pages that map codes themselves (`t(`apiErrors.${code}`, err.message)`) keep
- * working — they resolve the same key.
+ * working — they resolve the same key. Copy may name a field of the error's `detail`
+ * (`{{skill}}`).
  */
-export function localizedMessage(code: string, fallback: string): string {
+export function localizedMessage(code: string, fallback: string, detail?: unknown): string {
   const key = `apiErrors.${code}`;
-  return i18n.exists(key) ? i18n.t(key) : fallback;
+  if (!i18n.exists(key)) return fallback;
+  return detail && typeof detail === "object" && !Array.isArray(detail)
+    ? i18n.t(key, { replace: detail as Record<string, unknown> })
+    : i18n.t(key);
 }
 
 /**
@@ -1386,8 +1390,8 @@ export function localizedMessage(code: string, fallback: string): string {
  * translated codes keep the copy alone — their backend message is log text — and
  * untranslated ones already are the raw text.
  */
-export function messageWithRaw(code: string, raw: string): string {
-  const title = localizedMessage(code, raw);
+export function messageWithRaw(code: string, raw: string, detail?: unknown): string {
+  const title = localizedMessage(code, raw, detail);
   if (!raw || title === raw) return title;
   if (code.startsWith("aws.")) return i18n.t("apiErrors.detail.withRaw", { title, raw });
   if (DETAIL_CODES.has(code)) return i18n.t("apiErrors.detail.withSpecifics", { title, raw });
@@ -1407,9 +1411,9 @@ function envelopeError(
   };
   const code = env.code ?? fallbackCode;
   const raw = env.message ?? fallbackMessage;
-  return new ApiError(code, messageWithRaw(code, raw), env.detail, {
+  return new ApiError(code, messageWithRaw(code, raw, env.detail), env.detail, {
     rawMessage: raw,
-    title: localizedMessage(code, raw),
+    title: localizedMessage(code, raw, env.detail),
     requestId: env.request_id ?? requestId ?? null,
     next: parseNextSteps(env.next),
     needs: typeof env.needs === "string" && env.needs ? env.needs : null,

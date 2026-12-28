@@ -1031,12 +1031,12 @@ def test_package_stage_switches_the_agent_and_request_to_the_immutable_copy(
         ctx.log = lambda m: None
         result = harness_deployer._stage_package(ctx, agent)
         assert "immutable" in result.detail
-        assert published["pinned"]["source_prefix"] == "s3://bucket/skills/meeting-summarizer/1.0.0/"
+        assert published["pinned"]["source_prefix"] == "s3://launchpad-artifacts-test/skills/meeting-summarizer/"
         db.expire_all()
         assert db.get(Agent, agent.id).spec["skills"] == [
             "s3://launchpad-artifacts-test/assistant-skills/dddddddddddddddd/"]
         assert db.get(Job, job.id).payload["assistant"]["skill_copies"] == {
-            "s3://bucket/skills/meeting-summarizer/1.0.0/":
+            "s3://launchpad-artifacts-test/skills/meeting-summarizer/":
             "s3://launchpad-artifacts-test/assistant-skills/dddddddddddddddd/"}
         # the regenerated request loads the COPY, never the mutable source
         assert ctx.scratch["create_params"]["skills"] == [

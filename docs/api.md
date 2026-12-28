@@ -218,6 +218,20 @@ instance id and operation, which stay on the console side of the API-key boundar
 before anything is written. `studio` stays a value of `method` in every response, `/v1`
 included, and the other agent routes work on existing Studio agents.
 
+`spec.skills` takes the `path` values that `GET /api/registry/attachables` and
+`POST /api/agent-skills/import` return, and the ones an agent already has. Create, redeploy,
+rollback, convert, `POST /api/runtime-canaries` and the approval of an architect proposal check them:
+
+| Code | Status | When |
+|---|---|---|
+| `agent.skill_path_invalid` | 422 | not one Skill of this workspace: a parent prefix, a wildcard, `..`, another bucket, or files of another feature |
+| `agent.skill_not_found` | 404 | the Skill does not exist, or belongs to another project that does not share it |
+| `agent.skill_other_project` | 409 | an agent of this project already has the Skill, and the Registry gives it to another project. `detail: {skill}`. Remove the entry or upload a copy; the running version is not affected |
+| `agent.iam_value_invalid` | 422 | another value of the spec has `*`, `?` or `${` and would go into the role policy; reported by the deploy job |
+
+An entry that is not an `s3://` address is a directory of the agent's own file system. It gives
+no permission.
+
 `POST /api/agents/{id}/studio-redeploy` (`perm:agents.deploy`, prod-protected) →
 `202 {agent, job_id, deployment_id}` re-publishes a Studio agent's stored code. The body
 names only what changes, and `{}` changes nothing:
@@ -1160,7 +1174,7 @@ everything else is a live AWS call. See
 | Method | Path | Result |
 |---|---|---|
 | `GET` | `/api/knowledge-bases?status=` | Every MANAGED KB with `{kb_id, name, description, status, updated_at, data_source_count, attached_agents}`; `status` is an optional exact-match filter applied after the read (e.g. `ACTIVE`) |
-| `POST` | `/api/knowledge-bases` | `202` — `CreateKnowledgeBase` (`{name, description?, source: {mode: "upload"\|"existing", bucket?, prefix?}}`) returns the detail while it is still `CREATING`, plus `source_pending`; the data source is created off-request by a backend thread once the KB is `ACTIVE` (1.5–3 min), so the client polls `GET /{kb_id}` |
+| `POST` | `/api/knowledge-bases` | `202` — `CreateKnowledgeBase` (`{name, description?, source: {mode: "upload"\|"existing", bucket?, prefix?}}`) returns the detail while it is still `CREATING`, plus `source_pending`; the data source is created off-request by a backend thread once the KB is `ACTIVE` (1.5–3 min), so the client polls `GET /{kb_id}`. `mode: "existing"` takes a bucket of your own: the platform's buckets are `400 kb.platform_bucket` (except the current project's session output, `projects/<pid>/`), and a prefix with `*`, `?` or `${` is `400 kb.invalid_prefix` |
 | `GET` | `/api/knowledge-bases/{kb_id}` | Detail: status, ARN, timestamps, `failure_reasons`, `attached_agents`, and each data source with bucket/prefix, status and its 10 most recent ingestion jobs |
 | `PATCH` | `/api/knowledge-bases/{kb_id}` | `{description}` (≤1000 chars) → `UpdateKnowledgeBase` with the name, role and configuration read back unchanged; answers the fresh detail |
 | `DELETE` | `/api/knowledge-bases/{kb_id}?force=` | Deletes data sources, the per-KB gateway `Retrieve` target and the per-KB inline S3 policy, then `DeleteKnowledgeBase`, then purges the console's uploads under `kb/<kb_id>/` (and a project KB's `projects/<pid>/kb/<kb_id>/`) in the artifacts bucket, best-effort → `{deleted, kb_id, files_removed}`. An `existing` source on another bucket is never touched. `409 kb.delete_conflict` while the KB is `CREATING`, before anything is torn down; `409 kb.has_attached_agents` while agents mount it; `force=true` strips it from every mounted agent's spec (and re-syncs the harness agents' agentic targets) first |
@@ -2723,7 +2737,7 @@ never returned. Deleting or purging a workspace also removes its project binding
 | `GET` | `/api/agents/discovery` | member | project | `{region, runtimes[…], harnesses[…], harness_scan_error}`: the Runtimes and Harnesses in the workspace account, each marked with the managing agent when one exists. Another project's managed runtime shows only that it is managed. Runtimes no agent manages are listed only for a caller holding `agents.import` |
 | `POST` | `/api/agents/discovery/import` | `perm:agents.import` | project | Body `{runtime_ids[], harness_ids[], project_id?}` → per-kind result buckets (imported, already managed, failed). Imported agents belong to the request's business project (see below). Prod-protected |
 | `GET` | `/api/agents/eligible-projects?permission=agents.deploy` | member | workspace | `{projects[{id, name, department_id, department_name, is_workspace_default, is_default}], default_project_allowed}`: the business projects (active, not `default`, with a department) where the caller holds `permission` (`agents.deploy` / `agents.import` / `agents.convert`, else `422 agent.project_permission_invalid`); an administrator sees all of them. While the agent-project switch is on (`default_project_allowed: true`, `/api/settings/agent-projects`), the workspace `default` project is listed too (`is_default: true`, `department_id: null`) when the caller holds `permission` there. Feeds the create form's project picker |
-| `POST` | `/api/agent-skills/import` | `perm:agents.deploy` | project | Body `{staging_id, selections[]}` → attachable `{name, path}` entries for the deploy wizard, uploaded to a per-request S3 prefix. A per-item failure does not abort the batch. `410 registry.staging_expired` also for an upload inspected in another workspace or project. Prod-protected |
+| `POST` | `/api/agent-skills/import` | `perm:agents.deploy` | project | Body `{staging_id, selections[]}` → attachable `{name, path}` entries for the deploy wizard, uploaded to a per-request S3 prefix. The upload belongs to the current project: only its agents can use the `path`. A per-item failure does not abort the batch. `410 registry.staging_expired` also for an upload inspected in another workspace or project. Prod-protected |
 | `GET` | `/api/agents/{agent_id}/snapshots` | member | project | `{snapshots[…]}`: the ledger spec snapshots, newest first, without specs |
 | `GET` | `/api/agents/{agent_id}/snapshots/{seq}` | member | project | One snapshot with its `spec` |
 | `GET` | `/api/agents/{agent_id}/snapshots/diff?from_seq=&to_seq=` | member | project | `{from, to, changes[…]}`: a field-level difference of two snapshots' specs |
@@ -2776,7 +2790,7 @@ project: the target workspace must be bound to the bundle's project, otherwise
 | `GET` | `/api/release-policies/{workspace_id}` | member | ws | `{workspace_id, tier, policy, effective}`: a target workspace's release policy |
 | `GET` | `/api/inbox` | admin | ws | `{items[{key, severity, count, to, sample[]}]}`: pending accounts, expiring accounts, workspaces needing attention, and the selected workspace's failed jobs and pending promotions |
 | `GET` | `/api/resource-mappings` | member | project | `{workspace_id, kinds[], mappings[{id, key, kind, name, resource_id, note, scope: project\|workspace, project_id, workspace_id, updated_by, updated_at}]}`: the project's mappings and the workspace defaults |
-| `PUT` | `/api/resource-mappings/{kind}/{name}?scope=project\|workspace` | `perm:promotion.approve` | project | Body `{resource_id, note?}` → mapping. `scope=project` (default) writes this project's mapping; `scope=workspace` writes the default every project falls back to and needs an administrator in a multi-project workspace (`403 mapping.workspace_scope_forbidden`). A `resource_id` naming another project's knowledge base or memory reads as missing. Journaled |
+| `PUT` | `/api/resource-mappings/{kind}/{name}?scope=project\|workspace` | `perm:promotion.approve` | project | Body `{resource_id, note?}` → mapping. `scope=project` (default) writes this project's mapping; `scope=workspace` writes the default every project falls back to and needs an administrator in a multi-project workspace (`403 mapping.workspace_scope_forbidden`). A `resource_id` naming another project's knowledge base, memory or Skill reads as missing; a `skill` must be one Skill of the workspace (`422 agent.skill_path_invalid`). Journaled |
 | `DELETE` | `/api/resource-mappings/{kind}/{name}?scope=` | `perm:promotion.approve` | project | `{deleted: true, key}`. `404 mapping.not_found` |
 
 ### Share, review and channel links; the `/share` surface

@@ -372,7 +372,8 @@ def get_manifest(
     workspace: WorkspaceContext, upload_id: str, s3_client: Any = None
 ) -> dict[str, Any]:
     """The stored manifest, or 404. The key embeds the caller's workspace id, so
-    another workspace's upload_id is indistinguishable from a missing one."""
+    another workspace's upload_id is indistinguishable from a missing one. So is
+    another project's, whoever asks: the deploy, the source view, the wizard."""
     if not UPLOAD_ID_RE.fullmatch(upload_id or ""):
         raise NotFoundError("byoc.upload_not_found", "upload not found")
     bucket = workspace.resources.get("artifacts_bucket")
@@ -391,8 +392,12 @@ def get_manifest(
                     continue
                 raise NotFoundError("byoc.upload_not_found", "upload not found") from exc
             raise
-        return json.loads(body["Body"].read())
-    raise NotFoundError("byoc.upload_not_found", "upload not found")  # pragma: no cover
+        manifest = json.loads(body["Body"].read())
+        staged_in = manifest.get("project_id") if isinstance(manifest, dict) else None
+        if staged_in and current_project() and staged_in != current_project():
+            break  # another project's upload (one from before projects names none)
+        return manifest
+    raise NotFoundError("byoc.upload_not_found", "upload not found")
 
 
 def download_upload(

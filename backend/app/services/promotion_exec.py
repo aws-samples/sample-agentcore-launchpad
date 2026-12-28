@@ -57,7 +57,7 @@ from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import agent_names, release_gates, studio_agents
+from app.services import agent_names, release_gates, skill_paths, studio_agents
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
@@ -349,6 +349,14 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
             studio_agents.require_publishable(AgentSpec.model_validate(resolution.spec))
         except Exception as exc:
             raise StageFailed(f"the mapped spec is not valid: {exc}") from exc
+        # the mapping names a Skill of the target workspace: this project's to use there?
+        try:
+            skill_files = skill_paths.check(
+                db, context_for_workspace(target.id), resolution.spec, project_id=run.project_id)
+        except AppError as exc:
+            raise StageFailed(exc.message) from exc
+        skill_paths.remember(db, target.id, run.project_id, skill_files)
+        db.commit()
         # agent names are unique across the whole target workspace, so the holder is
         # looked up in every project: one of another project must stop the run here, not
         # be overwritten by the provision and deploy stages

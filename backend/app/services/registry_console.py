@@ -1470,6 +1470,24 @@ def attachable_records(
     return {"mcp_servers": mcp_servers, "skills": skills}
 
 
+def skill_records(workspace: WorkspaceContext, name: str) -> list[tuple[str, str, str]]:
+    """(record id, status, S3 path) of every Skill record of this name, whatever its status."""
+    client, registry_id = registry_control_client(workspace), _registry_id(workspace)
+    out: list[tuple[str, str, str]] = []
+    for summary in reg.find_records(client, registry_id, name, "AGENT_SKILLS"):
+        record = reg.find_record_by_id(client, registry_id, str(summary.get("recordId") or ""))
+        try:
+            definition = json.loads(
+                record["descriptors"]["agentSkills"]["skillDefinition"]["inlineContent"])
+            path = str(definition["path"])
+        except (KeyError, TypeError, ValueError):
+            continue  # deleted meanwhile, or no readable definition
+        # ownership is kept by the bare id
+        out.append((str(record["recordId"]).rsplit("/", 1)[-1],
+                    str(record.get("status") or ""), path))
+    return out
+
+
 def _require_new_name(client: Any, registry_id: str, name: str, kind: str) -> None:
     if reg.find_record(client, registry_id, name, kind):
         raise AppError(

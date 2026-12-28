@@ -93,7 +93,14 @@ from app.models.assistant import AssistantConversation, AssistantMessage, Assist
 from app.models.ledger import Agent, Job, Workspace
 from app.routers.auth import Identity
 from app.schemas.agent import AgentSpec, ToolRef
-from app.services import agent_names, creators, knowledge, registry_console, visibility
+from app.services import (
+    agent_names,
+    creators,
+    knowledge,
+    registry_console,
+    skill_paths,
+    visibility,
+)
 from app.services.agentcore import harness as hc
 from app.services.agentcore.client import control_client, data_client
 from app.services.creators import Creator
@@ -675,13 +682,18 @@ def restrict_catalog(
 ) -> dict[str, Any]:
     """The catalog as ``viewer`` (the conversation owner) may see it: the KBs
     workspace isolation hides are dropped, and so are another project's (AWS lists
-    every project's KBs — design §5.5), so an approval can never pin one. Custom
+    every project's KBs — design §5.5), so an approval can never pin one. Another
+    project's registered Skills are dropped by the rule of the Registry's own list. Custom
     evaluators are never in the catalog. The storage a proposal may mount is the
     current project's allowed set (storage-mounts §8.3), read from the database on
     every call. The deploy-job re-validation reads the unrestricted catalog."""
     storage = proposal_contract.storage_catalog(db, workspace_id, current_project())
     if storage or "storage" in catalog:
         catalog = {**catalog, "storage": storage}
+    foreign = skill_paths.foreign_record_ids(db, workspace_id, current_project())
+    if foreign and catalog.get("skills"):
+        catalog = {**catalog, "skills": [
+            s for s in catalog["skills"] if s.get("record_id") not in foreign]}
     if not catalog.get("knowledge_bases") or (not viewer.filters and current_project() is None):
         return catalog
     from app.routers.knowledge import visible_kbs
@@ -3031,6 +3043,7 @@ def approve_proposal(
             db, row.id, current_project(), spec.model_dump(mode="json"), creating=True)
         storage_mounts.assert_preflight(db, workspace, stored, current_project())
         spec = AgentSpec.model_validate(stored)
+    skill_files = skill_paths.check(db, workspace, spec)
     # 4. ONE short write transaction: lock → recheck principal/workspace → re-read
     #    revision → name claim → revision claim → agent + deployment + job → commit
     _lock_conversation(db, conversation_id)
@@ -3090,6 +3103,7 @@ def approve_proposal(
 
         project_quotas.assert_capacity(db, current_project(), "max_agents")  # §11.3
         db.add(agent)
+        skill_paths.remember(db, fresh_row.id, agent.project_id, skill_files)
         db.flush()
         project_quotas.recheck_after_insert(db, agent.project_id, "max_agents")
         agent_names.claim_agent_name(  # 409 → rollback; names the holder only if visible

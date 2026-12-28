@@ -29,7 +29,7 @@ from app.core.project_scope import project_context
 from app.core.url_credentials import mask_text, spec_addresses
 from app.models.ledger import Agent, Deployment, Job
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import memory_ownership, workspace_bootstrap
+from app.services import memory_ownership, skill_paths, workspace_bootstrap
 from app.services.workspace import WorkspaceContext, context_for_workspace
 
 STAGE_ORDER = ["generate", "package", "provision", "deploy", "register"]
@@ -558,6 +558,8 @@ def _execute_deploy_job(job_id: str, *, resume: bool | None = None) -> None:
         context_gateway.guard_gateway_tools(db, ctx.workspace.id, agent.spec or {})
         context_gateway.check_agent(db, agent, ctx.workspace)
         memory_ownership.require_spec_memory(db, ctx.workspace, agent.spec)
+        # the same for the Skill files it packages and lets the role read
+        skill_paths.require_known(db, ctx.workspace, agent)
         if agent.system_key:
             # Every system-preset job — fresh or resumed, whatever stages already
             # succeeded or were skipped — proves its release pin and the complete
