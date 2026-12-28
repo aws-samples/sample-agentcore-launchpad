@@ -26,6 +26,7 @@ from app.evaluation.models import EvalPipeline, EvalRecommendation, EvalRun
 from app.evaluation.recommendations import PROVIDER_JOB_PREFIX
 from app.models.assistant import AssistantConversation, EvaluationAssetOperation
 from app.models.greenlight import GreenlightConversation
+from app.models.lambda_tools import McpServerState
 from app.models.ledger import Agent, Job, PolicyChange
 from app.models.system_update import SystemUpdate
 from app.optimization.models import Experiment, RuntimeCanary
@@ -178,6 +179,13 @@ def _seed_every_kind() -> dict[str, str]:
                                deleting_at=NOW - timedelta(minutes=1)),
         GreenlightConversation(id="gl-idle", workspace_id="default", owner="a",
                                owner_principal="user:u1", harness_session_id="t" * 40),
+        *(Agent(id=a, workspace_id="default", name=a, method="byoc", status="active")
+          for a in ("mcp-run", "mcp-idle", "mcp-done")),
+        McpServerState(agent_id="mcp-run", workspace_id="default", operation={
+            "kind": "rollback", "status": "running", "started_at": NOW.isoformat()}),
+        McpServerState(agent_id="mcp-idle", workspace_id="default", operation={}),
+        McpServerState(agent_id="mcp-done", workspace_id="default", operation={
+            "kind": "rollback", "status": "failed", "started_at": NOW.isoformat()}),
     )
     return {
         "job-deploy": RESUMES, "job-boot": RESUMES, "job-uninst": RESUMES,
@@ -191,7 +199,7 @@ def _seed_every_kind() -> dict[str, str]:
         "rec-agentcore": RESTART_SAFE, "conv-turn": FAILS_INTERRUPTED,
         "conv-prep": CLEARED_RETRY, "upd-prep": RESUMES,
         "agent-teardown": RESTART_SAFE, "cp-run": RESTART_SAFE,
-        "gl-del": RESUMES,
+        "gl-del": RESUMES, "mcp-run": FAILS_INTERRUPTED,
     }
 
 

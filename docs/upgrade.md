@@ -108,6 +108,10 @@ df -h .                                        # free disk (see below)
   restart knowingly and tell the owners what to re-submit. The table of outcomes is
   in [agent-runbook-prod.md](agent-runbook-prod.md#update-recipe-verified-sequence).
   The online update asks for the same acknowledgement (see below).
+  `inflight.py` cannot see a sign-off, a rollback of a release or a first move to `live` that is
+  under way, which can take minutes: only the backend knows (the online update lists them). Ask
+  that nobody starts one. If one was interrupted, look at the live version and repeat the same
+  action.
 - **Toolchain.** `uv` ≥ 0.8 and Node.js ≥ 20, as in
   [setup.md](setup.md#prerequisites--前置条件). The backend requires Python ≥ 3.12;
   `uv` provides it. Check `git --version` too: below 2.37, imports of Skills from git are

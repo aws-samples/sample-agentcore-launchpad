@@ -33,6 +33,7 @@ from app.evaluation.recommendations import PROVIDER_JOB_PREFIX
 from app.evaluation.service import INTERRUPTED_STATUSES
 from app.models.assistant import AssistantConversation, EvaluationAssetOperation
 from app.models.greenlight import GreenlightConversation
+from app.models.lambda_tools import McpServerState
 from app.models.ledger import Agent, Job, PolicyChange
 from app.models.system_update import PREPARING as SYSTEM_UPDATE_PREPARING
 from app.models.system_update import SystemUpdate
@@ -76,6 +77,11 @@ AGENT_TEARDOWN = "agent_teardown"
 CODING_TURN = "coding_turn"
 # a deleted steward conversation whose Memory events are still being removed
 GREENLIGHT_DELETION = "greenlight_deletion"
+# the rollback or Cedar scaffold of an MCP server (`mcp_servers.operation`)
+MCP_OPERATION = "mcp_operation"
+# `live` of an agent being moved by a sign-off or a rollback. Only the process that does it
+# knows (`dlc.releases.running_moves`), so the script does not list it, the console does
+RELEASE_MOVE = "release_move"
 
 # Every call in the `if resume_jobs:` block of `create_app`, by the name main.py
 # calls it, with the inventory kinds it settles. Hooks that touch no ledger row map
@@ -93,6 +99,7 @@ STARTUP_HOOKS: dict[str, tuple[str, ...] | str] = {
     "sweep_skill_lab_jobs": (SKILL_LAB_JOB,),
     "sweep_coding_runtime_jobs": (JOB,),
     "clear_stale_canary_actions": (CANARY_ACTION,),
+    "clear_interrupted_operations": (MCP_OPERATION,),
     "reconcile_policy_changes": (POLICY_CHANGE,),
     "start_auto_refresh": "starts the model-price refresh thread; restart-safe, no ledger row",
     "start_dlc_scheduler": (
@@ -380,6 +387,33 @@ def collect_inflight(
             "deleted steward conversation — the rest of its Memory events are removed",
             r.deleting_at, RESUMES, "resume_greenlight_deletions")
 
+    for r in reader.rows(McpServerState, ["agent_id", "workspace_id", "operation"]):
+        operation = r.operation or {}
+        if operation.get("status") == "running":
+            add(MCP_OPERATION, r.agent_id, r.workspace_id, "running",
+                f"MCP server {operation.get('kind')} — its thread dies; failed, start it again",
+                _stamp(operation.get("started_at")), FAILS_INTERRUPTED,
+                "clear_interrupted_operations")
+
     if skipped is not None:
         skipped.extend(reader.skipped)
     return items
+
+
+def release_moves(*, now: datetime | None = None) -> list[InflightItem]:
+    """The moves of `live` this process waits for."""
+    from app.dlc.releases import running_moves
+
+    now = _utc(now) or datetime.now(UTC)
+    return [InflightItem(
+        RELEASE_MOVE, move["agent_id"], None, "running",
+        f"{move['action']} to version {move['version']} — AWS goes on; repeat it afterwards so "
+        "that the ledger has it", move["started_at"], (now - move["started_at"]).total_seconds(),
+        CLEARED_RETRY, None) for move in running_moves()]
+
+
+def _stamp(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None

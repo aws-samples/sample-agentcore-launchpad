@@ -106,6 +106,7 @@ from app.routers.workspaces import router as workspaces_router
 from app.services import byoc_uploads
 from app.services.attachment_body import AttachmentBodyCap
 from app.services.governance import reconcile_policy_changes
+from app.services.mcp_servers import clear_interrupted_operations
 from app.services.model_prices import start_auto_refresh
 from app.skill_lab import task_assets
 from app.skill_lab.jobs import sweep_interrupted_jobs as sweep_skill_lab_jobs
@@ -368,6 +369,12 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
         # coding-runtime install/uninstall jobs run on a thread a restart killed;
         # fail them honestly (each step is idempotent: the admin re-runs it)
         sweep_coding_runtime_jobs()
+        # an MCP server's rollback or Cedar scaffold ran on a thread as well
+        interrupted_mcp = clear_interrupted_operations()
+        if interrupted_mcp:
+            logging.getLogger("launchpad").info(
+                "failed %d interrupted MCP server operation(s): %s",
+                len(interrupted_mcp), ", ".join(interrupted_mcp))
         stale_canaries = clear_stale_canary_actions()
         if stale_canaries:
             logging.getLogger("launchpad").info(
