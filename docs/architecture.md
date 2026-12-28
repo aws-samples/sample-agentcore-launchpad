@@ -5464,8 +5464,11 @@ spec as it was; system presets are left alone, since the Greenlight steward stor
 flags and gets its own memory in the deploy job. A canary applies the rule to its candidate
 (`act_setup`), and a promotion checks the mapped memory in its resolve stage. The execution
 role is one for all versions, so a publish keeps the grant on the memories of the versions
-still in use (`dlc.releases.memory_specs_in_use`). Without memory a Harness knows a
-conversation only while its Runtime session lives (900 s idle by default). The Chat pages
+still in use (`dlc.releases.memory_specs_in_use`), and a rollback further back gives the
+version it goes to its memory again before `live` moves (`agent_iam.allow_version`). A memory
+of the project an agent was moved out of is left to the role of the versions from before, as
+with images. Without memory a Harness knows a conversation only while its Runtime session
+lives (900 s idle by default). The Chat pages
 say so (`useForgotten` in `lib/chat.ts`), and the thread and the transcript come from the
 ChatMessage ledger, or for an evaluation run from the runtime's content logs.
 

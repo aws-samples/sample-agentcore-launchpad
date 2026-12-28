@@ -594,7 +594,8 @@ starts with the agent's next publish. Records extracted earlier stay in the memo
   memory maps to one with strategies. A promotion rollback is not refused.
 - **The execution role** keeps the grant on a memory while a version that uses it can still
   answer: the version being replaced, the one `live` serves, and the one a release rollback
-  goes back to. The first publish after that removes the grant.
+  goes back to. The first publish after that removes the grant. A rollback further back gives
+  the version it goes to its grant again before `live` moves.
 - **System presets** (the architect, the Greenlight steward) are unchanged. The steward
   keeps its own memory.
 - **Checked on AWS** (us-west-2, 2026-12-28): a Harness without memory still knew the
@@ -641,7 +642,7 @@ deploy it again, or delete it. `in_use_earlier` goes on working; look at who pus
 there is a gate.
 
 **An agent that is moved to another project** keeps serving. If its image is in the repository
-of the project it came from, the next deploy gives its new versions a role of their own, whose
+of the project it came from, or it uses a memory of that project, the next deploy gives its new versions a role of their own, whose
 name ends in `-2`; the version from before keeps its role and can still be started and rolled
 back to. Nothing has to be done. Both roles are deleted with the agent.
 

@@ -471,10 +471,10 @@ def rollback_versions(agent: Any) -> list[str]:
 
 
 def before_rollback(agent: Any, workspace: WorkspaceContext, control: Any, version: str) -> None:
-    """An endpoint is about to go back to ``version``: its image can be pulled again."""
+    """An endpoint is about to go back to ``version``: its role has what that one needs."""
     from app.services import agent_iam
 
-    if agent_iam.allow_image_of_version(agent, workspace, control, version):
+    if agent_iam.allow_version(agent, workspace, control, version):
         _sleep(ROLE_CHANGE_S)
 
 

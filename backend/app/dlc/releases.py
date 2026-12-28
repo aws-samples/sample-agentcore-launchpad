@@ -333,25 +333,21 @@ def live_version(db: Session, agent: Agent) -> str | None:
     return record.previous_live_version or agent.version
 
 
-def memory_specs_in_use(db: Session, agent: Agent) -> list[dict[str, Any] | None]:
-    """The `memory` of every version a publish must not cut off: the one being replaced
-    (sessions stay on it, and it keeps serving when the publish fails), the one `live`
-    serves, and the one `rollback` would point `live` back at. None: not recorded."""
+def memory_specs_in_use(db: Session, agent: Agent) -> dict[str, dict[str, Any] | None]:
+    """The `memory` of every version a publish must not cut off, by version: the one being
+    replaced (sessions stay on it, and it keeps serving when the publish fails), the one
+    `live` serves, and the one `rollback` would point `live` back at. None: not recorded."""
     from app.models.ledger import SpecSnapshot
 
     versions = {str(agent.version)} if agent.version else set()
     if getattr(agent, "endpoint_mode", None) == LIVE:
-        released = db.scalars(select(ReleaseRecord).where(
-            ReleaseRecord.agent_id == agent.id, ReleaseRecord.decision == "released",
-        ).order_by(ReleaseRecord.decided_at.desc())).first()
-        versions |= {str(v) for v in (
-            live_version(db, agent), released.previous_live_version if released else None) if v}
-    out: list[dict[str, Any] | None] = []
+        versions |= {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+    out: dict[str, dict[str, Any] | None] = {}
     for version in sorted(versions):
         snap = db.scalars(select(SpecSnapshot).where(
             SpecSnapshot.agent_id == agent.id, SpecSnapshot.aws_version == version,
         ).order_by(SpecSnapshot.seq.desc())).first()
-        out.append(None if snap is None else (snap.spec or {}).get("memory") or {})
+        out[version] = None if snap is None else (snap.spec or {}).get("memory") or {}
     return out
 
 

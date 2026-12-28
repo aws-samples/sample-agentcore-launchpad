@@ -1203,9 +1203,9 @@ def test_a_role_without_any_image_gets_one_back_for_a_rollback(world):
     world.control.runtimes["mine-1"]["versions"]["1"]["roleArn"] = f"arn:aws:iam::1:role/{role}"
     agent.resource_id = "mine-1"
     ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
-    assert agent_iam.allow_image_of_version(agent, ctx, world.control, "1")
+    assert agent_iam.allow_version(agent, ctx, world.control, "1")
     assert world.pull_statement(role) == [SHARED]
-    assert not agent_iam.allow_image_of_version(agent, ctx, world.control, "1")  # it has it
+    assert not agent_iam.allow_version(agent, ctx, world.control, "1")  # it has it
 
 
 def test_an_mcp_server_goes_back_to_a_version_it_can_pull(world, monkeypatch):
