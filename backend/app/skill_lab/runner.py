@@ -145,7 +145,8 @@ def clamp_params(params: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def require_worker(workspace: WorkspaceContext) -> dict[str, str]:
-    """The resource keys a job needs; 503 with the bootstrap hint when absent."""
+    """The resource keys a job needs; 503 with the bootstrap hint when absent. Also refuses
+    a job this host has no interpreter or no disk space for."""
     resources = workspace.resources
     needed = {
         "runtime_arn": str(resources.get("skill_lab_worker_runtime_arn") or ""),
@@ -172,6 +173,15 @@ def require_worker(workspace: WorkspaceContext) -> dict[str, str]:
             "skill_lab.not_provisioned",
             "skill-lab interpreter missing — run `make bootstrap`",
             status_code=503,
+        )
+    artifacts.JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    free_mb = shutil.disk_usage(artifacts.JOBS_DIR).free // (1024 * 1024)
+    if free_mb < get_settings().skill_lab_min_free_disk_mb:
+        raise AppError(
+            "skill_lab.disk_low",
+            f"the backend host has {free_mb} MB of free disk space; Skill Lab jobs need "
+            f"{get_settings().skill_lab_min_free_disk_mb} MB (skill_lab_min_free_disk_mb)",
+            status_code=507,
         )
     return needed
 
@@ -604,6 +614,13 @@ def build_job_env(workspace: WorkspaceContext, *, effort: str | None = None) -> 
             ),
             "SKILLOPT_AGENTCORE_S3_PREFIX": EXEC_JOBS_PREFIX,
             "SKILLOPT_AGENTCORE_REGION": workspace.region,
+            # Read by vendored_cli.py, which has no access to the settings.
+            **{
+                f"SKILL_LAB_{name.upper()}": str(getattr(get_settings(), f"skill_lab_{name}"))
+                for name in (
+                    "max_output_mb", "max_output_files", "max_reply_mb", "min_free_disk_mb"
+                )
+            },
             "AWS_REGION": workspace.region,
         }
     )

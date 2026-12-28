@@ -8,6 +8,7 @@ backend process itself never imports vendored code (foundation boundary rule).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -29,10 +30,13 @@ from app.services import creators, visibility
 from app.services.visibility import Viewer
 from app.skill_lab import task_assets
 from app.skill_lab.models import SkillLabTaskset
+from app.skill_lab.vendored_cli import id_problem
 from app.skill_lab.worker_build import VENDOR_ROOT
 
 TASKSETS_DIR = DATA_DIR / "skill-lab" / "tasksets"
 VALIDATOR_SCRIPT = VENDOR_ROOT / "scripts" / "validate_tasks.py"
+# Started through this for the same reason as the CLIs, so both accept the same ids.
+VENDORED_CLI = Path(__file__).with_name("vendored_cli.py")
 
 SPLIT_KEYS = ("train", "val", "test")
 SINGLE_KEY = "tasks"
@@ -141,7 +145,7 @@ def _validate_files(
     """Run the vendored validator on every split file; raise 422 on failures."""
     python = _validator_python(validator_python)
     ordered = list(files.items())
-    command = [python, str(VALIDATOR_SCRIPT)]
+    command = [python, str(VENDORED_CLI), str(VALIDATOR_SCRIPT)]
     if assets_dir is not None:
         command += ["--assets-dir", str(assets_dir)]
     command += [str(path) for _, path in ordered]
@@ -176,6 +180,33 @@ def _validate_files(
     ]
     if failures:
         raise _invalid(failures)
+
+
+def _check_ids(
+    tasks_by_split: dict[str, Any], keys: list[str], current_live: Path | None
+) -> None:
+    """New ids follow the stricter rule. Ids the task set already has stay valid, or a set
+    from before the rule could not be edited any more. The validator owns every other
+    message about an id, also that one is missing."""
+
+    def ids(tasks: Any) -> list[tuple[int, str]]:
+        return [
+            (index, task["id"]) for index, task in enumerate(tasks)
+            if isinstance(task, dict) and isinstance(task.get("id"), str)
+        ]
+
+    known: set[str] = set()
+    for path in current_live.glob("*.json") if current_live else ():
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            known.update(i for _, i in ids(json.loads(path.read_text(encoding="utf-8"))))
+    problems = [
+        {"split": split, "message": f"item #{index} (id={task_id!r}): id {problem}"}
+        for split in keys
+        for index, task_id in ids(tasks_by_split[split])
+        if (problem := id_problem(task_id, new=task_id not in known))
+    ]
+    if problems:
+        raise _invalid(problems)
 
 
 def _owned_descriptors(current_live: Path | None) -> set[tuple[str, str, str, int]]:
@@ -339,6 +370,7 @@ def _stage_validated(
     """
     for split in keys:  # cheap shape gate first: no staging dir for an obvious reject
         _check_shape(split, tasks_by_split[split])
+    _check_ids(tasks_by_split, keys, current_live)
     staging = TASKSETS_DIR / f".staging-{uuid.uuid4().hex[:8]}"
     staging.mkdir(parents=True)
     try:
@@ -542,6 +574,12 @@ def snapshot_taskset(taskset_id: str, destination: Path) -> Path:
             for task_file in staging.glob("*.json"):
                 tasks = json.loads(task_file.read_text(encoding="utf-8"))
                 for task in tasks:
+                    task_id = str(task.get("id")) if isinstance(task, dict) else ""
+                    if problem := id_problem(task_id):
+                        raise _invalid([{
+                            "split": task_file.stem,
+                            "message": f"id {task_id!r} {problem} — rename it in the task set",
+                        }])
                     files = task.get("files") if isinstance(task, dict) else None
                     for value in files.values() if isinstance(files, dict) else ():
                         if isinstance(value, dict):

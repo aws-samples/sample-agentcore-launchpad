@@ -175,3 +175,20 @@ declared names so expansion context shows which documents existing tasks already
 Upstream has no equivalent: it handles binary evaluation through separate envs with their
 own `data_root` (`spreadsheetbench`, `officeqa`, `docvqa`) rather than through the skilleval
 task schema, so there is nothing to converge with here.
+
+## Replaced at start, not patched
+
+The backend starts the vendored scripts through `backend/app/skill_lab/vendored_cli.py`,
+which replaces these functions as their modules are imported. Nothing in this tree changes
+for it, and the worker, which does not use the launcher, runs the vendored versions.
+
+| Module | Function | Why |
+|---|---|---|
+| `skillopt/model/agentcore_runner.py` | `_make_clients`, `_fetch_json`, `_extract_tar_over_work_dir`, `run_remote_exec` | Sandbox output: plain files only, limits on size and number, on disk instead of in memory, free disk space, and the reply is kept when the output is refused |
+| `skillopt/model/codex_harness.py` | `_persist_artifacts` | Appends a transcript instead of reading and writing all of them again |
+| `skillopt/envs/skilleval/rollout.py` | `_rollout_one` | Puts the reply and usage of a refused task on its row |
+| `skillopt/envs/skilleval/dataloader.py` | `_validate_id`, `_load_json_or_jsonl` | Task ids; size of a generated task file |
+
+Re-vendoring: a function that was renamed or moved stops the script at import. For one whose
+arguments or meaning changed, run `backend/tests/test_skill_lab_sandbox_output.py`, which
+runs the real evaluation, training and task generation scripts through the launcher.

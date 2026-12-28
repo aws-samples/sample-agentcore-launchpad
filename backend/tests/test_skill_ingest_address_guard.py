@@ -930,6 +930,17 @@ def test_an_archive_download_accepts_an_unquoted_password(server, world, monkeyp
     assert "s3c" not in done.text
 
 
+@pytest.mark.parametrize("kind", ["url", "git"])
+def test_a_url_with_half_a_character_in_its_path_is_refused(server, world, caplog, kind):
+    """httpx reports it with a UnicodeError, not as an invalid URL."""
+    body = json.dumps({"source": {"kind": kind, "url": f"https://u:s3cret@{HOST}/o/r\ud800"}})
+    refused = server.post("/api/registry/skills/inspect", content=body,
+                          headers={"Content-Type": "application/json"})
+    assert refused.status_code == 422, refused.text
+    assert "s3cret" not in refused.text and "s3cret" not in caplog.text
+    assert world.requests == []
+
+
 @pytest.mark.parametrize("separator", ["%0B", "%0C", "%1C", "%1D", "%1E", "%C2%85", "%E2%80%A8"])
 def test_a_user_name_does_not_get_into_an_error(client, world, caplog, separator):
     """`str.splitlines` splits at these; the user name is in git's trace, which is left out."""

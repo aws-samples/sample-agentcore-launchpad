@@ -9,6 +9,7 @@ results.json row per task.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ import os
 import sys
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -586,7 +588,12 @@ def test_interrupted_sweep(lab):
         db.commit()
     finally:
         db.close()
+    (job_id,) = [job["id"] for job in lab.get("/api/skill-lab/jobs").json()]
+    unpacking = artifacts.job_dir(job_id) / "staging" / "tmp1"
+    unpacking.mkdir(parents=True)
+    (unpacking / "out.tar.gz").write_bytes(b"half an archive")
     jobs.sweep_interrupted_jobs()
+    assert not unpacking.parent.exists()
     listed = lab.get("/api/skill-lab/jobs").json()
     assert listed[0]["status"] == "interrupted"
     assert "restart" in (listed[0]["error"] or "")
@@ -1245,6 +1252,95 @@ def test_a_download_is_the_file_that_was_checked(lab, planted, monkeypatch):
     response = lab.get(f"{planted.url}/raw", params={"path": "rollouts/t1/sub/note.md"})
     assert response.content == b"inside"
     assert opened[0][0].closed
+
+
+@pytest.mark.parametrize("raw", ["", "/raw"])
+def test_a_link_replaced_while_it_is_resolved_is_not_found(lab, planted, monkeypatch, raw):
+    """`realpath` sees a link and reads it: what is there by then may be a plain file."""
+    real = os.readlink
+
+    def readlink(path, **kwargs):
+        if str(path).endswith("alias.md"):
+            raise OSError(errno.EINVAL, "Invalid argument", path)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(os, "readlink", readlink)
+    response = lab.get(f"{planted.url}{raw}", params={"path": "rollouts/t1/alias.md"})
+    assert (response.status_code, response.json()["code"]) == (
+        404, "skill_lab.artifact_not_found")
+    # the listing leaves it out, as an entry that vanished
+    listed = lab.get(planted.url, params={"path": "rollouts/t1"}).json()
+    assert (listed["dirs"], listed["files"]) == (["alias", "sub"], [])
+
+
+@pytest.mark.parametrize("raw", ["", "/raw"])
+def test_a_fifo_does_not_hang_the_request(lab, planted, raw):
+    fifo = planted.rollout / "fifo"
+    os.mkfifo(fifo)
+    with ThreadPoolExecutor() as pool:
+        answer = pool.submit(lab.get, f"{planted.url}{raw}", params={"path": "rollouts/t1/fifo"})
+        try:
+            assert answer.result(timeout=10).status_code == 404
+        finally:  # a writer lets a request that did wait go on
+            writer = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+            pool.shutdown()
+            os.close(writer)
+
+
+# ── large result files ─────────────────────────────────────────────────────
+
+
+def _results_of(lab, content: bytes):
+    job = _wait(lab, _submit(lab, _taskset(lab, ["quick"])).json()["id"])
+    (artifacts.out_root(job["id"]) / "results.json").write_bytes(content)
+    return lab.get(f"/api/skill-lab/jobs/{job['id']}/results")
+
+
+@pytest.mark.parametrize("chunk", [1, 2, 7, 64 * 1024])
+@pytest.mark.parametrize("indent", [None, 2])
+def test_results_are_the_same_wherever_a_read_ends(lab, monkeypatch, chunk, indent):
+    monkeypatch.setattr(artifacts, "_JSON_CHUNK_CHARS", chunk)
+    rows = [{"id": f"任务{i}", "hard": 1, "response": 'a "]}, [{" b' * i} for i in range(5)]
+    content = json.dumps([*rows, 12345, None, [1, 2], 1.25, -2.5e-07, True],
+                         ensure_ascii=False, indent=indent)
+    shown = _results_of(lab, f" \n{content}\n ".encode()).json()["rows"]
+    assert [(r["id"], r["response"]) for r in shown] == [(r["id"], r["response"]) for r in rows]
+
+
+@pytest.mark.parametrize("content", [
+    b"", b"[", b"{}", b"3", b"[{}", b"[{},", b"[{},]", b"[{} {}]", b"[,]", b"[{}] x", b"[{}]]",
+    b'[{"id": "\xff"}]',
+])
+def test_results_that_are_not_an_array_are_pending(lab, content):
+    response = _results_of(lab, content)
+    assert (response.status_code, response.json()["code"]) == (404, "skill_lab.results_pending")
+
+
+def test_results_are_read_one_row_at_a_time(lab, monkeypatch):
+    """Nothing limits the number of rows; a single row above the cap is not read to its end."""
+    monkeypatch.setattr(artifacts, "JSON_CAP", 300_000)
+    row = {"id": "t", "hard": 1, "response": "x" * 100_000}
+    read = []
+    real = artifacts._json_array
+
+    def spy(handle, name):
+        original = handle.read
+
+        class Counting:
+            def read(self, size):
+                read.append(size)
+                return original(size)
+
+        return real(Counting(), name)
+
+    monkeypatch.setattr(artifacts, "_json_array", spy)
+    many = _results_of(lab, json.dumps([row] * 50).encode())
+    assert many.json()["summary"]["tasks"] == 50
+    assert max(read) < 1_000_000  # of 5 MB
+    read.clear()
+    large = _results_of(lab, json.dumps([row, {"response": "x" * 5_000_000}]).encode())
+    assert (large.status_code, large.json()["code"]) == (413, "skill_lab.results_too_large")
+    assert "results.json" in large.json()["message"] and sum(read) < 2_000_000
 
 
 # ── ad-hoc upload source ───────────────────────────────────────────────────

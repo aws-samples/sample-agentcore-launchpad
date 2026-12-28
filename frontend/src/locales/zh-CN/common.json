@@ -2302,7 +2302,7 @@
       },
       "err": {
         "idRequired": "id 必填",
-        "idUnsafe": "id 会用作任务工作目录名，必须文件系统安全（不含 '/'、'\\' 或 '..'）",
+        "idUnsafe": "id 会用作任务目录名：以字母或数字开头，只能包含字母、数字、'.'、'_' 和 '-'（不含 '..'）",
         "idDuplicate": "该分割中 id '{{id}}' 重复",
         "questionRequired": "question 必填",
         "rubricRequired": "rubric 必填",
@@ -2385,6 +2385,8 @@
     "skill_lab.taskset_not_found": "任务集不存在",
     "skill_lab.not_provisioned": "本机尚未开通技能实验室——请执行 `make bootstrap`。",
     "skill_lab.validator_error": "任务校验器运行失败。",
+    "skill_lab.disk_low": "后端主机的剩余磁盘空间不足，无法运行技能实验室作业。请联系管理员清理空间后重新提交。",
+    "skill_lab.results_too_large": "结果文件过大，无法显示。请从作业产物中下载。",
     "skill_lab.asset_upload_empty": "请至少选择一个任务输入文件。",
     "skill_lab.asset_limit_exceeded": "任务输入文件数量或总大小超出限制。",
     "skill_lab.asset_too_large": "某个任务输入文件超过 25 MiB 限制。",

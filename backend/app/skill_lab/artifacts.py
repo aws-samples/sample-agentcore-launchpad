@@ -15,8 +15,9 @@ import math
 import os
 import re
 import stat
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, TextIO
 
 from app.core.config import DATA_DIR
 from app.core.errors import AppError
@@ -28,6 +29,10 @@ TEXT_ARTIFACT_CAP = 512 * 1024
 # caller keeps polling with `next_offset` until `eof`.
 LOG_CHUNK_CAP = 512 * 1024
 _RESPONSE_EXCERPT_CHARS = 2000
+# results.json is read row by row. A row above this, or another JSON file above it, is not
+# read: what a job writes now stays far below, one from before the limits may not.
+JSON_CAP = 32 * 1024 * 1024
+_JSON_CHUNK_CHARS = 64 * 1024
 
 # Per-task projection for the results table (studio _ROW_FIELDS + judge fields
 # the UI renders; response is excerpted, artifacts reduced to path+size).
@@ -255,6 +260,52 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _too_large(name: str) -> AppError:
+    return AppError(
+        "skill_lab.results_too_large",
+        f"{name} is too large to show — download it from the job's artifacts",
+        status_code=413,
+    )
+
+
+def _json_array(handle: TextIO, name: str) -> Iterator[Any]:
+    """The items of a JSON array, with one of them in memory at a time. Raises ValueError
+    where `json.load` would, after the items before that place."""
+    decoder = json.JSONDecoder()
+    text = ""
+    while not text and (more := handle.read(_JSON_CHUNK_CHARS)):
+        text = more.lstrip()
+    if text[:1] != "[":
+        raise ValueError("not a JSON array")
+    text, first = text[1:].lstrip(), True
+    while not (first and text[:1] == "]"):
+        try:
+            item, end = decoder.raw_decode(text)
+            rest = text[end:].lstrip()
+        except ValueError:
+            rest = ""
+        # The text ends inside the item (a number may look complete), or before what
+        # follows it. Text that is wrong gets here too, and is read to its end.
+        if rest[:1] not in (",", "]"):
+            if len(text) > JSON_CAP:
+                raise _too_large(name)
+            more = handle.read(max(_JSON_CHUNK_CHARS, len(text)))
+            if not more:
+                raise ValueError("the array does not end")
+            text = (text + more).lstrip()
+            continue
+        yield item
+        if rest[0] == "]":
+            text = rest
+            break
+        text, first = rest[1:].lstrip(), False
+    text = text[1:] or handle.read(_JSON_CHUNK_CHARS)
+    while text:
+        if text.strip():
+            raise ValueError("text after the array")
+        text = handle.read(_JSON_CHUNK_CHARS)
+
+
 def eval_results(job_id: str) -> dict[str, Any] | None:
     """Summary + per-task rows from out/results.json; None until it exists.
 
@@ -263,32 +314,14 @@ def eval_results(job_id: str) -> dict[str, Any] | None:
     and soft-mean denominators rather than scored as zeros.
     """
     path = out_root(job_id) / "results.json"
-    if not path.is_file():
-        return None
     try:
-        results = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        with open(path, encoding="utf-8") as handle:
+            rows = [
+                _result_row(item) for item in _json_array(handle, path.name)
+                if isinstance(item, dict)
+            ]
+    except (OSError, ValueError):
         return None
-    if not isinstance(results, list):
-        return None
-
-    rows: list[dict[str, Any]] = []
-    for item in results:
-        if not isinstance(item, dict):
-            continue
-        row = {key: _json_safe(item.get(key)) for key in _ROW_FIELDS}
-        row["judge_prerequisite"] = _judge_prerequisite(row)
-        # Raw `usage` / `judge_usage` stay on the row for compatibility; this is
-        # the validated projection the console renders. Invalid-score rows
-        # keep their usage: the tokens were spent whether or not a verdict came.
-        row["token_usage"] = {side: usage_record(item.get(source)) for side, source in _USAGE_SIDES}
-        row["response"] = _excerpt(item.get("response"))
-        row["artifacts"] = [
-            {"path": a.get("path"), "size": a.get("size")}
-            for a in (item.get("artifacts") or [])
-            if isinstance(a, dict)
-        ]
-        rows.append(row)
 
     scored = [r for r in rows if r.get("score_valid") is not False]
     invalid = len(rows) - len(scored)
@@ -324,6 +357,22 @@ def eval_results(job_id: str) -> dict[str, Any] | None:
     }
 
 
+def _result_row(item: dict[str, Any]) -> dict[str, Any]:
+    row = {key: _json_safe(item.get(key)) for key in _ROW_FIELDS}
+    row["judge_prerequisite"] = _judge_prerequisite(row)
+    # Raw `usage` / `judge_usage` stay on the row for compatibility; this is
+    # the validated projection the console renders. Invalid-score rows
+    # keep their usage: the tokens were spent whether or not a verdict came.
+    row["token_usage"] = {side: usage_record(item.get(source)) for side, source in _USAGE_SIDES}
+    row["response"] = _excerpt(item.get("response"))
+    row["artifacts"] = [
+        {"path": a.get("path"), "size": a.get("size")}
+        for a in (item.get("artifacts") or [])
+        if isinstance(a, dict)
+    ]
+    return row
+
+
 def _judge_prerequisite(row: dict[str, Any]) -> str | None:
     """Name the host judge CLI a judge failure blames, or None.
 
@@ -344,25 +393,15 @@ def taskgen_results(job_id: str) -> dict[str, Any] | None:
     CLI wrote its validated output. The tasks are returned verbatim (they went
     through load_tasks in the CLI) so the review UI and the import path see
     exactly what will be saved."""
-    tasks_path = out_root(job_id) / "generated_tasks.json"
-    if not tasks_path.is_file():
-        return None
-    try:
-        tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    tasks = _read_json_file(out_root(job_id) / "generated_tasks.json")
     if not isinstance(tasks, list):
         return None
-    summary: dict[str, Any] = {}
-    summary_path = out_root(job_id) / "gen_summary.json"
-    if summary_path.is_file():
-        try:
-            loaded = json.loads(summary_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                summary = loaded
-        except (OSError, json.JSONDecodeError):
-            summary = {}
-    return {"count": len(tasks), "tasks": tasks, "summary": summary}
+    summary = _read_json_file(out_root(job_id) / "gen_summary.json")
+    return {
+        "count": len(tasks),
+        "tasks": tasks,
+        "summary": summary if isinstance(summary, dict) else {},
+    }
 
 
 def _safe_resolve(job_id: str, rel: str) -> Path:
@@ -387,10 +426,31 @@ def _safe_resolve(job_id: str, rel: str) -> Path:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise bad_path from exc
-        target = os.path.realpath(path)
+        try:
+            target = os.path.realpath(path)
+        except OSError as gone:  # a link was replaced while it was resolved
+            raise _not_found(rel) from gone
     if not f"{target}{os.sep}".startswith(f"{root}{os.sep}"):
         raise bad_path
     return Path(target)
+
+
+def not_plain(job_id: str) -> list[str]:
+    """Links, files with a second name (hard links) and special files under the job's out/,
+    named relative to the job's directory. An unreadable directory raises OSError."""
+    found: list[str] = []
+    pending = [out_root(job_id)]
+    while pending:
+        path = pending.pop()
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+        elif not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            found.append(repr(str(path.relative_to(job_dir(job_id)))[:200]))
+    return sorted(found)
 
 
 def _open(job_id: str, rel: str, target: Path) -> int:
@@ -515,11 +575,13 @@ _STEP_FIELDS = (
 
 
 def _read_json_file(path: Path) -> Any:
-    if not path.is_file():
-        return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        with open(path, "rb") as handle:
+            data = handle.read(JSON_CAP + 1)
+        if len(data) > JSON_CAP:
+            raise _too_large(path.name)
+        return json.loads(data)
+    except (OSError, ValueError):
         return None
 
 

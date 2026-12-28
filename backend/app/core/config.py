@@ -355,6 +355,17 @@ class Settings(BaseSettings):
     # judge/optimizer role calls Bedrock directly (bedrock_chat backend).
     skill_lab_python: str = str(DATA_DIR / "skill-lab-venv" / "bin" / "python")
     skill_lab_max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    # What one task may send back from its sandbox (enforced in skill_lab/vendored_cli.py).
+    # The directory comes back with its inputs in it: up to 100 MiB of task files and a
+    # 50 MiB skill of 200 files. The 854 task directories measured before the limits were
+    # set had at most 302 KB and 17 entries, and their replies with transcript 90 KB.
+    # The ceiling of the first is the largest file the job's process may write.
+    skill_lab_max_output_mb: int = Field(default=512, ge=1, le=1024)
+    skill_lab_max_output_files: int = Field(default=20_000, ge=1, le=200_000)
+    skill_lab_max_reply_mb: int = Field(default=8, ge=1, le=256)
+    # Free space jobs leave on the disk of data/, which also has the ledger. Twice the
+    # default output limit.
+    skill_lab_min_free_disk_mb: int = Field(default=1024, ge=0)
     # Judge default: GPT-6.1 Sol (the upstream studio used gpt-5.6-sol). Must be a
     # Converse inference-profile id (the bedrock_chat judge rejects bare model ids);
     # the global profile serves every workspace region. The agentic judge routes

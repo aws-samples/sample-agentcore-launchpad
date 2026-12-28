@@ -293,6 +293,7 @@ sudo systemctl start launchpad-backend
 | `assistant_digest_model_id` | `""` | 架构助手“已确认事项”摘要使用的模型；为空时使用工作区的默认模型。 |
 | `assistant_context_window_tokens`、`assistant_replay_max_tokens`、`assistant_replay_max_turns` | `0`、`200000`、`12` | 架构助手的回放预算。 |
 | `model_context_windows` | `{}` | 按模型 ID 子串配置输入上下文窗口，用于价格表中没有该值的模型。 |
+| `skill_lab_max_output_mb`、`skill_lab_max_output_files`、`skill_lab_max_reply_mb`、`skill_lab_min_free_disk_mb` | `512`、`20000`、`8`、`1024` | Skill Lab 单个任务传回内容的上限，以及作业要保留的剩余磁盘空间；见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)。 |
 
 仅环境变量：`LAUNCHPAD_SSO_SECRET_KEY`（加密 SSO 客户端密钥的 Fernet 密钥；未设置时创建密钥文件 `data/sso-secret.key`）和 `LAUNCHPAD_PUBLIC_BASE_URL`（浏览器访问地址，单点登录需要）。单点登录、成本标签、网络配置和存储在各自的 **配置** 页面中设置，不在设置项里；见 [setup.zh-CN.md](setup.zh-CN.md) 和 [sso-identity-center.zh-CN.md](sso-identity-center.zh-CN.md)。
 
@@ -313,7 +314,9 @@ sudo systemctl start launchpad-backend
 | 重新导入技能时提示它来自带用户名或密码的 URL | 从 URL 导入的技能不再保存它们。升级前保存的记录不会被改写：控制台把来源显示为 `https://***@…`，密码仍在 Registry 记录里，直到该技能重新导入一次（仍然可用）或被删除。如果其他人能读到这些记录，请更换密码。之后请在编辑页上传 `.zip` 更新这类技能。 |
 | 技能不能再从 git 导入或重新导入 | 见 [troubleshooting.zh-CN.md](troubleshooting.zh-CN.md)：技能目录里有符号链接、私有仓库依赖服务器的 git 凭证助手，或 git 低于 2.37。已注册的技能不受影响。 |
 | Skill Lab 任务得 0 分并提示 `the sandbox output was refused`，或任务生成作业因此失败 | 任务在工作目录里留下了链接、硬链接或特殊文件，例如来自 `npm install`、Python 虚拟环境或本地 `git clone`。现在只接受普通文件和目录。技能自己目录（`.agents`）里的链接也算，这类任务以前可以得分。请让技能或任务把它们建在工作目录之外，或在结束前删除，然后重新运行作业。 |
-| 续跑升级前的 Skill Lab 训练作业 | 先检查它的目录：已经存在的链接不会被清除。`find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` 只列出它们，正常应该没有输出。被列出的作业不要续跑，请重新提交。 |
+| 续跑 Skill Lab 训练作业被拒绝，提示 `entries that are not plain files or directories` | 它的 `out/` 目录里有链接，来自压缩包开始检查之前，或来自会建硬链接的工具（例如某些备份工具）。没有删除任何内容。请重新提交训练作业，并在删除旧作业之前查清链接的来源。`find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` 会列出所有作业里的链接，正常应该没有输出。 |
+| Skill Lab 任务失败，提示 `larger than … MB`、`more than … files and directories` 或 `not enough free disk space` | 这是以前没有的上限，提示里写明是哪一项。如果确实需要这些产物，请调高对应设置（见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)）；否则让技能删掉不需要的内容。磁盘空间不足时，请删除旧作业或扩容。 |
+| 因为某个任务的 `id`，Skill Lab 任务集无法保存或运行 | 这个 id 用作目录名，但无法使用，例如 `.` 或 `claude_raw.txt`：请给任务改名。任务集里已有的其他 id 照常可用；只有新 id 限定为字母、数字、`.`、`_` 和 `-`。 |
 | 保存 Agent 时提示 `agent.hidden_credentials`，或工具、MCP 记录的 URL 显示为 `https://***@…` | 这类 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |
 
