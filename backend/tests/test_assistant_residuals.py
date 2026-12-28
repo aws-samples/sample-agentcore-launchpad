@@ -953,13 +953,13 @@ def test_skill_bytes_are_snapshotted_on_the_normalized_directory_and_deployed_fr
 
     class S3:
         def list_objects_v2(self, Bucket, Prefix, **kw):
-            src = store if Bucket == "bucket" else copies
+            src = {**store, **copies}
             return {"Contents": [{"Key": k, "ETag": '"e"', "Size": len(v)}
                                  for k, v in sorted(src.items()) if k.startswith(Prefix)],
                     "IsTruncated": False}
 
         def get_object(self, Bucket, Key):
-            src = store if Bucket == "bucket" else copies
+            src = {**store, **copies}
             return {"Body": io.BytesIO(src[Key])}
 
         def put_object(self, Bucket, Key, Body, IfNoneMatch=None):
@@ -976,21 +976,25 @@ def test_skill_bytes_are_snapshotted_on_the_normalized_directory_and_deployed_fr
     ws = workspace.__class__(account_id="111122223333", region="us-west-2",
                              resources={**RESOURCES,
                                         "artifacts_bucket": "launchpad-artifacts-test"})
-    snap = service.skill_content_snapshot(ws, "s3://bucket/skills/legacy/SKILL.md")
-    assert snap["source_prefix"] == "s3://bucket/skills/legacy/" and snap["object_count"] == 2
+    legacy = "s3://launchpad-artifacts-test/skills/legacy/"
+    snap = service.skill_content_snapshot(ws, f"{legacy}SKILL.md")
+    assert snap["source_prefix"] == legacy and snap["object_count"] == 2
     digest = snap["content_digest"]
     # a sibling helper change (not SKILL.md) changes the reviewed identity
     store["skills/legacy/helper.py"] = b"print('v2')"
-    assert service.skill_content_snapshot(ws, "s3://bucket/skills/legacy/SKILL.md")[
+    assert service.skill_content_snapshot(ws, f"{legacy}SKILL.md")[
         "content_digest"] != digest
     store["skills/legacy/helper.py"] = b"print('v1')"
-    pinned = {"path": "s3://bucket/skills/legacy/SKILL.md", **snap}
+    pinned = {"path": f"{legacy}SKILL.md", **snap}
     uri = service.publish_skill_copy(ws, pinned)
     assert uri == f"s3://launchpad-artifacts-test/assistant-skills/{digest[:16]}/"
     assert set(copies) == {f"assistant-skills/{digest[:16]}/SKILL.md",
                            f"assistant-skills/{digest[:16]}/helper.py"}
     service.verify_skill_copy(ws, uri, pinned)  # the bytes the request will load
     assert service.publish_skill_copy(ws, pinned) == uri  # idempotent, conditional writes
+    # what was checked (`path`) and what is copied (`source_prefix`) are the same files
+    with pytest.raises(RuntimeError, match="not the same"):
+        service.publish_skill_copy(ws, {**pinned, "path": f"{legacy[:-1]}-two/"})
     # source drift between review and the approved package → refused, nothing published
     store["skills/legacy/helper.py"] = b"print('evil')"
     before = dict(copies)
@@ -1043,6 +1047,11 @@ def test_package_stage_switches_the_agent_and_request_to_the_immutable_copy(
             {"s3": {"uri": "s3://launchpad-artifacts-test/assistant-skills/dddddddddddddddd/"}}]
         # and the job-entry guard accepts the copy-rewritten spec (a resumed job)
         service.assert_job_bindings_pinned(db.get(Job, job.id).payload, db.get(Agent, agent.id), ws)
+        # the copy is the project's: the agent is deployed again from its own settings
+        db.get(Agent, agent.id).status = "active"
+        db.commit()
+        again = client.post(f"/api/agents/{agent.id}/redeploy", json=db.get(Agent, agent.id).spec)
+        assert again.status_code == 202, again.text
     finally:
         db.close()
 

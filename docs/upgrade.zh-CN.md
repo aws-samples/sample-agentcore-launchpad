@@ -331,7 +331,7 @@ sudo systemctl start launchpad-backend
 
 ## 检查 Agent 使用的技能
 
-Agent 只能使用所属项目可用的技能（见 [architecture.zh-CN.md](architecture.zh-CN.md) 中“spec 里的技能只是一个待查的名字”）。现有 Agent 继续运行；使用本项目技能、共享技能、工作区级技能或预置技能的 Agent，部署和回滚与以前一样：首次启动时会登记每个项目的 Agent 已在使用的技能。
+Agent 只能使用所属项目可用的技能（见 [architecture.zh-CN.md](architecture.zh-CN.md) 中“spec 里的技能只是一个待查的名字”）。现有 Agent 继续运行；使用本项目技能、共享技能、工作区级技能或预置技能的 Agent，部署和回滚与以前一样：首次启动时会登记每个项目的 Agent 已在使用的技能。首次启动只起一个后端进程，因为这时会建新表。
 
 旧版本已经部署的内容不会自动改变，包括代码包和角色。升级后，在 `backend/` 下使用后端的环境变量运行，列出需要查看的 Agent：
 

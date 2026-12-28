@@ -419,7 +419,8 @@ def container_skills(client, monkeypatch):
     from app.services import registry_console
 
     monkeypatch.setattr(registry_console, "skill_records", lambda ws, name: [
-        ("rec-1", "APPROVED", f"s3://launchpad-artifacts-test/skills/{name}/")])
+        registry_console.SkillRecord(
+            "rec-1", "APPROVED", f"s3://launchpad-artifacts-test/skills/{name}/")])
     db = SessionLocal()
     db.add(SkillPath(workspace_id=DEFAULT_WORKSPACE_ID, prefix="agent-skills/ab12cd34/notes/",
                      source="upload"))

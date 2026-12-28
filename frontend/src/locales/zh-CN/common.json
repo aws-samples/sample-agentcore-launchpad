@@ -2470,6 +2470,7 @@
     "system_agent.name_collision": "已有普通 Agent 占用了保留名称；预置不会接管它。请先删除或重命名该 Agent。",
     "system_agent.not_installed": "当前 Workspace 未安装该系统预置。",
     "system_agent.unknown": "未知的系统预置。",
+    "registry.skill_files_exist": "以前同名技能的文件还在。请换一个名称。",
     "registry.name_exists": "同名记录已存在。",
     "registry.invalid_url": "注册 MCP 需要 http(s) 服务器 URL。",
     "registry.skill_md_required": "注册技能需要 SKILL.md 内容。",

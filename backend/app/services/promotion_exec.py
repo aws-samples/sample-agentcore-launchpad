@@ -351,11 +351,12 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
             raise StageFailed(f"the mapped spec is not valid: {exc}") from exc
         # the mapping names a Skill of the target workspace: this project's to use there?
         try:
-            skill_files = skill_paths.check(
+            checked = skill_paths.check(
                 db, context_for_workspace(target.id), resolution.spec, project_id=run.project_id)
         except AppError as exc:
             raise StageFailed(exc.message) from exc
-        skill_paths.remember(db, target.id, run.project_id, skill_files)
+        resolution.spec["skills"] = checked.skills
+        skill_paths.remember(db, target.id, run.project_id, checked.prefixes)
         db.commit()
         # agent names are unique across the whole target workspace, so the holder is
         # looked up in every project: one of another project must stop the run here, not

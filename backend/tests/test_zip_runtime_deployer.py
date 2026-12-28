@@ -574,7 +574,7 @@ def test_bundle_skills_skips_invalid_explicit_path_name(tmp_path):
 
     assert result == {"bundled": [], "files": 0, "bytes": 0}
     assert not (pkg / "skills").exists()
-    assert logs == ["a skill path does not name the files of one skill — skipped"]
+    assert len(logs) == 1 and logs[0].endswith("— skipped")
 
 
 def test_bundle_skills_noop_for_converted_code_bundle(tmp_path):

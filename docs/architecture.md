@@ -5407,20 +5407,30 @@ decides both questions:
 - *Is it one Skill of this workspace?* `parse` takes exactly the forms the platform writes in
   the workspace's artifacts bucket: `skills/<name>/`, `agent-skills/<upload>/<name>/`,
   `system-skills/<name>/<release>/` and `assistant-skills/<digest>/`. A parent, a wildcard,
-  `..`, another bucket or another feature's prefix is `422 agent.skill_path_invalid`.
+  `..`, another bucket or another feature's prefix is `422 agent.skill_path_invalid`, and so
+  is any character outside a short ASCII list: spaces, invisible characters, encoded ones.
 - *May the project use it?* The Registry decides for `skills/` and `system-skills/`, by the
-  rules of its own list: a record of the project, one shared with it, or one without an owner.
+  rules of its own list: a record of the project, one shared with it, or an approved one
+  without an owner.
   Uploads and approved copies belong to the projects named in the `skill_paths` table, which
   also keeps a Skill usable after its record is deleted and after an administrator moves the
   agent to another project. Anything else is `404 agent.skill_not_found`, the answer for a
   Skill that does not exist. If the project's agents already have a Skill that is now another
   project's, the answer says so: `409 agent.skill_other_project`.
 
+An entry is read once. `parse` turns it into a `SkillFiles`, and the ownership check, the
+download and the policy all take that object; the settings are stored with the entry as it was
+parsed. Nothing trims, decodes or completes an entry, before or after.
+
+A name can be registered again, so ownership follows the files and not only the name. A Skill
+is not registered into a folder that still has files of another project
+(`409 registry.skill_files_exist`); an empty folder starts anew, and rows of its earlier users
+are dropped. A moved agent keeps the record it was moved with, not a later one of that name.
+
 `check` runs at create, re-publish, rollback, conversion, canary start, experiment promotion,
-an architect approval, a resource mapping and the resolve stage of a release.
-`require_known` runs before the first stage of every deploy job, whatever started it.
-Packaging and `agent_iam.policy_document` call `parse` again, so the policy names exactly
-those prefixes or is not written. A canary's rollback is never refused: a bad entry is left
+isolation migration, an architect approval, a resource mapping and the resolve stage of a
+release. `require_known` runs before the first stage of every deploy job, whatever started it.
+The role policy names exactly the parsed prefixes or is not written. A canary's rollback is never refused: a bad entry is left
 out of the package. The table is filled once at the upgrade from what agents already use.
 
 **Values in a role policy are literal.** `core/iam_literals.iam_literal` refuses `*`, `?` and

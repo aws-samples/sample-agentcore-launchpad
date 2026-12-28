@@ -224,13 +224,14 @@ rollback, convert, `POST /api/runtime-canaries` and the approval of an architect
 
 | Code | Status | When |
 |---|---|---|
-| `agent.skill_path_invalid` | 422 | not one Skill of this workspace: a parent prefix, a wildcard, `..`, another bucket, or files of another feature |
+| `agent.skill_path_invalid` | 422 | not one Skill of this workspace: a parent prefix, a wildcard, `..`, another bucket, files of another feature, or a character that does not belong in a path (a space, an invisible character) |
 | `agent.skill_not_found` | 404 | the Skill does not exist, or belongs to another project that does not share it |
 | `agent.skill_other_project` | 409 | an agent of this project already has the Skill, and the Registry gives it to another project. `detail: {skill}`. Remove the entry or upload a copy; the running version is not affected |
 | `agent.iam_value_invalid` | 422 | another value of the spec has `*`, `?` or `${` and would go into the role policy; reported by the deploy job |
 
-An entry that is not an `s3://` address is a directory of the agent's own file system. It gives
-no permission.
+The stored settings have each entry in one form, `s3://<bucket>/<prefix>/`. For a Harness, an
+entry that is not an `s3://` address is a directory of the agent's own file system and gives no
+permission; creating another kind of agent with one is `422 agent.skill_path_invalid`.
 
 `POST /api/agents/{id}/studio-redeploy` (`perm:agents.deploy`, prod-protected) →
 `202 {agent, job_id, deployment_id}` re-publishes a Studio agent's stored code. The body
@@ -2978,7 +2979,7 @@ workspace infrastructure: every project reads them, and their writes are `infra`
 | `GET` | `/api/traces/{session_id}?lookback_hours=` | member | project | The session's span trace. In a workspace bound to several projects, only a chat session of the current project is readable (`404 trace.not_found` otherwise) |
 | `GET` | `/api/registry/records/search?q=&search_type=&type=` | member | project | `{records[…], search_type, requested_search_type, truncated}`: registry search (`search_type` `HYBRID` default / `SEMANTIC` / `KEYWORD`; `type` `A2A` / `MCP` / `AGENT_SKILLS` filters server-side, unknown → `422 registry.bad_type`); pages followed up to 100 records; `search_type` is the ranking used (KEYWORD where the Region lacks semantic search); A2A records of agents outside the project are dropped |
 | `GET` | `/api/registry/attachables?refresh=` | member | project | The approved MCP servers and skills the create wizard can mount, cached 60 s per workspace |
-| `POST` | `/api/registry/records` | `infra` | project | Body `{type: MCP\|AGENT_SKILLS, name, description, url? (MCP), skill_md? (skill)}` → `201` record. `400 registry.invalid_url` / `registry.skill_md_required`; `422 registry.hidden_credentials` for a URL with `***@`. Responses show a user name and password in the URL as `https://***@…` |
+| `POST` | `/api/registry/records` | `infra` | project | Body `{type: MCP\|AGENT_SKILLS, name, description, url? (MCP), skill_md? (skill)}` → `201` record. `400 registry.invalid_url` / `registry.skill_md_required`; `409 registry.name_exists`, or `registry.skill_files_exist` when files of another project's earlier Skill with this name are still there; `422 registry.hidden_credentials` for a URL with `***@`. Responses show a user name and password in the URL as `https://***@…` |
 | `PUT` | `/api/registry/records/{record_id}` | `infra` | project | Any of `{description, url, skill_md, staging_id, index}` → record. A content edit bumps the record version; DEPRECATED, A2A and system-managed records are not editable. `400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`, `410 registry.staging_expired` |
 | `DELETE` | `/api/registry/records/{record_id}` | `infra` | project | `{deleted: true, record_id, files}`. `404 registry.record_not_found` for an id that names no record (the record is read first: `DeleteRegistryRecord` itself raised nothing for one). For a Skill, `files` = `{status, prefix?, agents?}`: the `skills/<name>/` objects the platform wrote are deleted (`deleted`) unless something still reads them — a live agent of this hub (`kept_in_use`, `agents`), or any Harness of the AWS account and region whose latest config or endpoint-served version mounts the prefix (`kept_in_use`, `harnesses`: hubs sharing an account share the bucket; ListHarnesses + GetHarness on a bounded pool), or another same-name record sharing the prefix (`kept_shared`); when that Harness scan fails (AccessDenied, throttling) the files stay (`kept_unverified`, `reason`); `not_platform` when the bundle is not one the platform wrote, `failed` when the cleanup failed (the record is gone either way). `null` for other record types |
 | `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → record: re-acquires a git- or URL-sourced skill and bumps its version. `400 registry.not_reimportable`, `422 registry.skill_invalid` / `registry.source_credentials_removed` (the URL needed a password, which is not stored), `503 registry.git_proxy_invalid` |

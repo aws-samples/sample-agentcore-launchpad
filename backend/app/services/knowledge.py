@@ -673,6 +673,9 @@ def create_kb(
     *,
     creator: creators.Creator | None = None,
 ) -> dict[str, Any]:
+    # before anything is created: the data source itself is only made once the KB is ACTIVE
+    if (source or {}).get("mode") not in (None, "", "upload"):
+        _resolve_source(workspace, "", source)
     # an isolated project's KB takes the project role and prefix (§10.5, R10-kb);
     # every other one the workspace's shared role, as before
     placement = project_kb.placement_for_new_kb(workspace, current_project())

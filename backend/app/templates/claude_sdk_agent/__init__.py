@@ -162,7 +162,7 @@ def assemble_build_context(spec: AgentSpec, target_dir: Path) -> Path:
     """Copy the static template files + rendered main.py into target_dir.
 
     Pure filesystem work — spec.skills S3 download happens in the deployer
-    (bundle_skill_paths_into) so this stays testable without AWS."""
+    (bundle_spec_skills_into) so this stays testable without AWS."""
     if target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True)

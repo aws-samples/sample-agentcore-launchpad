@@ -363,8 +363,9 @@ def create_runtime_canary(
             )
     edited_spec = _resolve_edited_spec(agent, candidate)
     # the candidate is packaged from the agent's own Skills
-    skill_paths.check(db, ws.context, agent.spec or {}, project_id=agent.project_id)
+    checked = skill_paths.check(db, ws.context, agent.spec or {}, project_id=agent.project_id)
     evaluators, primary = _validate_evaluators(req, ws, db, viewer)
+    edited_spec = edited_spec.model_copy(update={"skills": checked.skills})
     canary_infra.storage_write_check(agent, edited_spec, confirmed=req.confirm_storage,
                                      actor=creator.name)
     row = canary_service.start_canary(

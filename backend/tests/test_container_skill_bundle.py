@@ -1,12 +1,17 @@
-"""bundle_skill_paths_into — spec.skills → .claude/skills/{name}/ (stub S3)."""
+"""bundle_spec_skills_into — spec.skills → .claude/skills/{name}/ (stub S3)."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
-from app.deployer.zip_runtime import bundle_skill_paths_into
+from app.deployer.zip_runtime import bundle_spec_skills_into
 
 from .conftest import ws_ctx
 
 BKT = ws_ctx({"artifacts_bucket": "bkt"})
+
+
+def _spec(*skills: str) -> SimpleNamespace:
+    return SimpleNamespace(method="container", skills=list(skills))
 
 
 class StubS3:
@@ -43,8 +48,8 @@ def test_bundles_explicit_paths(tmp_path: Path):
         }
     )
     logs: list[str] = []
-    result = bundle_skill_paths_into(
-        ["s3://bkt/skills/web-analyzer/", "s3://bkt/agent-skills/ab12cd34/custom-notes/"],
+    result = bundle_spec_skills_into(
+        _spec("s3://bkt/skills/web-analyzer/", "s3://bkt/agent-skills/ab12cd34/custom-notes/"),
         tmp_path / ".claude",
         logs.append,
         BKT,
@@ -58,18 +63,18 @@ def test_bundles_explicit_paths(tmp_path: Path):
 
 
 def test_empty_and_blank_paths_are_noops(tmp_path: Path):
-    result = bundle_skill_paths_into([], tmp_path, lambda m: None, BKT, s3_client=None)
+    result = bundle_spec_skills_into(_spec(), tmp_path, lambda m: None, BKT, s3_client=None)
     assert result == {"bundled": [], "files": 0, "bytes": 0}
     # blank entries filtered before any S3 client is needed
-    result = bundle_skill_paths_into(["", "  "], tmp_path, lambda m: None, BKT, s3_client=None)
+    result = bundle_spec_skills_into(_spec("", "  "), tmp_path, lambda m: None, BKT, s3_client=None)
     assert result == {"bundled": [], "files": 0, "bytes": 0}
 
 
 def test_missing_prefix_skips_without_raising(tmp_path: Path):
     s3 = StubS3({"skills/other/SKILL.md": b"x"})
     logs: list[str] = []
-    result = bundle_skill_paths_into(
-        ["s3://bkt/skills/ghost/"], tmp_path / ".claude", logs.append, BKT,
+    result = bundle_spec_skills_into(
+        _spec("s3://bkt/skills/ghost/"), tmp_path / ".claude", logs.append, BKT,
         s3_client=s3,
     )
     assert result["bundled"] == []
@@ -90,8 +95,8 @@ def test_download_error_skips_that_skill_only(tmp_path: Path):
         }
     )
     logs: list[str] = []
-    result = bundle_skill_paths_into(
-        ["s3://bkt/skills/bad/", "s3://bkt/skills/good/"],
+    result = bundle_spec_skills_into(
+        _spec("s3://bkt/skills/bad/", "s3://bkt/skills/good/"),
         tmp_path / ".claude",
         logs.append,
         BKT,
@@ -116,9 +121,9 @@ def test_container_build_context_includes_skills(tmp_path: Path, monkeypatch):
     s3 = StubS3({"skills/web-analyzer/SKILL.md": b"# web-analyzer"})
     monkeypatch.setattr(
         c,
-        "bundle_skill_paths_into",
-        lambda paths, dest, log, workspace, **kw: bundle_skill_paths_into(
-            paths, dest, log, workspace, s3_client=s3
+        "bundle_spec_skills_into",
+        lambda spec, dest, log, workspace, **kw: bundle_spec_skills_into(
+            spec, dest, log, workspace, s3_client=s3
         ),
     )
 

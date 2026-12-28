@@ -1970,10 +1970,23 @@ def assert_experiment_promotable(exp: Experiment, *, allow_non_significant: bool
         )
 
 
+def _promotable_skills(agent_id: str) -> skill_paths.Checked:
+    db = SessionLocal()
+    try:
+        agent = db.get(Agent, agent_id)
+        if agent is None or agent.status == "deleted":
+            raise RuntimeError("production agent no longer exists")
+        return skill_paths.check(db, context_for_workspace(agent.workspace_id),
+                                 agent.spec or {}, project_id=agent.project_id)
+    finally:
+        db.close()
+
+
 def act_promote(exp_id: str, progress: Progress) -> dict[str, Any]:
     """Stop the A/B test, apply treatment defaults, and deploy in place."""
     # Before the status write and before the A/B test is touched.
     _refuse_system_agent(_get(exp_id).agent_id, "promote")
+    checked = _promotable_skills(_get(exp_id).agent_id)
     _update(exp_id, status="ready")
     exp = _get(exp_id)
     data = data_client(context_for_workspace(exp.workspace_id))
@@ -2030,9 +2043,8 @@ def act_promote(exp_id: str, progress: Progress) -> dict[str, Any]:
                 tool_description_overrides=overrides,
             )
             spec = spec.model_copy(update={"code_bundle": bundle})
-        workspace = context_for_workspace(agent.workspace_id)
-        skill_files = skill_paths.check(db, workspace, spec, project_id=agent.project_id)
-        skill_paths.remember(db, workspace.id, agent.project_id, skill_files)
+        spec = spec.model_copy(update={"skills": checked.skills})
+        skill_paths.remember(db, agent.workspace_id, agent.project_id, checked.prefixes)
         agent.spec = spec.model_dump()
         agent.status = "deploying"
         agent.error = None

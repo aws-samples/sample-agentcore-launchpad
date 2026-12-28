@@ -325,7 +325,15 @@ class PipelineRepublisher:
 
     def start(self, db: Session, agent: Agent, *, actor: str, note: str) -> str:
         from app.deployer import pipeline
+        from app.services import skill_paths
+        from app.services.workspace import context_for_workspace
 
+        # like every other re-publish; refused before anything is changed
+        checked = skill_paths.check(db, context_for_workspace(agent.workspace_id),
+                                    agent.spec or {}, project_id=agent.project_id)
+        if checked.skills:
+            agent.spec = {**agent.spec, "skills": checked.skills}
+            skill_paths.remember(db, agent.workspace_id, agent.project_id, checked.prefixes)
         agent.status = "deploying"
         agent.error = None
         agent.updated_at = datetime.now(UTC)

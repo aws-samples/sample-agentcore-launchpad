@@ -36,7 +36,7 @@ from app.services.agentcore.client import control_client
 from app.services.workspace import WorkspaceContext
 from app.templates.claude_sdk_agent import TEMPLATE_DIR, assemble_build_context
 
-from .zip_runtime import bundle_skill_paths_into, sanitize_runtime_name
+from .zip_runtime import bundle_spec_skills_into, sanitize_runtime_name
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ def _build_context(
         with_prompt_note(spec), Path(f"/tmp/launchpad_ctx_{agent.name}")
     )
     if spec.skills:
-        bundle_skill_paths_into(spec.skills, context_dir / ".claude", log, workspace)
+        bundle_spec_skills_into(spec, context_dir / ".claude", log, workspace)
     return context_dir
 
 

@@ -109,13 +109,14 @@ def put_resource_mapping(
     this project's own (`scope=project`, the default) or the workspace default every
     project falls back to (`scope=workspace`)."""
     _authorize_scope(db, identity, ws.id, scope)
-    _assert_reachable_resource(db, ws.id, kind, body.resource_id.strip())
+    resource_id = body.resource_id.strip()
+    _assert_reachable_resource(db, ws.id, kind, resource_id)
     row = mapping_service.upsert_mapping(
         db,
         workspace_id=ws.id,
         kind=kind,
         name=name,
-        resource_id=body.resource_id,
+        resource_id=resource_id,
         note=body.note,
         updated_by=identity.username,
         scope=scope,

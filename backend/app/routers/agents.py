@@ -550,7 +550,8 @@ def start_create(
     # ledger-only, so a refused allow-list answers before any AWS call
     spec = _resolve_delegation(db, spec, ws, None, viewer)
     _refuse_new_context_layer(spec, None)
-    skill_files = skill_paths.check(db, ws.context, spec, project_id=project_id)
+    checked = skill_paths.check(db, ws.context, spec, project_id=project_id, creating=True)
+    spec = spec.model_copy(update={"skills": checked.skills})
     _validate_tool_auth(db, spec, ws)
     # an Agent Context exists ACTIVE here and the agent gets its own role (Q14, Q16)
     from app.services import context_gateway
@@ -581,7 +582,7 @@ def start_create(
     # the spec — `owner` stays the provenance label
     creators.stamp(agent, creator)
     db.add(agent)
-    skill_paths.remember(db, ws.id, project_id, skill_files)
+    skill_paths.remember(db, ws.id, project_id, checked.prefixes)
     db.flush()
     # counted again with this row in: a concurrent creator of the last slot loses here
     project_quotas.recheck_after_insert(db, agent.project_id, "max_agents")
@@ -1431,8 +1432,9 @@ def _start_redeploy(
         db, spec, ws, agent.id, viewer, previous_spec=agent.spec or {}
     )
     _refuse_new_context_layer(spec, agent.spec or {})
-    skill_files = skill_paths.check(db, context_for_workspace(agent.workspace_id), spec,
-                                    project_id=agent.project_id)
+    checked = skill_paths.check(db, context_for_workspace(agent.workspace_id), spec,
+                                project_id=agent.project_id)
+    spec = spec.model_copy(update={"skills": checked.skills})
     _validate_tool_auth(db, spec, ws)
     from app.services import context_gateway
     spec = context_gateway.bind(
@@ -1455,7 +1457,7 @@ def _start_redeploy(
     agent.status = "deploying"
     agent.error = None
     agent.updated_at = datetime.now(UTC)
-    skill_paths.remember(db, agent.workspace_id, agent.project_id, skill_files)
+    skill_paths.remember(db, agent.workspace_id, agent.project_id, checked.prefixes)
     db.flush()
     deployment, job = create_deployment(
         db, agent, mode="update", actor=actor, note=note,
@@ -1740,7 +1742,8 @@ def convert_agent(
     # the twin inherits the source's KB / memory pins: the converter must see them
     agent_access.check_pins(db, viewer, ws.context, spec.model_dump())
     # the source's Skills, and those the exported code reads
-    skill_files = skill_paths.check(db, ws.context, spec, project_id=project_id)
+    checked = skill_paths.check(db, ws.context, spec, project_id=project_id)
+    spec = spec.model_copy(update={"skills": checked.skills})
     # the twin inherits the source's memory pin — same ownership rule (issue #55)
     memory_ownership.require_spec_memory(db, ws.context, spec.model_dump())
     network_gate(db, ws.context, spec.model_dump())
@@ -1752,7 +1755,7 @@ def convert_agent(
     # the twin is a new agent: its creator is the converter, not the source's
     creators.stamp(agent, Creator.of_request(request))
     db.add(agent)
-    skill_paths.remember(db, ws.id, project_id, skill_files)
+    skill_paths.remember(db, ws.id, project_id, checked.prefixes)
     db.flush()
     agent_names.claim_agent_name(db, ws.id, spec.name, agent.id, viewer=viewer)
     deployment, job = create_deployment(db, agent)

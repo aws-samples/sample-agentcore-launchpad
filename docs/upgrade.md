@@ -533,7 +533,8 @@ After you upgrade:
 An agent can only use Skills its project may use (see [architecture.md](architecture.md),
 "A Skill in a spec is a name to look up"). Agents keep running, and those that use their own
 project's, shared, workspace-level or preset Skills deploy and roll back as before: the first
-start records which Skills each project's agents already use.
+start records which Skills each project's agents already use. Start a single backend process
+for it: the new table is created then.
 
 What an older version deployed does not change by itself: neither the package nor the role.
 After the upgrade, list the agents to look at, from `backend/` with the backend's environment:

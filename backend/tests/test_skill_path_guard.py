@@ -187,6 +187,20 @@ NOT_A_SKILL = {
     "upper-case scheme": f"S3://{BUCKET}/skills/notes/",
     "a file path with a wildcard": "/mnt/skills/*",
     "a file path going up": "/mnt/../etc",
+    "an ARN": f"arn:aws:s3:::{BUCKET}/skills/notes/",
+    "one slash": f"s3:/{BUCKET}/skills/notes/",
+    "encoded space": "%20skills/notes/",
+    **{f"{name} {where}": path for name, char in {
+        "space": " ", "tab": "\t", "no-break space": "\u00a0", "wide space": "\u3000",
+        "next line": "\u0085", "line separator": "\u2028", "zero-width space": "\u200b",
+        "byte order mark": "\ufeff", "null": "\x00"}.items() for where, path in {
+        "before": f"{char}skills/notes/", "after": f"skills/notes/{char}",
+        "before a bucket": f"{char}s3://{BUCKET}/skills/notes/",
+        "after a bucket": f"s3://{BUCKET}/skills/notes/{char}",
+        "inside": f"skills/no{char}tes/"}.items()},
+    "only a space": " ",
+    "look-alike letter": "skills/n\u043etes/",
+    "look-alike slash": "skills\u2215notes/",
 }
 
 
@@ -308,10 +322,18 @@ def test_a_rollback_checks_the_older_settings(world):
     assert rollback(8).status_code == 202
 
 
-def test_a_job_that_no_route_checked_does_not_start(world):
-    """A promotion, a migration or a resumed job reaches the deploy job without a route."""
-    theirs = upload(world, "their-notes", project=OTHER)
-    agent_id = seed_agent("mine", MINE, [theirs])
+@pytest.mark.parametrize("method", ["zip_runtime", "container"])
+def test_only_a_harness_is_created_with_a_directory_of_its_own_file_system(world, method):
+    """Nothing would come of it for another method: a mistake, said at once."""
+    res = create(world, "asks", ["/mnt/skills"], method=method)
+    assert res.json()["code"] == "agent.skill_path_invalid"
+    assert create(world, "ok", ["/mnt/skills"], method="harness").status_code == 202
+    # an agent that has one already is not held up by it
+    agent_id = seed_agent("old", MINE, ["/mnt/skills"], method=method, **LIVE)
+    assert redeploy(world, agent_id, spec("old", ["/mnt/skills"], method)).status_code == 202
+
+
+def _start_job(agent_id) -> Job:
     db = SessionLocal()
     try:
         with project_context(MINE):
@@ -320,7 +342,30 @@ def test_a_job_that_no_route_checked_does_not_start(world):
     finally:
         db.close()
     pipeline.execute_deploy_job(job_id)
-    job = _job(job_id)
+    return _job(job_id)
+
+
+def test_a_job_goes_on_with_the_entries_as_they_were_parsed(world):
+    """Also one that no route prepared: a Harness is told the address, not the old text."""
+    uploaded = upload(world, "my-notes")
+    agent_id = seed_agent("old", MINE, [f"{uploaded}SKILL.md", "", "/mnt/skills"],
+                          method="harness", **LIVE)
+    assert "stop: the role is written" in _start_job(agent_id).error
+    assert agent_row(agent_id).spec["skills"] == [uploaded, "/mnt/skills"]
+
+
+@pytest.mark.parametrize("entry", ["\u00a0skills/their-skill/", " s3://x/skills/their-skill/"])
+def test_a_job_does_not_start_with_an_entry_that_is_no_path(world, entry):
+    world.skill_record("rec-theirs", "their-skill", OTHER)
+    assert "is not a Skill" in _start_job(seed_agent("old", MINE, [entry], **LIVE)).error
+    assert world.s3.downloaded == []
+
+
+def test_a_job_that_no_route_checked_does_not_start(world):
+    """A promotion, a migration or a resumed job reaches the deploy job without a route."""
+    theirs = upload(world, "their-notes", project=OTHER)
+    agent_id = seed_agent("mine", MINE, [theirs])
+    job = _start_job(agent_id)
     assert job.status == "failed" and "Skill" in job.error, job.error
     assert world.s3.downloaded == [] and world.iam.policies == {}
 
@@ -342,6 +387,19 @@ def test_a_knowledge_base_cannot_index_the_platforms_own_files(world, bucket, pr
                                   {"mode": "existing", "bucket": bucket, "prefix": prefix})
     assert err.value.code == (
         "kb.invalid_prefix" if bucket == "customer-docs" else "kb.platform_bucket")
+
+
+@pytest.mark.parametrize("source,code", [
+    ({"mode": "existing", "bucket": BUCKET, "prefix": "kb/"}, "kb.platform_bucket"),
+    ({"mode": "existing", "bucket": "customer-docs", "prefix": "a*"}, "kb.invalid_prefix"),
+    ({"mode": "existing", "bucket": "No"}, "kb.invalid_bucket"),
+    ({"mode": "existing"}, "kb.bucket_required"),
+])
+def test_a_knowledge_base_is_not_created_for_a_source_it_cannot_have(world, source, code):
+    res = world.client_.post("/api/knowledge-bases", headers={"X-Project": MINE},
+                             json={"name": "docs", "source": source})
+    assert (res.status_code, res.json()["code"]) == (400, code), res.text
+    assert world.unexpected == []  # no Bedrock client was even asked for
 
 
 def test_a_knowledge_base_may_index_a_bucket_of_ones_own_and_the_projects_own_output(world):
@@ -413,7 +471,7 @@ def test_an_agent_from_before_deploys_and_rolls_back_as_it_is(world, method, pat
     set_agent(agent_id, status="active")
     run(world, world.client_.post(f"/api/agents/{agent_id}/snapshots/1/rollback",
                                   headers={"X-Project": MINE}))
-    assert agent_row(agent_id).spec["skills"] == [path]
+    assert agent_row(agent_id).spec["skills"] == [f"s3://{BUCKET}/{prefix}"]  # as it was read
     # the other project did not get it
     assert create(world, "asks", [path], project=OTHER, method=method).status_code == 404
 
@@ -557,6 +615,90 @@ def agent_count() -> int:
         db.close()
 
 
+# ── a name that is registered again ──────────────────────────────────────────
+
+
+def register(w, name, *, project):
+    return w.client_.post("/api/registry/records", headers={"X-Project": project}, json={
+        "type": "AGENT_SKILLS", "name": name, "skill_md": f"---\nname: {name}\n---\nnew"})
+
+
+def test_a_new_skill_never_takes_over_files_of_another_project(world):
+    """The folder is named after the Skill, and files stay in it while an agent uses them."""
+    mine = world.skill_record("rec-1", "my-skill", MINE)
+    world.s3.put("skills/my-skill/private.py", b"mine")
+    agent_id = _deployed(world, skills=[mine])
+    del world.registry.records["rec-1"]
+    before = dict(world.s3.objects)
+    res = register(world, "my-skill", project=OTHER)
+    assert (res.status_code, res.json()["code"]) == (409, "registry.skill_files_exist"), res.text
+    assert world.s3.objects == before and world.registry.records == {}
+    # the project itself may register it again, and its agent goes on
+    assert register(world, "my-skill", project=MINE).status_code == 201
+    assert redeploy(world, agent_id, spec("mine", [mine])).status_code == 202
+
+
+def test_files_nobody_is_known_to_own_are_not_taken_over_either(world):
+    world.s3.skill("skills/left-over/")
+    assert register(world, "left-over", project=OTHER).json()["code"] == \
+        "registry.skill_files_exist"
+
+
+def test_an_empty_folder_starts_a_new_skill_for_everybody(world):
+    mine = world.skill_record("rec-1", "my-skill", MINE)
+    agent_id = _deployed(world, skills=[mine])
+    del world.registry.records["rec-1"]
+    world.s3.objects.clear()
+    assert register(world, "my-skill", project=OTHER).status_code == 201
+    world.registry.records.clear()  # deleted again, its files kept
+    assert redeploy(world, agent_id, spec("mine", [mine])).status_code == 404
+    assert create(world, "asks", [mine]).status_code == 404
+
+
+@pytest.mark.parametrize("when", ["now", "before the upgrade"])
+def test_a_moved_agent_keeps_the_skill_it_came_with_not_a_later_one(world, monkeypatch, when):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.ledger import Agent as AgentRow
+    from app.services import cost_tags
+
+    monkeypatch.setattr(cost_tags, "schedule_retag", lambda *a, **k: [])
+    third = "gamma"
+    add_project(third)
+    skill = world.skill_record("rec-1", "my-skill", MINE)
+    agent_id = _deployed(world, skills=[skill])
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            db.query(Job).delete()
+            db.get(AgentRow, agent_id).status = "active"
+            db.commit()
+    finally:
+        db.close()
+    assert world.client_.post(f"/api/projects/{MINE}/transfer", json={
+        "kind": "agent", "resource_id": agent_id, "to_project_id": OTHER}).status_code == 200
+    assert create(world, "ok", [skill], project=OTHER).status_code == 202
+    # the record is deleted and a third project registers the name
+    del world.registry.records["rec-1"]
+    world.skill_record("rec-2", "my-skill", third)
+    world.registry.records["rec-2"]["createdAt"] = datetime.now(UTC) + timedelta(seconds=1)
+    if when == "before the upgrade":
+        backfill()
+    assert redeploy(world, agent_id, spec("mine", [skill]), project=OTHER).json()["code"] == \
+        "agent.skill_other_project"
+    assert create(world, "asks", [skill], project=OTHER).status_code == 409
+
+
+def test_a_record_without_an_owner_is_everyones_only_once_it_is_approved(world):
+    """While a Skill is being registered its record exists before its owner is written."""
+    draft = world.skill_record("rec-1", "half-done", None, status="DRAFT")
+    assert create(world, "asks", [draft]).status_code == 404
+    world.registry.records["rec-1"]["status"] = "APPROVED"
+    assert create(world, "asks", [draft]).status_code == 202
+    own = world.skill_record("rec-2", "own-draft", MINE, status="DRAFT")
+    assert create(world, "own", [own]).status_code == 202
+
+
 # ── canary, conversion, release, mapping ─────────────────────────────────────
 
 
@@ -658,6 +800,26 @@ def test_a_release_maps_only_to_skills_of_its_own_project(world, monkeypatch):
     assert (MINE, "skills/my-skill/") in rows()
 
 
+def test_an_isolation_migration_does_not_package_another_projects_skill(world):
+    from app.services import project_migration
+
+    theirs = world.skill_record("rec-theirs", "their-skill", OTHER)
+    agent_id = seed_agent("planted", MINE, [theirs], **LIVE)
+    good = seed_agent("good", MINE, [world.skill_record("rec-mine", "my-skill", MINE)], **LIVE)
+    backfill()
+    db = SessionLocal()
+    try:
+        with project_context(MINE):
+            start = project_migration.PipelineRepublisher().start
+            with pytest.raises(AppError) as err:
+                start(db, db.get(Agent, agent_id), actor="a", note="n")
+            assert err.value.code == "agent.skill_other_project"
+            assert start(db, db.get(Agent, good), actor="a", note="n")
+    finally:
+        db.close()
+    assert agent_row(agent_id).status == "active"
+
+
 # ── the assistant, Studio code, BYOC uploads ─────────────────────────────────
 
 
@@ -741,7 +903,8 @@ def test_an_experiment_does_not_promote_an_agent_with_another_projects_skill(wor
     good = seed_agent("good", MINE, [mine], **LIVE)
     backfill()
     monkeypatch.setattr(service, "_update", lambda *a, **k: None)
-    monkeypatch.setattr(service, "_stop_ab_test", lambda *a: {})
+    stopped: list[int] = []
+    monkeypatch.setattr(service, "_stop_ab_test", lambda *a: stopped.append(1) or {})
     monkeypatch.setattr(service, "data_client", lambda ws: None)
     started: list[str] = []
     monkeypatch.setattr(service, "execute_deploy_job", started.append)
@@ -756,6 +919,7 @@ def test_an_experiment_does_not_promote_an_agent_with_another_projects_skill(wor
     with pytest.raises(AppError) as err:
         promote(planted)
     assert err.value.code == "agent.skill_other_project" and started == []
+    assert stopped == []  # refused before the running test is touched
     assert agent_row(planted).status == "active"
     with pytest.raises(RuntimeError, match="production deployment failed"):  # nothing ran it
         promote(good)
@@ -775,8 +939,8 @@ def test_nothing_is_packaged_for_a_path_that_names_no_skill(world, tmp_path, pat
     ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
     for bucket in (BUCKET, "elsewhere"):
         logs: list[str] = []
-        done = zip_method.bundle_skill_paths_into(
-            [f"s3://{bucket}/{path}"], tmp_path, logs.append, ctx)
+        done = zip_method.bundle_spec_skills_into(
+            AgentSpec(**spec("mine", [f"s3://{bucket}/{path}"])), tmp_path, logs.append, ctx)
         assert done["bundled"] == [] and logs
     # and not for a record that points there, by its name in Studio code either
     done = zip_method.bundle_skills_into(
@@ -852,6 +1016,165 @@ def test_no_value_of_a_spec_becomes_a_wildcard_in_the_policy(field, wild):
         assert "zz" not in str(document)
 
 
+def test_a_workspace_whose_memory_id_is_null_still_gets_a_policy():
+    from dataclasses import replace
+
+    built = AgentSpec(**{**spec("mine", []), "memory": {"short_term": True}})
+    (memory,) = [s for s in agent_iam.policy_document(
+        built, replace(CTX, memory_id=None))["Statement"] if s.get("Sid") == "AgentCoreMemory"]
+    assert memory["Resource"] == "*"  # as without a memory id
+
+
+# ── what is checked is what is used ──────────────────────────────────────────
+
+SPACES = [" ", "\t", "\n", "\r", "\x0b", "\x0c", "\x1f", "\x85", "\xa0", "\u1680", "\u2003",
+          "\u2028", "\u2029", "\u202f", "\u205f", "\u3000", "\u200b", "\u200e", "\u2060",
+          "\ufeff", "\u00ad", "\x00", "\x7f"]
+OWNED = {MINE: ["skills/mine-a/", "agent-skills/aa11/up-a/", "system-skills/preset-a/1.0.0/"],
+         OTHER: ["skills/their-a/", "agent-skills/bb22/up-b/"]}
+
+
+def _twist(rng, key):
+    """``key`` as somebody might write it who hopes that it is read in two ways."""
+    at = rng.randrange(len(key) + 1)
+    return rng.choice([
+        key.rstrip("/"), f"{key}SKILL.md", f"{key}/SKILL.md", key.upper(), key.title(),
+        key.replace("/", "//"), key.replace("/", "/./"), f"skills/../{key}", f"/{key}",
+        key.replace("/", "%2f"), key.replace("-", "%2D"), key.replace("/", "\\"),
+        key.replace("/", "\u2215"), key.replace("a", "\u0430"), key.replace("s", "\uff53"),
+        key[:at] + rng.choice(SPACES) + key[at:],
+        key[:at] + rng.choice("*?[]{}$#;&'\"+~@=,") + key[at:],
+        f"{key}?versionId=1", f"{key}#x", key + key,
+    ])
+
+
+def _random_entry(rng):
+    """A way to write a path: right, nearly right, or meant to be read in two ways."""
+    keys = [k for owned in OWNED.values() for k in owned]
+    key = rng.choice([*keys, *keys, *keys, "skills/", "agent-skills/", "agent-skills/bb22/",
+                      "builds/x/", "skills/their-a/deeper/", "skill-lab/jobs/", "skills/none/", ""])
+    for _ in range(rng.choice([0, 0, 0, 1, 1, 2])):
+        key = _twist(rng, key)
+    right = ["", f"s3://{BUCKET}/"]
+    lead = rng.choice([*right * 9, *(
+        f"s3://{BUCKET}", f"S3://{BUCKET}/", f"s3a://{BUCKET}/", f"s3://{BUCKET}//",
+        f"s3:///{BUCKET}/", f"s3://x@{BUCKET}/", f"s3://{BUCKET}.s3.amazonaws.com/",
+        "s3://elsewhere/", f"{BUCKET}/", f"arn:aws:s3:::{BUCKET}/",
+        f"https://{BUCKET}.s3.amazonaws.com/", "./", "/", "/mnt/")])
+    before, after = (rng.choice(["", "", "", "", rng.choice(SPACES)]) for _ in range(2))
+    return f"{before}{lead}{key}{after}"
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("seed", range(4))
+def test_the_files_that_are_checked_are_the_files_that_are_used(
+    world, tmp_path, monkeypatch, method, seed,
+):
+    """For any way to write an entry: what the ownership check looked at, what is downloaded,
+    what the role may read and what a Harness is told to load are the same files. The later
+    steps get the entry as it was sent, as if nothing had stopped it."""
+    import random
+
+    for n, key in enumerate(OWNED[MINE][:1] + OWNED[OTHER][:1] + OWNED[MINE][2:]):
+        owner = MINE if key == "skills/mine-a/" else OTHER if key == "skills/their-a/" else None
+        world.skill_record(f"rec-{n}", key.split("/")[1], owner, path=key)
+    for prefix in (*OWNED[MINE], *OWNED[OTHER], "builds/x/", "skills/mine-a-two/",
+                   "skills/their-a/deeper/", "agent-skills/bb22/", "MINE-A/"):
+        world.s3.put(f"{prefix}SKILL.md")
+    db = SessionLocal()
+    for project, keys in OWNED.items():
+        skill_paths.remember(db, DEFAULT_WORKSPACE_ID, project, keys, "upload")
+    db.commit()
+    ctx = context_for_workspace(DEFAULT_WORKSPACE_ID)
+    looked: list[str] = []
+    real = skill_paths.registry_verdict
+    monkeypatch.setattr(skill_paths, "registry_verdict", lambda db, ws, files, pid: (
+        looked.append(files.prefix), real(db, ws, files, pid))[1])
+    from app.deployer import harness as harness_method
+
+    every = {p for keys in OWNED.values() for p in keys}
+    rng = random.Random(f"{method}-{seed}")
+    seen = {"used": 0, "refused": 0, "theirs": 0}
+    for _ in range(500):
+        sent = [_random_entry(rng) for _ in range(rng.choice([1, 1, 2]))]
+        given = SimpleNamespace(method=method, skills=sent)
+        looked.clear()
+        world.s3.downloaded.clear()
+        accepted = refused = None
+        with project_context(MINE):
+            try:
+                accepted = skill_paths.check(db, ctx, given)
+            except AppError as exc:
+                refused = exc.code
+        checked = set(looked)
+        zip_method.bundle_spec_skills_into(given, tmp_path, lambda m: None, ctx)
+        downloaded = {p for key in world.s3.downloaded for p in every if key.startswith(p)}
+        assert len(world.s3.downloaded) == sum(len(world.s3.keys(p)) for p in downloaded), sent
+        try:
+            policy = agent_iam.policy_document(
+                AgentSpec(**spec("mine", [], method)).model_copy(update={"skills": sent}), CTX)
+        except AppError as exc:
+            assert exc.code == refused == "agent.skill_path_invalid", sent
+            granted = None
+        else:
+            granted = {r.removeprefix(f"arn:aws:s3:::{BUCKET}/").removesuffix("*")
+                       for s in policy["Statement"] if s.get("Sid") == "SkillBundleObjects"
+                       for r in s["Resource"]}
+        if refused == "agent.skill_path_invalid":
+            seen["refused"] += 1
+            assert granted is None, sent
+            # beside a bad entry a good one may be packaged; for the bad one, nothing is
+            one_by_one: set[str] = set()
+            for entry in sent:
+                one_by_one |= {f.prefix for f in skill_paths.named(
+                    SimpleNamespace(method=method, skills=[entry]), BUCKET,
+                    on_invalid=lambda exc: None)}
+            assert downloaded <= one_by_one, sent
+            continue
+        if refused:  # the check stops at the first Skill the project may not use
+            seen["theirs"] += 1
+            assert checked <= granted and granted - set(OWNED[MINE]), sent
+            continue
+        seen["used"] += 1
+        exists = {p for p in checked if world.s3.keys(p)}
+        assert granted == checked and downloaded == exists, sent
+        assert checked <= set(OWNED[MINE]), sent
+        assert accepted.prefixes == sorted(accepted.prefixes, key=accepted.prefixes.index)
+        loaded = {x["s3"]["uri"] for x in map(harness_method._skill_source, accepted.skills)
+                  if "s3" in x}
+        assert loaded == {f"s3://{BUCKET}/{p}" for p in checked}, sent
+        # and what is stored means the same when it is read again
+        again = skill_paths.named(SimpleNamespace(method=method, skills=accepted.skills), BUCKET)
+        assert [f.prefix for f in again] == accepted.prefixes, sent
+    db.close()
+    assert min(seen["used"], seen["refused"]) >= 50 and seen["theirs"] >= 5, seen
+
+
+def test_random_entries_through_the_routes(world):
+    """The same through the create route and the deploy job: nothing of another project."""
+    import random
+
+    mine = world.skill_record("rec-1", "mine-a", MINE)
+    world.skill_record("rec-2", "their-a", OTHER)
+    world.s3.skill("agent-skills/bb22/up-b/")
+    assert create(world, "warm", [mine]).status_code == 202
+    rng = random.Random(7)
+    answers = set()
+    for n in range(120):
+        sent = _random_entry(rng) if n % 3 else rng.choice(SPACES) + rng.choice(
+            ["skills/their-a/", "skills/their-a", "agent-skills/bb22/up-b/"])
+        world.s3.downloaded.clear()
+        world.iam.policies.clear()
+        res = create(world, f"r{n}", [sent], method=rng.choice(METHODS))
+        answers.add(res.status_code)
+        if res.status_code == 202:
+            pipeline.execute_deploy_job(res.json()["job_id"])
+        read = {*world.s3.downloaded, *(r.split(":::")[1].partition("/")[2]
+                                        for r in world.iam.s3_resources())} - {""}
+        assert all(key.startswith("skills/mine-a/") for key in read), (sent, read)
+    assert answers == {202, 404, 422}
+
+
 # ── the check to run after an upgrade ────────────────────────────────────────
 
 
@@ -876,6 +1199,8 @@ def test_the_check_lists_ids_and_reasons_only(world):
         "copied": seed_agent("copied", MINE, [upload_]),
         "gone": seed_agent("gone", MINE, [gone]),
         "role": seed_agent("role", MINE, []),
+        "spaced": seed_agent("spaced", MINE, ["\u00a0skills/their-skill/"]),
+        "spaced-s3": seed_agent("spaced-s3", MINE, [f"{mine} "]),
         "deleted": seed_agent("deleted", MINE, ["s3://x/*"], status="deleted"),
     }
     backfill()
@@ -895,6 +1220,7 @@ def test_the_check_lists_ids_and_reasons_only(world):
         ids["parent"]: "path_invalid", ids["theirs"]: "other_project",
         ids["upload"]: "shared_upload", ids["copied"]: "shared_upload",
         ids["gone"]: "record_gone", ids["role"]: "role_wildcard",
+        ids["spaced"]: "path_invalid", ids["spaced-s3"]: "path_invalid",
     }
     text = "\n".join(lines)
     assert not any(word in text for word in ("s3://", "notes", "their-skill", BUCKET))

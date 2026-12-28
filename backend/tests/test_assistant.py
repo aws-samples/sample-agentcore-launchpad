@@ -143,7 +143,8 @@ def no_aws_clients(monkeypatch):
     monkeypatch.setattr(aws_clients, "get_session", boom)
     # the Registry's record of the catalog's Skill
     monkeypatch.setattr(registry_console, "skill_records", lambda workspace, name: [
-        (s["record_id"], "APPROVED", s["path"]) for s in CATALOG["skills"] if s["name"] == name])
+        registry_console.SkillRecord(s["record_id"], "APPROVED", s["path"])
+        for s in CATALOG["skills"] if s["name"] == name])
 
 
 class FakeStream:
@@ -1846,7 +1847,9 @@ def test_fetch_catalog_composes_live_identity_from_the_platform_helpers(monkeypa
 
     monkeypatch.setattr(workspace_mod.WorkspaceContext, "client", lambda self, name, **k: S3())
     monkeypatch.setattr(service, "control_client", lambda ws: Control())
-    ws = workspace.__class__(account_id="111122223333", region="us-west-2", resources=RESOURCES)
+    ws = workspace.__class__(account_id="111122223333", region="us-west-2",
+                             resources={**RESOURCES,
+                                        "artifacts_bucket": "launchpad-artifacts-test"})
     cat = service.fetch_catalog(ws)
     gw = next(t for t in cat["tools"] if t["kind"] == "gateway")
     assert gw["outbound_auth"] == OAUTH and gw["gateway_arn"] == GW_ARN

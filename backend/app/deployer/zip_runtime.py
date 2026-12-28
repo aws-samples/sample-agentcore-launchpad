@@ -54,6 +54,7 @@ from app.services.requirements_txt import (
     summarize_resolver_failure,
 )
 from app.services.skill_ingest import SKILL_BUNDLE_MAX_BYTES, SKILL_NAME_RE
+from app.services.skill_paths import SkillFiles
 from app.services.workspace import WorkspaceContext
 from app.templates import agent_context_support
 from app.templates.strands_agent import base_requirements, render_main_py
@@ -235,20 +236,6 @@ def extract_skill_names(code: str) -> list[str]:
     return names
 
 
-def _skill_files(
-    path: str, workspace: WorkspaceContext, log: Callable[[str], None]
-) -> skill_paths.SkillFiles | None:
-    """The one Skill ``path`` names, or None with a log line. The save and the start of the
-    job refuse a bad path; whatever else gets here is not read (`skill_paths`)."""
-    try:
-        files = skill_paths.parse(path, (workspace.resources or {}).get("artifacts_bucket"))
-    except AppError:
-        files = None
-    if files is None:
-        log("a skill path does not name the files of one skill — skipped")
-    return files
-
-
 def _approved_skill_paths(
     workspace: WorkspaceContext, log: Callable[[str], None], project_id: str | None = None
 ) -> dict[str, str]:
@@ -317,7 +304,7 @@ def bundle_skills(
     """Bundle the Skills owned by this artifact into ``pkg_dir/skills/{name}/``.
 
     Studio remains code-reference-driven. Platform-generated zip runtimes use
-    the explicit ``spec.skills`` prefixes selected in the wizard. Converted
+    the Skills ``spec.skills`` names (`skill_paths.named`). Converted
     Harness bundles keep their exported request-time fetcher and therefore do
     not receive a second package-time snapshot. Any Skill issue logs + skips.
     """
@@ -327,9 +314,7 @@ def bundle_skills(
             project_id=project_id,
         )
     if spec.method == "zip_runtime" and spec.code_bundle is None:
-        return bundle_skill_paths_into(
-            spec.skills, pkg_dir, log, workspace, s3_client=s3_client
-        )
+        return bundle_spec_skills_into(spec, pkg_dir, log, workspace, s3_client=s3_client)
     return {"bundled": [], "files": 0, "bytes": 0}
 
 
@@ -352,49 +337,64 @@ def bundle_skills_into(
         return {"bundled": [], "files": 0, "bytes": 0}
     if skill_records is None:
         skill_records = _approved_skill_paths(workspace, log, project_id)
-    pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, SkillFiles]] = []
     for name in names:
         path = skill_records.get(name)
         if not path:
             log(f"skill '{name}' not found in registry — skipped")
             continue
-        pairs.append((name, path))
+        try:
+            files = skill_paths.parse(path, skill_paths.bucket_of(workspace))
+        except AppError:
+            files = None
+        if files is None:
+            log(f"skill '{name}': its record does not name the files of one skill — skipped")
+            continue
+        pairs.append((name, files))
     return _download_named_skills(pairs, dest_parent, log, workspace, s3_client=s3_client)
 
 
-def bundle_skill_paths_into(
-    paths: list[str],
+def bundle_spec_skills_into(
+    spec: AgentSpec,
     dest_parent: Path,
     log: Callable[[str], None],
     workspace: WorkspaceContext,
     *,
     s3_client: Any = None,
 ) -> dict[str, Any]:
-    """``spec.skills`` consumer: download each explicit
-    ``s3://bucket/…/{name}/`` prefix into ``dest_parent/skills/{name}/``. Used by
-    generated zip and container artifacts; no registry lookup, no code parsing, and
-    the same log-and-skip posture as ``bundle_skills_into``."""
-    pairs: list[tuple[str, str]] = []
-    for raw_path in paths:
-        path = raw_path.strip()
-        if not path or (files := _skill_files(path, workspace, log)) is None:
-            continue
-        if SKILL_NAME_RE.fullmatch(files.name) is None:
-            log(f"skill path has invalid name '{files.name}' — skipped")
-            continue
-        pairs.append((files.name, path))
-    return _download_named_skills(pairs, dest_parent, log, workspace, s3_client=s3_client)
+    """``spec.skills`` consumer: download each Skill the spec names into
+    ``dest_parent/skills/{name}/``. Used by generated zip and container artifacts; no
+    registry lookup, no code parsing, and the same log-and-skip posture as
+    ``bundle_skills_into``: the save and the start of the job refuse an entry that names no
+    Skill, and whatever else gets here is not read."""
+    files = skill_paths.named(
+        spec, skill_paths.bucket_of(workspace),
+        on_invalid=lambda exc: log(f"{exc.message} — skipped"))
+    return bundle_skill_files_into(files, dest_parent, log, workspace, s3_client=s3_client)
+
+
+def bundle_skill_files_into(
+    files: list[SkillFiles],
+    dest_parent: Path,
+    log: Callable[[str], None],
+    workspace: WorkspaceContext,
+    *,
+    s3_client: Any = None,
+) -> dict[str, Any]:
+    """Download parsed Skills into ``dest_parent/skills/{name}/``."""
+    return _download_named_skills(
+        [(f.name, f) for f in files], dest_parent, log, workspace, s3_client=s3_client)
 
 
 def _download_named_skills(
-    pairs: list[tuple[str, str]],
+    pairs: list[tuple[str, SkillFiles]],
     dest_parent: Path,
     log: Callable[[str], None],
     workspace: WorkspaceContext,
     *,
     s3_client: Any = None,
 ) -> dict[str, Any]:
-    """Download each (name, s3 prefix uri) into dest_parent/skills/{name}/."""
+    """Download each (directory name, Skill) into dest_parent/skills/{name}/."""
     if not pairs:
         return {"bundled": [], "files": 0, "bytes": 0}
     if s3_client is None:
@@ -403,19 +403,17 @@ def _download_named_skills(
     bundled: list[str] = []
     total_files = 0
     total_bytes = 0
-    for name, path in pairs:
+    bucket = workspace.resources["artifacts_bucket"]
+    for name, source in pairs:
         # the directory name: every caller passes a registry name, but `name` is
         # joined into a path that a failure rmtree()s, so it is checked here too
         if SKILL_NAME_RE.fullmatch(name) is None:
             log(f"skill name '{name[:80]}' is not a valid skill name — skipped")
             continue
-        source = _skill_files(path, workspace, log)
-        if source is None:
-            continue
-        bucket, prefix = workspace.resources["artifacts_bucket"], source.prefix
         dest = dest_parent / "skills" / name
         try:
-            files, size = _download_skill_prefix(s3_client, bucket, prefix, dest, name, log)
+            files, size = _download_skill_prefix(
+                s3_client, bucket, source.prefix, dest, name, log)
         except Exception as exc:  # a bad skill can't sink the whole deploy
             log(f"skill '{name}' download failed ({type(exc).__name__}) — skipped")
             shutil.rmtree(dest, ignore_errors=True)

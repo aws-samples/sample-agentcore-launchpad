@@ -13,14 +13,18 @@ which Skills each project already uses). The service may stay up.
 One line per agent: workspace id, agent id, reasons. No names, no paths.
 
     path_invalid        an entry is not one Skill of this workspace (a parent folder, a
-                        wildcard, another bucket, another feature's files)
+                        wildcard, another bucket, another feature's files, a space or an
+                        invisible character)
     other_project       a Skill the Registry gives to another project only (not listed for an
                         agent an administrator moved with it)
     not_recorded        an uploaded or copied Skill that no record gives to its project
     shared_upload       an upload that agents of several projects use: fine if somebody copied
                         the agent, otherwise look at who uploaded it
     role_wildcard       its role's policy holds a resource wider than one Skill, or another
-                        value with a wildcard or variable that the platform did not write
+                        value with a wildcard or variable that the platform did not write.
+                        Roles of earlier versions can be listed for an entry that is fine, such
+                        as a local directory or a path ending in SKILL.md: deploy the agent
+                        again
     record_gone         only a note: the Registry has no live record of the Skill any more;
                         its files stay while an agent uses them
     registry_unreadable / role_unreadable    could not be checked: run it again
@@ -44,11 +48,11 @@ from typing import Any
 from sqlalchemy import event, inspect, select
 
 from app.core.db import SessionLocal, engine
-from app.core.errors import AppError, is_not_found
+from app.core.errors import is_not_found
 from app.core.iam_literals import is_iam_literal
 from app.core.project_scope import project_context
 from app.models.ledger import Agent
-from app.models.skill_path import MOVED, SkillPath
+from app.models.skill_path import SkillPath
 from app.services import agent_iam, skill_paths
 from app.services.agentcore.filesystem_kinds import SOURCE_SID_VAR
 from app.services.runtime_discovery import DISCOVERED_METHOD
@@ -76,37 +80,29 @@ def skill_reasons(
     db: Any, workspace: WorkspaceContext, agent: Agent, *, ask_registry: bool,
     upload_projects: dict[tuple[str, str], set[str]],
 ) -> set[str]:
-    bucket = (workspace.resources or {}).get("artifacts_bucket")
     known = skill_paths.known_prefixes(db, workspace.id, agent.project_id)
-    moved = skill_paths.known_prefixes(db, workspace.id, agent.project_id, source=MOVED)
-    foreign = skill_paths.foreign_record_ids(db, workspace.id, agent.project_id)
     reasons: set[str] = set()
-    spec = agent.spec or {}
-    for path in spec.get("skills") or []:
-        try:
-            found = skill_paths.named({**spec, "skills": [path]}, bucket)
-        except AppError:
-            reasons.add("path_invalid")
-            continue
-        for files in found:
-            if files.kind in ("registry", "system"):
-                if not ask_registry or files.prefix in moved:
-                    continue
-                try:
-                    verdict = skill_paths.registry_verdict(workspace, files, foreign)
-                except Exception:  # noqa: BLE001 — reported, never raised
-                    reasons.add("registry_unreadable")
-                    continue
-                if verdict is not True:
-                    reasons.add("record_gone" if verdict is None else "other_project")
-                if verdict is None and files.prefix not in known:
-                    reasons.add("not_recorded")
+    files = skill_paths.named(agent.spec or {}, skill_paths.bucket_of(workspace),
+                              on_invalid=lambda exc: reasons.add("path_invalid"))
+    for item in files:
+        if item.kind in ("registry", "system"):
+            if not ask_registry:
                 continue
-            if files.prefix not in known:
+            try:
+                verdict = skill_paths.registry_verdict(db, workspace, item, agent.project_id)
+            except Exception:  # noqa: BLE001 — reported, never raised
+                reasons.add("registry_unreadable")
+                continue
+            if verdict is not True:
+                reasons.add("record_gone" if verdict is None else "other_project")
+            if verdict is None and item.prefix not in known:
                 reasons.add("not_recorded")
-            if files.kind == "upload" and \
-                    len(upload_projects.get((workspace.id, files.prefix), ())) > 1:
-                reasons.add("shared_upload")
+            continue
+        if item.prefix not in known:
+            reasons.add("not_recorded")
+        if item.kind == "upload" and \
+                len(upload_projects.get((workspace.id, item.prefix), ())) > 1:
+            reasons.add("shared_upload")
     return reasons
 
 

@@ -703,7 +703,8 @@ def policy_document(
     # scoped_actor). A spec that pins its own memory (spec.memory.memory_id) gets
     # the grant scoped to that memory instead.
     if spec.memory.short_term or spec.memory.long_term:
-        selected_memory = iam_literal(spec.memory.memory_id or ctx.memory_id, "memory_id")
+        selected_memory = iam_literal(
+            spec.memory.memory_id or ctx.memory_id or "", "memory_id")
         memory_resource = (
             f"arn:{ctx.partition}:bedrock-agentcore:{ctx.region}:{ctx.account_id}:memory/{selected_memory}"
             if selected_memory else "*"

@@ -919,12 +919,12 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 
 | 错误码 | 状态码 | 何时返回 |
 |---|---|---|
-| `agent.skill_path_invalid` | 422 | 不是本工作区的一个技能：上级目录、通配符、`..`、别的存储桶，或其他功能的文件 |
+| `agent.skill_path_invalid` | 422 | 不是本工作区的一个技能：上级目录、通配符、`..`、别的存储桶、其他功能的文件，或含有不该出现在路径里的字符（空格、不可见字符） |
 | `agent.skill_not_found` | 404 | 技能不存在，或属于没有共享给本项目的其他项目 |
 | `agent.skill_other_project` | 409 | 本项目的 Agent 已带有该技能，而 Registry 中它属于其他项目。`detail: {skill}`。移除该条目，或上传一份副本；正在运行的版本不受影响 |
 | `agent.iam_value_invalid` | 422 | spec 中另一个会写入角色策略的值含有 `*`、`?` 或 `${`；由部署作业报告 |
 
-不是 `s3://` 地址的条目表示 Agent 自己文件系统中的目录，不会带来任何权限。
+保存的设置中，每个条目都是同一种写法：`s3://<bucket>/<prefix>/`。对 Harness 来说，不是 `s3://` 地址的条目表示 Agent 自己文件系统中的目录，不会带来任何权限；用它创建其他类型的 Agent 返回 `422 agent.skill_path_invalid`。
 
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
@@ -2121,7 +2121,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `GET` | `/api/traces/{session_id}?lookback_hours=` | member | project | 会话的 span 链路。在绑定多个项目的 Workspace 中，只能读取当前项目的对话会话（否则 `404 trace.not_found`） |
 | `GET` | `/api/registry/records/search?q=&search_type=&type=` | member | project | `{records[…], search_type, requested_search_type, truncated}`：注册中心检索（`search_type` 默认 `HYBRID`，可选 `SEMANTIC` / `KEYWORD`；`type` 为 `A2A` / `MCP` / `AGENT_SKILLS` 时在服务端筛选，未知类型 → `422 registry.bad_type`）；翻页最多取 100 条；`search_type` 为实际使用的排序方式（不支持语义检索的区域为 KEYWORD）；项目外 Agent 的 A2A 记录被去掉 |
 | `GET` | `/api/registry/attachables?refresh=` | member | project | 创建向导可挂载的已批准 MCP 服务器与技能，按 Workspace 缓存 60 秒 |
-| `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required`；URL 含 `***@` 时返回 `422 registry.hidden_credentials`。响应里 URL 的用户名和密码显示为 `https://***@…` |
+| `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required`；`409 registry.name_exists`，或在其他项目以前同名技能的文件还在时返回 `registry.skill_files_exist`；URL 含 `***@` 时返回 `422 registry.hidden_credentials`。响应里 URL 的用户名和密码显示为 `https://***@…` |
 | `PUT` | `/api/registry/records/{record_id}` | `infra` | project | `{description, url, skill_md, staging_id, index}` 中任意项 → 记录。改内容会递增记录版本；DEPRECATED、A2A 与系统托管的记录不可编辑。`400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`，`410 registry.staging_expired` |
 | `DELETE` | `/api/registry/records/{record_id}` | `infra` | project | `{deleted: true, record_id, files}`。id 不对应任何记录时返回 `404 registry.record_not_found`（先读取记录：`DeleteRegistryRecord` 对这种 id 本身不报错）。对 Skill，`files` = `{status, prefix?, agents?}`：平台写入的 `skills/<name>/` 对象会被删除（`deleted`），除非仍有东西在读取它们：本 hub 中存活的 Agent（`kept_in_use`，见 `agents`），或本 AWS 账号与区域内任何最新配置或端点所用版本挂载了该前缀的 Harness（`kept_in_use`，见 `harnesses`；共用账号的 hub 共用同一个桶；在有限并发下执行 ListHarnesses + GetHarness），或另一条同名记录共用这个前缀（`kept_shared`）；Harness 查询失败（权限不足、限流）时文件保留（`kept_unverified`，见 `reason`）；bundle 不是平台写入的为 `not_platform`，清理失败为 `failed`（两种情况下记录都已删除）。其他类型的记录为 `null` |
 | `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → 记录：重新获取 git 或 URL 来源的技能并递增版本。`400 registry.not_reimportable`，`422 registry.skill_invalid` / `registry.source_credentials_removed`（URL 需要密码，而密码不会保存），`503 registry.git_proxy_invalid` |

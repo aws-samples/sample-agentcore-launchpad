@@ -5,6 +5,7 @@ import io
 import json
 import os
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,9 @@ class FakeS3:
     def upload_fileobj(self, file: Any, bucket: str, key: str) -> None:
         self.objects[(bucket, key)] = file.read()
 
+    def delete_object(self, Bucket: str, Key: str) -> None:
+        self.objects.pop((Bucket, Key), None)
+
     def upload_file(self, path: str, bucket: str, key: str, **_: Any) -> None:
         self.objects[(bucket, key)] = Path(path).read_bytes()
 
@@ -118,10 +122,11 @@ class FakeRegistry:
     def __init__(self) -> None:
         self.records: dict[str, dict[str, Any]] = {}
 
-    def add(self, record_id: str, name: str, path: str, status: str = "APPROVED") -> None:
+    def add(self, record_id: str, name: str, path: str, status: str = "APPROVED",
+            created: datetime = datetime(2026, 1, 1, tzinfo=UTC)) -> None:
         self.records[record_id] = {
             "recordId": record_id, "name": name, "recordType": "SKILL", "status": status,
-            "recordVersion": "1.0.0",
+            "recordVersion": "1.0.0", "createdAt": created,
             "descriptors": reg.to_ga_descriptors("AGENT_SKILLS", reg.build_skills_descriptors(
                 skill_md="x", definition={"name": name, "path": path, "description": "d"})),
         }
@@ -133,6 +138,13 @@ class FakeRegistry:
             rows = [r for r in rows if r[field] in f["values"]]
         return {"registryRecords": [
             {k: v for k, v in r.items() if k != "descriptors"} for r in rows]}
+
+    def create_registry_record(self, name: str, descriptors: Any, **_: Any) -> dict[str, Any]:
+        record_id = f"rec-new-{len(self.records)}"
+        self.add(record_id, name, "", "DRAFT", datetime.now(UTC))
+        self.records[record_id]["descriptors"] = descriptors
+        return {"recordArn": f"arn:aws:agent-registry:us-west-2:1:registry/r/record/{record_id}",
+                "status": "CREATING"}
 
     def get_registry_record(self, recordId: str, **_: Any) -> dict[str, Any]:
         found = self.records.get(recordId.rsplit("/", 1)[-1])

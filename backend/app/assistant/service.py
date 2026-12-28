@@ -561,17 +561,19 @@ def _short(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {str(exc)[:200]}"
 
 
-def skill_source_prefix(path: str) -> str:
-    """``s3://bucket/dir/`` — the exact directory the Harness loads for this source
-    (same normalization as the deployer: a legacy ``…/SKILL.md`` means its parent)."""
-    prefix = path.removesuffix("SKILL.md")
-    return prefix if prefix.endswith("/") else prefix + "/"
+def _skill_files(workspace: WorkspaceContext, path: str) -> skill_paths.SkillFiles:
+    files = skill_paths.parse(path, skill_paths.bucket_of(workspace))
+    if files is None:
+        raise ValueError(f"{path!a} is not a Skill of this workspace")
+    return files
 
 
-def read_skill_bytes(workspace: WorkspaceContext, source_prefix: str) -> dict[str, bytes]:
-    """Every object under the normalized directory, ``relative key → bytes``. Bounded by
-    the platform skill bundle cap; raises ``ValueError`` when it is exceeded."""
-    bucket, _, prefix = source_prefix[5:].partition("/")
+def read_skill_bytes(
+    workspace: WorkspaceContext, files_of: skill_paths.SkillFiles,
+) -> dict[str, bytes]:
+    """Every object of one Skill, ``relative key → bytes``. Bounded by the platform skill
+    bundle cap; raises ``ValueError`` when it is exceeded."""
+    bucket, prefix = workspace.resources["artifacts_bucket"], files_of.prefix
     s3 = workspace.client("s3")
     files: dict[str, bytes] = {}
     total = 0
@@ -585,7 +587,7 @@ def read_skill_bytes(workspace: WorkspaceContext, source_prefix: str) -> dict[st
             body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
             total += len(body)
             if total > SKILL_BUNDLE_MAX_BYTES:
-                raise ValueError(f"skill bundle under {source_prefix} exceeds the size cap")
+                raise ValueError(f"skill bundle under {prefix} exceeds the size cap")
             files[key[len(prefix):]] = body
         if not page.get("IsTruncated"):
             break
@@ -604,16 +606,15 @@ def bytes_digest(files: dict[str, bytes]) -> str:
 
 
 def skill_content_snapshot(workspace: WorkspaceContext, path: str) -> dict[str, Any] | None:
-    """Identity of a skill bundle's CURRENT content: the normalized source directory
-    and the sha256 of every loaded object's real bytes. ``None`` when unreadable/empty."""
-    if not path.startswith("s3://"):
-        return None
-    prefix = skill_source_prefix(path)
-    files = read_skill_bytes(workspace, prefix)
+    """Identity of a skill bundle's CURRENT content: its directory and the sha256 of every
+    loaded object's real bytes. ``None`` when it is empty; ``AppError`` / ``ValueError``
+    when ``path`` names no Skill of the workspace."""
+    source = _skill_files(workspace, path)
+    files = read_skill_bytes(workspace, source)
     if not files:
         return None
     return {
-        "source_prefix": prefix,
+        "source_prefix": source.uri(workspace.resources["artifacts_bucket"]),
         "content_digest": bytes_digest(files),
         "object_count": len(files),
         "total_bytes": sum(len(b) for b in files.values()),
@@ -637,7 +638,10 @@ def publish_skill_copy(workspace: WorkspaceContext, pinned: dict[str, Any]) -> s
     bucket = (workspace.resources or {}).get("artifacts_bucket")
     if not bucket:
         raise RuntimeError("workspace has no artifacts_bucket to publish the reviewed skill copy")
-    files = read_skill_bytes(workspace, pinned["source_prefix"])
+    source = _skill_files(workspace, pinned["source_prefix"])
+    if source != _skill_files(workspace, pinned["path"]):  # what was checked is what is copied
+        raise RuntimeError("the reviewed Skill and its source are not the same — refusing")
+    files = read_skill_bytes(workspace, source)
     digest = bytes_digest(files) if files else None
     if not files or digest != pinned.get("content_digest"):
         raise RuntimeError(
@@ -665,7 +669,7 @@ def publish_skill_copy(workspace: WorkspaceContext, pinned: dict[str, Any]) -> s
 
 
 def verify_skill_copy(workspace: WorkspaceContext, copy_uri: str, pinned: dict[str, Any]) -> None:
-    files = read_skill_bytes(workspace, copy_uri)
+    files = read_skill_bytes(workspace, _skill_files(workspace, copy_uri))
     if not files or bytes_digest(files) != pinned.get("content_digest"):
         raise RuntimeError(f"immutable skill copy {copy_uri} does not match the reviewed digest")
 
@@ -824,7 +828,7 @@ def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
             snapshot = None
             try:
                 snapshot = skill_content_snapshot(workspace, skill["path"])
-            except (ClientError, KeyError, ValueError) as exc:
+            except (AppError, ClientError, KeyError, ValueError) as exc:
                 warnings.append(f"skill '{skill['name']}' content unreadable: {_short(exc)}")
             skills.append({
                 "key": skill["name"],
@@ -3043,7 +3047,8 @@ def approve_proposal(
             db, row.id, current_project(), spec.model_dump(mode="json"), creating=True)
         storage_mounts.assert_preflight(db, workspace, stored, current_project())
         spec = AgentSpec.model_validate(stored)
-    skill_files = skill_paths.check(db, workspace, spec)
+    checked = skill_paths.check(db, workspace, spec)
+    spec = spec.model_copy(update={"skills": checked.skills})
     # 4. ONE short write transaction: lock → recheck principal/workspace → re-read
     #    revision → name claim → revision claim → agent + deployment + job → commit
     _lock_conversation(db, conversation_id)
@@ -3103,7 +3108,7 @@ def approve_proposal(
 
         project_quotas.assert_capacity(db, current_project(), "max_agents")  # §11.3
         db.add(agent)
-        skill_paths.remember(db, fresh_row.id, agent.project_id, skill_files)
+        skill_paths.remember(db, fresh_row.id, agent.project_id, checked.prefixes)
         db.flush()
         project_quotas.recheck_after_insert(db, agent.project_id, "max_agents")
         agent_names.claim_agent_name(  # 409 → rollback; names the holder only if visible

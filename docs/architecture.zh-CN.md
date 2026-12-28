@@ -2686,10 +2686,14 @@ Agent 能看到什么由 COA 的逐用户授权决定。
 
 **spec 里的技能只是一个待查的名字，不是可以直接读取的位置。** `spec.skills` 存的是 S3 前缀：后端用自己的凭证打包其中的内容（zip、容器），Agent 的角色也能读取它们（Harness、转换得到的 Runtime）。`services/skill_paths.py` 回答两个问题：
 
-- *它是不是本工作区的一个技能？* `parse` 只接受平台自己在工作区产物存储桶中写入的格式：`skills/<name>/`、`agent-skills/<upload>/<name>/`、`system-skills/<name>/<release>/`、`assistant-skills/<digest>/`。上级目录、通配符、`..`、别的存储桶或其他功能的前缀返回 `422 agent.skill_path_invalid`。
-- *本项目能不能用？* `skills/` 与 `system-skills/` 由 Registry 决定，规则与它自己的列表相同：本项目的记录、共享给本项目的记录，或没有归属的记录。上传的技能和审批后的副本属于 `skill_paths` 表中登记的项目；记录被删除之后，或管理员把 Agent 移到别的项目之后，技能也靠这张表继续可用。其余一律返回 `404 agent.skill_not_found`，与技能不存在时的回答相同。如果本项目的 Agent 已带有某个技能、而它现在属于其他项目，则会明确告知：`409 agent.skill_other_project`。
+- *它是不是本工作区的一个技能？* `parse` 只接受平台自己在工作区产物存储桶中写入的格式：`skills/<name>/`、`agent-skills/<upload>/<name>/`、`system-skills/<name>/<release>/`、`assistant-skills/<digest>/`。上级目录、通配符、`..`、别的存储桶或其他功能的前缀返回 `422 agent.skill_path_invalid`；含有少数 ASCII 字符以外的任何字符也一样，包括空格、不可见字符和编码后的字符。
+- *本项目能不能用？* `skills/` 与 `system-skills/` 由 Registry 决定，规则与它自己的列表相同：本项目的记录、共享给本项目的记录，或没有归属且已批准的记录。上传的技能和审批后的副本属于 `skill_paths` 表中登记的项目；记录被删除之后，或管理员把 Agent 移到别的项目之后，技能也靠这张表继续可用。其余一律返回 `404 agent.skill_not_found`，与技能不存在时的回答相同。如果本项目的 Agent 已带有某个技能、而它现在属于其他项目，则会明确告知：`409 agent.skill_other_project`。
 
-`check` 在创建、重新发布、回滚、转换、启动金丝雀、实验晋级、架构助手审批、资源映射以及发布的 resolve 阶段运行。`require_known` 在每个部署作业的第一个阶段之前运行，与由谁启动无关。打包和 `agent_iam.policy_document` 会再次调用 `parse`，因此策略要么只包含这些前缀，要么不写入。金丝雀回滚从不会被拒绝：有问题的条目不打进包里。升级时会根据 Agent 已在使用的技能填充一次该表。
+每个条目只解析一次。`parse` 把它变成 `SkillFiles`，归属检查、下载和策略都使用这个对象；设置里保存的也是解析后的条目。解析前后都没有步骤会去空格、解码或补全条目。
+
+技能名可以被重新注册，因此归属跟着文件走，而不只看名字。如果目录里还有其他项目的文件，就不能注册到该目录（`409 registry.skill_files_exist`）；空目录视为全新的技能，之前使用者的登记会被清除。被移动的 Agent 保留的是移动时的那条记录，而不是之后同名的记录。
+
+`check` 在创建、重新发布、回滚、转换、启动金丝雀、实验晋级、隔离迁移、架构助手审批、资源映射以及发布的 resolve 阶段运行。`require_known` 在每个部署作业的第一个阶段之前运行，与由谁启动无关。角色策略要么只包含解析得到的前缀，要么不写入。金丝雀回滚从不会被拒绝：有问题的条目不打进包里。升级时会根据 Agent 已在使用的技能填充一次该表。
 
 **角色策略中的取值都是字面量。** 策略从 spec 或请求中取用的每个值（模型、记忆、镜像仓库、挂载、知识库存储桶）都经过 `core/iam_literals.iam_literal`，含有 `*`、`?` 或 `${` 时拒绝。策略里的通配符都是平台自己写的，跟在这些值后面。
 
