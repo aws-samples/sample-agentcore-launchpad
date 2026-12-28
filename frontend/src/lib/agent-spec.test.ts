@@ -412,6 +412,24 @@ describe("BYO mounts on every method (storage-mounts §3)", () => {
   });
 });
 
+describe("long-term memory in the form", () => {
+  it("is off in a new form and sent when the member turns it on", () => {
+    for (const method of ["harness", "zip_runtime", "container"] as const) {
+      const form = { ...emptyAgentForm(method), name: "mem-a", systemPrompt: "hi" };
+      expect(buildAgentSpec(form, CATALOGS).memory).toEqual({ short_term: true, long_term: false });
+      expect(buildAgentSpec({ ...form, longTerm: true }, CATALOGS).memory).toEqual({ short_term: true, long_term: true });
+    }
+  });
+
+  it("keeps what a stored agent has, and reads a spec without the field as on", () => {
+    const stored = (memory?: object) => formFromStoredSpec("harness", "h1", { model_id: "m", memory }).form.longTerm;
+    expect(stored({ short_term: true, long_term: true })).toBe(true);
+    expect(stored({ short_term: true, long_term: false })).toBe(false);
+    expect(stored({ short_term: true })).toBe(true);
+    expect(stored()).toBe(true);
+  });
+});
+
 describe("session storage and the S3 output folder are independent (task 11-27-session-fs-both)", () => {
   const base = { ...emptyAgentForm("zip_runtime"), name: "out-a", systemPrompt: "hi" };
   const both = { ...base, outputsFs: true };
