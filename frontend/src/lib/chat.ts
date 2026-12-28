@@ -13,6 +13,7 @@ import {
   responseMessage,
   sendJson,
 } from "./api";
+import { parseTimestamp } from "./timestamps";
 
 /**
  * A chat stream frame's payload; a `heartbeat` carries the turn's elapsed time.
@@ -131,6 +132,34 @@ export function agentMemoryState(agent: AgentInfo | undefined): AgentMemoryState
   const memory = agent.spec.memory as { short_term?: boolean; long_term?: boolean } | undefined;
   if (!memory) return "agent-defined";
   return memory.short_term || memory.long_term ? "on" : "off";
+}
+
+/** How long an idle AgentCore Runtime session lives by default (`idleRuntimeSessionTimeout`
+ *  900 s); Launchpad does not change it for a Harness. */
+export const RUNTIME_IDLE_MS = 15 * 60 * 1000;
+
+/** A Harness deployed without AgentCore Memory: it knows a conversation only while its
+ *  Runtime session lives. */
+export function memoryIsSessionOnly(agent: AgentInfo | undefined): boolean {
+  return agent?.method === "harness" && agentMemoryState(agent) === "off";
+}
+
+/** Whether such an agent has forgotten the open conversation: its last message is older
+ *  than the idle time. Turns true by itself while the page stays open. */
+export function useForgotten(agent: AgentInfo | undefined, lastAt: number | null): boolean {
+  const applies = memoryIsSessionOnly(agent) && lastAt !== null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!applies) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, lastAt + RUNTIME_IDLE_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [applies, lastAt]);
+  return applies && now >= lastAt + RUNTIME_IDLE_MS;
+}
+
+/** When a restored conversation was last written to (epoch ms). */
+export function lastMessageAt(rows: Pick<ChatHistoryMessage, "at">[]): number | null {
+  return parseTimestamp(rows[rows.length - 1]?.at)?.getTime() ?? null;
 }
 
 /** Agents the chat console can talk to: active and invoke-eligible. */

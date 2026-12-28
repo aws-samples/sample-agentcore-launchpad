@@ -40,7 +40,7 @@ def _dual_read(workspace: WorkspaceContext, memory_id: str | None):
     return project_memory.dual_read(workspace)
 
 
-def _not_found(exc: Exception) -> bool:
+def is_not_found(exc: Exception) -> bool:
     code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
     return code == "ResourceNotFoundException"
 
@@ -247,7 +247,7 @@ def list_events(
     try:
         events = read(_memory_id(workspace))
     except Exception as exc:
-        if not _not_found(exc):
+        if not is_not_found(exc):
             raise
         events = []
     return events or read(legacy.memory_id)

@@ -32,6 +32,7 @@ from app.deployer.pipeline import (
 )
 from app.models.ledger import Agent, Job, ManagedMemory
 from app.services import observability as obs
+from app.services.snapshots import record_snapshot
 from app.services.workspace import WorkspaceContext
 
 from .conftest import set_default_resources
@@ -47,6 +48,7 @@ class StatusControl(StubControl):
     def __init__(self, statuses=None, **kw):
         super().__init__(**kw)
         self.statuses = statuses or {}
+        self.strategies: dict[str, list[dict]] = {}
 
     def get_memory(self, **kw):
         mem_id = kw["memoryId"]
@@ -54,7 +56,8 @@ class StatusControl(StubControl):
             "get_memory",
             kw,
             {"memory": {"id": mem_id, "arn": f"arn:mem:{mem_id}",
-                        "status": self.statuses.get(mem_id, "ACTIVE")}},
+                        "status": self.statuses.get(mem_id, "ACTIVE"),
+                        "strategies": self.strategies.get(mem_id, [])}},
         )
 
 
@@ -248,6 +251,103 @@ def test_create_accepts_a_managed_active_memory_and_the_default(client, control,
     res = client.post("/api/agents", json=pinned_spec("default-pin", MEM_ID))
     assert res.status_code == 202
     assert len(launched) == 2
+
+
+LONG_TERM_OFF = {"short_term": True, "long_term": False}
+
+
+@pytest.fixture
+def extracting(control):
+    """``OWNED`` is managed and carries a long-term strategy."""
+    manage(OWNED)
+    control.strategies[OWNED] = [{"strategyId": "s1", "type": "USER_PREFERENCE"}]
+    return OWNED
+
+
+def _stored_agent(name: str, memory: dict) -> str:
+    db = SessionLocal()
+    row = Agent(workspace_id=DEFAULT_WORKSPACE_ID, name=name, method="harness", status="active",
+                resource_id=f"{name}-1", spec={**pinned_spec(name, OWNED), "memory": memory})
+    db.add(row)
+    db.commit()
+    agent_id = row.id
+    db.close()
+    return agent_id
+
+
+@pytest.mark.parametrize("memory", [LONG_TERM_OFF, {}])  # an omitted flag reads as off
+def test_create_refuses_a_pin_that_extracts_with_long_term_off(
+    client, control, launched, extracting, memory
+):
+    body = {**pinned_spec("ltm-off", OWNED), "memory": {**memory, "memory_id": OWNED}}
+    res = client.post("/api/agents", json=body)
+    assert res.status_code == 422, res.text
+    assert res.json()["code"] == "agent.memory_extracts_long_term"
+    assert '"memory": {"long_term": true}' in res.json()["message"]
+    assert launched == []
+
+
+def test_create_keeps_a_pin_that_extracts_with_long_term_on(client, control, launched, extracting):
+    body = {**pinned_spec("ltm-on", OWNED), "memory": {"long_term": True, "memory_id": OWNED}}
+    assert client.post("/api/agents", json=body).status_code == 202
+
+
+def test_create_keeps_a_session_only_pin_with_long_term_off(client, control, launched):
+    manage(OWNED)  # no strategies: nothing is extracted from it
+    res = client.post("/api/agents", json={
+        **pinned_spec("ltm-session", OWNED), "memory": {**LONG_TERM_OFF, "memory_id": OWNED}})
+    assert res.status_code == 202, res.text
+    assert res.json()["agent"]["spec"]["memory"] == {**LONG_TERM_OFF, "memory_id": OWNED}
+
+
+def test_a_runtime_agent_may_pin_a_memory_that_extracts(client, control, launched, extracting):
+    """Its generated code writes every event with ``extractionMode=SKIP``."""
+    res = client.post("/api/agents", json={
+        **pinned_spec("ltm-zip", OWNED), "method": "zip_runtime",
+        "memory": {**LONG_TERM_OFF, "memory_id": OWNED}})
+    assert res.status_code == 202, res.text
+
+
+def test_redeploy_refuses_and_rollback_keeps_a_pin_that_extracts(
+    client, control, launched, extracting
+):
+    old = {**LONG_TERM_OFF, "memory_id": OWNED}
+    agent_id = _stored_agent("ltm-old", old)
+    body = {**pinned_spec("ltm-old", OWNED), "memory": old}
+    res = client.post(f"/api/agents/{agent_id}/redeploy", json=body)
+    assert (res.status_code, res.json()["code"]) == (422, "agent.memory_extracts_long_term")
+
+    db = SessionLocal()
+    seq = record_snapshot(db, db.get(Agent, agent_id)).seq
+    db.commit()
+    db.close()
+    res = client.post(f"/api/agents/{agent_id}/snapshots/{seq}/rollback")
+    assert res.status_code == 202, res.text
+    assert res.json()["agent"]["spec"]["memory"] == old
+    assert launched == [res.json()["job_id"]]
+
+
+def test_deploy_job_logs_that_a_pin_still_extracts(client, control, extracting):
+    register_method(
+        "fake_extracting", {s: (lambda ctx, agent: StageResult()) for s in STAGE_ORDER})
+    db = SessionLocal()
+    agent = Agent(
+        workspace_id=DEFAULT_WORKSPACE_ID, name="ltm-log", method="fake_extracting",
+        status="deploying",
+        # a converted agent: exported Harness code writes the events
+        spec={"name": "ltm-log", "code_bundle": {"main.py": ""},
+              "memory": {**LONG_TERM_OFF, "memory_id": OWNED}},
+    )
+    db.add(agent)
+    db.flush()
+    _, job = create_deployment(db, agent)
+    job_id = job.id
+    db.close()
+    execute_deploy_job(job_id)
+    db = SessionLocal()
+    log = db.get(Job, job_id).log
+    db.close()
+    assert "long-term records are still extracted" in log
 
 
 def test_redeploy_refuses_a_foreign_pin_and_keeps_the_stored_spec(client, control, launched):

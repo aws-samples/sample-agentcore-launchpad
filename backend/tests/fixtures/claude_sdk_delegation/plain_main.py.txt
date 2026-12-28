@@ -129,6 +129,19 @@ def _bounded_context(sections: list[str]) -> str:
     return f"{text[: MAX_MEMORY_CONTEXT_CHARS - 3].rstrip()}..."
 
 
+def _memory_session() -> boto3.Session:
+    """The boto3 session this agent's Memory clients come from. With long-term memory
+    off, every event is written with ``extractionMode=SKIP``: it stays in the
+    conversation's short-term history, and no long-term record is extracted from it."""
+    session = boto3.Session(region_name=os.environ.get("AWS_REGION"))
+    if not MEMORY_LONG_TERM:
+        session.events.register(
+            "provide-client-params.bedrock-agentcore.CreateEvent",
+            lambda params, **_: {**params, "extractionMode": "SKIP"},
+        )
+    return session
+
+
 class AgentCoreMemory:
     """Request-local adapter over the non-thread-safe AgentCore memory manager."""
 
@@ -138,6 +151,7 @@ class AgentCoreMemory:
         manager = MemorySessionManager(
             memory_id=memory_id,
             region_name=os.environ.get("AWS_REGION"),
+            boto3_session=_memory_session(),
         )
         self.session = manager.create_memory_session(
             actor_id=actor_id,

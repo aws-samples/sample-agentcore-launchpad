@@ -20,6 +20,7 @@ import {
   filesystemIssues,
   filesystemValid,
   formFromStoredSpec,
+  harnessForgets,
   hasByoMounts,
   networkSpec,
   nfsMountRoutes,
@@ -416,9 +417,33 @@ describe("long-term memory in the form", () => {
   it("is off in a new form and sent when the member turns it on", () => {
     for (const method of ["harness", "zip_runtime", "container"] as const) {
       const form = { ...emptyAgentForm(method), name: "mem-a", systemPrompt: "hi" };
-      expect(buildAgentSpec(form, CATALOGS).memory).toEqual({ short_term: true, long_term: false });
+      // a Harness without long-term memory gets no memory at all (`harnessForgets`)
+      expect(buildAgentSpec(form, CATALOGS).memory).toEqual({ short_term: method !== "harness", long_term: false });
       expect(buildAgentSpec({ ...form, longTerm: true }, CATALOGS).memory).toEqual({ short_term: true, long_term: true });
     }
+  });
+
+  it("keeps a Harness's session memory when it names its own resource", () => {
+    const form = { ...emptyAgentForm("harness"), name: "mem-b", systemPrompt: "hi", memoryId: "session_only-1" };
+    expect(harnessForgets(form)).toBe(false);
+    expect(buildAgentSpec(form, CATALOGS).memory).toEqual({ short_term: true, long_term: false, memory_id: "session_only-1" });
+  });
+
+  it("re-publishes a Harness with what its memory inputs say", () => {
+    const off = { short_term: false, long_term: false, memory_id: null };
+    const republish = (memory: object, change: object = {}) => {
+      const stored = { name: "h1", method: "harness", model_id: "m", system_prompt: "hi", memory };
+      const { form } = formFromStoredSpec("harness", "h1", stored);
+      return republishSpec(buildAgentSpec({ ...form, ...change }, CATALOGS), stored).memory;
+    };
+    expect(republish(off)).toEqual({ short_term: false, long_term: false });
+    expect(republish(off, { longTerm: true })).toEqual({ short_term: true, long_term: true });
+    expect(republish(off, { memoryId: "session_only-1" })).toEqual({ short_term: true, long_term: false, memory_id: "session_only-1" });
+    // deployed before the rule: the next publish runs without the shared memory
+    expect(republish({ ...off, short_term: true })).toEqual({ short_term: false, long_term: false });
+    expect(republish({ short_term: true, long_term: true })).toEqual({ short_term: true, long_term: true });
+    // turned off on purpose while naming a memory: an unrelated edit keeps it off
+    expect(republish({ ...off, memory_id: "m-1" })).toEqual({ short_term: false, long_term: false, memory_id: "m-1" });
   });
 
   it("keeps what a stored agent has, and reads a spec without the field as on", () => {

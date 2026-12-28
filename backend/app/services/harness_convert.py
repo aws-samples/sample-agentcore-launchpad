@@ -40,6 +40,7 @@ from app.schemas.agent import (
     agent_default_model_id,
 )
 from app.schemas.requirements import MAX_RANGE_ENTRIES, is_plain_range, resolve_pins
+from app.services import memory_ownership
 from app.services.workspace import WorkspaceContext
 from app.templates.attachment_support import render_attachment_source
 from app.templates.kb_support import (
@@ -1459,6 +1460,10 @@ def build_conversion_spec(
             f"wired ({key})" if value is not None
             else f"not wired — {key} unset; exported code degrades gracefully"
         )
+    memory = memory_ownership.without_default_memory(
+        {"method": "harness", "memory": source_spec.get("memory") or {}})["memory"]
+    if "memory" in notes and not (memory.get("short_term", True) or memory.get("long_term")):
+        notes["memory"] = "off — the Harness has long-term memory off and no memory of its own"
     ranges = flatten_requirements(grafted, platform)
     return AgentSpec(
         name=new_name,
@@ -1492,6 +1497,6 @@ def build_conversion_spec(
         },
         conversion_notes=notes,
         env=wired,
-        memory=MemoryConfig(**(source_spec.get("memory") or {})),
+        memory=MemoryConfig(**memory),
         knowledge_bases=kb_refs,
     )

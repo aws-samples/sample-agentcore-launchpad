@@ -823,6 +823,14 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 
 **归属。** 账号内可能存在平台从未创建的记忆,因此只有工作区的 bootstrap 记忆,或 `managed_memories` 账本行登记的记忆(由上面的 `POST` 或管理员纳管写入——从不取自客户端请求)才算*已纳管*。其余 id 在任何 AWS 调用之前,所有按 id 的路由都返回 `404 memory.not_managed`;列表仍以 `managed: false` 展示它们。spec 的 `memory.memory_id` 必须已纳管且为 `ACTIVE`:`POST /api/agents`、重新发布与转换会以 `422 agent.memory_not_managed` / `409 agent.memory_not_active` 拒绝,部署作业在任何阶段之前再次校验。对绑定了未纳管 id 的旧 spec,Chat 记忆侧栏返回 `409 agent.memory_not_managed`。
 
+**关闭长期记忆。** `memory.long_term` 默认为 `false`，此时平台不为该智能体读取或写入长期记录。Harness 的对话由 AgentCore 写入，无法跳过抽取，因此 `method: harness` 时：
+
+- 没有 `memory.memory_id`：智能体不挂载记忆，保存的 spec 中 `short_term` 为 `false`；
+- `memory.memory_id` 指向不带长期记忆策略的记忆：照常使用；
+- `memory.memory_id` 指向带长期记忆策略的记忆：创建、重新发布和修改 inbound-auth 返回 `422 agent.memory_extracts_long_term`。请设置 `"memory": {"long_term": true}`，或改用不带策略的记忆。快照回滚不会被拒绝。
+
+已有智能体见 [upgrade.zh-CN.md](upgrade.zh-CN.md#关闭长期记忆后真的不记)。
+
 每条列表路由都接受并返回 `next_token`（AWS 按 100 条分页），并接受 `max_results`（上限 100）——
 不会有任何静默截断。`/records` 与 `/records/search` 的命名空间解析顺序：显式的 `namespace` 优先，
 否则由 `actor_id`（+ 可选的 `strategy_id`）推导。

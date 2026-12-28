@@ -172,8 +172,9 @@ def forget(db: Session, workspace: WorkspaceContext, memory_id: str) -> None:
 
 def require_pinnable(
     db: Session, workspace: WorkspaceContext, memory_id: str, control: Any = None
-) -> None:
-    """An agent spec may pin ``memory_id`` only when it is managed AND ``ACTIVE``.
+) -> dict[str, Any]:
+    """An agent spec may pin ``memory_id`` only when it is managed AND ``ACTIVE``;
+    returns the memory (GetMemory).
 
     Ownership is checked against the ledger first, so a foreign id never reaches
     an AWS call; ``ACTIVE`` is read live (AWS is the source of truth for status).
@@ -187,7 +188,8 @@ def require_pinnable(
             status_code=422,
         )
     control = control or control_client(workspace)
-    status = (control.get_memory(memoryId=memory_id).get("memory") or {}).get("status")
+    memory = control.get_memory(memoryId=memory_id).get("memory") or {}
+    status = memory.get("status")
     if status != "ACTIVE":
         raise AppError(
             "agent.memory_not_active",
@@ -195,16 +197,77 @@ def require_pinnable(
             {"memory_id": memory_id, "status": status},
             status_code=409,
         )
+    return memory
+
+
+def cannot_skip_extraction(spec: dict[str, Any]) -> bool:
+    """The spec turns long-term memory off, but its turns are not written by the
+    platform's own templates (which send ``extractionMode=SKIP``): a Harness's are
+    written by AgentCore, a converted agent's by the exported Harness code."""
+    memory = spec.get("memory") or {}
+    return (
+        (spec.get("method") == "harness" or bool(spec.get("code_bundle")))
+        and bool(memory.get("short_term", True))
+        and not memory.get("long_term")
+    )
+
+
+def with_stored_long_term(spec: dict[str, Any]) -> dict[str, Any]:
+    """A stored spec from before ``memory.long_term`` was recorded, with the flag it means:
+    on, as the console's edit form reads it. (A request always stores the flag, so an API
+    caller that omits it means the schema default, off.)"""
+    memory = spec.get("memory") or {}
+    if "long_term" in memory or memory.get("short_term") is False:
+        return spec
+    return {**spec, "memory": {**memory, "short_term": True, "long_term": True}}
+
+
+def without_default_memory(spec: dict[str, Any]) -> dict[str, Any]:
+    """The spec a deploy stores for a Harness, or an agent converted from one, that has
+    long-term memory off and no memory of its own.
+
+    The default memory extracts long-term records from every turn written to it, and
+    AgentCore offers no way to write a Harness's turns without that. So such an agent
+    runs with AgentCore Memory disabled, stored as both flags off: the request, the role
+    policy and every reader already treat that as "no memory". It then knows a
+    conversation only while its Runtime session lives. Any other spec is returned as is."""
+    if spec_memory_id(spec) or not cannot_skip_extraction(spec):
+        return spec
+    return {**spec, "memory": {**(spec.get("memory") or {}), "short_term": False}}
 
 
 def require_spec_memory(
-    db: Session, workspace: WorkspaceContext, spec: dict[str, Any] | None
-) -> None:
+    db: Session,
+    workspace: WorkspaceContext,
+    spec: dict[str, Any] | None,
+    *,
+    allow_extraction: bool = False,
+) -> bool:
     """Validate the memory a spec (raw ledger JSON or ``model_dump()``) pins, if any.
-    A spec that pins none lands on the bootstrap memory and needs no check."""
+    A spec that pins none needs no check (``without_default_memory``).
+
+    A pinned memory with long-term strategies extracts records from every turn. When
+    the spec turns long-term memory off and its turns cannot be written with
+    ``extractionMode=SKIP`` (``cannot_skip_extraction``), the pin is refused, or with
+    ``allow_extraction`` (a rollback, a deploy job that already started) reported:
+    ``True`` means long-term records are still extracted."""
     memory_id = spec_memory_id(spec)
-    if memory_id:
-        require_pinnable(db, workspace, memory_id)
+    if not memory_id:
+        return False
+    memory = require_pinnable(db, workspace, memory_id)
+    if not (memory.get("strategies") and cannot_skip_extraction(spec or {})):
+        return False
+    if not allow_extraction:
+        raise AppError(
+            "agent.memory_extracts_long_term",
+            f"memory '{memory_id}' has long-term strategies, so this agent's turns would "
+            "still be extracted while its long-term memory is off. Set "
+            '"memory": {"long_term": true}, or set "memory.memory_id" to a memory '
+            "without strategies",
+            {"memory_id": memory_id},
+            status_code=422,
+        )
+    return True
 
 
 def readable_spec_memory_id(

@@ -576,6 +576,7 @@ def _stage_provision(run: Run) -> pipeline.StageResult:
             actor=(promotion.reviewed_by if promotion else None) or "promotion",
             note=note,
             commit=False,
+            keep_memory=run.action != ACTION_EXECUTE,
         )
         # one commit: the staged agent, its deploy job and the pointer to both, so a crash
         # cannot leave a job the resumed stage would stage a second time
@@ -942,6 +943,7 @@ def _revert_direct(run: Run, failed_stage: str) -> None:
             actor="promotion-executor",
             note=f"revert after failed promotion {run.promotion_id}",
             commit=False,
+            keep_memory=True,
         )
         db.commit()
         job_id = job.id

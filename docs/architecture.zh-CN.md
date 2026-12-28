@@ -2667,6 +2667,8 @@ Agent 能看到什么由 COA 的逐用户授权决定。
 模块负责控制面读取、actor 解码、命名空间解析与分页,并从 `memory.py` 导入
 `SCOPE_SEP` / `memory_id_or_none`,使分区契约只有一个来源。
 
+**`long_term: false` 时不留下长期记录。** 默认记忆的策略会从写入的每个事件中抽取。平台生成的 Runtime（Strands HTTP 和 A2A、Claude Agent SDK）通过 Memory 会话上的参数钩子（模板中的 `_memory_session`）给每个事件带上 `extractionMode=SKIP`，并跳过长期读取。Harness 的事件由 AgentCore 写入，其 API 没有这个开关。因此，对关闭该标志且没有指定记忆的 Harness，`create_deployment` 会把两个标志都存为关闭（`memory_ownership.without_default_memory`），部署时发送 `memory: {"disabled": {}}`，也不授予记忆权限。指定带策略的记忆会被拒绝（`agent.memory_extracts_long_term`）。回滚传入 `keep_memory`，按旧 spec 原样运行；系统预置不处理，因为 Greenlight 助手保存的是同样的标志，它的专用记忆由部署作业补上。没有记忆的 Harness 只在 Runtime 会话存活期间记得对话（默认空闲 900 秒）。对话页会说明这一点（`lib/chat.ts` 的 `useForgotten`），聊天记录和会话还原来自 ChatMessage 台账，评测会话则来自 Runtime 的内容日志。
+
 只读是结构性的,而非界面层的拦截:两个文件中都不存在 `CreateEvent`、
 `DeleteEvent`、`DeleteMemoryRecord`、`Batch*MemoryRecords`、
 `StartMemoryExtractionJob`、`CreateMemory`、`UpdateMemory`、`DeleteMemory` 的

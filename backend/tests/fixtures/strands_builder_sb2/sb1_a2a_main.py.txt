@@ -20,6 +20,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
+import boto3
 import uvicorn
 from a2a.types import AgentSkill
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
@@ -42,6 +43,7 @@ A2A_CARD_VERSION = '1.0.0'  # shared with the registry record
 SKILLS_ENABLED = False
 SKILLS_ROOT = Path(__file__).parent / "skills"
 MEMORY_ID = os.environ.get("LAUNCHPAD_MEMORY_ID", "")
+MEMORY_LONG_TERM = False
 REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
 _MEMORY_SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-_]*$")
 # Message batching: buffer messages locally and persist them in one batch call
@@ -451,6 +453,19 @@ def skill_plugins() -> list:
     return [AgentSkills(skills=str(SKILLS_ROOT))]
 
 
+def _memory_session() -> boto3.Session:
+    """The boto3 session this agent's Memory clients come from. With long-term memory
+    off, every event is written with ``extractionMode=SKIP``: it stays in the
+    conversation's short-term history, and no long-term record is extracted from it."""
+    session = boto3.Session(region_name=REGION)
+    if not MEMORY_LONG_TERM:
+        session.events.register(
+            "provide-client-params.bedrock-agentcore.CreateEvent",
+            lambda params, **_: {**params, "extractionMode": "SKIP"},
+        )
+    return session
+
+
 def agent_factory(context_id: str) -> Agent:
     """Fresh, memory-backed agent per A2A context."""
     kwargs = {
@@ -471,7 +486,7 @@ def agent_factory(context_id: str) -> Agent:
             batch_size=MEMORY_BATCH_SIZE,
         )
         kwargs["session_manager"] = AgentCoreMemorySessionManager(
-            config, region_name=REGION
+            config, region_name=REGION, boto_session=_memory_session()
         )
     plugins = skill_plugins()
     if plugins:
