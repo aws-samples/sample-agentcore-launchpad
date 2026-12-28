@@ -386,13 +386,23 @@ starts with the agent's next publish. Records extracted earlier stay in the memo
 - **API callers.** An omitted `memory.long_term` is `false`. A `POST /api/agents` for a
   Harness that names a memory with strategies and omits the field used to succeed and now
   answers the `422` above.
-- **Rollback to an older snapshot** publishes that spec as it ran then, with its memory; the
-  deploy log says when long-term records are still extracted. The next ordinary publish
-  applies the table.
-- **Agents converted from a Harness** follow the Harness rows. Their code uses the memory
-  the agent names; before, it always used the workspace memory.
+- **Rollback of a Harness to an older snapshot** publishes it with the memory it had then;
+  the deploy log says when long-term records are still extracted. The next ordinary publish
+  applies the table. A Strands or Claude Agent SDK agent rolled back to `long_term: false`
+  keeps its memory and writes with `SKIP`.
+- **Agents converted from a Harness** follow the Harness rows, also in a canary. Their code
+  uses the memory the agent names; before, it always used the workspace memory.
+- **Promotion** to another workspace refuses a Harness with long-term memory off whose
+  memory maps to one with strategies. A promotion rollback is not refused.
+- **The execution role** keeps the grant on a memory while a version that uses it can still
+  answer: the version being replaced, the one `live` serves, and the one a release rollback
+  goes back to. The first publish after that removes the grant.
 - **System presets** (the architect, the Greenlight steward) are unchanged. The steward
   keeps its own memory.
+- **Checked on AWS** (us-west-2, 2026-12-28): a Harness without memory still knew the
+  conversation after 5 and after 9 minutes idle, and answered "unknown" without an error
+  after 17. Events written with `SKIP` gave no record in any of the four namespaces in 17
+  minutes; the same events without it gave records in all four.
 - Launchpad does not set a Harness's idle time. AgentCore's default is 900 seconds
   (`idleRuntimeSessionTimeout`); a value set on the harness outside Launchpad is kept.
 

@@ -6889,7 +6889,7 @@
         "longTerm": "Long-term memory",
         "longTermHint": "Short-term session memory is always on.",
         "memoryNone": "No memory (long-term memory is off)",
-        "harnessForgets": "With long-term memory off, a managed Harness runs without AgentCore Memory: after about 15 minutes idle it forgets the earlier messages of a conversation, and the Memory page has no record. That time is AgentCore's default; Launchpad has no setting for it.",
+        "harnessForgets": "With long-term memory off, this agent runs without AgentCore Memory: after about 15 minutes idle it forgets the earlier messages of a conversation, and the Memory page has no record. That time is AgentCore's default; Launchpad has no setting for it.",
         "harnessForgetsKeep": "To keep conversations without long-term records, select a memory resource that has no long-term strategies.",
         "longTermOn": "Remember user preferences and facts across sessions",
         "memoryResource": "Memory resource",

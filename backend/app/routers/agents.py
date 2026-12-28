@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal, get_args
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from starlette.datastructures import UploadFile
 
 from app.assistant import purge as assistant_purge
@@ -139,12 +139,29 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         # launchpad row = deployed before the feature, i.e. IAM.
         "inbound_auth_mode": inbound_auth_service.display_mode(agent),
         "inbound_auth_config": agent.inbound_auth_config,
+        # a gated agent: the memory flags of the version `live` serves, which the spec
+        # runs ahead of until the release is signed; None when the spec is what serves
+        "serving_memory": _serving_memory(agent),
         "created_at": agent.created_at.isoformat() if agent.created_at else None,
         "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
     }
     if deployment is not None:
         out["deployment"] = _deployment_out(deployment)
     return out
+
+
+def _serving_memory(agent: Agent) -> dict[str, bool] | None:
+    db = object_session(agent)
+    if db is None or agent.endpoint_mode != "live":
+        return None
+    from app.dlc.releases import live_version, version_spec
+
+    spec = version_spec(db, agent, live_version(db, agent))
+    if spec is None:
+        return None
+    memory = spec.get("memory") or {}
+    return {"short_term": bool(memory.get("short_term", True)),
+            "long_term": bool(memory.get("long_term"))}
 
 
 def _deployment_out(dep: Deployment) -> dict[str, Any]:
@@ -1415,7 +1432,8 @@ def rollback_agent_snapshot(
     system_agents.refuse_system_mutation(agent, "rollback")
     snap = snapshots.get_snapshot(db, agent.id, seq)
     try:
-        spec = AgentSpec.model_validate(snap.spec or {})
+        spec = AgentSpec.model_validate(
+            memory_ownership.with_stored_long_term(snap.spec or {}))
     except ValidationError as exc:
         raise AppError(
             "snapshot.spec_invalid",

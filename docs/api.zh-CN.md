@@ -808,6 +808,8 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 - `memory.memory_id` 指向不带长期记忆策略的记忆：照常使用；
 - `memory.memory_id` 指向带长期记忆策略的记忆：创建、重新发布和修改 inbound-auth 返回 `422 agent.memory_extracts_long_term`。请设置 `"memory": {"long_term": true}`，或改用不带策略的记忆。快照回滚不会被拒绝。
 
+通过 `live` 端点提供服务的智能体还会返回 `serving_memory`（`{short_term, long_term}`），即 `live` 上那个版本的标志；在发布签发之前，它可能与 `spec.memory` 不同。其他智能体返回 `null`。
+
 已有智能体见 [upgrade.zh-CN.md](upgrade.zh-CN.md#关闭长期记忆后真的不记)。
 
 每条列表路由都接受并返回 `next_token`（AWS 按 100 条分页），并接受 `max_results`（上限 100）——

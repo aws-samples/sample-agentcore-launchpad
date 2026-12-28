@@ -18,7 +18,7 @@ from app.optimization import canary_harness, canary_infra
 from app.optimization import service as experiment_service
 from app.optimization.models import RuntimeCanary
 from app.schemas.agent import AgentSpec
-from app.services import creators, snapshots
+from app.services import creators, memory_ownership, snapshots
 from app.services.agentcore import harness as hc
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import api_data_client as data_client
@@ -741,6 +741,9 @@ def act_setup(canary_id: str, progress: Progress) -> dict[str, Any]:
     # Older canary rows/bundles may omit settings the target explicitly owns.
     # Persist the effective candidate intent before minting so completion records it.
     edited = carry_runtime_config(row.artifacts["edited_spec"], agent.spec or {})
+    # the candidate is a new publish: the same memory rule as `create_deployment`
+    edited = memory_ownership.without_default_memory(
+        memory_ownership.with_stored_long_term(edited))
     spec = AgentSpec.model_validate(edited)
     _update(canary_id, artifact={"edited_spec": edited})
 

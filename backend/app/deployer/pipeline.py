@@ -150,9 +150,10 @@ def create_deployment(
     ``keep_memory`` leaves the spec as it is: a rollback runs an old spec as it ran
     then. A system preset is never touched: the Greenlight steward stores the same flags
     and gets its own memory in the deploy job."""
-    if not keep_memory and not agent.system_key:
-        spec = memory_ownership.without_default_memory(
-            memory_ownership.with_stored_long_term(agent.spec or {}))
+    if not agent.system_key:
+        spec = memory_ownership.with_stored_long_term(agent.spec or {})
+        if not keep_memory:
+            spec = memory_ownership.without_default_memory(spec)
         if spec is not agent.spec:
             agent.spec = spec
     # Only a genuinely new Runtime resource gets the new-agent default. Keep this

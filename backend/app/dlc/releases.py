@@ -313,6 +313,48 @@ def version_spec(db: Session, agent: Agent, version: str | None) -> dict[str, An
     return None
 
 
+def live_version(db: Session, agent: Agent) -> str | None:
+    """The version `live` serves, as the ledger records it (`endpoint_version` asks AWS).
+    A direct publish moves `live` and leaves no record; a gated one opens a record and
+    leaves `live` where it was until the record is released."""
+    from app.models.ledger import SpecSnapshot
+
+    record = db.scalars(select(ReleaseRecord).where(
+        ReleaseRecord.agent_id == agent.id).order_by(ReleaseRecord.created_at.desc())).first()
+    if record is None:
+        return agent.version
+    published = db.scalars(select(SpecSnapshot.created_at).where(
+        SpecSnapshot.agent_id == agent.id, SpecSnapshot.aws_version == str(agent.version or ""),
+    ).order_by(SpecSnapshot.seq.desc())).first()
+    if published is not None and _aware(published) > _aware(record.created_at):
+        return agent.version
+    if record.decision == "released" or record.candidate_endpoint == LIVE:
+        return record.candidate_version
+    return record.previous_live_version or agent.version
+
+
+def memory_specs_in_use(db: Session, agent: Agent) -> list[dict[str, Any] | None]:
+    """The `memory` of every version a publish must not cut off: the one being replaced
+    (sessions stay on it, and it keeps serving when the publish fails), the one `live`
+    serves, and the one `rollback` would point `live` back at. None: not recorded."""
+    from app.models.ledger import SpecSnapshot
+
+    versions = {str(agent.version)} if agent.version else set()
+    if getattr(agent, "endpoint_mode", None) == LIVE:
+        released = db.scalars(select(ReleaseRecord).where(
+            ReleaseRecord.agent_id == agent.id, ReleaseRecord.decision == "released",
+        ).order_by(ReleaseRecord.decided_at.desc())).first()
+        versions |= {str(v) for v in (
+            live_version(db, agent), released.previous_live_version if released else None) if v}
+    out: list[dict[str, Any] | None] = []
+    for version in sorted(versions):
+        snap = db.scalars(select(SpecSnapshot).where(
+            SpecSnapshot.agent_id == agent.id, SpecSnapshot.aws_version == version,
+        ).order_by(SpecSnapshot.seq.desc())).first()
+        out.append(None if snap is None else (snap.spec or {}).get("memory") or {})
+    return out
+
+
 def _live_mounts(db: Session, record: ReleaseRecord, agent: Agent) -> list[dict] | None:
     """The live version's mounts, with the `data_class` each had when that version was
     signed (so a reclassification since then shows as a change). `[]` for a first

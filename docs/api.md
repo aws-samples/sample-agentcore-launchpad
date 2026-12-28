@@ -1289,6 +1289,10 @@ cannot skip extraction, so for `method: harness`:
   `"memory": {"long_term": true}`, or name a memory without strategies. A snapshot rollback
   is not refused.
 
+An agent served through the `live` endpoint also answers `serving_memory`
+(`{short_term, long_term}`): the flags of the version `live` serves, which can differ from
+`spec.memory` until the release is signed. It is `null` for every other agent.
+
 See [upgrade.md](upgrade.md#long-term-memory-off-means-off) for existing agents.
 
 Every list route accepts and returns `next_token` (AWS pages at 100 items) and

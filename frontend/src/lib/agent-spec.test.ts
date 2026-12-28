@@ -446,6 +446,25 @@ describe("long-term memory in the form", () => {
     expect(republish({ ...off, memory_id: "m-1" })).toEqual({ short_term: false, long_term: false, memory_id: "m-1" });
   });
 
+  it("treats an agent converted from a Harness like one", () => {
+    const stored = (memory: object) => ({
+      name: "rt", method: "zip_runtime", model_id: "m", system_prompt: "hi", code_bundle: { "main.py": "x" }, memory,
+    });
+    const republish = (memory: object, change: object = {}) => {
+      const { form } = formFromStoredSpec("zip_runtime", "rt", stored(memory));
+      const next = { ...form, ...change };
+      return { forgets: harnessForgets(next), memory: republishSpec(buildAgentSpec(next, CATALOGS), stored(memory)).memory };
+    };
+    const off = { short_term: false, long_term: false, memory_id: null };
+    expect(republish({ short_term: true, long_term: true }, { longTerm: false }))
+      .toEqual({ forgets: true, memory: { short_term: false, long_term: false } });
+    expect(republish(off, { memoryId: "session_only-1" }))
+      .toEqual({ forgets: false, memory: { short_term: true, long_term: false, memory_id: "session_only-1" } });
+    expect(republish(off)).toEqual({ forgets: true, memory: { short_term: false, long_term: false } });
+    // an ordinary Strands agent keeps its session memory
+    expect(harnessForgets({ ...emptyAgentForm("zip_runtime"), longTerm: false })).toBe(false);
+  });
+
   it("keeps what a stored agent has, and reads a spec without the field as on", () => {
     const stored = (memory?: object) => formFromStoredSpec("harness", "h1", { model_id: "m", memory }).form.longTerm;
     expect(stored({ short_term: true, long_term: true })).toBe(true);

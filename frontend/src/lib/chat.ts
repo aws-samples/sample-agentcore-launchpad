@@ -129,7 +129,7 @@ export function agentMemoryState(agent: AgentInfo | undefined): AgentMemoryState
   if (!agent || agent.method === "byoc" || agent.method === "discovered_runtime") {
     return "agent-defined";
   }
-  const memory = agent.spec.memory as { short_term?: boolean; long_term?: boolean } | undefined;
+  const memory = (agent.serving_memory ?? agent.spec.memory) as { short_term?: boolean; long_term?: boolean } | undefined;
   if (!memory) return "agent-defined";
   return memory.short_term || memory.long_term ? "on" : "off";
 }
@@ -138,10 +138,10 @@ export function agentMemoryState(agent: AgentInfo | undefined): AgentMemoryState
  *  900 s); Launchpad does not change it for a Harness. */
 export const RUNTIME_IDLE_MS = 15 * 60 * 1000;
 
-/** A Harness deployed without AgentCore Memory: it knows a conversation only while its
+/** A Harness (or an agent converted from one) deployed without AgentCore Memory: it knows a conversation only while its
  *  Runtime session lives. */
 export function memoryIsSessionOnly(agent: AgentInfo | undefined): boolean {
-  return agent?.method === "harness" && agentMemoryState(agent) === "off";
+  return !!agent && (agent.method === "harness" || !!agent.spec.code_bundle) && agentMemoryState(agent) === "off";
 }
 
 /** Whether such an agent has forgotten the open conversation: its last message is older

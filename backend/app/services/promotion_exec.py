@@ -56,7 +56,7 @@ from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import agent_names, release_gates
+from app.services import agent_names, memory_ownership, release_gates
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
@@ -345,6 +345,13 @@ def _stage_resolve(run: Run) -> pipeline.StageResult:
             AgentSpec.model_validate(resolution.spec)
         except Exception as exc:
             raise StageFailed(f"the mapped spec is not valid: {exc}") from exc
+        mapped = memory_ownership.with_stored_long_term(resolution.spec)
+        if memory_ownership.cannot_skip_extraction(mapped) and run.action == ACTION_EXECUTE:
+            # the mapping may point at a memory that extracts, though the source's did not
+            try:
+                memory_ownership.require_spec_memory(db, run.target, mapped)
+            except AppError as exc:
+                raise StageFailed(f"{exc.code}: {exc.message}") from exc
         # agent names are unique across the whole target workspace, so the holder is
         # looked up in every project: one of another project must stop the run here, not
         # be overwritten by the provision and deploy stages

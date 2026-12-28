@@ -1460,8 +1460,8 @@ def build_conversion_spec(
             f"wired ({key})" if value is not None
             else f"not wired — {key} unset; exported code degrades gracefully"
         )
-    memory = memory_ownership.without_default_memory(
-        {"method": "harness", "memory": source_spec.get("memory") or {}})["memory"]
+    memory = memory_ownership.without_default_memory(memory_ownership.with_stored_long_term(
+        {"method": "harness", "memory": source_spec.get("memory") or {}}))["memory"]
     if "memory" in notes and not (memory.get("short_term", True) or memory.get("long_term")):
         notes["memory"] = "off — the Harness has long-term memory off and no memory of its own"
     ranges = flatten_requirements(grafted, platform)

@@ -22,7 +22,7 @@ from app.optimization import canary_harness, canary_infra, canary_service, servi
 from app.optimization.models import RUNTIME_CANARY_STAGES, Experiment, RuntimeCanary
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import AgentSpec
-from app.services import agent_access, creators, visibility
+from app.services import agent_access, creators, memory_ownership, visibility
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
 from app.services.harness_convert import graft_config_bundle
@@ -249,7 +249,7 @@ def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
     })
     if agent.method == "studio" and candidate.code is not None:
         spec_data["code"] = candidate.code
-    spec = AgentSpec(**spec_data)
+    spec = AgentSpec(**memory_ownership.with_stored_long_term(spec_data))
     if spec.source_harness:
         bundle = dict(spec.code_bundle or {})
         if "main.py" not in bundle:
@@ -339,6 +339,9 @@ def create_runtime_canary(
             )
     edited_spec = _resolve_edited_spec(agent, candidate)
     evaluators, primary = _validate_evaluators(req, ws, db, viewer)
+    if memory_ownership.cannot_skip_extraction(edited_spec.model_dump()):
+        # a candidate is a publish: it may not name a memory that extracts anyway
+        memory_ownership.require_spec_memory(db, ws.context, edited_spec.model_dump())
     canary_infra.storage_write_check(agent, edited_spec, confirmed=req.confirm_storage,
                                      actor=creator.name)
     row = canary_service.start_canary(
