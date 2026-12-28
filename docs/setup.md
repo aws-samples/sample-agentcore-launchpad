@@ -4,7 +4,7 @@
 
 - AWS account with Bedrock AgentCore previews enabled (Runtime, Harness, Gateway, Policy, Evaluation) in `us-west-2`; Agent Registry is GA (`agent-registry` namespace since 2026-08-06, see [registry-ga-migration.md](registry-ga-migration.md)) and needs no preview enablement
 - Credentials with administrator-level access (`aws sts get-caller-identity` works)
-- `uv` ≥ 0.8, Node.js ≥ 20 (`npm`), AWS CDK CLI v2 (`npm i -g aws-cdk`), Docker (ARM64-capable, phase 5; [finch](https://github.com/runfinch/finch) works too, see below)
+- `uv` ≥ 0.8, Node.js ≥ 20 (`npm`), AWS CDK CLI v2 (`npm i -g aws-cdk`), Docker (ARM64-capable, phase 5; [finch](https://github.com/runfinch/finch) works too: `scripts/local_container_smoke.sh` uses `docker` if it is on `PATH`, else `finch`; `LAUNCHPAD_CONTAINER_CLI` pins one)
 - `git` ≥ 2.37 on the backend host, to import Skills from git (an older git is enough only when it goes through a proxy, see [where a Skill download may connect](architecture.md#where-a-skill-download-may-connect))
 - One-time CDK bootstrap per account/region: `cdk bootstrap aws://<account>/us-west-2`
 
@@ -468,7 +468,6 @@ they were created with — a role only decides what *new* ones get.
 | `assistant_model_id` | `global.openai.gpt-6.1-sol` | The model the architect assistant proposes for a new agent. |
 | `architect_model_id` | `global.openai.gpt-6-astra` | The system architect preset's model when an admin installs or repairs it. |
 | `actor_model_id` | `global.openai.gpt-6-luna` | The simulated user of a persona evaluation run. Must accept Converse forced tool choice. |
-| `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | Existing Strands Studio agents only (the canvas is retired): the model their canvas generated for a node that named none. A redeploy scopes the agent's execution role to it, so keep the value the agents were built with. |
 | `greenlight_steward_model_id` | `global.openai.gpt-6.1-sol` | The AWS Greenlight steward preset's model when an admin installs or repairs it (runs tools). `model_id` in the `greenlight_steward` setting wins when set ([greenlight.md](greenlight.md)). |
 | `prompt_opt_default_model_id` | `global.anthropic.claude-opus-5-5` | See [Prompt optimization](#prompt-optimization). |
 | `skill_lab_judge_model_id`, `skill_lab_target_model_id`, `skill_lab_codex_target_model_id` | see [Skill Lab](#skill-lab) | The judge is OpenAI or Claude; the Claude-CLI target Claude only; the codex target OpenAI or Kimi. |
@@ -687,7 +686,6 @@ on the host.
 | `LAUNCHPAD_ASSISTANT_MODEL_ID` | `global.openai.gpt-6.1-sol` | Default model of the agents the architect assistant proposes (managed Harness). |
 | `LAUNCHPAD_ARCHITECT_MODEL_ID` | `global.openai.gpt-6-astra` | Model of the system architect agent when it is installed. `reasoning_effort` is preset only for an OpenAI model, the only family that takes it. |
 | `LAUNCHPAD_ACTOR_MODEL_ID` | `global.openai.gpt-6-luna` | Simulated-user (actor) model the console pre-selects for persona scenarios. It must accept Converse forced tool choice. |
-| `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | Existing Strands Studio agents: the model of their nodes that name none (see [Choosing models](#choosing-models)). |
 | `LAUNCHPAD_PROMPT_OPT_DEFAULT_MODEL_ID` | `global.anthropic.claude-opus-5-5` | Reflection model of the experiment RECOMMEND stage when a request names none (see [Prompt optimization](#prompt-optimization)). |
 | `LAUNCHPAD_PROMPT_OPT_MODELS` | the four ids in [Prompt optimization](#prompt-optimization) | The reflection models the console offers, as a JSON list (`'["global.zai.glm-5.3","deepseek.v3.2"]'`). Env / `launchpad.yaml` only; the Models page does not edit the list. |
 | `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID` | `global.openai.gpt-6.1-sol` | Model of the AWS Greenlight steward preset when it is installed or repaired; `model_id` in `LAUNCHPAD_GREENLIGHT_STEWARD` wins when set. |
@@ -723,7 +721,7 @@ With it off (the default is `true`):
 `GET /api/models/defaults` carries the flag as `claude_only_features_enabled`, so the
 console follows a change after a backend restart without a rebuild. Container agents
 that already exist stay readable, invocable and deletable. Set the other model rows
-(platform, judge fallback, Studio fallback, prompt optimisation, …) to models the
+(platform, judge fallback, prompt optimisation, …) to models the
 account can invoke as well; the switch does not change any model.
 
 ### The Models page
@@ -739,7 +737,7 @@ where it comes from (`default`, `config` = `launchpad.yaml`, `env`, `console`).
    rows it also runs the AgentCore Evaluations acceptance probe: it creates a
    throwaway `zz_probe_…` evaluator with that judge and deletes it again. For the
    actor row it checks forced tool choice; for the other rows whose agents call
-   tools (agent default, assistant, architect, Studio fallback) it adds a
+   tools (agent default, assistant, architect) it adds a
    `tool_use` check.
 3. **Save** stores the choice in the ledger (table `platform_settings`) and
    applies it to the running backend at once; no restart.
@@ -793,7 +791,7 @@ Measured in us-east-1 on 2026-10-12: AgentCore Evaluations accepts
 `global.zai.glm-5.3` as a judge model (and GPT-6 Sol, Claude Sonnet 5.5, Kimi
 K3, DeepSeek R1). With OpenAI and Anthropic simulated unavailable, the script
 chose `global.zai.glm-5.3` for the platform, judge, assistant, architect,
-actor, Studio fallback and prompt-optimization defaults,
+actor and prompt-optimization defaults,
 `deepseek.v3.2` as judge fallback, the reflection list
 `global.zai.glm-5.3`, `deepseek.v3.2`, `global.moonshotai.kimi-k3`,
 `moonshotai.kimi-k2.5`, and reported Claude Agent SDK and the three Skill Lab
@@ -821,7 +819,7 @@ harm: the platform reads only the text blocks of a response, so reasoning
 content is ignored.
 
 **A model without tool use is refused for tool settings.** The agent default,
-assistant, architect, actor and Studio fallback settings drive agents that call
+assistant, architect and actor settings drive agents that call
 tools, so the backend refuses a model that does not support tool use (such as
 DeepSeek R1) for them with `models.no_tool_use`. On the Models page, **Test** on
 those rows adds a `tool_use` check (the actor row checks forced tool choice

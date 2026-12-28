@@ -216,8 +216,28 @@ instance id and operation, which stay on the console side of the API-key boundar
 `method: "studio"` (the retired Strands Studio canvas) answers
 `422 agent.studio_retired` with `detail: {method, use: ["zip_runtime", "byoc", "harness"]}`
 before anything is written. `studio` stays a value of `method` in every response, `/v1`
-included, and the other agent routes work on existing Studio agents as before;
-`POST /api/agents/{id}/redeploy` still takes their spec. The former `/api/execute*`,
+included, and the other agent routes work on existing Studio agents.
+
+`POST /api/agents/{id}/studio-redeploy` (`perm:agents.deploy`, prod-protected) →
+`202 {agent, job_id, deployment_id}` re-publishes a Studio agent's stored code. The body
+names only what changes, and `{}` changes nothing:
+`{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`.
+A replaced key is also removed from the stored flow. `GET /api/agents/{id}` carries
+`studio: {has_code, models, mantle, unresolved}`: what the role will grant, and which
+models could not be read from the code. Refusals, on every route that re-publishes a Studio
+agent:
+
+| Code | Status | When |
+|---|---|---|
+| `agent.studio_models_unresolved` | 422 | A model the code calls could not be read; `detail: {unresolved, models}`. Send `allowed_models` with exact Bedrock ids |
+| `agent.studio_no_code` | 422 | The agent has no stored code |
+| `agent.stored_spec_invalid` | 422 | The stored settings do not pass today's checks, for example another unpinned dependency; `detail.errors`. `scripts/migrate_pin_requirements.py --apply` pins them |
+| `agent.not_studio` | 422 | `studio-redeploy` on an agent of another method |
+| `canary.candidate_models` | 422 | A canary candidate's code adds a model; `detail.added`. Redeploy the agent with that code instead |
+
+`POST /api/agents/{id}/redeploy` still takes a Studio agent's whole spec, edited `code`
+included. Snapshots, their differences, release and project exports and canaries show a
+Studio agent's provider keys as `******`. The former `/api/execute*`,
 `/api/conversations*`, `/api/fix-code/stream` and `/api/generate-code/status` answer `404`.
 
 ## Console Agents API — BYOC uploads

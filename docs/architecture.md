@@ -368,14 +368,20 @@ method with 422 `agent.studio_retired`, and its page, local execution, local cha
 fix are gone. An agent built with it is still an ordinary Runtime agent. Its generated
 code (`spec.code`) and flow (`spec.studio_flow`) stay in the ledger, and list, detail,
 chat, `/v1`, evaluation, canary, gated release, promotion, versions, observability,
-redeploy, rollback and delete treat it as before.
+rollback and delete treat it as before.
 
 "Edit" opens `?view=edit` (`v2/pages/agents/StudioAgentSettings.tsx`): a notice, the
-stored code (copy / download), and a redeploy of that code unchanged. The redeploy posts
-the stored spec back and changes only the network or a provider key that was typed in.
-An old `/create/studio` link opens the create page with a notice, and
-`/create/studio?agent=<id>` that agent's settings. How the stored code is packaged, and
-how to go on in code: [studio-integration.md](studio-integration.md).
+stored code (copy / download), and a redeploy of that code unchanged.
+`POST /api/agents/{id}/studio-redeploy` takes only the changes — the network, a provider
+key, models to name — and applies them to the stored spec, so the page never sends code
+or flow back. An old `/create/studio` link opens the create page with a notice, and
+`/create/studio?agent=<id>` that agent's settings.
+
+Every re-publish (this route, `redeploy`, inbound auth, rollback, promotion) passes
+`services/studio_agents.require_publishable` before anything is stored: an agent without
+code is refused (`agent.studio_no_code`; the zip pipeline would render its template
+instead), and so is one whose models cannot be read (below). How the stored code is
+packaged, and how to go on in code: [studio-integration.md](studio-integration.md).
 
 ### Runtime platform and billing (`AgentSpec.runtime_config`)
 
@@ -3023,13 +3029,18 @@ knowing:
   in. `LAUNCHPAD_MANTLE_REGION` overrides it; the default is `us-east-1`, never
   `AWS_REGION`.
 
-**The execution role of a Studio agent follows its stored flow.** Its spec names no
-model, so `spec.model_id` is always `AgentSpec`'s default. For `method == "studio"`,
-`allowed_model_resources` in `app/services/agent_iam.py` therefore authorizes every
-native-Bedrock model on the flow's agent, orchestrator and swarm nodes. A node without an
-id was generated with the canvas fallback, `studio_fallback_model_id`; keep that setting
-at the value the agents were built with, since a redeploy scopes the role to it. Any
-Mantle-provider node adds the Mantle statements (`uses_mantle`).
+**The execution role of a Studio agent follows its stored code.** Its spec names no model
+(`spec.model_id` is always `AgentSpec`'s default), and a flow node may name none either:
+the canvas then wrote its default of that day into the code, and that default has changed.
+`services/studio_agents.models` therefore reads the code — each `BedrockModel`, each
+`Agent`'s model, direct `bedrock-runtime` calls — and `allowed_model_resources` grants
+exactly those ids. A model on OpenAI needs no grant; one on Mantle adds the Mantle
+statements. The flow's nodes count only when the code shows no model use. An id the code
+does not state (an `Agent` without a model, a computed id) stops the re-publish with
+`422 agent.studio_models_unresolved` until the caller names it in `allowed_models`: exact
+ids only, never a wildcard. With per-agent execution roles off there is nothing to scope,
+so nothing is refused. A canary candidate runs under the live role, so one whose code adds
+a model is refused (`canary.candidate_models`).
 
 A2A zip agents render from a different template with no Mantle branch, so the
 wizard pins them to `bedrock` and hides the selector. The Other Agent SDK

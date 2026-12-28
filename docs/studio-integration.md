@@ -45,13 +45,16 @@ Everything is in the `Agent.spec` JSON column, and no migration touches it:
 | --- | --- |
 | `method` | `"studio"`; still a value of every API that returns a method, `/v1/agents` included |
 | `code` | the generated module (≤ 200,000 characters) |
-| `studio_flow` | the graph `{nodes, edges, graphMode}`. The canvas no longer draws it; the platform reads the nodes' models to scope the execution role |
-| `requirements` | `strands-agents[openai]` when a node used the OpenAI or Mantle provider |
-| `env` | `OPENAI_API_KEY` / `BEDROCK_API_KEY` when a node carried a key |
+| `studio_flow` | the graph `{nodes, edges, graphMode}`. The canvas no longer draws it; its nodes' models are read only when the code shows none |
+| `requirements` | `strands-agents[openai]`, without a version, when a node used the OpenAI or Mantle provider. Wherever the spec is read it takes the version of the platform's own `strands-agents` pin, the only one a build could install; the next re-publish stores it |
+| `env` | `OPENAI_API_KEY` / `BEDROCK_API_KEY` when a node carried a key. The canvas stored the key on the node too; replacing it in `env` empties the node's copy |
+| `allowed_models` | Bedrock ids the code calls but does not state, named by whoever re-published it. Absent on a spec the canvas wrote |
 
-A redeploy replaces the whole spec, so a client sends back the stored one with its change;
-the console's **Edit** page does that (`lib/agent-admin/studio.ts`). A node without a model was
-generated with `studio_fallback_model_id` ([setup.md](setup.md#choosing-models)).
+The console's **Edit** page sends only the changes to
+`POST /api/agents/{id}/studio-redeploy`, and the backend applies them to the stored spec
+([api.md](api.md#console-agents-api--creation-methods)). The models the execution role
+grants are read from `code`
+([architecture.md](architecture.md#strands-studio-agents-retired-canvas)).
 
 ## How the stored code is packaged / 已保存的代码如何打包
 
@@ -79,7 +82,8 @@ The package stage adds the zip baseline and the pinned `strands-agents-tools` to
 AGENT_SKILLS records and downloaded into `skills/<name>/` next to `main.py` (path-traversal
 guarded, 50 MB per skill). A missing, oversized or failed skill is logged and skipped.
 
-Tests: `test_studio_retired.py` (what is refused and what is kept),
+Tests: `test_studio_retired.py` (what is refused and what is kept), `test_studio_agents.py`
+(re-publishing bodies the canvas posted at three dates, `tests/fixtures/studio_stored/`),
 `test_studio_stored_code.py` (the output of the canvas's eight sample flows, frozen in
 `tests/fixtures/studio_generated/`) and `test_studio_artifact.py`.
 

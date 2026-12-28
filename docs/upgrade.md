@@ -379,23 +379,38 @@ upgrade does not change them or the ledger.**
 
 | For an existing Studio agent | Before | Now |
 |---|---|---|
-| List, detail, chat, `/v1` API, evaluation, canary, gated release, promotion, versions, observability, inbound auth, rollback, delete | works | unchanged |
-| Redeploy without changing the code | from the canvas | **Edit** → **Redeploy** |
-| Change the network or a provider API key | in the canvas's publish dialog / on a node | **Edit** (`BEDROCK_API_KEY` only where one is stored) |
+| List, detail, chat, `/v1` API, evaluation, gated release, versions, observability, delete | works | unchanged |
+| Redeploy without changing the code | from the canvas, which wrote the code anew | **Edit** → **Redeploy**: the stored code, with a role for exactly the models it calls |
+| Redeploy, inbound auth, rollback, canary or promotion of a flow with an OpenAI or Mantle node | refused since 2026-08-03: its stored dependency has no version | works: the dependency takes the version the platform installs |
+| Inbound auth, rollback, canary or promotion of another flow | worked, but a node without a model could leave the role on a newer default than the code calls | works, with the models of the code |
+| Redeploy, inbound auth, rollback or promotion when the code does not state a model | deployed; the calls could be refused | refused before the deploy, until you name the models |
+| Any of these, or a canary, on an agent without stored code | deployed the platform's generic template | refused; the agent keeps running |
+| A canary whose edited code adds a model | started; its calls were refused | refused; redeploy with that code instead |
+| Change the network or a provider API key | on the canvas; for an OpenAI or Mantle flow refused since 2026-08-03 | **Edit** (`BEDROCK_API_KEY` only where one is stored). The old key is also removed from the stored flow |
 | Generated code | view, copy, download | view, copy, download under **Edit**; the deployed package under **Code** |
 | Change the flow, a prompt on a node or a model | on the canvas | not in the console. A canary or `POST /api/agents/{id}/redeploy` still takes edited `code` |
 | Create a new one, also through `POST /api/agents` | works | `422 agent.studio_retired`. Use Strands (`zip_runtime`), your own code (`byoc`) or the managed Harness |
 
+The one way a `studio` agent still appears where there was none: a promotion of an existing
+one into a workspace that does not have it yet.
+
 Before you upgrade: a flow that was drawn but never published exists only in the browser
-that drew it. Publish it first if you want to keep its code.
+that drew it. Publish it first if you want to keep its code. A flow with an OpenAI or Mantle
+node cannot be published on the version before this one; copy its code from the canvas.
 
 After you upgrade:
 
 - **Settings left over are ignored.** The backend starts with any of them still in
   `config/launchpad.yaml` or the environment, and logs one warning with their names:
   `studio_exec_*`, `studio_local_exec_enabled`, `studio_ai_fix_enabled`,
-  `execute_timeout_s`, `container_cli`, `codegen_*`. Delete them when convenient.
-  **Keep `studio_fallback_model_id` if you set it**: a redeploy scopes the agent's role to it.
+  `execute_timeout_s`, `container_cli`, `codegen_*`, `studio_fallback_model_id`. Delete them
+  when convenient.
+- **Replaced a provider key?** Revoke the old one at the provider. Snapshots keep it, hidden,
+  because a rollback to one of them publishes with it again.
+- **`agent.stored_spec_invalid` on a redeploy** means another dependency was stored without a
+  version, which only an API client could do. In `backend/`, run
+  `uv run python scripts/migrate_pin_requirements.py --skip-registry` to list them and add
+  `--apply` to pin them. It does not change snapshots.
 - **Clean up the execution sandbox**, if you had set it up. Nothing uses it now, and the
   upgrade does not touch the host:
 
@@ -405,7 +420,10 @@ After you upgrade:
   docker image rm launchpad-studio-exec:latest
   docker network rm launchpad-exec                       # setup_exec_docker.sh --harden-net
   sudo iptables -D DOCKER-USER -s 172.30.100.0/24 -d 169.254.169.254 -j REJECT
-  sudo nft delete table inet launchpad_exec              # setup_exec_env.sh --hardened
+  # setup_exec_env.sh --hardened: nft, or iptables on a host without it; then the account
+  sudo nft delete table inet launchpad_exec
+  sudo iptables -D OUTPUT -m owner --uid-owner launchpad-exec -d 169.254.169.254 -j REJECT
+  sudo ip6tables -D OUTPUT -m owner --uid-owner launchpad-exec -d fd00:ec2::254 -j REJECT
   sudo userdel launchpad-exec
   ```
 

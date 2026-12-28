@@ -255,12 +255,17 @@ spec 也能被无歧义地读回,将来新增第二个 SDK 无需迁移已存 sp
 Strands Studio 画布（`studio` 方式）已下线：`POST /api/agents` 会以 422 `agent.studio_retired`
 拒绝这个方式，画布页面、本地执行、本地对话与 AI 修复都已移除。用它创建的 Agent 仍是普通的 Runtime
 Agent：生成的代码（`spec.code`）与 Flow（`spec.studio_flow`）保留在台账中，列表、详情、对话、`/v1`、
-评估、金丝雀、门控发布、晋级、版本、可观测、重新部署、回滚与删除都和以前一样。
+评估、金丝雀、门控发布、晋级、版本、可观测、回滚与删除都和以前一样。
 
 「编辑」打开 `?view=edit`（`v2/pages/agents/StudioAgentSettings.tsx`）：下线说明、已保存的代码（可复制、
-下载），以及不改代码的重新部署。重新部署会原样提交已保存的 spec，只更改所选的网络或新填写的模型服务密钥。
-旧网址 `/create/studio` 打开创建页并显示说明，`/create/studio?agent=<id>` 打开该 Agent 的设置页。已保存的
-代码如何打包、如何改用代码方式继续开发，见 [studio-integration.md](studio-integration.md)。
+下载），以及不改代码的重新部署。`POST /api/agents/{id}/studio-redeploy` 只接收要更改的内容（网络、模型服务
+密钥、需要补充说明的模型），由后端应用到已保存的 spec 上，页面不会回传代码或 Flow。旧网址 `/create/studio`
+打开创建页并显示说明，`/create/studio?agent=<id>` 打开该 Agent 的设置页。
+
+每一种重新发布（这个接口、`redeploy`、入站认证、回滚、晋级）在保存任何内容之前都要通过
+`services/studio_agents.require_publishable`：没有代码的 Agent 会被拒绝（`agent.studio_no_code`，否则 zip
+流水线会改用自己的模板），无法读出所用模型的也会被拒绝（见下文）。已保存的代码如何打包、如何改用代码方式
+继续开发，见 [studio-integration.md](studio-integration.md)。
 
 ### 文件系统（`AgentSpec.filesystem`）
 
@@ -1570,12 +1575,14 @@ OpenAIResponsesModel(bedrock_mantle_config={"region": MANTLE_REGION}, model_id=M
 - Mantle 模型托管在 **`us-east-1`**,而不是 Runtime 所在的 Region。可用
   `LAUNCHPAD_MANTLE_REGION` 覆盖;默认值是 `us-east-1`,绝不使用 `AWS_REGION`。
 
-**Studio Agent 的执行角色按已保存的 Flow 授权。** 它的 spec 不带模型，因此 `spec.model_id`
-始终是 `AgentSpec` 的默认值。对 `method == "studio"`，`app/services/agent_iam.py` 中的
-`allowed_model_resources` 会授权 Flow 中 agent、orchestrator、swarm 节点用到的每个原生
-Bedrock 模型。未填 id 的节点当时按画布的回退模型 `studio_fallback_model_id` 生成；重新部署时
-角色按这个设置授权，所以请保持创建这些 Agent 时的取值。只要有节点使用 Mantle provider，就会
-加上 Mantle 相关语句（`uses_mantle`）。
+**Studio Agent 的执行角色按已保存的代码授权。** 它的 spec 不带模型（`spec.model_id` 始终是
+`AgentSpec` 的默认值），Flow 节点也可能没有写模型：画布当时把自己的默认模型写进了代码，而这个默认值改过。
+因此 `services/studio_agents.models` 直接读代码——每个 `BedrockModel`、每个 `Agent` 的模型、对
+`bedrock-runtime` 的直接调用——`allowed_model_resources` 只授权这些 ID。OpenAI 上的模型不需要授权；Mantle
+上的模型会加上 Mantle 相关语句。只有代码里看不出模型用法时才参考 Flow 节点。代码没有写明的模型（没有指定
+模型的 `Agent`、计算得出的 ID）会让重新发布返回 `422 agent.studio_models_unresolved`，直到调用方在
+`allowed_models` 中写明：只接受准确的 ID，不接受通配。关闭按 Agent 的执行角色时没有可收窄的范围，因此不会
+拒绝。金丝雀候选使用线上角色，代码新增了模型的候选会被拒绝（`canary.candidate_models`）。
 
 A2A zip Agent 使用另一个没有 Mantle 分支的模板,因此向导会将其固定为
 `bedrock` 并隐藏该选择器。其他 Agent SDK(container)入口同样固定为

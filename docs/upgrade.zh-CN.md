@@ -237,18 +237,27 @@ sudo systemctl start launchpad-backend
 
 | 对已有的 Studio 智能体 | 以前 | 现在 |
 |---|---|---|
-| 列表、详情、对话、`/v1` API、评估、金丝雀、门控发布、晋级、版本、可观测、入站认证、回滚、删除 | 可用 | 不变 |
-| 不改代码，重新部署 | 在画布上操作 | **编辑** → **重新部署** |
-| 更改网络或模型服务的 API 密钥 | 画布的发布对话框 / 节点上 | **编辑**（`BEDROCK_API_KEY` 只在已保存过时出现） |
+| 列表、详情、对话、`/v1` API、评估、门控发布、版本、可观测、删除 | 可用 | 不变 |
+| 不改代码，重新部署 | 在画布上操作，画布会重新生成代码 | **编辑** → **重新部署**：使用已保存的代码，角色只授权代码调用的模型 |
+| 带 OpenAI 或 Mantle 节点的流程：重新部署、入站认证、回滚、金丝雀、晋级 | 自 2026-08-03 起被拒绝：保存的依赖没有版本号 | 可用：依赖采用平台安装的版本 |
+| 其他流程：入站认证、回滚、金丝雀、晋级 | 可用，但节点没写模型时，角色可能按较新的默认模型授权，与代码不一致 | 可用，按代码中的模型授权 |
+| 重新部署、入站认证、回滚、晋级，代码没有写明某个模型时 | 部署成功，调用可能被拒绝 | 部署前拒绝，填写模型后即可继续 |
+| 以上操作和金丝雀，智能体没有保存代码时 | 部署成平台的通用模板 | 拒绝；智能体照常运行 |
+| 金丝雀候选的代码新增了模型 | 能启动，但调用被拒绝 | 拒绝；请改为用这份代码重新部署 |
+| 更改网络或模型服务的 API 密钥 | 在画布上操作；带 OpenAI 或 Mantle 节点的流程自 2026-08-03 起被拒绝 | **编辑**（`BEDROCK_API_KEY` 只在已保存过时出现）。旧密钥也会从已保存的流程中清除 |
 | 生成的代码 | 查看、复制、下载 | 在 **编辑** 中查看、复制、下载；已部署的包在 **代码** 中查看 |
 | 更改流程、节点提示词或模型 | 在画布上操作 | 控制台不再提供。金丝雀和 `POST /api/agents/{id}/redeploy` 仍接受修改后的 `code` |
 | 新建（包括通过 `POST /api/agents`） | 可用 | 返回 `422 agent.studio_retired`。请改用 Strands（`zip_runtime`）、自带代码（`byoc`）或托管 Harness |
 
-升级前：画好但从未发布的流程只保存在当时使用的浏览器里。需要保留代码的话，请先发布。
+只有一种情况还会新出现 `studio` 智能体：把已有的 Studio 智能体晋级到还没有它的工作区。
+
+升级前：画好但从未发布的流程只保存在当时使用的浏览器里。需要保留代码的话，请先发布。带 OpenAI 或 Mantle 节点的流程在上一个版本里发布不了，请从画布上复制它的代码。
 
 升级后：
 
-- **遗留的设置会被忽略。** `config/launchpad.yaml` 或环境变量里还有这些设置时，后端照常启动，并打印一条列出名称的警告：`studio_exec_*`、`studio_local_exec_enabled`、`studio_ai_fix_enabled`、`execute_timeout_s`、`container_cli`、`codegen_*`。方便时删除即可。**如果设置过 `studio_fallback_model_id`，请保留**：重新部署时智能体的角色按它授权。
+- **遗留的设置会被忽略。** `config/launchpad.yaml` 或环境变量里还有这些设置时，后端照常启动，并打印一条列出名称的警告：`studio_exec_*`、`studio_local_exec_enabled`、`studio_ai_fix_enabled`、`execute_timeout_s`、`container_cli`、`codegen_*`、`studio_fallback_model_id`。方便时删除即可。
+- **更换过模型服务密钥？** 请到服务商处作废旧密钥。快照仍保留它（显示时隐藏），因为回滚到那个快照时会再次用它发布。
+- **重新部署时返回 `agent.stored_spec_invalid`**，表示另有依赖保存时没有版本号，只有通过 API 才会出现。在 `backend/` 下运行 `uv run python scripts/migrate_pin_requirements.py --skip-registry` 列出它们，加 `--apply` 锁定版本。它不会修改快照。
 - **清理执行沙箱**（如果搭建过）。现在没有功能使用它，升级也不会改动主机：
 
   ```bash
@@ -257,7 +266,10 @@ sudo systemctl start launchpad-backend
   docker image rm launchpad-studio-exec:latest
   docker network rm launchpad-exec                       # setup_exec_docker.sh --harden-net
   sudo iptables -D DOCKER-USER -s 172.30.100.0/24 -d 169.254.169.254 -j REJECT
-  sudo nft delete table inet launchpad_exec              # setup_exec_env.sh --hardened
+  # setup_exec_env.sh --hardened：nft，没有 nft 的主机用 iptables；最后删除账户
+  sudo nft delete table inet launchpad_exec
+  sudo iptables -D OUTPUT -m owner --uid-owner launchpad-exec -d 169.254.169.254 -j REJECT
+  sudo ip6tables -D OUTPUT -m owner --uid-owner launchpad-exec -d fd00:ec2::254 -j REJECT
   sudo userdel launchpad-exec
   ```
 

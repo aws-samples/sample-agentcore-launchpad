@@ -10,7 +10,8 @@ English: [setup.md](setup.md)
   无需开启预览
 - 具备管理员级别权限的凭证(`aws sts get-caller-identity` 可用)
 - `uv` ≥ 0.8、Node.js ≥ 20(`npm`)、AWS CDK CLI v2(`npm i -g aws-cdk`)、
-  Docker(支持 ARM64,第 5 阶段容器路径需要；也可用 [finch](https://github.com/runfinch/finch)，见下文)
+  Docker(支持 ARM64,第 5 阶段容器路径需要；也可用 [finch](https://github.com/runfinch/finch)：`scripts/local_container_smoke.sh` 在 `PATH` 上有
+  `docker` 时用它，否则用 `finch`；`LAUNCHPAD_CONTAINER_CLI` 可固定其一)
 - 后端主机上的 `git` ≥ 2.37，用于从 git 导入技能（只有 git 走代理时才可以用旧版，
   见[技能下载可以连接到哪里](architecture.zh-CN.md#技能下载可以连接到哪里)）
 - 每个账号/区域执行一次 CDK bootstrap:`cdk bootstrap aws://<account>/us-west-2`
@@ -373,7 +374,6 @@ Agent、评估器和预设保留创建时的模型 ID——角色只决定*新�
 | `assistant_model_id` | `global.openai.gpt-6.1-sol` | 架构助手为新 Agent 推荐的模型。 |
 | `architect_model_id` | `global.openai.gpt-6-astra` | 管理员安装或修复系统架构师预设时使用的模型。 |
 | `actor_model_id` | `global.openai.gpt-6-luna` | 模拟人格评估运行中扮演用户的模型，必须支持 Converse 强制工具调用。 |
-| `studio_fallback_model_id` | `global.anthropic.claude-sonnet-5-5` | 仅用于已有的 Strands Studio Agent（画布已下线）：画布当时为未指定模型的节点生成的模型。重新部署时 Agent 的执行角色按它授权，请保持创建这些 Agent 时的取值。 |
 | `greenlight_steward_model_id` | `global.openai.gpt-6.1-sol` | 管理员安装或修复 AWS Greenlight 助手预设时使用的模型（驱动工具调用）。`greenlight_steward` 设置里填了 `model_id` 时以它为准（[greenlight.md](greenlight.md)）。 |
 | `prompt_opt_default_model_id` | `global.anthropic.claude-opus-5-5` | 见[提示词优化](#提示词优化)。 |
 | `skill_lab_judge_model_id`、`skill_lab_target_model_id`、`skill_lab_codex_target_model_id` | 见 [Skill Lab](#skill-lab) | 评审模型为 OpenAI 或 Claude；Claude CLI 目标仅限 Claude；codex 目标为 OpenAI 或 Kimi。 |
@@ -534,7 +534,6 @@ uv run python scripts/e2e_agent_dlc_browser.py --ui http://localhost:5173 --lang
 | `LAUNCHPAD_ASSISTANT_MODEL_ID` | `global.openai.gpt-6.1-sol` | 架构助手提议的 Agent（托管 Harness）的默认模型。 |
 | `LAUNCHPAD_ARCHITECT_MODEL_ID` | `global.openai.gpt-6-astra` | 安装系统架构师 Agent 时使用的模型。只有 OpenAI 模型才预设 `reasoning_effort`，因为只有这一家接受它。 |
 | `LAUNCHPAD_ACTOR_MODEL_ID` | `global.openai.gpt-6-luna` | 人设场景里控制台预选的模拟用户（actor）模型。它必须支持 Converse 的强制工具选择。 |
-| `LAUNCHPAD_STUDIO_FALLBACK_MODEL_ID` | `global.anthropic.claude-sonnet-5-5` | 已有的 Strands Studio Agent：未指定模型的节点所用的模型（画布已下线，见上文角色表）。 |
 | `LAUNCHPAD_PROMPT_OPT_DEFAULT_MODEL_ID` | `global.anthropic.claude-opus-5-5` | 实验 RECOMMEND 阶段在请求未指定模型时使用的反思模型（见[提示词优化](#提示词优化)）。 |
 | `LAUNCHPAD_PROMPT_OPT_MODELS` | [提示词优化](#提示词优化)里的四个 id | 控制台提供的反思模型清单，JSON 数组（`'["global.zai.glm-5.3","deepseek.v3.2"]'`）。只能用环境变量或 `launchpad.yaml` 设置，模型设置页不编辑这份清单。 |
 | `LAUNCHPAD_GREENLIGHT_STEWARD_MODEL_ID` | `global.openai.gpt-6.1-sol` | 安装或修复 AWS Greenlight 助手预设时使用的模型；`LAUNCHPAD_GREENLIGHT_STEWARD` 里填了 `model_id` 时以它为准。 |
@@ -559,14 +558,14 @@ LAUNCHPAD_CLAUDE_ONLY_FEATURES_ENABLED=false   # launchpad.yaml：claude_only_fe
 - V2 的 Agent 向导、V3 的新建页和 V3 的新建 Agent 向导不再提供 Claude Agent SDK；`POST /api/agents` 带 `method: container` 时在任何作业开始前返回 `409 features.claude_only_disabled`；
 - 技能实验室从 V2 侧栏、V3 导航栏和两个 ⌘K 面板中移除；所有 `/api/skill-lab/*` 路由返回 409，直接用网址打开时页面会说明原因。
 
-`GET /api/models/defaults` 以 `claude_only_features_enabled` 带上这个开关，所以后端重启后控制台随之变化，无需重新构建前端。已有的容器 Agent 仍可查看、调用和删除。其他模型行（平台模型、评审回退、Studio 兜底、提示词优化等）也要改成账号能调用的模型；这个开关本身不改任何模型。
+`GET /api/models/defaults` 以 `claude_only_features_enabled` 带上这个开关，所以后端重启后控制台随之变化，无需重新构建前端。已有的容器 Agent 仍可查看、调用和删除。其他模型行（平台模型、评审回退、提示词优化等）也要改成账号能调用的模型；这个开关本身不改任何模型。
 
 ### 模型设置页
 
 管理员在控制台里切换：**admin → 配置 → 模型设置**（V3；英文界面为 Configuration → Models）。每个配置项一行，显示当前模型和它的来源（`default` 默认值、`config` 即 `launchpad.yaml`、`env` 环境变量、`console` 控制台）。
 
 1. 在下拉框里选一个模型。下拉框列出账号所在 Region 提供的文本模型（推理配置与按需基础模型）。“提供”不等于“有权调用”，所以：
-2. 点 **测试**，用这个模型做一次真实的、很小的 Converse 调用。两个评审模型行还会跑 AgentCore Evaluations 的接受探测：用这个评审模型建一个临时的 `zz_probe_…` 评估器，再把它删掉。模拟用户（actor）行会检查强制工具选择；其余驱动工具调用的行（新建 Agent 默认、架构助手、架构师、Studio 兜底）会多做一项 `tool_use` 检查。
+2. 点 **测试**，用这个模型做一次真实的、很小的 Converse 调用。两个评审模型行还会跑 AgentCore Evaluations 的接受探测：用这个评审模型建一个临时的 `zz_probe_…` 评估器，再把它删掉。模拟用户（actor）行会检查强制工具选择；其余驱动工具调用的行（新建 Agent 默认、架构助手、架构师）会多做一项 `tool_use` 检查。
 3. 点 **保存**，选择写入账本（`platform_settings` 表）并立即作用于正在运行的后端，无需重启。
 4. 点 **恢复默认**，删除控制台上的选择，这一行退回环境变量、`launchpad.yaml` 或默认值。
 
@@ -592,7 +591,7 @@ sudo "$(command -v uv)" run --no-sync python ../scripts/switch_models.py \
 - `--env-file <路径>` 写到别处，例如在笔记本上用目标账号的凭证运行时。
 - `--no-sync` 让 root 运行时不去重新同步服务用户拥有的后端 venv。退出码 0 表示每个可切换的配置项都选好了，2 表示有配置项（或评估器更新）找不到能用的模型，1 表示用法、凭证或写文件出错。
 
-2026-10-12 在 us-east-1 实测：AgentCore Evaluations 接受 `global.zai.glm-5.3` 作为评审模型（GPT-6 Sol、Claude Sonnet 5.5、Kimi K3、DeepSeek R1 也接受）。模拟 OpenAI 与 Anthropic 都不可用时，脚本给平台、评审、架构助手、架构师、actor、Studio 兜底和提示词优化默认值都选了 `global.zai.glm-5.3`，评审回退选了 `deepseek.v3.2`，反思清单为 `global.zai.glm-5.3`、`deepseek.v3.2`、`global.moonshotai.kimi-k3`、`moonshotai.kimi-k2.5`，并把 Claude Agent SDK 和三个 Skill Lab 配置项报告为 `UNAVAILABLE`。
+2026-10-12 在 us-east-1 实测：AgentCore Evaluations 接受 `global.zai.glm-5.3` 作为评审模型（GPT-6 Sol、Claude Sonnet 5.5、Kimi K3、DeepSeek R1 也接受）。模拟 OpenAI 与 Anthropic 都不可用时，脚本给平台、评审、架构助手、架构师、actor 和提示词优化默认值都选了 `global.zai.glm-5.3`，评审回退选了 `deepseek.v3.2`，反思清单为 `global.zai.glm-5.3`、`deepseek.v3.2`、`global.moonshotai.kimi-k3`、`moonshotai.kimi-k2.5`，并把 Claude Agent SDK 和三个 Skill Lab 配置项报告为 `UNAVAILABLE`。
 
 ### 实测过的替代模型：DeepSeek 与 Kimi
 
@@ -611,7 +610,7 @@ sudo "$(command -v uv)" run --no-sync python ../scripts/switch_models.py \
 
 “全部”指所有不限定 Claude 或 OpenAI 的配置项。推理块没有影响：平台只读取响应里的文本块，推理内容会被忽略。
 
-**不支持工具调用的模型不能用于需要工具的配置项。** 新建 Agent 默认、架构助手、架构师、actor 和 Studio 兜底这几个配置项驱动的是会调用工具的 Agent，后端会以 `models.no_tool_use` 拒绝不支持工具调用的模型（例如 DeepSeek R1）。在模型设置页上，这几行的 **测试** 会多做一项 `tool_use` 检查（actor 那一行改为检查强制工具选择）。
+**不支持工具调用的模型不能用于需要工具的配置项。** 新建 Agent 默认、架构助手、架构师和 actor 这几个配置项驱动的是会调用工具的 Agent，后端会以 `models.no_tool_use` 拒绝不支持工具调用的模型（例如 DeepSeek R1）。在模型设置页上，这几行的 **测试** 会多做一项 `tool_use` 检查（actor 那一行改为检查强制工具选择）。
 
 **价格**（每百万输入 / 输出 token，Standard 按需，美国东部（弗吉尼亚北部），2026-10-12，已写入后端价格表 `model_prices`）：取自 [Bedrock 价格页](https://aws.amazon.com/bedrock/pricing/)，并与 AWS Price List API 交叉核对：DeepSeek V3.2 $0.62 / $1.85，Kimi K2.5 $0.60 / $3.00，Kimi K2 Thinking $0.60 / $2.50。价格页上没有、取自 Price List API 的：DeepSeek V3.1 $0.58 / $1.68（us-west-2），DeepSeek R1 $1.35 / $5.40，Kimi K3 global $3.00 / $15.00（缓存读 $0.30、缓存写 $3.75），Kimi K3 US 推理配置 $3.30 / $16.50（$0.33 / $4.125）。GPT-6 Sol 两处都没有，按其[模型卡片](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html)定价（短上下文 ≤ 272K）：global 推理配置 $2.00 / $10.00（缓存读 $0.20、缓存写 $2.50），US 推理配置与 Mantle 区域内 $2.20 / $11.00（$0.22 / $2.75），因此默认评审不再显示为未定价。Amazon Ergo-1.0（re:Invent 2026，只能通过推理配置调用）按其[模型卡片](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)定价（2026-12-02 读取）：global 推理配置 $1.00 / $3.00（缓存读 $0.03、缓存写 $1.25），US 推理配置 $1.10 / $3.30（$0.033 / $1.375）。
 
