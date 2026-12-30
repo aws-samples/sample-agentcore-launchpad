@@ -108,7 +108,7 @@ class FakeS3:
     def put_object(self, **kwargs):
         raise AssertionError(f"registration wrote to S3: {kwargs.get('Key')}")
 
-    def upload_file(self, *args, **kwargs):
+    def upload_fileobj(self, *args, **kwargs):
         raise AssertionError(f"registration uploaded to S3: {args}")
 
     def delete_object(self, **kwargs):

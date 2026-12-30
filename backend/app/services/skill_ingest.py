@@ -29,7 +29,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -138,9 +138,11 @@ class SkillBundle:
     name: str
     description: str
     version: str
-    files: list[str]  # POSIX-relative paths under root, sorted
+    files: list[str]  # POSIX-relative paths under root, sorted; plain files only
     skill_md: str
     source: SkillSource
+    # Why the bundle cannot be imported: entries that are not plain files
+    refused: list[str] = field(default_factory=list)
     _tmp: TemporaryDirectory | None = field(default=None, repr=False, compare=False)
 
     def close(self) -> None:
@@ -320,12 +322,13 @@ def _looks_like_zip(url: str, content_type: str, data: bytes) -> bool:
 def bundle_errors(bundle: SkillBundle) -> list[str]:
     """Content-level validation errors (empty list = valid). Used by inspect to
     report per-skill status; ``validate_bundle`` raises on the same set."""
-    errors: list[str] = []
+    errors: list[str] = list(bundle.refused)
     skill_md_path = bundle.root / "SKILL.md"
-    if not skill_md_path.is_file():
-        errors.append("missing SKILL.md at bundle root")
+    if skill_md_path.is_symlink() or not skill_md_path.is_file():
+        if not errors:
+            errors.append("missing SKILL.md at bundle root")
     else:
-        md_bytes = skill_md_path.stat().st_size
+        md_bytes = skill_md_path.lstat().st_size
         if md_bytes > SKILL_MD_MAX_BYTES:
             errors.append(
                 f"SKILL.md is {md_bytes} bytes — exceeds the {SKILL_MD_MAX_BYTES} byte limit"
@@ -355,15 +358,13 @@ def validate_bundle(bundle: SkillBundle) -> None:
 def _bundle_from_dir(
     root: Path, source: SkillSource, tmp: TemporaryDirectory | None
 ) -> SkillBundle:
-    files = sorted(
-        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-    )
-    skill_md_path = root / "SKILL.md"
-    skill_md = (
-        skill_md_path.read_text(encoding="utf-8", errors="replace")
-        if skill_md_path.is_file()
-        else ""
-    )
+    # Our own directories (``sample``) may be hard-linked copies, e.g. of a release.
+    hard_links = source.kind == "sample"
+    files, refused = _plain_files(root, hard_links=hard_links)
+    skill_md = ""
+    if "SKILL.md" in files:
+        with _open_plain_file(root, "SKILL.md", hard_links=hard_links) as file:
+            skill_md = io.TextIOWrapper(file, encoding="utf-8", errors="replace").read()
     meta = parse_frontmatter(skill_md)
     return SkillBundle(
         root=root,
@@ -373,8 +374,107 @@ def _bundle_from_dir(
         files=files,
         skill_md=skill_md,
         source=source,
+        refused=refused,
         _tmp=tmp,
     )
+
+
+# ---------- reading a bundle's files ----------
+#
+# The files come from a repository someone else controls, and their content is shown,
+# stored and uploaded. A link in it could name any file the backend can read, so nothing
+# here follows one: a bundle lists plain files only, a link or special file anywhere in it
+# makes the skill unimportable (as in a zip upload), and every later read goes through
+# `open_bundle_file`, which holds even if an entry is replaced after the check.
+
+_REFUSED_SHOWN = 5
+_BAD_NAME = "not a valid UTF-8 name"
+
+
+def _printable(name: str) -> str:
+    """``name``, with the bytes of a file name that are not UTF-8 written as escapes: no JSON
+    can carry them as they are."""
+    return name.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _not_plain(info: os.stat_result, hard_links: bool) -> str | None:
+    """Why an entry is not a plain file of the bundle, or None when it is one."""
+    if stat.S_ISLNK(info.st_mode):
+        return "a symbolic link"
+    if not stat.S_ISREG(info.st_mode):
+        return "not a regular file"
+    if info.st_nlink != 1 and not hard_links:
+        return "a hard link"
+    return None
+
+
+def _plain_files(root: Path, *, hard_links: bool) -> tuple[list[str], list[str]]:
+    """``(files, refused)``: the plain files under ``root``, POSIX-relative and sorted, and
+    a message for each entry that is neither one nor a directory."""
+    files: list[str] = []
+    refused: list[str] = []
+    for folder, dirs, names in os.walk(root):  # does not descend into linked directories
+        for name in (*dirs, *names):
+            path = Path(folder) / name
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            rel = path.relative_to(root).as_posix()
+            problem = _not_plain(info, hard_links)
+            shown = _printable(rel)
+            if problem is None and shown != rel:
+                problem = _BAD_NAME
+            if problem is None:
+                files.append(rel)
+            else:
+                refused.append(f"'{shown}' is {problem} — refused")
+    refused.sort()
+    if len(refused) > _REFUSED_SHOWN:
+        more = len(refused) - _REFUSED_SHOWN
+        refused = [*refused[:_REFUSED_SHOWN], f"… and {more} more links or special files"]
+    return sorted(files), refused
+
+
+def _open_plain_file(root: Path, rel: str, *, hard_links: bool) -> BinaryIO:
+    """Open ``root/rel`` for reading, following no link from ``root`` down."""
+    *folders, name = PurePosixPath(rel).parts
+    try:
+        folder_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for folder in folders:
+                inner = os.open(
+                    folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder_fd
+                )
+                os.close(folder_fd)
+                folder_fd = inner
+            # O_NONBLOCK: opening a FIFO would otherwise wait for a writer
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+        finally:
+            os.close(folder_fd)
+    except OSError as exc:
+        raise SkillValidationError(f"'{rel}' changed after it was checked — refused") from exc
+    problem = _not_plain(os.fstat(fd), hard_links)
+    if problem is not None:
+        os.close(fd)
+        raise SkillValidationError(f"'{rel}' is {problem} — refused")
+    return os.fdopen(fd, "rb")
+
+
+def open_bundle_file(bundle: SkillBundle, rel: str) -> BinaryIO:
+    """The one way to read a bundle's file: opens ``rel`` (from ``bundle.files``) without
+    following a link, or raises SkillValidationError."""
+    return _open_plain_file(bundle.root, rel, hard_links=bundle.source.kind == "sample")
+
+
+def copy_bundle(bundle: SkillBundle, dest: Path) -> None:
+    """Copy the bundle's files into ``dest``, which must not exist yet."""
+    dest.mkdir(parents=True)
+    for rel in bundle.files:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open_bundle_file(bundle, rel) as src, open(target, "wb") as out:
+            shutil.copyfileobj(src, out)
+            os.fchmod(out.fileno(), stat.S_IMODE(os.fstat(src.fileno()).st_mode))
 
 
 def _unwrap_single_top_dir(root: Path) -> Path:
@@ -461,7 +561,8 @@ def _is_within(target: Path, root: Path) -> bool:
 
 
 def _dir_size(root: Path) -> int:
-    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+    sizes = (p.lstat() for p in root.rglob("*"))
+    return sum(info.st_size for info in sizes if stat.S_ISREG(info.st_mode))
 
 
 # ---------- git acquirer internals ----------
@@ -573,14 +674,27 @@ def _scan_git_bundles(
     """Find every SKILL.md under ``base`` (after applying ``subdir``) and build a
     bundle per hit. Only the first bundle owns ``tmp`` so the shared staging dir
     is cleaned up exactly once. Zero hits → SkillValidationError."""
-    base_root = base.resolve()
-    scan_root = base_root
+    base_root = Path(os.path.realpath(base))
+    scan_root = f"{base_root}{os.sep}"
     if subdir:
-        scan_root = (base / subdir).resolve()
-        if not _is_within(scan_root, base_root) or not scan_root.is_dir():
-            raise SkillValidationError(f"subdir '{subdir}' not found in the repository")
+        missing = SkillValidationError(f"subdir '{subdir}' not found in the repository")
+        # Resolved before the check, so a link that stays in the repository works and one
+        # that leaves it does not. Strict: otherwise what follows a link loop is left as it
+        # is, links included. OSError: a loop or no such path; ValueError: a NUL character.
+        try:
+            scan_root = os.path.realpath(os.path.join(base_root, subdir), strict=True) + os.sep
+        except (OSError, ValueError) as exc:
+            raise missing from exc
+        if not scan_root.startswith(f"{base_root}{os.sep}"):
+            raise missing
+        if not os.path.isdir(scan_root):
+            raise missing
 
-    hits = sorted(p for p in scan_root.rglob("SKILL.md") if p.is_file())
+    # A SKILL.md that is a link counts as a hit, so that its bundle can say why it is refused.
+    hits = sorted(
+        Path(folder) / "SKILL.md"
+        for folder, _, names in os.walk(scan_root) if "SKILL.md" in names
+    )
     if not hits:
         where = f" under '{subdir}'" if subdir else ""
         raise SkillValidationError(f"no SKILL.md found in the repository{where}")
@@ -590,14 +704,18 @@ def _scan_git_bundles(
     for i, md_path in enumerate(hits):
         root = md_path.parent
         rel = root.relative_to(base_root).as_posix()
+        shown = _printable(rel)
         source = SkillSource(
             kind="git",
             url=redacted_url,
             ref=ref,
-            subdir=None if rel == "." else rel,
+            subdir=None if rel == "." else shown,
             commit=commit,
         )
-        bundles.append(_bundle_from_dir(root, source, tmp if i == 0 else None))
+        bundle = _bundle_from_dir(root, source, tmp if i == 0 else None)
+        if shown != rel:
+            bundle.refused.insert(0, f"'{shown}' is {_BAD_NAME} — refused")
+        bundles.append(bundle)
     return bundles
 
 

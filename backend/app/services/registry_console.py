@@ -38,6 +38,7 @@ from app.services.skill_ingest import (
     SkillValidationError,
     bundle_from_inline,
     bundle_from_source,
+    open_bundle_file,
     parse_frontmatter,
     validate_bundle,
 )
@@ -1580,7 +1581,8 @@ def upload_bundle_files(
     keys = uploaded if uploaded is not None else []
     for rel in bundle.files:
         key = f"{prefix}{rel}"
-        s3.upload_file(str(bundle.root / rel), bucket, key)
+        with open_bundle_file(bundle, rel) as file:
+            s3.upload_fileobj(file, bucket, key)
         keys.append(key)
     return keys
 
@@ -1748,9 +1750,7 @@ def _reupload_and_update(
     # prefix — strictly worse. A failed update leaves only stale descriptor
     # metadata (version/files/imported_at), corrected on the next reimport.
     _delete_prefix(s3, bucket, prefix)
-    for rel in bundle.files:
-        key = f"{prefix}{rel}"
-        s3.upload_file(str(bundle.root / rel), bucket, key)
+    upload_bundle_files(bundle, bucket, prefix, s3)
     reg.upsert_record(
         client,
         registry_id,
