@@ -174,7 +174,9 @@ def test_no_get_route_shows_a_stored_user_name_and_password(
         response = http.get(url)
         if PW in response.text or KEY in response.text:
             leaks.append(url)
-        if url in SHOWN and (response.status_code != 200 or "***@" not in response.text):
+        # the inbox hides the whole address, not only what is before its "@"
+        mark = "Value '…'" if url == "/api/inbox" else "***@"
+        if url in SHOWN and (response.status_code != 200 or mark not in response.text):
             silent.append((url, response.status_code))
     assert leaks == []
     assert silent == []

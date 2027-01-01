@@ -98,4 +98,18 @@ The temporary viewport override was reset after inspection. Desktop and mobile
 visual checks passed; these changes intentionally reduce decoration and do not
 alter layout hierarchy or backend behavior.
 
+## Command center: one list (2027-01)
+
+Supersedes the command-center rows above where they differ: the list now follows
+the headline, ahead of the metrics. Checked in Chromium at 1440 × 900, 1280 × 900
+and 390 × 844, dark and light, Chinese and English, against the previous build on
+the same data, plus simulated states: a failed deploy with one in progress, a 98 %
+error rate, unread sources, no agents, a member, and a full list.
+
+- At 390 px the document is 390 px wide; before, it was 581 px. The page declares
+  its one column as `minmax(0, 1fr)`.
+- On a 1440 × 900 screen the list starts at the top; before, it began below the fold.
+- The brand mark, the blue-tinted dark ground and both palettes are unchanged.
+- Not checked: a real phone, a screen reader, real heavy traffic.
+
 final result: passed

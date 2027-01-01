@@ -15,6 +15,7 @@ import {
 import type { AgentInfo, OnlineQuality, OverviewInfo } from "../lib/api";
 import { api, errorMessage } from "../lib/api";
 import { AnnouncementFeed } from "../components/AnnouncementFeed";
+import { serviceState } from "../v2/pages/home/common";
 
 // Two kinds of health row, and they need different empty states:
 //   "bootstrap" — the resource comes from `make bootstrap` (config ids, or the
@@ -229,8 +230,8 @@ export function Overview() {
         <StatTile
           label={t("overview.tiles.evalPassRate")}
           value={
-            info?.eval_pass_rate != null
-              ? `${Math.round(info.eval_pass_rate * 100)}%`
+            info?.eval_score.mean != null
+              ? `${Math.round(info.eval_score.mean * 100)}%`
               : "—"
           }
           foot={
@@ -353,29 +354,29 @@ export function Overview() {
           ) : (
             <div className="health">
               {SERVICES.map(({ id: svc, kind }) => {
-                const ready =
-                  svc === "runtime" ? active > 0 : Boolean(info?.services[svc]);
+                const state = info ? serviceState({ id: svc, kind }, info, active) : "pending";
+                const ready = state === "ready";
                 const detail =
                   svc === "runtime" ? "" : (info?.service_detail[svc] ?? "");
-                // an empty usage row is "you haven't made one yet", not a fault:
-                // neutral LED + the action that creates it
-                const led = ready ? "g" : kind === "usage" ? "n" : "off";
+                // only a checked service is green; one that is merely set up, or an
+                // empty usage row ("you haven't made one yet"), is neutral
+                const led = ready ? "g" : state === "configured" || state === "idle" ? "n" : "off";
                 return (
                   <div className="row" key={svc} data-testid={`health-${svc}`}>
                     <span className={`led ${led}`}></span>
                     <span className="nm">{t(`overview.health.${svc}`)}</span>
                     <span
-                      className={`st${!ready && kind === "usage" ? " dim" : ""}`}
+                      className={`st${led === "n" ? " dim" : ""}`}
                     >
                       {svc === "runtime" && active > 0
                         ? t("overview.health.activeCount", { count: active })
-                        : ready
-                          ? `${t("overview.health.ready")}${detail ? ` · ${detail}` : ""}`
-                          : kind === "usage"
+                        : ready || state === "configured"
+                          ? `${t(`overview.health.${state}`)}${detail ? ` · ${detail}` : ""}`
+                          : state === "idle"
                             ? `${t("overview.health.notCreated")} · ${t(
                                 `overview.health.creates.${svc}`,
                               )}`
-                            : t("overview.health.pending")}
+                            : t(`overview.health.${state}`)}
                     </span>
                   </div>
                 );

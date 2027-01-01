@@ -6,9 +6,11 @@ AgentCore APIs, deployment pipeline, and named production endpoint semantics.
 
 ## Operator journeys
 
-1. **Understand what needs attention.** Fleet metrics precede onboarding. In a
-   workspace with agents, onboarding collapses to its next action and can be
-   expanded. The command center exposes refresh and creation actions.
+1. **Understand what needs attention.** The headline says how many things need
+   handling, and the list right under it holds exactly those, most urgent first
+   (see *One list, one count*). Metrics follow, then onboarding, which in a
+   workspace with agents collapses to its next action and can be expanded. The
+   command center exposes refresh and creation actions.
 2. **Find and inspect an agent.** Search, status, and sorting are URL parameters
    (`q`, `status`, `sort`). Opening a detail and returning preserves them.
    Recent updates are the default order. Status has a text label as well as a
@@ -24,12 +26,35 @@ AgentCore APIs, deployment pipeline, and named production endpoint semantics.
    fields. Scenario radios support arrow keys, Home, and End. Submission locks
    editable fields and scenario selection until the request completes.
 
+## One list, one count
+
+Revised 2027-01. The command center used to say "needs you" in four places with
+four different numbers, and "all quiet" above a 98 % error rate.
+
+- The headline, the list and its count come from one function (`readHome`). The
+  sum of the rows, folded ones included, is the number in the headline.
+- A red card is always on the list, and by the same threshold: error rate over
+  5 %, online quality under 50 %. No traffic or no score is no problem.
+- Failures count while they are true. An agent that was deployed again or
+  deleted is not a failure; a row names the agent, says why in one sentence and
+  opens it.
+- Deploys in progress and notes (agents never evaluated, interfaces a deleted
+  agent left behind) sit in a quiet strip under the list and are never counted.
+  A note about a leftover says whose it is and what to do.
+- Nothing to handle is one line that says what was checked.
+- Announcements take one line and open in place. The Agent lifecycle and the
+  services' setup show only in a workspace without agents.
+- A service reads as checked only when the page's own read checked it;
+  otherwise it is a neutral "Configured".
+
 ## Trustworthy loading and workspace boundaries
 
 The command center reads release state for at most 24 active agents. Failed reads
 and agents beyond that budget are explicitly counted as incomplete coverage;
-an incomplete empty queue cannot produce an all-clear headline. Traffic errors
-are distinct from having no traffic. Unknown endpoints are labeled unverified.
+an incomplete empty list cannot produce an all-clear headline, and neither can a
+failed read of the agents, the traffic, online quality or (administrators) the
+inbox. With something found, the headline says "at least". The unread source is
+named with a retry. Traffic errors are distinct from having no traffic. Unknown endpoints are labeled unverified.
 The release cache key includes agent IDs, status, version, and update time rather
 than fleet size alone.
 

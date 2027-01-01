@@ -42,12 +42,11 @@ export function releaseSignal(decision: ReleaseRecord["decision"] | null | undef
   }
 }
 
-/** One item in the "needs you" queue: what happened, how urgent, where to act. */
+/** What an agent has waiting: what happened and how urgent. The Command center ranks it
+ *  among everything else it reads (`pages/home/todo.ts`). */
 export interface Attention {
   key: string;
   signal: Signal;
-  /** sorts the queue: lower first */
-  rank: number;
   agentId: string;
   agentName: string;
   kind: "deploy_failed" | "release_waiting" | "gate_invalid" | "gate_blocked" | "deploying";
@@ -62,25 +61,21 @@ export function attentionFor(
   const base = { agentId: agent.id, agentName: name };
   const out: Attention[] = [];
   if (agent.status === "failed") {
-    out.push({ ...base, key: `${agent.id}:failed`, signal: "act", rank: 0, kind: "deploy_failed", at: agent.updated_at });
+    out.push({ ...base, key: `${agent.id}:failed`, signal: "act", kind: "deploy_failed", at: agent.updated_at });
   } else if (agent.status === "deploying") {
-    out.push({ ...base, key: `${agent.id}:deploying`, signal: "wait", rank: 4, kind: "deploying", at: agent.updated_at });
+    out.push({ ...base, key: `${agent.id}:deploying`, signal: "wait", kind: "deploying", at: agent.updated_at });
   }
   if (pending) {
     const verdict = (pending.gate_report as { verdict?: GateVerdict } | undefined)?.verdict;
     if (verdict === "BLOCKED") {
-      out.push({ ...base, key: `${agent.id}:blocked`, signal: "act", rank: 1, kind: "gate_blocked", at: pending.created_at });
+      out.push({ ...base, key: `${agent.id}:blocked`, signal: "act", kind: "gate_blocked", at: pending.created_at });
     } else if (verdict === "INVALID") {
-      out.push({ ...base, key: `${agent.id}:invalid`, signal: "wait", rank: 2, kind: "gate_invalid", at: pending.created_at });
+      out.push({ ...base, key: `${agent.id}:invalid`, signal: "wait", kind: "gate_invalid", at: pending.created_at });
     } else if (pending.decision === "pending" || pending.decision === "open") {
-      out.push({ ...base, key: `${agent.id}:waiting`, signal: "wait", rank: 3, kind: "release_waiting", at: pending.created_at });
+      out.push({ ...base, key: `${agent.id}:waiting`, signal: "wait", kind: "release_waiting", at: pending.created_at });
     }
   }
   return out;
-}
-
-export function sortAttention(items: Attention[]): Attention[] {
-  return [...items].sort((a, b) => a.rank - b.rank || (b.at ?? "").localeCompare(a.at ?? ""));
 }
 
 /** A registry record: approved is in service; pending waits on a reviewer. */

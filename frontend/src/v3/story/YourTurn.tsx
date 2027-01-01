@@ -20,10 +20,11 @@ function rowHref(row: NextStepRow): string | null {
 }
 
 /**
- * "Your turn / Waiting on others" (storyline-ux §3.4), from `/api/me/next-steps`
- * (render-tested). Your turns are amber lamps with a button each — they wait on
- * you; the others' are quiet rows that only say who has the ball. Nothing to show
- * at all renders nothing: the launch sequence above covers a new workspace.
+ * "Suggested next steps / Waiting on others" (storyline-ux §3.4), from `/api/me/next-steps`
+ * (render-tested). The caller's steps have a button each; the others' are quiet rows that
+ * only say who has the ball. Both are suggestions — what could come next for an agent — so
+ * nothing here is amber or counted as work to handle: a release that really waits for a
+ * decision is on the Command center's list. Nothing to show at all renders nothing.
  */
 export function YourTurnView({ data, limit = 6 }: { data: MyNextSteps; limit?: number }) {
   const { t } = useTranslation();
@@ -44,7 +45,7 @@ export function YourTurnView({ data, limit = 6 }: { data: MyNextSteps; limit?: n
           <ul>
             {mine.slice(0, limit).map((row) => (
               <li key={`${row.agent.id}:${row.step}`} data-step={row.step}>
-                <Lamp s="wait" live />
+                <Lamp s="info" />
                 <span className="v3-yourturn-what">
                   <b>{t(`story.step.${row.step}`)}</b>
                   <small className="mono">{agentLabel(row)} · {t(`story.chapter.${row.chapter}`)}</small>
@@ -82,7 +83,7 @@ export function YourTurnView({ data, limit = 6 }: { data: MyNextSteps; limit?: n
   );
 }
 
-/** The home page's panel: the caller's turns across the current project's agents. */
+/** The home page's panel: the caller's next steps across the current project's agents. */
 export function YourTurn({ refresh = "" }: { refresh?: string }) {
   const { current } = useWorkspace();
   const steps = useLoad(() => storyApi.myNextSteps(), `v3-home-turns:${current?.id ?? ""}:${refresh}`);

@@ -527,7 +527,7 @@ def test_overview_active_sessions_and_a2a_count_are_per_viewer(monkeypatch, worl
     ]
     monkeypatch.setattr(overview_mod, "console_list", lambda _ws: records)
     monkeypatch.setattr(overview_mod, "_traces_active", lambda _ws: False)
-    monkeypatch.setattr(overview_mod, "attached_policy_engine_id", lambda _c, _ws: "")
+    monkeypatch.setattr(overview_mod, "read_policy_engine_id", lambda _c, _ws: "")
     overview_mod._cache.clear()
     now = datetime.now(UTC)
     _add(ChatSession(agent_id=world.ada_agent, session_id="s-ada-ov", last_at=now))
