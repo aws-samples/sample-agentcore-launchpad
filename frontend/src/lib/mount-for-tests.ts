@@ -12,7 +12,7 @@ export const layout: { rect: (node: { contains(other: unknown): boolean }) => Pa
  */
 class Node {
   childNodes: Node[] = [];
-  style = {};
+  style = { setProperty: () => undefined };
   private own = "";
   constructor(readonly nodeType: number, readonly nodeName: string, readonly ownerDocument: unknown) {}
   readonly namespaceURI = "http://www.w3.org/1999/xhtml";
@@ -38,6 +38,8 @@ class Node {
   contains(node: unknown): boolean { return node === this || this.childNodes.some((n) => n.contains(node)); }
   focus() { (this.ownerDocument as { activeElement: unknown }).activeElement = this; }
   offsetHeight = 0;
+  /** of a <select>: React marks the chosen one */
+  options: Node[] = [];
   getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, ...layout.rect(this) }; }
   addEventListener() {}
   removeEventListener() {}

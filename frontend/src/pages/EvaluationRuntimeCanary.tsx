@@ -14,6 +14,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   Btn, Chip, ConfirmDialog, Pager, Panel, StageCard, useTablePage, useToast,
 } from "../components";
+import { DetailsHiddenNote } from "../components/DetailsHiddenNote";
 import type { AgentInfo, RuntimeCanaryInfo } from "../lib/api";
 import { api } from "../lib/api";
 import { storageFlag, withStorageConfirm } from "../lib/storage-confirm";
@@ -360,8 +361,10 @@ export function RuntimeCanaryView() {
             value={candidateCode}
             data-testid="canary-candidate-code"
             placeholder={t("canaryPage.candidateCodePlaceholder")}
+            readOnly={!!selectedAgent?.details_hidden}
             onChange={(event) => setCandidateCode(event.target.value)}
           />
+          <DetailsHiddenNote of={selectedAgent} about="candidateCode" />
         </div>
       )}
       {unsupportedAgents.length > 0 && (

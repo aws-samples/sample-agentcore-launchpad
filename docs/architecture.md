@@ -3371,6 +3371,11 @@ administrator, so nothing changes. A caller that was not handed on (`Reader.NOBO
   spec on the server, so they keep every value whoever asks for them. A canary's candidate code
   that was sent as it was shown is the stored code, and so is a recommendation accepted into an
   experiment; edited text with the mark in it is refused.
+- **Changed code is a deploy.** A canary's candidate runs with the agent's role and environment, so who
+  may not deploy the agent starts one only with the code as they were shown it
+  (`Shown.stored_code`, `403 canary.code_needs_deploy`; the forms show it read-only). The answer is the same
+  for every other text, the stored code included, so nobody can try out what is hidden. The prompt and
+  the tool descriptions stay theirs to edit. Only a Studio agent's candidate takes code.
 - **A document is cut by what its fields are**, not by what they say (`Shown.document`, for an
   experiment, a canary, a migration): a spec in it like a spec, an error like an error, and nothing else
   but a password in a URL. A tool called `reset_password` keeps its description. The tools of an MCP

@@ -117,7 +117,7 @@ class CandidateEdit(BaseModel):
 
     system_prompt: str | None = None
     tool_description_overrides: dict[str, str] = Field(default_factory=dict)
-    code: str | None = None  # studio only
+    code: str | None = None  # studio only; other than the stored: needs agents.deploy
 
 
 class HarnessVersions(BaseModel):
@@ -266,7 +266,7 @@ def _resolve_edited_spec(
         "tool_description_overrides": overrides,
     })
     if agent.method == "studio" and candidate.code is not None:
-        # the form starts from the code as it is shown
+        # the form starts from the code as it is shown; who may not deploy does not change it
         spec_data["code"] = reader.of(agent).stored_code(candidate.code)
     try:
         spec = AgentSpec(**memory_ownership.with_stored_long_term(spec_data))

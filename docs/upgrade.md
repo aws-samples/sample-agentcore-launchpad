@@ -582,6 +582,7 @@ upgrade does not change them or the ledger.**
 | Inbound auth, rollback, canary or promotion of another flow | worked, but a node without a model could leave the role on a newer default than the code calls | works, with the models of the code |
 | Redeploy, inbound auth, rollback or promotion when the code does not state a model | deployed; the calls could be refused | refused before the deploy, until you name the models |
 | Any of these, or a canary, on an agent without stored code | deployed the platform's generic template | refused; the agent keeps running |
+| Edit the code of a canary without the permission to deploy the agent | possible with `project.write` | refused (`403 canary.code_needs_deploy`): the canary starts with the stored code. Needs `agents.deploy`; the prompt can still be edited |
 | A canary whose edited code adds a model | started; its calls were refused | refused; redeploy with that code instead |
 | Change the network or a provider API key | on the canvas; for an OpenAI or Mantle flow refused since 2026-08-03 | **Edit** (`BEDROCK_API_KEY` only where one is stored). The old key is also removed from the stored flow |
 | Generated code | view, copy, download | view, copy, download under **Edit**; the deployed package under **Code** |

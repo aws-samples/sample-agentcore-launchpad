@@ -180,46 +180,112 @@ def _started(monkeypatch):
                         lambda agent: {"eligible": True})
 
 
-@pytest.mark.parametrize("who", ["ops", "biz", "dev"])
-def test_a_canary_starts_from_what_was_shown(world, monkeypatch, who):  # noqa: F811
+STUDIO_CODE = (f"KEY = {ENV['API_TOKEN']!r}\r\nURL = 'https://h.example.test/x?{QUERY}'\n"
+               "def scrub(text):\n    return '[redacted]' or '******'\n")
+
+
+@pytest.fixture
+def canary(world, monkeypatch):  # noqa: F811
+    """Starts one of a Studio agent, from what ``who`` is shown of it."""
     _started(monkeypatch)
-    code = (f"KEY = {ENV['API_TOKEN']!r}\nURL = 'https://h.example.test/x?{QUERY}'\n"
-            "def scrub(text):\n    return '[redacted]' or '******'\n")
-    _seed("shop", "s", spec={"method": "studio", "code": code, "tools": [], "mcp": None,
+    _seed("shop", "s", spec={"method": "studio", "code": STUDIO_CODE, "tools": [], "mcp": None,
                              "code_bundle": None, "system_prompt": TRICKY,
                              "tool_description_overrides": DESCRIPTIONS})
     _settle("s1")
     with SessionLocal() as db, project_context("shop"):
         db.delete(db.get(RuntimeCanary, "s-canary"))
         db.commit()
-    client = getattr(world, who)
-    shown = _get(client, "/api/agents/s1").json()["spec"]
-    assert shown["system_prompt"] == TRICKY and shown["tool_description_overrides"] == DESCRIPTIONS
-    assert "'[redacted]' or '******'" in shown["code"]
 
-    def start(**candidate):
-        return client.post("/api/runtime-canaries", json={"agent_id": "s1", "candidate": {
-            "system_prompt": shown["system_prompt"] + " now", "code": shown["code"],
-            "tool_description_overrides": shown["tool_description_overrides"], **candidate}})
+    def start(who, **candidate):
+        client = getattr(world, who)
+        shown = _get(client, "/api/agents/s1").json()["spec"]
+        assert shown["system_prompt"] == TRICKY
+        assert shown["tool_description_overrides"] == DESCRIPTIONS
+        assert "'[redacted]' or '******'" in shown["code"]
+        candidate = {"system_prompt": shown["system_prompt"] + " now", "code": shown["code"],
+                     "tool_description_overrides": DESCRIPTIONS, **candidate}
+        return client.post("/api/runtime-canaries", json={
+            "agent_id": "s1",
+            "candidate": {key: item for key, item in candidate.items() if item is not None}})
 
-    if who != "dev":
-        refused = start(code=shown["code"].replace("def scrub", "def scrub2"))
-        assert refused.status_code == 422, refused.text
-        assert refused.json()["detail"]["fields"] == ["candidate.code"]
-        assert f"candidate.code:1 has {MARK}" in refused.json()["message"]
-        # …which is no way in for another text
-        refused = start(system_prompt=f"a {MARK}", tool_description_overrides={"t": MARK})
-        assert refused.json()["detail"]["fields"] == [
-            "candidate.system_prompt", "candidate.tool_description_overrides.t"]
-    made = start()
-    assert made.status_code == 201, made.text
+    return start
+
+
+def _candidate():
     with SessionLocal() as db, project_context("shop"):
-        spec = db.get(RuntimeCanary, "new-canary").artifacts["edited_spec"]
-    assert spec["code"] == code and spec["env"] == ENV
+        row = db.get(RuntimeCanary, "new-canary")
+        return row.artifacts["edited_spec"] if row else None
+
+
+@pytest.mark.parametrize("who", ["ops", "biz", "dev"])
+@pytest.mark.parametrize("code", [{}, {"code": None}], ids=["as shown", "left out"])
+def test_a_canary_starts_from_what_was_shown(world, canary, who, code):  # noqa: F811
+    # no way in for another text
+    refused = canary(who, system_prompt=f"a {MARK}", tool_description_overrides={"t": MARK})
+    assert refused.status_code == 422 and refused.json()["detail"]["fields"] == [
+        "candidate.system_prompt", "candidate.tool_description_overrides.t"]
+    made = canary(who, **code)
+    assert made.status_code == 201, made.text
+    spec = _candidate()
+    assert spec["code"] == STUDIO_CODE and spec["env"] == ENV
+    assert spec["system_prompt"] == TRICKY + " now"  # which everybody who starts one may edit
     assert spec["tool_description_overrides"] == DESCRIPTIONS
-    shown = _get(client, "/api/runtime-canaries/new-canary").json()["artifacts"]
+    shown = _get(getattr(world, who), "/api/runtime-canaries/new-canary").json()["artifacts"]
     assert shown["agent_meta"]["tools"] == DESCRIPTIONS
     assert shown["edited_spec"]["tool_description_overrides"] == DESCRIPTIONS
+
+
+# What somebody who may not deploy could send in place of the code they are shown: code that reads
+# the environment, a value to see whether it is the stored one, the mark, a line of the real code.
+OTHER_CODE = {
+    "own": "import os\nprint(dict(os.environ))\n",
+    "a right guess": f"A = {ENV['API_TOKEN']!r}\n",
+    "a wrong guess": "A = 'fake-wrong-guess'\n",
+    "the stored code": STUDIO_CODE,
+    "the mark": f"A = '{MARK}'\n",
+    "a model": "M = 'us.anthropic.claude-opus-4-1-20250805-v1:0'\n",
+    "nothing": "",
+    "a space": " ",
+}
+
+
+@pytest.mark.parametrize("who", ["ops", "biz"])
+def test_who_may_not_deploy_starts_a_canary_with_the_stored_code_only(canary, who):
+    answers = []
+    for name, code in OTHER_CODE.items():
+        refused = canary(who, code=code)
+        assert refused.status_code == 403, (name, refused.text)
+        answers.append({key: item for key, item in refused.json().items() if key != "request_id"})
+        assert _candidate() is None
+    assert answers[0]["code"] == "canary.code_needs_deploy"
+    assert "may deploy" in answers[0]["message"]
+    # the answer is the same whatever was sent, so it says nothing of what is hidden
+    assert all(answer == answers[0] for answer in answers)
+
+
+def test_who_may_deploy_still_edits_a_canarys_code(canary):
+    refused = canary("dev", code=OTHER_CODE["the mark"])
+    assert refused.status_code == 422 and refused.json()["detail"]["fields"] == ["candidate.code"]
+    assert f"candidate.code:1 has {MARK}" in refused.json()["message"]
+    made = canary("dev", code=OTHER_CODE["own"])
+    assert made.status_code == 201, made.text
+    assert _candidate()["code"] == OTHER_CODE["own"]
+
+
+def test_the_project_role_decides_and_not_who_made_the_agent(canary):
+    from app.models.ledger import User
+    from app.models.projects import ProjectMember
+    from app.services import access
+
+    with SessionLocal() as db, project_context(None):
+        uid = db.query(User).filter(User.username == "dev").one().id
+        db.get(Agent, "s1").created_by = uid
+        db.get(ProjectMember, ("shop", uid)).overrides = {"agents.deploy": False}
+        access.bump_epoch(db)
+        db.commit()
+    refused = canary("dev", code=OTHER_CODE["own"])
+    assert refused.status_code == 403 and refused.json()["code"] == "canary.code_needs_deploy"
+    assert canary("dev").status_code == 201
 
 
 # ── a recommendation of an evaluation run ────────────────────────────────────

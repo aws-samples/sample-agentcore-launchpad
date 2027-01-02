@@ -3061,6 +3061,7 @@
     "canary.candidate_empty": "候选版本必须有所改动。",
     "canary.candidate_invalid": "转换后的 Runtime 包缺少 main.py。",
     "canary.candidate_models": "候选代码调用了智能体角色未授权的模型。请改为用这份代码重新部署该智能体。",
+    "canary.code_needs_deploy": "你只能用智能体现有的代码启动这次金丝雀。要修改代码，请联系有部署权限的人。",
     "canary.dataset_required": "回放流量需要数据集。",
     "canary.dataset_unsupported": "该数据集不能作为金丝雀流量回放。",
     "canary.evaluator_categorical": "金丝雀比较的是数值分数——该评估器使用分类评分。",
@@ -18832,7 +18833,8 @@
   },
   "detailsHidden": {
     "error": "这里只显示简短原因。完整报错请联系有部署权限的人查看。",
-    "values": "环境变量和请求头的值不显示。需要时请联系有部署权限的人查看。"
+    "values": "环境变量和请求头的值不显示。需要时请联系有部署权限的人查看。",
+    "candidateCode": "你不能修改代码：金丝雀会使用智能体现有的代码，代码里重复出现的配置值不显示。需要修改时请联系有部署权限的人。"
   },
   "delegation": {
     "label": "委派给其他智能体",

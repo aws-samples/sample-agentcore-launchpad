@@ -829,13 +829,18 @@ def test_a_canary_of_code_that_was_shown_cut_keeps_the_stored_code(world):
         return reader.of(agent).stored_code(text)
 
     assert candidate(shown) == code  # unchanged: the stored code, whole
-    for edited in (shown.replace("print(1)", "print(2)"), shown + f"# {HIDDEN}"):
+    deployer = Reader(deploys=True)
+    for reader, edited, refusal in (
+            (deployer, shown.replace("print(1)", "print(2)"), "agent.hidden_values"),
+            (deployer, shown + f"# {HIDDEN}", "agent.hidden_values"),
+            (member, shown.replace("print(1)", "print(2)"), "canary.code_needs_deploy"),
+            (member, code, "canary.code_needs_deploy"),  # a right guess of all of it
+            (member, "print('new')", "canary.code_needs_deploy")):
         with pytest.raises(AppError) as refused:
-            candidate(edited)
-        assert refused.value.code == "agent.hidden_values"
-    assert candidate("print('new')") == "print('new')"
-    assert candidate(code.replace("print(1)", "print(2)"), Reader(deploys=True)).endswith(
-        "print(2)\n")
+            candidate(edited, reader)
+        assert refused.value.code == refusal
+    assert candidate("print('new')", deployer) == "print('new')"
+    assert candidate(code.replace("print(1)", "print(2)"), deployer).endswith("print(2)\n")
     assert canary_routers._resolve_edited_spec.__annotations__["reader"] is Reader
 
 

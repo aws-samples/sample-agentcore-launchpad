@@ -255,6 +255,7 @@ agent:
 | `agent.stored_spec_invalid` | 422 | The stored settings do not pass today's checks, for example another unpinned dependency; `detail.errors`. `scripts/migrate_pin_requirements.py --apply` pins them |
 | `agent.not_studio` | 422 | `studio-redeploy` on an agent of another method |
 | `canary.candidate_models` | 422 | A canary candidate's code adds a model; `detail.added`. Redeploy the agent with that code instead |
+| `canary.code_needs_deploy` | 403 | A caller who may not deploy the agent started a canary with `candidate.code` other than the code they were shown. Leave it out, or send it unchanged. The answer is the same whatever was sent |
 | `agent.hidden_credentials` | 422 | A canary candidate's edited code has a URL as it is shown, `https://***@…`. Enter the complete URL |
 
 `POST /api/agents/{id}/redeploy` still takes a Studio agent's whole spec, edited `code`
@@ -297,7 +298,9 @@ Conversations (`…/invoke`, `/api/chat`, assistant, coding and Greenlight turns
 somebody said. A redeploy and a canary take it where the stored spec has the very same. Text of your own
 such as `******` or `[redacted]` is never refused for this. A canary's `candidate.code` and a
 recommendation accepted into an experiment may be sent exactly as they were shown: the stored text is
-used. An experiment's recommendation with a URL as it is shown, `https://***@…`, in edited text is
+used. Who may not deploy the agent cannot send any other `candidate.code`
+(`403 canary.code_needs_deploy`): the candidate runs with the agent's role and reads its environment, so
+changed code is a deploy. They still edit `system_prompt` and `tool_description_overrides`. An experiment's recommendation with a URL as it is shown, `https://***@…`, in edited text is
 refused with the same code. The tool texts of `/api/mcp-servers/{agent_id}/reviews…` are never cut: who
 approves a tool reads all of it.
 
@@ -2393,6 +2396,10 @@ see `GET /api/role-templates`):
 | `tool_steward` | `project.use`, `mcp.approve`: reviews MCP servers' tool lists, and holds nothing it could approve for itself |
 | `viewer` | none (read only) |
 | `inherit` | the account's own global keys plus `project.use` / `project.write`, and `mcp.approve` when the account holds `promotion.approve`; it exists in the default project only |
+
+`biz_owner` and `release_ops` hold no `agents.deploy`. They run experiments and canaries
+(`project.write`), but start a Studio agent's canary only with the code it has: see
+[who reads what](#values-and-whole-errors-who-reads-them).
 
 The project keys are `project.use` (chat / invoke, feedback, labels, own sessions),
 `project.write` (ordinary writes in the project), `project.members` (the project's

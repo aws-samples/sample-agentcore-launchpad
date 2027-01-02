@@ -185,10 +185,11 @@ export function CanaryStart() {
                 rows={14}
                 value={code}
                 placeholder={t("canaryPage.candidateCodePlaceholder")}
+                readOnly={!!agent?.details_hidden}
                 onChange={(e) => setCode(e.target.value)}
                 data-testid="v2-canary-code"
               />
-              <DetailsHiddenNote of={agent} about="values" />
+              <DetailsHiddenNote of={agent} about="candidateCode" />
             </Field>
           )}
           <RampPlan kind="runtime" runFirst={runFirst} onChange={setRunFirst} disabled={busy} />

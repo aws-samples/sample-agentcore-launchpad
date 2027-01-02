@@ -3061,6 +3061,7 @@
     "canary.candidate_empty": "The candidate must change something.",
     "canary.candidate_invalid": "The converted runtime bundle has no main.py.",
     "canary.candidate_models": "The candidate's code calls models the agent's role does not allow. Redeploy the agent with this code instead.",
+    "canary.code_needs_deploy": "You can start this canary only with the agent's code as it is. To change the code, ask someone who can deploy this agent.",
     "canary.dataset_required": "Replay traffic needs a dataset.",
     "canary.dataset_unsupported": "This dataset cannot be replayed as canary traffic.",
     "canary.evaluator_categorical": "A canary compares numeric scores — this evaluator rates on a categorical scale.",
@@ -18832,7 +18833,8 @@
   },
   "detailsHidden": {
     "error": "Only a short reason is shown. Ask someone who can deploy this agent for the full error.",
-    "values": "Values of environment variables and request headers are not shown. Ask someone who can deploy this agent for them."
+    "values": "Values of environment variables and request headers are not shown. Ask someone who can deploy this agent for them.",
+    "candidateCode": "You cannot change the code: the canary starts with the agent's code as it is, and values that are set in the agent are not shown in it. To change it, ask someone who can deploy this agent."
   },
   "delegation": {
     "label": "Delegate to other agents",

@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from app.core import spec_values, url_credentials
+from app.core.errors import AppError
 from app.core.failure_reason import short_reason, whole_reason
 from app.core.project_scope import project_context
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, SpecSnapshot
@@ -181,10 +182,23 @@ class Shown:
 
     def stored_code(self, sent: str) -> str:
         """The code somebody sends who started from the code they were shown: the stored one
-        when it is unchanged. Edited code must not carry what was hidden in it."""
+        when it is unchanged.
+
+        Code runs with the agent's role and reads its environment, so other code is for who may
+        deploy the agent, as a redeploy is. Anybody else is refused with the same words whatever
+        they sent, the stored code included: a different answer would tell a right guess of what
+        is hidden. Edited code must not carry what was hidden in it."""
         stored = (self.spec or {}).get("code")
         if stored is not None and sent == (self.spec_out() or {}).get("code"):
             return stored
+        if not self.values:
+            raise AppError(
+                "canary.code_needs_deploy",
+                "the candidate's code is not the code you were shown — you can start this canary "
+                "with the agent's code as it is; to change the code, ask somebody who may deploy "
+                "this agent",
+                status_code=403,
+            )
         spec_values.refuse_hidden({"candidate": {"code": sent}}, {"candidate": {"code": stored}})
         return url_credentials.restore_code(sent, self.spec or {})
 

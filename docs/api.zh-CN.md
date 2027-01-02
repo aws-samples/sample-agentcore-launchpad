@@ -952,6 +952,7 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 | `agent.stored_spec_invalid` | 422 | 已保存的设置不符合现在的校验规则，例如另有未锁定版本的依赖；`detail.errors`。用 `scripts/migrate_pin_requirements.py --apply` 锁定 |
 | `agent.not_studio` | 422 | 对其他方式的 Agent 调用 `studio-redeploy` |
 | `canary.candidate_models` | 422 | 金丝雀候选的代码新增了模型；`detail.added`。请改为用这份代码重新部署该 Agent |
+| `canary.code_needs_deploy` | 403 | 调用者不能部署该 Agent，创建金丝雀时发送的 `candidate.code` 又与看到的代码不一致。请不传，或原样发回。无论发了什么，返回的内容都相同 |
 | `agent.hidden_credentials` | 422 | 金丝雀候选改过的代码里，URL 仍是显示时的 `https://***@…`。请填写完整的 URL |
 
 `POST /api/agents/{id}/redeploy` 仍接受 Studio Agent 的完整 spec，包括修改过的 `code`。快照、快照差异、发布与
@@ -983,7 +984,9 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 
 对话类接口（`…/invoke`、`/api/chat`、架构助手、Agent IDE 和 Greenlight 的对话）把这个标记当作用户说的话，照常接受。重新部署和
 金丝雀只在已保存的 spec 里本来就有这个标记时接受。你自己写的 `******` 或 `[redacted]` 不会因此被拒绝。金丝雀的
-`candidate.code`，以及实验里接受的建议，可以按显示的内容原样发回，后端使用已保存的文本。实验建议改过之后，如果其中的 URL 仍是
+`candidate.code`，以及实验里接受的建议，可以按显示的内容原样发回，后端使用已保存的文本。不能部署该 Agent 的人不能发送
+其他 `candidate.code`（`403 canary.code_needs_deploy`）：候选版本以 Agent 的角色运行，能读到它的环境变量，所以改代码就是部署。
+`system_prompt` 和 `tool_description_overrides` 仍可以改。实验建议改过之后，如果其中的 URL 仍是
 显示时的 `https://***@…`，也用这个错误码拒绝。`/api/mcp-servers/{agent_id}/reviews…` 里的工具文本从不遮盖：审批的人能看到全文。
 
 见 [architecture.zh-CN.md](architecture.zh-CN.md#谁能读到-spec-里的值和完整报错)。
@@ -1679,6 +1682,9 @@ Workspace 范围的路由还有两种策略值。`perm:project.use`（对话、�
 | `tool_steward` | `project.use`、`mcp.approve`：审批 MCP 服务器的工具清单，且不持有任何可以自批的权限键 |
 | `viewer` | 无（只读） |
 | `inherit` | 账户自身的全局权限键，加上 `project.use` / `project.write`；账户持有 `promotion.approve` 时另加 `mcp.approve`；只存在于默认项目 |
+
+`biz_owner` 和 `release_ops` 没有 `agents.deploy`。他们可以运行实验和金丝雀（`project.write`），但启动 Studio Agent 的金丝雀时
+只能使用它现有的代码，见[谁能读到值和完整报错](#谁能读到值和完整报错)。
 
 项目级权限键为：`project.use`（对话 / 调用、反馈、标注、自己的会话）、`project.write`（项目内的普通写入）、
 `project.members`（管理本项目的成员与自定义角色）、`project.audit` / `project.share`（留待第三阶段），以及
