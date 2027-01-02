@@ -28,7 +28,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
-from app.core.failure_reason import whole_reason
+from app.evaluation.failures import Failures, nobody, run_error
 from app.evaluation.models import EvalDataset, EvalRun
 from app.evaluation.scenarios import input_preview, normalize_scenarios
 from app.models.ledger import Agent, Deployment, SpecSnapshot
@@ -327,14 +327,14 @@ def resolve_snapshot(db: Session, run: EvalRun) -> dict[str, Any] | None:
 
 
 def _run_entry(
-    run: EvalRun, labels: dict[str, str], snapshot: dict[str, Any] | None
+    run: EvalRun, labels: dict[str, str], snapshot: dict[str, Any] | None, failures: Failures,
 ) -> dict[str, Any]:
     return {
         "id": run.id,
         "name": run.name,
         "agent_key": agent_key(run),
         "status": run.status,
-        "error": whole_reason(run.error),
+        "error": run_error(run.error, failures(run.agent_id)),
         "created_at": iso(run.created_at),
         "updated_at": iso(run.updated_at),
         "evaluators": list(run.evaluators or []),
@@ -388,6 +388,7 @@ def scorecard_out(
     agent_id: str | None,
     viewer: Viewer,
     truncated: bool,
+    failures: Failures = nobody,
 ) -> dict[str, Any]:
     """The scorecard payload for ``runs`` (oldest first, already filtered).
 
@@ -395,7 +396,8 @@ def scorecard_out(
     is visible, so its page can show a version timeline before its first run), newest
     evaluation first. A deleted or vanished agent keeps its runs under the stored
     name, with an empty timeline. ``changes`` are computed only with ``agent_id``
-    (one agent's specs are loaded, never the whole workspace's).
+    (one agent's specs are loaded, never the whole workspace's). ``failures``:
+    ``failures_for`` the caller.
     """
     labels = dataset_labels(db, runs, workspace_id=workspace_id, viewer=viewer)
     resolved = resolve_snapshots(db, runs)
@@ -450,7 +452,7 @@ def scorecard_out(
     if agent_id and agent_id not in latest and agent_id in rows:
         agents.append(agent_entry(agent_id, None))
     return {
-        "runs": [_run_entry(r, labels, resolved.get(r.id)) for r in runs],
+        "runs": [_run_entry(r, labels, resolved.get(r.id), failures) for r in runs],
         "agents": agents,
         "truncated": truncated,
     }

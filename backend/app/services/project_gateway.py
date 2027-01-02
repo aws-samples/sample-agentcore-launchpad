@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import current_project, project_context
 from app.models.ledger import ResourceCreator
 from app.models.project_isolation import (
@@ -458,7 +459,7 @@ def reconcile_now(project_id: str, workspace_id: str, *, workspace: Any = None,
                 logger.warning("project %s: Cedar reconcile in %s failed: %s",
                                project_id, workspace_id, exc)
                 row.status = STATUS_FAILED
-                row.error = f"{type(exc).__name__}: {exc}"[:2000]
+                row.error = kept_reason(f"{type(exc).__name__}: {exc}", 2000)
                 db.commit()
                 return False
             row.detail = result

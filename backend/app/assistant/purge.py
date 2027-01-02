@@ -70,7 +70,7 @@ from app.assistant import evaluation_assets as assets
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.core.errors import AppError
-from app.core.failure_reason import whole_reason
+from app.core.failure_reason import kept_reason, whole_reason
 from app.core.project_scope import project_context
 from app.deployer.pipeline import _append_log
 from app.evaluation.models import EvalDataset
@@ -705,7 +705,7 @@ def _step_canaries(run: _Run) -> None:
                     canary_id, _action_progress(run, RuntimeCanary, canary_id))
             except Exception as exc:
                 _release_action(run, RuntimeCanary, canary_id,
-                                f"cleanup: {type(exc).__name__}: {exc}"[:500])
+                                kept_reason(f"cleanup: {type(exc).__name__}: {exc}", 500))
                 raise
             blockers = canary_service.cleanup_blockers(results)
             _release_action(run, RuntimeCanary, canary_id,
@@ -750,7 +750,8 @@ def _step_experiments(run: _Run) -> None:
             results = experiment_service.act_cleanup(
                 exp_id, _action_progress(run, Experiment, exp_id))
         except Exception as exc:
-            _release_action(run, Experiment, exp_id, f"cleanup: {type(exc).__name__}: {exc}"[:500])
+            _release_action(run, Experiment, exp_id,
+                            kept_reason(f"cleanup: {type(exc).__name__}: {exc}", 500))
             raise
         skipped = [r for r in results if r.get("status") == "skipped"]
         _release_action(run, Experiment, exp_id,
@@ -1076,7 +1077,7 @@ def _fail(db: Session, job_id: str, blocked: Blocked) -> None:
         return
     logger.warning("purge job %s stopped: %s", job_id, blocked.message)
     job.status = "failed"
-    job.error = blocked.message[:500]
+    job.error = kept_reason(blocked.message, 500)
     job.payload = {**(job.payload or {}), "blocker": blocked.as_dict()}
     db.commit()
     _append_log(db, job_id, "teardown", blocked.message, level="error")

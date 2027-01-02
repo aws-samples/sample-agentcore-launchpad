@@ -21,6 +21,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from app.core.errors import AppError, aws_error_message
+from app.core.failure_reason import kept_reason
 
 MOUNT_FAILED = "agent.mount_failed"
 
@@ -43,7 +44,7 @@ def mount_failure(exc: BaseException) -> AppError | None:
     found = _REASON.search(text)
     if found is None:
         return None
-    reason = found.group(1).strip()[:300]
+    reason = kept_reason(found.group(1).strip(), 300)
     detail: dict[str, Any] = {"reason": reason, "retryable": False}
     return AppError(
         MOUNT_FAILED,

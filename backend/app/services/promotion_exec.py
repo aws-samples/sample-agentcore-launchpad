@@ -52,6 +52,7 @@ from sqlalchemy import select, update
 from app.core import url_credentials
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import project_context
 from app.deployer import pipeline
 from app.deployer.runtime_config import captured_runtime_config, carry_runtime_config
@@ -751,7 +752,7 @@ def _bounded_invoke(run: Run, label: str, index: int, agent_id: str, prompt: str
             error = outcome["error"]
             if attempt == PROBE_ATTEMPTS or not transient_invoke_error(error):
                 raise error
-            last = f"{type(error).__name__}: {url_credentials.mask_text(str(error))[:160]}"
+            last = f"{type(error).__name__}: {kept_reason(str(error), 160, run.known)}"
             run.log(f"{label} #{index} attempt {attempt}/{PROBE_ATTEMPTS}: {last}", level="warn")
             _sleep(PROBE_TRANSIENT_BACKOFF_SECONDS)
             continue
@@ -768,7 +769,7 @@ def _run_smoke(run: Run, label: str) -> str:
         try:
             answer = _bounded_invoke(run, label, index, agent_id, prompt)
         except Exception as exc:
-            error = url_credentials.mask_text(str(exc))[:160]
+            error = kept_reason(str(exc), 160, run.known)
             failures.append(f"#{index} raised {type(exc).__name__}: {error}")
             continue
         if not answer.strip():

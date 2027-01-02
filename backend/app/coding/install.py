@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 from app.deployer.pipeline import _append_log
 from app.models.ledger import Job
 from app.services.workspace import context_for_workspace, merge_workspace_resources
@@ -124,7 +125,7 @@ def _finish(db: Session, job_id: str, status: str, error: str | None = None) -> 
     if job is None:
         return
     job.status = status
-    job.error = (error or "")[:_ERROR_MAX] or None
+    job.error = kept_reason(error, _ERROR_MAX) or None
     db.commit()
 
 
@@ -166,7 +167,8 @@ def execute_job(job_id: str) -> None:
             logger.warning("coding runtime job %s failed: %s\n%s", job_id, exc,
                            traceback.format_exc())
             try:
-                _append_log(db, job_id, "failed", str(exc)[:_ERROR_MAX], level="error")
+                _append_log(db, job_id, "failed", kept_reason(str(exc), _ERROR_MAX),
+                            level="error")
             except Exception:  # noqa: BLE001
                 db.rollback()
             _finish(db, job_id, "failed", str(exc))

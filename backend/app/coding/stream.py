@@ -48,7 +48,7 @@ import anyio
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError
-from app.core.failure_reason import whole_reason
+from app.core.failure_reason import kept_reason
 from app.services.workspace import WorkspaceContext
 
 from . import runtime_client, turns
@@ -99,7 +99,7 @@ def _error(exc: BaseException) -> dict[str, Any]:
         return {"code": mapped.code, "message": mapped.message}
     if isinstance(exc, AppError):
         return {"code": exc.code, "message": exc.message}
-    return {"code": runtime_client.RUNTIME_ERROR, "message": (whole_reason(str(exc)) or "")[:300]}
+    return {"code": runtime_client.RUNTIME_ERROR, "message": kept_reason(str(exc), 300)}
 
 
 @dataclass(frozen=True)

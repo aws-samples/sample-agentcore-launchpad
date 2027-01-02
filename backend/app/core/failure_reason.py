@@ -23,6 +23,8 @@ MAX_CHARS = 140
 HIDDEN = "…"
 # a stored error is one exception; anything longer is a dump whose end nobody reads here
 _SCAN_CHARS = 4_000
+_WORD = "".join(map(chr, range(0x21, 0x7f)))  # a credential is written without spaces
+_CLOSED = "\"'"  # ends a quoted value that the cut left open, so that it is found as one
 
 _CLASS = re.compile(r"(?<![\w.])[\w.]{0,80}(?:Error|Exception|Failed|Failure|Timeout|Fault|Exit|"
                     r"Interrupt|Warning)\s*:\s+(?=\S)")
@@ -154,6 +156,33 @@ def whole_reason(
     return mask_secrets(mask_text(without_values(error, values), known))
 
 
+def cut_reason(text: str, limit: int) -> str:
+    """At most ``limit`` characters of a text that is masked already, whole words only: half a
+    value that is hidden where it is read would not be recognised there."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    if text[limit] in _WORD:
+        head = head.rstrip(_WORD)
+    return head.rstrip() or HIDDEN
+
+
+def kept_reason(
+    error: str | None, limit: int, known: Iterable[str] = (), values: Iterable[str] = ()
+) -> str:
+    """An error as the ledger or an answer keeps it: masked, and only then cut; "" without one.
+    Nothing else may cut an error (``tests/test_reason_cut_guard.py``). Of a longer text only
+    the first part is read. ``known`` and ``values`` as for :func:`whole_reason`."""
+    if not error:
+        return ""
+    if len(error) <= _SCAN_CHARS:
+        masked = whole_reason(error, known, values) or ""
+    else:
+        masked = whole_reason(cut_reason(error, _SCAN_CHARS) + _CLOSED, known, values) or ""
+        masked = masked.removesuffix(_CLOSED)
+    return cut_reason(masked, limit)
+
+
 # ── addresses ────────────────────────────────────────────────────────────────
 
 _ADDRESSES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
@@ -230,13 +259,13 @@ def short_reason(
     # hidden before anything is cut: half a URL has no "@" to find a password by
     text = without_values(error or "", values, HIDDEN)
     text = " ".join(redact(mask_text(text, known), HIDDEN).split())
-    if len(text) > _SCAN_CHARS:  # the cut may leave half a word, which no pattern knows
-        text = text[:_SCAN_CHARS].rpartition(" ")[0] or HIDDEN
+    if len(text) > _SCAN_CHARS:
+        text = cut_reason(text, _SCAN_CHARS) + _CLOSED
     if not text:
         return None
     if only := _CLASS_ONLY.match(text):
         return only[1][:MAX_CHARS]
-    text = _hide(_BOTO.sub("", _CLASS.sub("", text)))
+    text = _hide(_BOTO.sub("", _CLASS.sub("", text))).removesuffix(_CLOSED)
     sentence = re.split(r"(?<=[^\s.])\.\s|。", text, maxsplit=1)[0].strip().rstrip(".")
     if len(sentence) > MAX_CHARS:
         sentence = sentence[: MAX_CHARS - 1].rstrip(" ,;:") + HIDDEN

@@ -40,6 +40,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import run_cost, scorecard, simulation, telemetry
@@ -440,10 +441,10 @@ def _scenario_error(exc: BaseException) -> dict[str, str]:
     """A failed scenario's ``code`` + one-line ``error`` for ``EvalRun.scenario_failures``."""
     code = getattr(exc, "code", None)
     if code:
-        return {"code": str(code), "error": f"{code}: {getattr(exc, 'message', exc)}"[
-            :SCENARIO_ERROR_CHARS]}
-    return {"code": type(exc).__name__, "error": f"{type(exc).__name__}: {exc}"[
-        :SCENARIO_ERROR_CHARS]}
+        return {"code": str(code), "error": kept_reason(
+            f"{code}: {getattr(exc, 'message', exc)}", SCENARIO_ERROR_CHARS)}
+    return {"code": type(exc).__name__, "error": kept_reason(
+        f"{type(exc).__name__}: {exc}", SCENARIO_ERROR_CHARS)}
 # ``runtimeClientError`` is the mid-stream event; ``RuntimeClientError`` the same failure
 # raised by the InvokeHarness call itself, with a 4xx status (live 2026-10-08: "Runtime
 # health check failed or timed out" failed a whole 19-scenario run at one scenario)
@@ -826,11 +827,11 @@ def execute_run(
         if isinstance(exc.detail, dict) and "stop_reason" in exc.detail:
             parts.append(f"stop_reason={exc.detail['stop_reason']!r}")
         parts.extend(f"{key}={value}" for key, value in attempt.items())
-        _update(run_id, status="failed", error=" · ".join(parts)[:500])
+        _update(run_id, status="failed", error=kept_reason(" · ".join(parts), 500))
     except Exception as exc:
-        parts = [f"{type(exc).__name__}: {exc}"[:400]]
+        parts = [kept_reason(f"{type(exc).__name__}: {exc}", 400)]
         parts.extend(f"{key}={value}" for key, value in attempt.items())
-        _update(run_id, status="failed", error=" · ".join(parts)[:500])
+        _update(run_id, status="failed", error=kept_reason(" · ".join(parts), 500))
     finally:
         stop_flags.clear(run_id)
         # a run the finish path did not price (failed / stopped mid-replay) still
@@ -899,7 +900,7 @@ def _finish_from_result(
             else {"scores": ac.parse_eval_scores(
                 result, records_reader=_records_reader(workspace, result))}
         )
-        _update(run_id, status="stopped", error=reason[:500], **parsed)
+        _update(run_id, status="stopped", error=kept_reason(reason, 500), **parsed)
         _record_cost(run_id, workspace)
         return
     if status not in ac.EVAL_TERMINAL:
@@ -925,7 +926,7 @@ def _finish_from_result(
             _store_session_failures(run_id, lambda: _session_failures(
                 run_id, result, _records_reader(workspace, result)))
         raise RuntimeError(message)
-    error = "; ".join(str(d) for d in details)[:500] or None
+    error = kept_reason("; ".join(str(d) for d in details), 500) or None
     if mode == "insights":
         _update(run_id, status="completed", insights=ac.parse_insights(result),
                 error=error)
@@ -1009,7 +1010,7 @@ def reconcile_run(
         result = _poll_batch(data_client(workspace), batch_id)
         _finish_from_result(run_id, mode, result, workspace=workspace)
     except Exception as exc:
-        _update(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
+        _update(run_id, status="failed", error=kept_reason(f"{type(exc).__name__}: {exc}", 500))
         _record_cost(run_id, workspace, only_if_missing=True)
 
 
@@ -1101,7 +1102,7 @@ def recheck_run(run_id: str, *, workspace: WorkspaceContext) -> EvalRun:
             if legacy_partial:  # only its reasons were filled in: it ended when it did
                 _update(run_id, updated_at=finished)
         except RuntimeError as exc:
-            _update(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
+            _update(run_id, status="failed", error=kept_reason(f"{type(exc).__name__}: {exc}", 500))
             _record_cost(run_id, workspace, only_if_missing=True)
     else:
         _update(run_id, status="evaluating", error=None)

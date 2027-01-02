@@ -569,12 +569,15 @@ def test_a_failed_reconcile_fails_closed(alpha, monkeypatch):
     _ready("alpha")
 
     def boom(*a, **kw):
-        raise svc.ProvisionError("the workspace gateway runs Cedar in LOG_ONLY mode")
+        raise svc.ProvisionError(
+            f"the workspace gateway runs Cedar in LOG_ONLY mode {'x ' * 965}"
+            "sk-fakeshaped1234567890")
 
     monkeypatch.setattr(project_gateway, "reconcile_cedar", boom)
     assert project_gateway.reconcile_now("alpha", WS, workspace=_Workspace()) is False
     row = _rows("alpha")[KIND_CEDAR_POLICY]
     assert row.status == "failed" and "LOG_ONLY" in row.error
+    assert len(row.error) > 1900 and "sk-" not in row.error  # masked, then cut
     db = SessionLocal()
     try:
         assert not project_gateway.cedar_active(db, "alpha", WS)

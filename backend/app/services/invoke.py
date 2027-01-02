@@ -15,6 +15,7 @@ from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 
 from app.assistant.sessions import refuse_assistant_session
 from app.core.errors import AppError, aws_error_code
+from app.core.failure_reason import kept_reason
 from app.harness_tool_access import (
     qualify_remote_selectors,
     remap_tool_patterns,
@@ -260,7 +261,7 @@ def upstream_invoke_error(exc: BaseException, *, public: bool = False) -> AppErr
     code = aws_error_code(exc) if isinstance(exc, ClientError) else type(exc).__name__
     detail: dict[str, Any] = {"upstream_error": code, "retryable": True}
     if not public:
-        detail["upstream_message"] = str(exc)[:500]
+        detail["upstream_message"] = kept_reason(str(exc), 500)
     return AppError(
         "agent.upstream_error",
         f"the agent's model or runtime failed before answering ({code}) — usually "

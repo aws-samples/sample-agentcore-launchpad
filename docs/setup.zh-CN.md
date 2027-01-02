@@ -84,6 +84,16 @@ CloudWatch Logs 资源策略 `TransactionSearchXRayAccess`，允许 X-Ray 写入
 
 需要绑定当前终端的前台开发栈时,使用 `make dev`。
 
+两种开发模式都只监听 `127.0.0.1`。如果服务运行在远程机器上，请用 SSH 转发端口，再在自己的电脑上打开
+`http://localhost:5173`：
+
+```bash
+ssh -L 5173:127.0.0.1:5173 <user>@<dev-host>
+```
+
+`LAUNCHPAD_HOST`（前端）和 `LAUNCHPAD_API_HOST`（后端）可以改为监听其他地址。只应在可信网络中设置：此时前端是 Vite
+开发服务器，它不适合直接暴露在网络上。
+
 本文档中提到的每一个配置项，都既可以写成 `config/launchpad.yaml` 里的 key，也可以
 写成同名大写加 `LAUNCHPAD_` 前缀的进程环境变量（`database_url` →
 `LAUNCHPAD_DATABASE_URL`）。优先级为：默认值 < `config/launchpad.yaml` < 环境变量 <

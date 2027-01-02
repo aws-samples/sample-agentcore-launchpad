@@ -24,10 +24,10 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import current_project, project_context
 from app.deployer.pipeline import create_deployment, execute_deploy_job
 from app.evaluation import agentcore_eval as ac
@@ -178,8 +178,7 @@ def run_action(exp_id: str, action: str, fn: Callable[[Progress], Any]) -> None:
             except Exception as exc:
                 # the action prefix lets the UI pin the failure to its button
                 _update(exp_id, running_action=None, progress=None,
-                        error=url_credentials.mask_text(
-                            f"{action}: {type(exc).__name__}: {exc}")[:500])
+                        error=kept_reason(f"{action}: {type(exc).__name__}: {exc}", 500))
 
     _update(exp_id, running_action=action, error=None)
     _spawn(runner)
@@ -717,7 +716,8 @@ def stage_recommend(
             # downstream (bundles/A-B would run on text no optimizer produced)
             out.update(
                 system_prompt_status=sp_status or "FAILED",
-                system_prompt_error=ac.recommendation_error(sp_payload, sp_status)[:300],
+                system_prompt_error=kept_reason(
+                    ac.recommendation_error(sp_payload, sp_status), 300),
             )
 
     if "tool_descriptions" in types and "tool_descriptions" not in mine:
@@ -759,12 +759,12 @@ def stage_recommend(
                     out["tool_descriptions"] = suggestions
                 else:
                     out["tool_status"] = "error"
-                    out["tool_error"] = (
-                        err or f"recommendation job ended {status}")[:300]
+                    out["tool_error"] = kept_reason(
+                        err or f"recommendation job ended {status}", 300)
                     out["tool_descriptions"] = {}
             except Exception as exc:
                 out["tool_status"] = "error"
-                out["tool_error"] = f"{type(exc).__name__}: {exc}"[:200]
+                out["tool_error"] = kept_reason(f"{type(exc).__name__}: {exc}", 200)
                 out["tool_descriptions"] = {}
 
     return out
@@ -827,11 +827,12 @@ def _third_party_prompt_recommendation(
         )
 
     def _failed(reason: str) -> dict[str, Any]:
+        reason = kept_reason(reason, 300)
         out: dict[str, Any] = dict(attribution)
         if want_prompt:
-            out.update(system_prompt_status="FAILED", system_prompt_error=reason[:300])
+            out.update(system_prompt_status="FAILED", system_prompt_error=reason)
         if want_tools:
-            out.update(tool_status="error", tool_error=reason[:300], tool_descriptions={})
+            out.update(tool_status="error", tool_error=reason, tool_descriptions={})
         return out
 
     log_group, log_stream = source.get("results_log_group"), source.get("results_log_stream")
@@ -902,7 +903,8 @@ def _third_party_prompt_recommendation(
             out["explanation"] = result.explanation
         else:
             out["system_prompt_status"] = "FAILED"
-            out["system_prompt_error"] = (result.error or "provider produced no prompt")[:300]
+            out["system_prompt_error"] = kept_reason(
+                result.error or "provider produced no prompt", 300)
     if want_tools:
         out["tool_provider_meta"] = {
             k: v for k, v in result.meta.items()
@@ -917,8 +919,9 @@ def _third_party_prompt_recommendation(
             if result.tool_explanation:
                 out["tool_explanation"] = result.tool_explanation
         else:
-            out["tool_error"] = (result.tool_error or result.error or "provider produced "
-                                 "no tool descriptions")[:300]
+            out["tool_error"] = kept_reason(
+                result.tool_error or result.error
+                or "provider produced no tool descriptions", 300)
     return out
 
 

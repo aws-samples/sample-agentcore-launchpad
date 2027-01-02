@@ -26,10 +26,17 @@ from app.core.errors import (
     mapped_aws_error,
     public_aws_message,
 )
-from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import recommendations, run_cost, scorecard, service
+from app.evaluation.failures import (
+    Failures,
+    failures_for,
+    nobody,
+    run_error,
+    scenarios_and_sessions,
+    shown_results,
+)
 from app.evaluation.findings import batch_findings
 from app.evaluation.models import EvalDataset, EvalRecommendation, EvalRun
 from app.evaluation.online_evaluators import require_visible_evaluators
@@ -1592,11 +1599,15 @@ class RunCreate(BaseModel):
     confirm_storage: bool = False
 
 
-def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+def _run_out(
+    run: EvalRun, *, snapshot: dict[str, Any] | None = None,
+    failures: Failures = nobody,
+) -> dict[str, Any]:
     """A run's payload. ``snapshot`` is the agent version it evaluated
     (``scorecard.resolve_snapshots``: ``{seq, source: stamped|inferred|observed}``, or
     null without an agent or a deployed snapshot) — resolved by the caller, a page at
-    a time."""
+    a time. ``failures``: ``failures_for`` the caller."""
+    shown = failures(run.agent_id)
     return {
         "id": run.id,
         "agent_id": run.agent_id,
@@ -1619,10 +1630,8 @@ def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[st
         "insights": run.insights,
         # dataset scenarios that ended on the agent's budget and are scored as they are
         "budget_stops": run.budget_stops or [],
-        "scenario_failures": run.scenario_failures or [],
-        # sessions a partially failed batch skipped, and why (null when none / older row)
-        "session_failures": run.session_failures,
-        "error": whole_reason(run.error),
+        **scenarios_and_sessions(run, shown),
+        "error": run_error(run.error, shown),
         # additive: an operator stop is pending on this run (in-memory flag;
         # the row turns `stopped` once the poller/worker observes it)
         "stop_requested": service.stop_requested(run.id),
@@ -1635,9 +1644,10 @@ def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[st
     }
 
 
-def _run_one(db: Session, run: EvalRun) -> dict[str, Any]:
+def _run_one(db: Session, run: EvalRun, reader: Reader) -> dict[str, Any]:
     """One run's payload, its version resolved on its own (the by-id routes)."""
-    return _run_out(run, snapshot=scorecard.resolve_snapshot(db, run))
+    return _run_out(run, snapshot=scorecard.resolve_snapshot(db, run),
+                    failures=failures_for(db, reader))
 
 
 @router.get("/runs")
@@ -1651,6 +1661,7 @@ def list_runs(
     dataset_id: str | None = Query(None, min_length=1, max_length=16),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Newest-first page of runs plus the unpaginated `total`.
 
@@ -1686,8 +1697,9 @@ def list_runs(
         query.order_by(EvalRun.created_at.desc()).offset(offset).limit(limit).all()
     )
     snaps = scorecard.resolve_snapshots(db, rows)
+    failures = failures_for(db, reader)
     return {
-        "runs": [_run_out(r, snapshot=snaps.get(r.id)) for r in rows],
+        "runs": [_run_out(r, snapshot=snaps.get(r.id), failures=failures) for r in rows],
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -1700,6 +1712,7 @@ def get_scorecard(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Agent scorecards, ledger-only (no AWS call): the workspace's scored runs the
     viewer may see — insights runs excluded, runs of a hidden agent dropped — each
@@ -1724,6 +1737,7 @@ def get_scorecard(
     return scorecard.scorecard_out(
         db, ws.id, list(reversed(rows[:cap])),
         agent_id=agent_id, viewer=viewer, truncated=len(rows) > cap,
+        failures=failures_for(db, reader),
     )
 
 
@@ -1755,10 +1769,12 @@ def _replayed_items(
     return None
 
 
-def _side_results(run: EvalRun, ws: WorkspaceScope) -> tuple[dict[str, Any], dict[str, list]]:
+def _side_results(
+    run: EvalRun, ws: WorkspaceScope, failures: Failures,
+) -> tuple[dict[str, Any], dict[str, list]]:
     """(``{available, reason?, detail?, truncated?}``, ``session_id → judge records``) of
     one run; ``truncated`` = the stream held more records than one read returns."""
-    read = service.run_results(run, workspace=ws.context)
+    read = shown_results(service.run_results(run, workspace=ws.context), failures(run.agent_id))
     status = {"available": bool(read.get("available"))}
     for key in ("reason", "detail", "truncated"):
         if read.get(key):
@@ -1776,6 +1792,7 @@ def compare_runs(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Two terminal evaluator runs side by side: both runs (with benchmark and
     version), how their sessions align (``scenario`` | ``order`` | ``none`` +
@@ -1793,6 +1810,7 @@ def compare_runs(
                 {"run_id": run.id, "mode": run.mode, "status": run.status},
                 status_code=422,
             )
+    failures = failures_for(db, reader)
     labels = scorecard.dataset_labels(db, [run_a, run_b], workspace_id=ws.id, viewer=viewer)
     snaps = scorecard.resolve_snapshots(db, [run_a, run_b])
     aligned = scorecard.align(run_a, run_b,
@@ -1800,8 +1818,8 @@ def compare_runs(
     cases: list[dict[str, Any]] = []
     results = None
     if aligned["alignment"] != scorecard.ALIGN_NONE:
-        status_a, by_a = _side_results(run_a, ws)
-        status_b, by_b = _side_results(run_b, ws)
+        status_a, by_a = _side_results(run_a, ws, failures)
+        status_b, by_b = _side_results(run_b, ws, failures)
         results = {"a": status_a, "b": status_b}
         cases = scorecard.build_cases(run_a, run_b, aligned["maps"], {"a": by_a, "b": by_b})
     config = scorecard.config_change(db, run_a, run_b, snaps.get(run_a.id), snaps.get(run_b.id))
@@ -1811,7 +1829,7 @@ def compare_runs(
         config = None
     return {
         "runs": {
-            side: {**_run_out(run, snapshot=snaps.get(run.id)),
+            side: {**_run_out(run, snapshot=snaps.get(run.id), failures=failures),
                    "benchmark": scorecard.benchmark_of(run, labels)}
             for side, run in (("a", run_a), ("b", run_b))
         },
@@ -1829,8 +1847,9 @@ def get_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _run_one(db, _run_in(db, ws, run_id, viewer=viewer))
+    return _run_one(db, _run_in(db, ws, run_id, viewer=viewer), reader)
 
 
 @router.get("/runs/{run_id}/results")
@@ -1839,12 +1858,14 @@ def get_run_results(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Per-session scores + judge explanations of a terminal evaluators run,
     read on demand from the batch's results log stream (never persisted).
     ``available=false`` + ``reason`` when there is nothing to read."""
     run = _run_in(db, ws, run_id, viewer=viewer)
-    return service.run_results(run, workspace=ws.context)
+    return shown_results(service.run_results(run, workspace=ws.context),
+                         failures_for(db, reader)(run.agent_id))
 
 
 @router.get("/runs/{run_id}/findings")
@@ -1867,8 +1888,9 @@ def create_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _start_run(req, request, db, ws, viewer)
+    return _start_run(req, request, db, ws, viewer, reader)
 
 
 def _start_run(
@@ -1877,6 +1899,7 @@ def _start_run(
     db: Session,
     ws: WorkspaceScope,
     viewer: Viewer,
+    reader: Reader,
     *,
     actor_fallback: str | None = None,
 ) -> dict[str, Any]:
@@ -2056,7 +2079,7 @@ def _start_run(
         precheck_telemetry=True,
         confirm_storage=req.confirm_storage,
     )
-    return _run_one(db, run)
+    return _run_one(db, run, reader)
 
 
 def _passive_estimate(
@@ -2156,6 +2179,7 @@ def stop_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Stop an active run. With a batch on AWS this is StopBatchEvaluation
     (202: the batch goes STOPPING → STOPPED and the row follows); a queued run
@@ -2163,7 +2187,7 @@ def stop_run(
     dataset stops before StartBatchEvaluation. Terminal runs → 409
     `run.not_active`."""
     run = _run_in(db, ws, run_id, viewer=viewer)
-    return _run_one(db, service.request_stop(run.id, workspace=ws.context))
+    return _run_one(db, service.request_stop(run.id, workspace=ws.context), reader)
 
 
 @router.post("/runs/{run_id}/recheck", status_code=202)
@@ -2172,12 +2196,13 @@ def recheck_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Re-read a failed run's batch from AWS: a terminal batch settles the row
     (e.g. `completed` with scores); one still running resumes polling
     (`evaluating`). Only failed runs with a batch → else 409 `run.not_recheckable`."""
     run = _run_in(db, ws, run_id, viewer=viewer)
-    return _run_one(db, service.recheck_run(run.id, workspace=ws.context))
+    return _run_one(db, service.recheck_run(run.id, workspace=ws.context), reader)
 
 
 class RunRerun(BaseModel):
@@ -2245,6 +2270,7 @@ def rerun_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Evaluate a run's target again, as it is now, on the run's own scope — a new
     run, exactly as ``POST /runs`` would start it (same validation, visibility and
@@ -2254,7 +2280,7 @@ def rerun_run(
     req = _rerun_request(source, body.name if body else None)
     # the platform's effective actor model (console override included); only a
     # persona dataset uses it
-    return _start_run(req, request, db, ws, viewer,
+    return _start_run(req, request, db, ws, viewer, reader,
                       actor_fallback=get_settings().actor_model_id)
 
 
