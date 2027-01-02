@@ -256,7 +256,7 @@ describe("accounts that expire", () => {
     expect([home.count, sum(real), title(real)]).toEqual([1, 1, "有 1 件事要处理"]);
     const out = html(<TodoPanel home={home} onRetry={() => undefined} />);
     expect(out).toContain('data-count="1"');
-    expect(out).toContain("7 个账号将在一周内到期");
+    expect(out).toContain("7 个账号将在 3 天内到期");
     expect(out).toContain("最早到期：an.li、bo.sun、chen.wu、dan.xu、er.hu");
     expect(out).toContain('href="/v3/users?status=expiring"');
     expect(out).not.toContain("120");
@@ -264,7 +264,7 @@ describe("accounts that expire", () => {
 
   it("names them plainly when it names them all", () => {
     const out = html(<TodoPanel home={readHome(healthy({ inbox: read(inbox(soon(1, ["an.li"]))) }))} onRetry={() => undefined} />);
-    expect(out).toContain("1 个账号将在一周内到期");
+    expect(out).toContain("1 个账号将在 3 天内到期");
     expect(out).toContain("an.li");
     expect(out).not.toContain("最早到期");
   });
@@ -282,9 +282,9 @@ describe("accounts that expire", () => {
       const panel = (n: number, names: string[]) =>
         html(<TodoPanel home={readHome(healthy({ inbox: read(inbox(soon(n, names))) }))} onRetry={() => undefined} />);
       expect(title(real)).toBe("1 thing needs handling");
-      expect(panel(7, five)).toContain("7 accounts expire within a week");
+      expect(panel(7, five)).toContain("7 accounts expire within 3 days");
       expect(panel(7, five)).toContain("Soonest: an.li, bo.sun");
-      expect(panel(1, ["an.li"])).toContain("1 account expires within a week");
+      expect(panel(1, ["an.li"])).toContain("1 account expires within 3 days");
       expect(html(<HomeNotes home={readHome(real)} />)).toContain("120 accounts have expired");
       expect(html(<HomeNotes home={readHome(healthy({ inbox: read(inbox(expired(1))) }))} />)).toContain("1 account has expired");
     } finally {

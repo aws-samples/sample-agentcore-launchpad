@@ -10537,7 +10537,7 @@
       "state": {
         "pending": "Pending approval",
         "active": "Active",
-        "expiring": "Expires within a week",
+        "expiring": "Expires within 3 days",
         "expired": "Expired",
         "disabled": "Disabled"
       },
@@ -11275,8 +11275,8 @@
       "item": {
         "accounts_pending_one": "{{count}} registration awaiting approval",
         "accounts_pending_other": "{{count}} registrations awaiting approval",
-        "accounts_expiring_one": "{{count}} account expires within a week",
-        "accounts_expiring_other": "{{count}} accounts expire within a week",
+        "accounts_expiring_one": "{{count}} account expires within 3 days",
+        "accounts_expiring_other": "{{count}} accounts expire within 3 days",
         "accounts_expired_one": "{{count}} account has expired",
         "accounts_expired_other": "{{count}} accounts have expired",
         "workspaces_attention_one": "{{count}} workspace is not set up",

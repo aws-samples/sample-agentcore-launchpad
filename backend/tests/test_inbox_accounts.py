@@ -2,10 +2,14 @@
 
 Accounts about to expire are one thing to handle, however many they are; expired ones are a
 note. Both follow what signing in really answers (`users.is_expired`), and the accounts page's
-`status=expiring` filter lists exactly the accounts the inbox counted.
+`status=expiring` filter and its "expiring soon" card speak of exactly the accounts the inbox
+counted. How many days that is, `users.EXPIRY_NOTICE_DAYS` alone says.
 """
 
+import json
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +25,7 @@ app, admin, ada, bob = tv.app, tv.admin, tv.ada, tv.bob
 PASSWORD = "sufficient-pass"
 # enough for the requests of one test; the exact edges are read with an explicit `now`
 MINUTE = timedelta(minutes=1)
-WEEK = timedelta(days=7)
+NOTICE = timedelta(days=3)  # the owner's decision, 2027-01
 HASH = users_service.hash_password(PASSWORD)
 
 
@@ -54,26 +58,54 @@ def quiet(admin):
     return _inbox(admin)[1]
 
 
-def test_a_large_installation_120_expired_and_7_about_to(admin, quiet):
+def _card(client) -> int:
+    return client.get("/api/users/stats").json()["expiring_soon"]
+
+
+def test_a_large_installation_120_expired_2_about_to_and_5_later_this_week(admin, quiet):
     for i in range(120):
         _account(f"old-{i:03}", -timedelta(days=i, hours=1))
-    for i in range(7):  # created latest-expiring first
-        _account(f"soon-{6 - i}", timedelta(days=7 - i) - MINUTE)
+    for i in range(2):  # created latest-expiring first
+        _account(f"soon-{1 - i}", timedelta(days=3 - i) - MINUTE)
+    for i in range(5):
+        _account(f"week-{i}", timedelta(days=3, hours=1 + 19 * i))
     for i in range(45):
         _account(f"ok-{i:02}", timedelta(days=30 + i))
     items, total = _inbox(admin)
 
     soon = items["accounts_expiring"]
-    assert (soon["count"], soon["severity"], soon["as_one"]) == (7, "warn", True)
-    assert soon["sample"] == ["soon-0", "soon-1", "soon-2", "soon-3", "soon-4"]
+    assert (soon["count"], soon["severity"], soon["as_one"]) == (2, "warn", True)
+    assert soon["sample"] == ["soon-0", "soon-1"]
     assert soon["to"] == "/v2/users?status=expiring"
-    assert total == quiet + 1  # one thing to handle, not seven and not 127
+    assert total == quiet + 1  # one thing to handle, not two and not 127
 
     gone = items["accounts_expired"]
     assert (gone["count"], gone["severity"]) == (120, "info")
     assert gone["to"] == "/v2/users?status=expired"
     assert len(_listed(admin, "expired")) == 120
-    assert _listed(admin, "expiring") == [f"soon-{i}" for i in range(7)]
+    assert _listed(admin, "expiring") == ["soon-0", "soon-1"]
+    assert _card(admin) == 2
+
+
+def test_the_sample_is_the_soonest_five(admin):
+    for i in range(7):
+        _account(f"soon-{6 - i}", timedelta(hours=10 * (7 - i)))
+    item = _inbox(admin)[0]["accounts_expiring"]
+    assert (item["count"], item["sample"]) == (7, [f"soon-{i}" for i in range(5)])
+    assert _card(admin) == len(_listed(admin, "expiring")) == 7
+
+
+def test_the_pages_say_the_days_the_backend_counts():
+    """The number is written into the sentences; this is what keeps it the same one."""
+    assert users_service.EXPIRY_NOTICE == timedelta(days=users_service.EXPIRY_NOTICE_DAYS) == NOTICE
+    locales = Path(__file__).resolve().parents[2] / "frontend" / "src" / "locales"
+    for lang in ("en", "zh-CN"):
+        text = json.loads((locales / lang / "common.json").read_text(encoding="utf-8"))
+        item = text["v2"]["inbox"]["item"]
+        for said in (item["accounts_expiring_one"], item["accounts_expiring_other"],
+                     text["v2"]["users"]["state"]["expiring"],
+                     text["usersPage"]["stats"]["expiringSoonFoot"]):
+            assert re.findall(r"\d+", said) == [str(users_service.EXPIRY_NOTICE_DAYS)], said
 
 
 def test_expired_accounts_alone_are_nothing_to_handle(admin, quiet):
@@ -85,7 +117,7 @@ def test_expired_accounts_alone_are_nothing_to_handle(admin, quiet):
 
 
 def test_no_account_is_about_to_expire(admin, quiet):
-    _account("fine", WEEK + MINUTE)
+    _account("fine", NOTICE + MINUTE)
     items, total = _inbox(admin)
     assert not {"accounts_expired", "accounts_expiring"} & set(items)
     assert total == quiet
@@ -98,8 +130,8 @@ def test_no_account_is_about_to_expire(admin, quiet):
         (timedelta(0), "expired"),  # the very moment: signing in is refused from here on
         (-timedelta(microseconds=1), "expired"),
         (timedelta(microseconds=1), "expiring"),
-        (WEEK, "expiring"),  # exactly seven days
-        (WEEK + timedelta(microseconds=1), None),
+        (NOTICE, "expiring"),  # exactly three days
+        (NOTICE + timedelta(microseconds=1), None),
         (None, None),  # never expires
     ],
 )
@@ -111,6 +143,7 @@ def test_the_edges(expires, state):
     expired, expiring = users_service.expiry_attention([user], now)
     assert (bool(expired), bool(expiring)) == (state == "expired", state == "expiring")
     assert users_service.is_expired(user, now) is (state == "expired")
+    assert users_service.expires_soon(user, now) is (state == "expiring")
 
 
 def test_the_time_zone_of_a_stored_expiry_does_not_matter():
@@ -133,6 +166,7 @@ def test_a_disabled_or_pending_account_is_not_about_to_expire(admin, status):
     _account("b", timedelta(days=1), status=status)
     assert not {"accounts_expired", "accounts_expiring"} & set(_inbox(admin)[0])
     assert _listed(admin, "expiring") == []
+    assert _card(admin) == 0
 
 
 def test_a_deleted_account_is_gone(admin):
@@ -180,6 +214,10 @@ def test_a_single_sign_on_account_renews_itself_and_is_neither(admin, quiet):
     assert items["accounts_expiring"]["sample"] == ["soon"]
     assert total == quiet + 1
     assert _listed(admin, "expiring") == ["soon"]
+    assert _card(admin) == 1
+    # a row says the same of itself, whoever renews it: the page words it by `source`
+    rows = {u["username"]: u["expires_soon"] for u in admin.get("/api/users").json()["items"]}
+    assert rows == {"sso-old": False, "sso-soon": True, "soon": True}
     # the accounts page still says what it is, and how the account signs in
     (row,) = admin.get("/api/users", params={"status": "expired"}).json()["items"]
     assert (row["username"], row["state"], row["source"]) == ("sso-old", "expired", "sso")

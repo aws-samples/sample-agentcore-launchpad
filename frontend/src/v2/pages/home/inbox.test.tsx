@@ -68,7 +68,7 @@ it("accounts about to expire are one thing, the expired ones a note, each with i
     { key: "accounts_expired", severity: "info", count: 120, to: "/v2/users?status=expired", sample: [] },
   ], 1);
   expect(out).toContain("共 1 项");
-  expect(out).toContain("7 个账号将在一周内到期");
+  expect(out).toContain("7 个账号将在 3 天内到期");
   expect(out).toContain("最早到期：an.li、bo.sun");
   expect(out).toContain('href="/v2/users?status=expiring"');
   expect(out).toContain("120 个账号已过期");

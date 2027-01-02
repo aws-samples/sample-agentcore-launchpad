@@ -4761,7 +4761,7 @@ export interface WorkspacePurgeResult {
 /* ── console accounts (admin user management) ──────────────────────────── */
 
 export type UserState = "pending" | "active" | "expired" | "disabled";
-/** `expiring`: the active accounts the home page says expire within a week */
+/** `expiring`: the accounts the home page says are about to expire */
 export type UserStatusFilter = "all" | UserState | "expiring";
 
 export interface ConsoleUser {
@@ -4773,6 +4773,8 @@ export interface ConsoleUser {
   state: UserState;
   expires_at: string | null;
   days_remaining: number | null;
+  /** active, and ends within the days the backend gives notice of (`users.EXPIRY_NOTICE_DAYS`) */
+  expires_soon?: boolean;
   /** null only on the built-in admin, which has no ledger row */
   created_at: string | null;
   last_login_at: string | null;

@@ -10537,7 +10537,7 @@
       "state": {
         "pending": "待审批",
         "active": "有效",
-        "expiring": "一周内到期",
+        "expiring": "3 天内到期",
         "expired": "已过期",
         "disabled": "已禁用"
       },
@@ -11275,8 +11275,8 @@
       "item": {
         "accounts_pending_one": "{{count}} 个注册申请等待审批",
         "accounts_pending_other": "{{count}} 个注册申请等待审批",
-        "accounts_expiring_one": "{{count}} 个账号将在一周内到期",
-        "accounts_expiring_other": "{{count}} 个账号将在一周内到期",
+        "accounts_expiring_one": "{{count}} 个账号将在 3 天内到期",
+        "accounts_expiring_other": "{{count}} 个账号将在 3 天内到期",
         "accounts_expired_one": "{{count}} 个账号已过期",
         "accounts_expired_other": "{{count}} 个账号已过期",
         "workspaces_attention_one": "{{count}} 个工作区还没有完成初始化",

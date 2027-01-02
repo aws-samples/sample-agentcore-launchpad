@@ -293,8 +293,20 @@ def account_state(user: User, now: datetime | None = None) -> str:
     return "expired" if is_expired(user, now) else STATUS_ACTIVE
 
 
-# how long before the end an administrator is told
-EXPIRY_NOTICE = timedelta(days=7)
+# How long before the end an administrator is told: the inbox, the accounts page's filter,
+# its "expiring soon" card and a row's highlight all read it here. The sentences that name
+# the number are held to it by tests/test_inbox_accounts.py.
+EXPIRY_NOTICE_DAYS = 3
+EXPIRY_NOTICE = timedelta(days=EXPIRY_NOTICE_DAYS)
+
+
+def expires_soon(user: User, now: datetime | None = None) -> bool:
+    """Whether an account that still signs in ends within `EXPIRY_NOTICE`, its last moment
+    included."""
+    moment = now or datetime.now(UTC)
+    ends = as_utc(user.expires_at)
+    return (ends is not None and account_state(user, moment) == STATUS_ACTIVE
+            and ends <= moment + EXPIRY_NOTICE)
 
 
 def expiry_attention(
@@ -302,21 +314,13 @@ def expiry_attention(
 ) -> tuple[list[User], list[User]]:
     """`(expired, expiring)`: whom an administrator would have to extend, soonest first.
 
-    `expired` is what `authenticate` refuses; `expiring` still signs in and ends within
-    `EXPIRY_NOTICE`, the seventh day included. A disabled or pending account is neither:
-    extending it lets nobody in. Nor is a single sign-on account: its next sign-in renews
-    it (`sso_mapping._renew`)."""
+    `expired` is what `authenticate` refuses; `expiring` is `expires_soon`. A disabled or
+    pending account is neither: extending it lets nobody in. Nor is a single sign-on
+    account: its next sign-in renews it (`sso_mapping._renew`)."""
     moment = now or datetime.now(UTC)
-    expired: list[User] = []
-    expiring: list[User] = []
-    for user in users:
-        ends, state = as_utc(user.expires_at), account_state(user, moment)
-        if ends is None or is_sso_account(user):
-            continue
-        if state == "expired":
-            expired.append(user)
-        elif state == STATUS_ACTIVE and ends <= moment + EXPIRY_NOTICE:
-            expiring.append(user)
+    local = [user for user in users if not is_sso_account(user)]
+    expired = [user for user in local if account_state(user, moment) == "expired"]
+    expiring = [user for user in local if expires_soon(user, moment)]
     for rows in (expired, expiring):
         rows.sort(key=lambda user: (as_utc(user.expires_at), user.username))
     return expired, expiring
@@ -357,6 +361,7 @@ def serialize(
         "state": account_state(user, moment),
         "expires_at": expires_at.isoformat() if expires_at else None,
         "days_remaining": days_remaining(user, moment),
+        "expires_soon": expires_soon(user, moment),
         "created_at": (as_utc(user.created_at) or moment).isoformat(),
         "last_login_at": last_login.isoformat() if last_login else None,
         "login_count": user.login_count,
@@ -778,16 +783,6 @@ def compute_stats(db: Session, settings: Settings | None = None) -> dict[str, An
         return as_utc(row.created_at) or now
 
     week_ago = now - timedelta(days=7)
-    expiring_soon = 0
-    for row, state in zip(rows, states, strict=True):
-        expires_at = as_utc(row.expires_at)
-        if (
-            state == STATUS_ACTIVE
-            and expires_at is not None
-            and expires_at - now <= timedelta(days=3)
-        ):
-            expiring_soon += 1
-
     day_keys = [(now - timedelta(days=offset)).date() for offset in range(13, -1, -1)]
     counts = dict.fromkeys(day_keys, 0)
     for row in rows:
@@ -808,7 +803,7 @@ def compute_stats(db: Session, settings: Settings | None = None) -> dict[str, An
         "active": states.count(STATUS_ACTIVE),
         "expired": states.count("expired"),
         "disabled": states.count(STATUS_DISABLED),
-        "expiring_soon": expiring_soon,
+        "expiring_soon": len(expiry_attention(rows, now)[1]),
         "registered_last_7d": sum(1 for row in rows if _created(row) >= week_ago),
         "active_last_7d": sum(
             1
