@@ -142,6 +142,39 @@ def test_isolated_agent_list_follows_the_visibility_rule(world):
     assert _agent_ids(world.bob) == {world.bob_agent, world.legacy_agent}
 
 
+def test_a_member_reads_a_short_masked_reason_of_the_agents_they_may_see(world):
+    """The agents list shows `error_summary` in the row, to members too."""
+    private = ("hunter2", "tools.example.com", "sk-live-123", "111122223333", "10.0.12.7")
+    with SessionLocal() as db:
+        agent = db.get(Agent, world.ada_agent)
+        agent.status = "failed"
+        agent.error = (
+            "ValidationException: An error occurred (ValidationException) when calling the "
+            "CreateAgentRuntime operation: Role validation failed for "
+            "'arn:aws:iam::111122223333:role/launchpad-agent' after "
+            "https://bob:hunter2@tools.example.com/mcp at 10.0.12.7 refused "
+            "api_key=sk-live-123 twice. Please verify that the role exists."
+        )
+        db.commit()
+
+    def row(client, agent_id=world.ada_agent):
+        return {a["id"]: a for a in client.get("/api/agents").json()["agents"]}.get(agent_id)
+
+    for client in (world.ada, world.bob, world.admin):  # shared: bob sees ada's agent
+        reason = row(client)["error_summary"]
+        assert reason.startswith("Role validation failed for '…'") and "twice" in reason
+        assert not any(part in reason for part in private), reason
+        assert row(client, world.bob_agent)["error_summary"] is None  # it did not fail
+
+    _isolate()
+    assert row(world.ada)["error_summary"] == reason
+    assert row(world.bob) is None
+    hidden = (world.bob.get("/api/agents"), world.bob.get(f"/api/agents/{world.ada_agent}"))
+    assert [r.status_code for r in hidden] == [200, 404]
+    for response in hidden:
+        assert "ada-agent" not in response.text and "Role validation" not in response.text
+
+
 def test_hidden_agent_answers_each_routes_missing_error(world):
     hidden = world.ada_agent
     spec = {"name": "ada-agent", "method": "zip_runtime", "system_prompt": "p"}
@@ -527,7 +560,7 @@ def test_overview_active_sessions_and_a2a_count_are_per_viewer(monkeypatch, worl
     ]
     monkeypatch.setattr(overview_mod, "console_list", lambda _ws: records)
     monkeypatch.setattr(overview_mod, "_traces_active", lambda _ws: False)
-    monkeypatch.setattr(overview_mod, "attached_policy_engine_id", lambda _c, _ws: "")
+    monkeypatch.setattr(overview_mod, "read_policy_engine_id", lambda _c, _ws: "")
     overview_mod._cache.clear()
     now = datetime.now(UTC)
     _add(ChatSession(agent_id=world.ada_agent, session_id="s-ada-ov", last_at=now))

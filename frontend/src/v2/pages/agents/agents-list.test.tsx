@@ -106,6 +106,11 @@ describe("the list", () => {
     expect(text).toContain("the role is missing a permission");
     expect(text).not.toContain("sk-live-1");
     expect(await show([agent(failed)], "en")).not.toContain("sk-live-1");
+    // a member reads the same sentence
+    caller.isAdmin = false;
+    const member = await show([agent({ ...failed, error_summary: "the role is missing a permission" })], "en");
+    expect(member).toContain("the role is missing a permission");
+    expect(member).not.toContain("sk-live-1");
     // a reason left over from an earlier attempt is not shown on a running agent
     expect(await show([agent({ error_summary: "old reason" })], "en")).not.toContain("old reason");
   });

@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -11,44 +11,39 @@ import { useHiddenNav } from "../hiddenNav";
 import { HOME_SECTIONS } from "../nav";
 import { LaunchSequence } from "../onboarding/LaunchSequence";
 import { YourTurn } from "../story/YourTurn";
-import { type Attention, agentSignal, attentionFor, sortAttention } from "../signals";
+import { agentSignal } from "../signals";
 import { Chip, Empty, Lamp, Notice, PageHead, Panel, Skeleton, Spark, Stat } from "../ui";
 import { useLoad } from "../hooks";
-import { ago, ms, pct } from "../format";
-import { AdminInbox } from "./home/AdminInbox";
+import { ago } from "../format";
+import { useProject } from "../../workspace/project-context";
 import { AnnouncementsBrief } from "./home/AnnouncementsBrief";
 import "./home/home.css";
 import { Lifecycle } from "./home/Lifecycle";
-import { MoreSignals } from "./home/MoreSignals";
+import { HomeNotes } from "./home/HomeNotes";
 import { RecentTasks } from "./home/RecentTasks";
 import { type ReleaseSnapshot, readReleases } from "./home/releases";
 import { ServiceHealthPanel } from "./home/ServiceHealthPanel";
+import { MoreSignals, Signals } from "./home/Signals";
+import { headline, readHome, sourceNames } from "./home/todo";
+import { TodoPanel } from "./home/TodoPanel";
 
 /** What the page holds instead of release states while it runs without the gate. */
 const NO_RELEASES: ReleaseSnapshot = { states: {}, unavailable: 0, unchecked: 0 };
 
-const ATTENTION_TO: Record<Attention["kind"], (id: string) => string> = {
-  deploy_failed: (id) => `/v3/agents?id=${id}`,
-  deploying: (id) => `/v3/agents?id=${id}`,
-  release_waiting: (id) => `/v3/gate?agent=${id}`,
-  gate_invalid: (id) => `/v3/gate?agent=${id}`,
-  gate_blocked: (id) => `/v3/gate?agent=${id}`,
-};
-
 /**
- * The workbench. Its first question is not "how is everything" but "what needs me":
- * failed deploys, releases waiting for a signature, gates that blocked or could not
- * decide — ranked, each one a click from where it gets handled. The fleet and the
- * traffic sit underneath, because quiet is the normal state and should read as such.
- * Below them, the V2 Workbench's modules: registry assets, pass rate, online quality and
- * (administrators) time to first agent; the administrator's inbox; recent evaluation
- * tasks and announcements; the Agent lifecycle and service health. Menu settings may
- * hide the launch sequence and "Your turn" for everyone (`HOME_SECTIONS`).
+ * The workbench. Its first question is not "how is everything" but "what needs me": the
+ * headline answers it, the list right under it holds exactly the things the headline
+ * counted, most urgent first (`readHome`), and one quiet strip carries what is under way
+ * or only worth knowing. The platform's notices are one line. Then the numbers, the fleet
+ * with its traffic, and the recent evaluation tasks. The Agent lifecycle and the services'
+ * setup show only while the workspace has no agent. Menu settings may hide the launch
+ * sequence and "Next steps" for everyone (`HOME_SECTIONS`).
  */
 export function V3Home() {
   const { t } = useTranslation();
   const { current } = useWorkspace();
   const ws = current?.id ?? "";
+  const project = useProject();
   const agents = useLoad(() => api.listAgents(), `v3-home-agents:${ws}`);
   const list = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.status !== "deleted"), [agents.data]);
   const releaseKey = list.map((a) => `${a.id}:${a.status}:${a.version}:${a.updated_at}`).join(",");
@@ -75,128 +70,112 @@ export function V3Home() {
   // hub-global notices; a failed read just leaves the board out
   const notices = useLoad<AnnouncementPage<PublicAnnouncement>>(() => api.listAnnouncements(5, 0), "v3-home-announcements");
 
-  const queue = useMemo(() => {
-    const items = list.flatMap((a) => attentionFor(a, gateless ? null : rel.data?.states[a.id]?.pending ?? null));
-    return sortAttention(items);
-  }, [list, rel.data, gateless]);
-
+  const home = readHome({
+    agents: { ...agents, data: agents.data && list },
+    // held until the menu answered whether the page runs with the gate
+    releases: gateless ? null : hiddenReady && agents.data ? rel : { data: null, error: null, loading: true },
+    traffic: dash,
+    quality,
+    inbox: isAdmin ? inbox : null,
+    projectId: project.current?.id,
+  });
   const live = list.filter((a) => a.status === "active").length;
-  const needsYou = queue.filter((q) => q.signal === "act").length;
-  const waiting = queue.filter((q) => q.signal === "wait").length;
   const tiles = dash.data?.tiles;
   const hasTraffic = Boolean(tiles && tiles.traces.total > 0);
   const series = dash.data?.series ?? [];
-  const checking = !hiddenReady || (agents.loading && !agents.data) || (rel.loading && !rel.data);
-  const incomplete = Boolean(agents.error || (!gateless && (rel.error || rel.data?.unavailable || rel.data?.unchecked)));
+  const noAgents = agents.data !== null && list.length === 0;
   const refresh = () => {
     agents.reload(); rel.reload(); dash.reload();
     overview.reload(); quality.reload(); ttfa.reload(); inbox.reload(); tasks.reload(); notices.reload();
   };
-  const hasNotices = (notices.data?.announcements.length ?? 0) > 0;
-
-  const headline =
-    checking
-      ? t("v3.home.loading")
-      : incomplete && needsYou + waiting === 0
-        ? t("v3.ux.incomplete")
-      : needsYou + waiting === 0
-        ? t("v3.home.quiet")
-        : t("v3.home.needs", { count: needsYou + waiting });
 
   return (
-    <div className="v3-reveal" style={{ display: "grid", gap: 18 }}>
+    <div className="v3-reveal v3-home">
       <PageHead
         eyebrow={t("v3.home.eyebrow", { ws: current ? `${current.name} · ${current.region}` : "—" })}
-        title={headline}
-        sub={t(gateless ? "v3.home.subGateless" : "v3.home.sub")}
+        title={headline(t, home)}
+        // with nothing to handle, the line below says what was checked
+        sub={home.count > 0 || home.missing.length > 0 ? t("v3.home.sub", { list: sourceNames(t, home.checked) }) : undefined}
         end={<><button type="button" className="v3-btn" onClick={refresh} disabled={agents.loading || rel.loading || dash.loading}>
           <RefreshCw size={14} /> {t("v3.ux.refresh")}
         </button><Link to="/v3/create" className="v3-btn primary">{t("v3.nav.create")}</Link></>}
       />
-      {agents.error && <Notice s="act">{t("v3.ux.agentsFailed")} {agents.error}</Notice>}
-      {incomplete && !agents.error && !gateless && <Notice s="wait">{t("v3.ux.releaseCoverage", {
-        count: (rel.data?.unavailable ?? 0) + (rel.data?.unchecked ?? 0),
-      })} <Link to="/v3/gate" className="v3-inline-link">{t("v3.agent.openGate")}</Link></Notice>}
-      {/* the platform's notices lead the page; nothing when there are none */}
-      {hasNotices && <AnnouncementsBrief page={notices.data} isAdmin={isAdmin} />}
-
-      <div className="v3-grid c4" data-tour="stats">
-        <Panel signal="ok">
-          <Stat
-            label={t("v3.home.live")}
-            value={agents.data ? live : "—"}
-            signal={live ? "ok" : undefined}
-            foot={t("v3.home.ofTotal", { count: list.length })}
-          />
-        </Panel>
-        <Panel signal={waiting ? "wait" : undefined}>
-          <Stat label={t("v3.home.waiting")} value={!checking && !incomplete ? waiting : "—"} signal={waiting ? "wait" : undefined}
-            foot={t(gateless ? "v3.home.waitingFootGateless" : "v3.home.waitingFoot")} />
-        </Panel>
-        <Panel signal={needsYou ? "act" : undefined}>
-          <Stat label={t("v3.home.needsYou")} value={!checking && !incomplete ? needsYou : "—"} signal={needsYou ? "act" : undefined}
-            foot={t(gateless ? "v3.home.needsYouFootGateless" : "v3.home.needsYouFoot")} />
-        </Panel>
-        <Panel>
-          <Stat
-            label={t("v3.home.p95")}
-            // no traces is "no measurement", not a 0ms latency
-            value={tiles && hasTraffic ? ms(tiles.latency.p95_ms) : "—"}
-            foot={tiles && hasTraffic ? t("v3.home.errorRate", { rate: pct(tiles.error_rate, 1) }) : t("v3.home.noTraffic")}
-            signal={tiles && hasTraffic && tiles.error_rate > 0.05 ? "act" : undefined}
-          />
-        </Panel>
+      <div className="v3-home-lead" data-tour="queue">
+        <TodoPanel home={home} onRetry={refresh} />
+        <HomeNotes home={home} />
       </div>
+      <AnnouncementsBrief page={notices.data} isAdmin={isAdmin} />
 
-      <MoreSignals overview={overview.data} quality={quality.data} ttfa={ttfa.data} isAdmin={isAdmin} />
+      <Signals live={agents.data ? live : null} total={list.length} traffic={dash} quality={quality} />
+      <MoreSignals overview={overview.data} ttfa={ttfa.data} isAdmin={isAdmin} />
 
       {agents.data && showLaunch && (
         <LaunchSequence workspace={current ?? null} agents={list} releases={rel.data?.states ?? null} />
       )}
-      {/* past the opening moves, the storyline's turns: mine and the ones I wait on (storyline-ux §3.4) */}
+      {/* the storyline's suggestions: what could come next, in no count (storyline-ux §3.4) */}
       {list.length > 0 && showTurn && <YourTurn refresh={releaseKey} />}
-      {isAdmin && <AdminInbox inbox={inbox.data} />}
 
-      <div className="v3-grid v3-split">
-        <div data-tour="queue">
-        <Panel title={t("v3.home.queue")} end={<span className="mono">{queue.length}</span>} flush>
-          {checking ? (
-            <div style={{ padding: 20 }}><Skeleton rows={4} /></div>
-          ) : queue.length === 0 ? (
-            <div className="v3-empty">
-              {!incomplete && <CheckCircle2 size={30} style={{ color: "var(--v3-ok)" }} aria-hidden="true" />}
-              <strong>{t(incomplete ? "v3.ux.incomplete" : "v3.home.queueEmpty")}</strong>
-              <span>{t(incomplete ? "v3.ux.retryHint" : gateless ? "v3.home.queueEmptySubGateless" : "v3.home.queueEmptySub")}</span>
+      <div className="v3-grid v3-split v3-home-fleet">
+        <Panel
+          title={t("v3.home.fleet")}
+          end={<Link to="/v3/agents" className="v3-btn ghost sm">{t("v3.home.allAgents")} <ArrowRight size={13} /></Link>}
+          flush
+        >
+          {!agents.data ? (
+            <div style={{ padding: 20 }}>
+              {agents.error ? <Notice s="act">{t("v3.ux.agentsFailed")} {agents.error}</Notice> : <Skeleton rows={5} />}
             </div>
+          ) : list.length === 0 ? (
+            <Empty title={t("v3.home.noAgents")}>
+              <Link to="/v3/create" className="v3-btn primary">{t("v3.nav.create")}</Link>
+            </Empty>
           ) : (
             <table className="v3-table">
+              <thead>
+                <tr>
+                  <th />
+                  <th>{t("v3.agents.name")}</th>
+                  <th>{t("v3.agents.method")}</th>
+                  <th className="num">{t("v3.agents.version")}</th>
+                  {!gateless && <th>{t("v3.agents.release")}</th>}
+                  <th className="num">{t("v3.agents.updated")}</th>
+                </tr>
+              </thead>
               <tbody>
-                {queue.map((item) => (
-                  <tr key={item.key}>
-                    <td style={{ width: 30 }}><Lamp s={item.signal} live={item.kind === "deploying"} /></td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{t(`v3.attention.${item.kind}`)}</div>
-                      <div className="mono" style={{ color: "var(--v3-text-3)", fontSize: 12 }}>{item.agentName}</div>
-                    </td>
-                    <td className="num" style={{ color: "var(--v3-text-3)", width: 70 }}>{ago(item.at)}</td>
-                    <td style={{ width: 120, textAlign: "right" }}>
-                      <Link to={ATTENTION_TO[item.kind](item.agentId)} className="v3-btn sm">
-                        {t(`v3.attention.${item.kind}Act`)} <ArrowRight size={13} />
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {list.slice(0, 8).map((a) => {
+                  const state = rel.data?.states[a.id]?.state;
+                  return (
+                    <tr key={a.id}>
+                      <td style={{ width: 30 }}><Lamp s={agentSignal(a)} live={a.status === "active"} /></td>
+                      <td>
+                        <div className="v3-name"><div><Link className="v3-inline-link" to={`/v3/agents?id=${a.id}`}><b>{a.display_name || a.name}</b></Link><small>{a.name}</small></div></div>
+                      </td>
+                      <td><Chip>{a.method}</Chip></td>
+                      <td className="num">v{a.version ?? "—"}</td>
+                      {!gateless && <td>
+                        {state?.endpoint_mode === "live" ? (
+                          <Chip s="ok">live {state.live_version ?? "—"}
+                            {state.candidate_version && state.candidate_version !== state.live_version
+                              ? ` · cand ${state.candidate_version}` : ""}</Chip>
+                        ) : state ? (
+                          <Chip>{t("v3.agents.ungated")}</Chip>
+                        ) : (
+                          <Chip>{t("v3.ux.unknown")}</Chip>
+                        )}
+                      </td>}
+                      <td className="num" style={{ color: "var(--v3-text-3)" }}>{ago(a.updated_at)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
         </Panel>
-        </div>
-
         <Panel title={t("v3.home.traffic")} end={<span className="mono">24h</span>}>
           {dash.loading && !dash.data ? (
             <Skeleton rows={3} />
           ) : dash.error ? (
-            <Notice s="act">{t("v3.ux.trafficFailed")} {dash.error}
+            <Notice s="act">{t("v3.ux.trafficFailed")} {dash.error}{" "}
               <button type="button" className="v3-btn sm" onClick={dash.reload}>{t("v3.ux.retry")}</button>
             </Notice>
           ) : !tiles || !hasTraffic || series.length < 2 ? (
@@ -223,67 +202,14 @@ export function V3Home() {
         </Panel>
       </div>
 
-      <Panel
-        title={t("v3.home.fleet")}
-        end={<Link to="/v3/agents" className="v3-btn ghost sm">{t("v3.home.allAgents")} <ArrowRight size={13} /></Link>}
-        flush
-      >
-        {agents.loading && !agents.data ? (
-          <div style={{ padding: 20 }}><Skeleton rows={5} /></div>
-        ) : list.length === 0 ? (
-          <Empty title={t("v3.home.noAgents")}>
-            <Link to="/v3/create" className="v3-btn primary">{t("v3.nav.create")}</Link>
-          </Empty>
-        ) : (
-          <table className="v3-table">
-            <thead>
-              <tr>
-                <th />
-                <th>{t("v3.agents.name")}</th>
-                <th>{t("v3.agents.method")}</th>
-                <th className="num">{t("v3.agents.version")}</th>
-                {!gateless && <th>{t("v3.agents.release")}</th>}
-                <th className="num">{t("v3.agents.updated")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.slice(0, 8).map((a) => {
-                const state = rel.data?.states[a.id]?.state;
-                return (
-                  <tr key={a.id}>
-                    <td style={{ width: 30 }}><Lamp s={agentSignal(a)} live={a.status === "active"} /></td>
-                    <td>
-                      <div className="v3-name"><div><Link className="v3-inline-link" to={`/v3/agents?id=${a.id}`}><b>{a.display_name || a.name}</b></Link><small>{a.name}</small></div></div>
-                    </td>
-                    <td><Chip>{a.method}</Chip></td>
-                    <td className="num">v{a.version ?? "—"}</td>
-                    {!gateless && <td>
-                      {state?.endpoint_mode === "live" ? (
-                        <Chip s="ok">live {state.live_version ?? "—"}
-                          {state.candidate_version && state.candidate_version !== state.live_version
-                            ? ` · cand ${state.candidate_version}` : ""}</Chip>
-                      ) : state ? (
-                        <Chip>{t("v3.agents.ungated")}</Chip>
-                      ) : (
-                        <Chip>{t("v3.ux.unknown")}</Chip>
-                      )}
-                    </td>}
-                    <td className="num" style={{ color: "var(--v3-text-3)" }}>{ago(a.updated_at)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </Panel>
-
-      <div className="v3-grid v3-split">
-        <Lifecycle />
-        <ServiceHealthPanel info={overview.data} error={overview.error} onRetry={overview.reload}
-          activeAgents={agents.data ? live : null} />
-      </div>
-
       <RecentTasks tasks={tasks.data} loading={tasks.loading} error={tasks.error} onRetry={tasks.reload} />
+
+      {noAgents && (
+        <div className="v3-grid v3-split">
+          <Lifecycle />
+          <ServiceHealthPanel info={overview.data} error={overview.error} onRetry={overview.reload} activeAgents={live} />
+        </div>
+      )}
     </div>
   );
 }

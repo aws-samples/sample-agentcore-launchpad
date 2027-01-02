@@ -187,7 +187,7 @@ BASE=http://127.0.0.1:8000
 
 | # | Step | Command | Expected signal | Time |
 |---|---|---|---|---|
-| 1 | Service map | `curl -s $BASE/api/overview` (authenticated) + open the console in a browser | every AgentCore service green; console renders past login | 2 min |
+| 1 | Service map | `curl -s $BASE/api/overview` (authenticated) + open the console in a browser | `service_state` has no `missing` or `unknown`: `verified` (green) for policy and observability, `configured` (grey) for the services nothing checks; console renders past login | 2 min |
 | 2 | Harness deploy (方式B) | `uv run python scripts/e2e_harness.py --base $BASE` | stages `generate→provision→deploy→register` succeed, `2+2?` answered `4`, agent deleted | 3–5 min |
 | 3 | Zip runtime deploy | `uv run python scripts/e2e_zip_runtime.py --base $BASE` | pip/zip/S3/create/READY, calculator-tool answer, agent deleted | 5–8 min |
 | 4 | Registry | `uv run python scripts/e2e_registry.py --base $BASE` | MCP ×2 + AGENT_SKILLS defaults sync, A2A record auto-created, `DRAFT→PENDING_APPROVAL→APPROVED`, search endpoint answers with well-formed records (`fresh record indexed: False` is normal — see below), one record disabled | 4–6 min |

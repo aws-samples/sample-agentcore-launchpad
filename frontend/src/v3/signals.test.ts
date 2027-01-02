@@ -10,7 +10,6 @@ import {
   registrySignal,
   releaseSignal,
   resourceSignal,
-  sortAttention,
 } from "./signals";
 
 describe("signals map every status onto one meaning", () => {
@@ -36,16 +35,15 @@ describe("signals map every status onto one meaning", () => {
   });
 });
 
-describe("the needs-you queue", () => {
+describe("what an agent has waiting", () => {
   const agent = { id: "a1", name: "shop-cs", display_name: null, status: "active" as const, updated_at: "2026-10-07T00:00:00Z" };
 
-  it("ranks a failed deploy above a blocked gate above a decision waiting", () => {
+  it("names a failed deploy, a blocked gate and a decision waiting", () => {
     const failed = attentionFor({ ...agent, id: "f", status: "failed" }, null);
     const blocked = attentionFor({ ...agent, id: "b" }, { decision: "blocked", created_at: "x",
       gate_report: { verdict: "BLOCKED" } as never });
     const waiting = attentionFor({ ...agent, id: "w" }, { decision: "pending", created_at: "x", gate_report: {} });
-    const order = sortAttention([...waiting, ...blocked, ...failed]).map((a) => a.kind);
-    expect(order).toEqual(["deploy_failed", "gate_blocked", "release_waiting"]);
+    expect([...failed, ...blocked, ...waiting].map((a) => a.kind)).toEqual(["deploy_failed", "gate_blocked", "release_waiting"]);
   });
 
   it("a quiet agent asks for nothing", () => {

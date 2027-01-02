@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import signal
 import subprocess
@@ -36,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import REPO_ROOT
+from app.core.redaction import redact
 
 from . import binding, commands, isolation, state
 
@@ -51,27 +51,6 @@ REPICK = frozenset({("project.sources", "survey"), ("project.sources", "choose")
 
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
-
-# What the model must never see, even when an action prints it: access key ids,
-# secret keys and session tokens (as INI or JSON members), and private key blocks.
-_SECRETS = [
-    re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[A-Z0-9]{16}\b"),
-    re.compile(r"(?i)(aws_secret_access_key|aws_session_token|aws_security_token)"
-               r"(\s*[=:]\s*)[^\s\"',]+"),
-    re.compile(r"(?i)(\"?(?:SecretAccessKey|SessionToken|secret_key|session_token)\"?"
-               r"\s*:\s*\")[^\"]+(\")"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-               re.DOTALL),
-]
-MASK = "[redacted]"
-
-
-def redact(text: str) -> str:
-    text = _SECRETS[0].sub(MASK, text)
-    text = _SECRETS[1].sub(lambda m: m.group(1) + m.group(2) + MASK, text)
-    text = _SECRETS[2].sub(lambda m: m.group(1) + MASK + m.group(2), text)
-    return _SECRETS[3].sub(MASK, text)
-
 
 def project_lock(folder: Path) -> threading.Lock:
     """The lock of one project folder: one plugin action at a time in it (the plugin

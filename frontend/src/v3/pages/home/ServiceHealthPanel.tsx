@@ -6,7 +6,8 @@ import type { OverviewInfo } from "../../../lib/api";
 import { Lamp, Notice, Panel, Skeleton } from "../../ui";
 import { serviceRows } from "./modules";
 
-/** Service health (V2 Workbench): one row per AgentCore service, each opening its V3 page. */
+/** What is set up (V2 Workbench): one row per AgentCore service, each opening its V3 page. Green
+ *  only for what this read checked. The page shows it while the workspace has no agent. */
 export function ServiceHealthPanel({
   info,
   error,
@@ -33,13 +34,11 @@ export function ServiceHealthPanel({
           <ul className="v3-home-health">
             {serviceRows(info, activeAgents).map((row) => {
               const text =
-                row.id === "runtime" && row.state === "ready"
+                row.id === "runtime" && row.state === "configured"
                   ? t("v2.home.health.activeCount", { count: activeAgents ?? 0 })
-                  : row.state === "ready"
-                    ? t("v2.home.health.ready")
-                    : row.state === "idle"
-                      ? t(`v2.home.health.creates.${row.id}`)
-                      : t("v2.home.health.pending");
+                  : row.state === "idle"
+                    ? t(`v2.home.health.creates.${row.id}`)
+                    : t(`v2.home.health.${row.state}`);
               return (
                 <li key={row.id} data-testid={`v3-health-${row.id}`}>
                   <Link to={row.to}>

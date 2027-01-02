@@ -16,10 +16,8 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import AppError
-from app.core.url_credentials import mask_text
 from app.models.ledger import (
     Agent,
-    Job,
     Promotion,
     ReleaseBundle,
     User,
@@ -27,7 +25,7 @@ from app.models.ledger import (
 )
 from app.routers.auth import Identity, current_identity
 from app.routers.workspaces import WorkspaceScope, authorized_workspace, require_workspace
-from app.services import agent_access, promotion_exec, release_gates
+from app.services import agent_access, inbox_failures, promotion_exec, release_gates
 from app.services import alerts as alert_service
 from app.services import promotion as promotion_service
 from app.services.audit import record_audit_event
@@ -558,24 +556,6 @@ def rollback(
 # ── the administrator inbox (T22) ────────────────────────────────────────────────
 
 
-def _projects_of(db: Session, rows: list[Any]) -> list[dict[str, Any] | None]:
-    """Each sample's project, aligned with `sample`: the inbox is cross-project (route
-    policy PROJECT_EXEMPT) while each `to` opens a project-scoped page, so the console
-    switches project first. None for a workspace-level row (a bootstrap job)."""
-    from app.models.projects import Project
-
-    ids = {row.project_id for row in rows if row.project_id}
-    names = {
-        p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(ids or [""])))
-    }
-    return [
-        {"id": row.project_id, "name": names.get(row.project_id, row.project_id)}
-        if row.project_id
-        else None
-        for row in rows
-    ]
-
-
 @router.get("/inbox")
 def inbox(
     request: Request,
@@ -587,7 +567,9 @@ def inbox(
     Mixes hub-global items (accounts, workspaces) with items from the **selected**
     workspace (failed jobs, promotions), because that is how an administrator works: one
     environment in focus, the tenancy always visible. Every entry carries a `to` the
-    console turns into a link, so the inbox never becomes a dead end.
+    console turns into a link, so the inbox never becomes a dead end. Failed work and
+    releases waiting for a review also carry `entries`: one per thing, with its name, one
+    sentence of why, its project and its own `to`.
 
     A steward (§11.4) gets the hub-global items only: the workspace's jobs, promotions,
     alerts and agents are project business data.
@@ -627,66 +609,59 @@ def inbox(
             }
         )
 
-    # `registered` counts as needing attention, not just `failed`/`bootstrapping`: a
-    # registration nobody finished cannot be used, refuses mutating calls with 409, and
-    # holds its (account, region) slot until someone bootstraps or purges it.
-    stuck_workspaces = db.scalars(
+    # `registered` counts as needing attention, not just `failed`: a registration nobody
+    # finished cannot be used, refuses mutating calls with 409, and holds its
+    # (account, region) slot until someone bootstraps or purges it. `bootstrapping` is
+    # work in progress: shown, not counted.
+    unready = db.scalars(
         select(Workspace).where(
             Workspace.bootstrap_status.in_(("registered", "failed", "bootstrapping"))
         )
     ).all()
-    if stuck_workspaces:
-        items.append(
-            {
-                "key": "workspaces_attention",
-                "severity": "warn",
-                "count": len(stuck_workspaces),
-                "to": "/v2/workspaces",
-                "sample": [f"{row.id} ({row.bootstrap_status})" for row in stuck_workspaces[:5]],
-            }
-        )
+    for key, severity, rows in (
+        ("workspaces_attention", "warn",
+         [row for row in unready if row.bootstrap_status != "bootstrapping"]),
+        ("workspaces_bootstrapping", "info",
+         [row for row in unready if row.bootstrap_status == "bootstrapping"]),
+    ):
+        if rows:
+            items.append(
+                {
+                    "key": key,
+                    "severity": severity,
+                    "count": len(rows),
+                    "to": "/v2/workspaces",
+                    "sample": [f"{row.id} ({row.bootstrap_status})" for row in rows[:5]],
+                }
+            )
     if steward_service.is_steward(require_identity(request)):
         return _inbox_out(ws.id, now, items)
 
-    failed_jobs = db.scalars(
-        select(Job)
-        .where(Job.workspace_id == ws.id, Job.status == "failed")
-        .order_by(Job.updated_at.desc())
-        .limit(20)
-    ).all()
-    if failed_jobs:
-        items.append(
-            {
-                "key": "jobs_failed",
-                "severity": "warn",
-                "count": len(failed_jobs),
-                "to": "/v2/agents",
-                # hidden before it is cut: half a URL has no "@" to find a password by
-                "sample": [f"{job.type}: {mask_text(job.error or '')[:80]}"
-                           for job in failed_jobs[:5]],
-                "sample_projects": _projects_of(db, failed_jobs[:5]),
-            }
-        )
-
-    pending_promotions = db.scalars(
-        select(Promotion).where(
-            Promotion.workspace_id == ws.id, Promotion.status == promotion_service.STATUS_PENDING
-        )
-    ).all()
-    if pending_promotions:
-        items.append(
-            {
-                "key": "promotions_pending",
-                "severity": "action",
-                "count": len(pending_promotions),
-                "to": "/v2/promotions",
-                "sample": [
-                    f"→ {row.target_workspace_id}: {row.change_note[:60]}"
-                    for row in pending_promotions[:5]
-                ],
-                "sample_projects": _projects_of(db, pending_promotions[:5]),
-            }
-        )
+    # each release waiting for a review, and what is broken now rather than every row that
+    # ever failed (services/inbox_failures)
+    for key, severity, to, entries in (
+        ("deploys_failed", "action", "/v2/agents",
+         inbox_failures.failed_deploys(db, ws.id)),
+        ("promotions_pending", "action", "/v2/promotions",
+         inbox_failures.pending_promotions(db, ws.id)),
+        ("jobs_failed", "warn", "/v2/fleet", inbox_failures.failed_jobs(db, ws.id)),
+        ("network_leftovers", "info", "/v3/network",
+         inbox_failures.network_leftovers(db, ws.id)),
+    ):
+        if entries:
+            items.append(
+                {
+                    "key": key,
+                    "severity": severity,
+                    "count": len(entries),
+                    "to": to,
+                    "sample": [
+                        ": ".join(part for part in (e["name"], e["reason"]) if part)
+                        for e in entries[:5]
+                    ],
+                    "entries": entries,
+                }
+            )
 
     # T29: whatever the last alert evaluation saw. Read off the rows, so the inbox costs
     # no billed query — a stale `firing` is still the truth as of the last check, and the
@@ -740,6 +715,7 @@ def _inbox_out(workspace_id: str, now: datetime, items: list[dict[str, Any]]) ->
     return {
         "workspace_id": workspace_id,
         "generated_at": now.isoformat(),
-        "total": sum(item["count"] for item in items),
+        # what someone has to handle; notes and work in progress are listed, not counted
+        "total": sum(item["count"] for item in items if item["severity"] != "info"),
         "items": items,
     }

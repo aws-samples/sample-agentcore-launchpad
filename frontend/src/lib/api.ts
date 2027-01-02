@@ -3536,9 +3536,13 @@ function governanceGatewayPath(gatewayId: string): string {
 export interface OverviewInfo {
   registry_assets: { agents: number; tools: number; skills: number; total: number };
   active_sessions: number;
-  eval_pass_rate: number | null;
+  /** mean of every completed run's scores (lower-is-better evaluators turned around), and
+   *  the first and last run that has one */
+  eval_score: { mean: number | null; scores: number; runs: number; from: string | null; to: string | null };
   eval_runs: number;
   services: Record<string, boolean>;
+  /** verified = read from AWS for this answer; configured = set up, not checked; unknown = the check failed */
+  service_state: Record<string, "verified" | "configured" | "missing" | "unknown">;
   service_detail: Record<string, string>;
 }
 
@@ -6285,13 +6289,35 @@ export interface AlertRuleInfo {
   skipped?: string;
 }
 
-/** T22 — one kind of work waiting on a human. */
+/** One thing to handle: its name, one sentence of why, and the page to do it on. */
+export interface InboxEntry {
+  id: string;
+  /** the job type, or `promotion_review` */
+  type: string;
+  name: string | null;
+  reason: string | null;
+  at: string | null;
+  to: string;
+  /** the inbox is cross-project; null for a workspace-level row */
+  project: { id: string; name: string } | null;
+  /** a release: where it comes from and goes to */
+  source?: { id: string; name: string };
+  target?: { id: string; name: string };
+  /** `to` opens only in this other workspace: switch there first */
+  workspace?: { id: string; name: string } | null;
+  /** network interfaces a deleted agent left behind */
+  resources?: string[];
+}
+
+/** T22 — one kind of work waiting on a human; `info` is a note and is not in `total`. */
 export interface InboxItem {
   key: string;
   severity: "action" | "warn" | "info";
   count: number;
   to: string;
   sample: string[];
+  /** failed work and releases to review, one by one */
+  entries?: InboxEntry[];
 }
 
 export interface InboxInfo {

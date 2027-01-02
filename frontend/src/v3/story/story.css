@@ -426,13 +426,13 @@
 .v3 .v3-storypos-move[data-dir="next"]:hover svg { transform: translateX(2px); }
 .v3 .v3-storypos-move[data-dir="prev"]:hover svg { transform: translateX(-2px); }
 
-/* home: your turn / waiting on others ───────────────────────────────────── */
+/* home: suggested next steps / waiting on others ───────────────────────────────────── */
 
 .v3 .v3-yourturn {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   border-radius: var(--v3-r);
-  border: 1px solid color-mix(in srgb, var(--v3-wait) 26%, var(--v3-line));
+  border: 1px solid var(--v3-line);
   background: var(--v3-ink-2);
   overflow: hidden;
 }
@@ -444,7 +444,7 @@
   font-size: 11px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--v3-wait);
+  color: var(--v3-text-2);
 }
 .v3 .v3-yourturn-col[data-kind="waiting"] .v3-yourturn-title { color: var(--v3-text-3); }
 .v3 .v3-yourturn-n { color: var(--v3-text-3); font-size: 11.5px; }

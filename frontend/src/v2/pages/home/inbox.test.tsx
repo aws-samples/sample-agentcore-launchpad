@@ -1,0 +1,67 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { beforeAll, expect, it, vi } from "vitest";
+
+import i18n from "../../../i18n";
+import type { InboxInfo, Workspace } from "../../../lib/api";
+import { WorkspaceContext } from "../../../workspace/workspace-context";
+import { scorePeriod } from "./common";
+
+let data: InboxInfo;
+vi.mock("../../hooks", () => ({ useLoad: () => ({ data, error: null, loading: false, reload: () => undefined }) }));
+import { Inbox } from "./Inbox";
+
+beforeAll(async () => {
+  vi.stubGlobal("document", { documentElement: {} });
+  await i18n.changeLanguage("zh-CN");
+});
+const html = (items: InboxInfo["items"], total: number, isAdmin = true, listed: string[] = []) => {
+  data = { workspace_id: "default", generated_at: "", total, items };
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <WorkspaceContext.Provider value={{
+        workspaces: listed.map((id) => ({ id })) as Workspace[], current: { id: listed[0] } as Workspace, allWorkspaces: true,
+        select: () => undefined, refresh: async () => undefined,
+      }}>
+        <Inbox isAdmin={isAdmin} tick={0} />
+      </WorkspaceContext.Provider>
+    </MemoryRouter>,
+  );
+};
+const entry = { id: "a", type: "deploy_agent", name: "门店助手", reason: "缺少权限", at: null, to: "/v2/agents?view=detail&id=a", project: { id: "shop", name: "门店" } };
+
+it("names a failed agent and opens it in its project", () => {
+  const out = html([{ key: "deploys_failed", severity: "action", count: 1, to: "/v2/agents", sample: [], entries: [entry] }], 1);
+  expect(out).toContain("1 个智能体部署失败");
+  expect(out).toContain("缺少权限");
+  expect(out).toContain('href="/v2/agents?view=detail&amp;id=a&amp;project=shop"');
+  expect(out).toContain("共 1 项");
+});
+
+it("a failed release from another workspace is a switch there, not a link that answers 404", () => {
+  const release = {
+    ...entry, type: "promotion_execute", to: "/v2/promotions?view=detail&id=p1",
+    source: { id: "dev", name: "Dev" }, target: { id: "prod", name: "Prod" }, workspace: { id: "dev", name: "Dev" },
+  };
+  const items: InboxInfo["items"] = [{ key: "jobs_failed", severity: "warn", count: 1, to: "/v2/fleet", sample: [], entries: [release] }];
+  const out = html(items, 1, true, ["prod", "dev"]);
+  expect(out).toContain("门店助手 发布到 Prod 失败");
+  expect(out).toContain("来自工作区 Dev");
+  expect(out).toContain('data-workspace="dev"');
+  expect(out).not.toContain("/v2/promotions");
+});
+
+it("the average score's period is one date or two", () => {
+  const score = { mean: 0.9, scores: 2, runs: 2, from: "2026-07-09T12:00:00", to: "2026-10-27T12:00:00" };
+  expect(scorePeriod(score, "zh-CN")).toBe("2026年7月9日 – 2026年10月27日");
+  expect(scorePeriod({ ...score, to: score.from }, "zh-CN")).toBe("2026年7月9日");
+});
+
+it("notes alone are not something to handle", () => {
+  const out = html([{ key: "agents_unevaluated", severity: "info", count: 28, to: "/v2/eval/tasks?view=new", sample: [] }], 0);
+  expect(out).toContain("没有要处理的事，下面只是提示");
+});
+
+it("a member sees nothing", () => {
+  expect(html([{ key: "deploys_failed", severity: "action", count: 1, to: "/v2/agents", sample: [], entries: [entry] }], 1, false)).toBe("");
+});

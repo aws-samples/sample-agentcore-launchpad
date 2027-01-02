@@ -11,6 +11,7 @@ import { useLoad } from "../hooks";
 import { LaunchChecklist } from "../onboarding/LaunchChecklist";
 import { sortTasks, STATUS_TONE, statusLabel, taskFromOnline, taskFromRun, type V2Task } from "../tasks";
 import { Button, Card, type Column, Kpi, LinkButton, PageHeader, Table, Tag } from "../ui";
+import { scorePeriod } from "./home/common";
 import { AnnouncementBoard } from "./home/AnnouncementBoard";
 import { FirstAgentHero } from "./home/FirstAgentHero";
 import { Inbox } from "./home/Inbox";
@@ -63,7 +64,7 @@ const LIFECYCLE = [
  * first); admins also see the workspace's median Time to First Agent.
  */
 export function V2Home() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
   const fast = useTick(10_000);
@@ -85,6 +86,7 @@ export function V2Home() {
   const active = list ? list.filter((a) => a.status === "active").length : null;
   const inFlight = list ? list.filter((a) => a.status === "deploying").length : 0;
   const assets = info?.registry_assets;
+  const score = info?.eval_score;
   const firstRun = list !== null && list.length === 0;
   const ttfaInfo = ttfa.data;
   const running = tasks.data?.filter((task) => task.status === "running").length ?? 0;
@@ -136,9 +138,11 @@ export function V2Home() {
             testId="v2-kpi-assets"
           />
           <Kpi
-            label={t("v2.home.kpi.passRate")}
-            value={info?.eval_pass_rate != null ? `${Math.round(info.eval_pass_rate * 100)}%` : "—"}
-            sub={info && info.eval_runs > 0 ? t("overview.tiles.runCount", { count: info.eval_runs }) : t("overview.tiles.noRuns")}
+            label={t("v2.home.kpi.avgScore")}
+            value={score?.mean != null ? `${Math.round(score.mean * 100)}%` : "—"}
+            sub={score?.mean != null
+              ? t("v2.home.kpi.avgScoreSub", { period: scorePeriod(score, i18n.language), count: score.runs })
+              : t("overview.tiles.noRuns")}
             testId="v2-kpi-pass"
           />
           <Kpi

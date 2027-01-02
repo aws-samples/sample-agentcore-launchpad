@@ -4443,7 +4443,7 @@ through the same backend routes and permission checks as the classic pages.
   activity; ledger only, no AWS call) returns `{median_seconds, samples,
   users: [{username, ttfa_seconds|null, first_login_at, first_agent_at}]}`.
   Pending accounts are excluded; admins, members granted the workspace, and any
-  owner of an agent in it are listed. The `/api/overview` contract is unchanged.
+  owner of an agent in it are listed.
 - **Empty state.** When the agents list has loaded and is empty, 工作台 replaces
   the KPI row with a "launch your first agent in 3 steps" hero
   (`v2/pages/home/FirstAgentHero.tsx`): describe it in one sentence → the
@@ -4548,9 +4548,7 @@ backend surface.
   **Back to V2**. A browser with no stored choice lands on `/v2`; **Back to V2**
   stores `v2` in `launchpad_ui_version` (`lib/ui-version.ts`) and **Try V3** stores
   `v3`. Opening any `/v3` page counts as choosing V3.
-- **Native pages.** Command center (`/v3`: a ranked "needs you" queue built from
-  failed deploys, releases awaiting signature and gates that stopped —
-  `v3/signals.ts`), Agents (`/v3/agents`, `?id=` for one agent: a header with
+- **Native pages.** Command center (`/v3`, see *The Command center* below), Agents (`/v3/agents`, `?id=` for one agent: a header with
   Edit ▾ / ⋯ More — convert, roll back, delete with a typed-name confirm; an
   imported runtime is removed from the platform instead — and the tabs overview /
   deploy & versions / access & integration / release, kept in `?tab=`), Chat (`/v3/chat`, the same
@@ -4558,6 +4556,18 @@ backend surface.
   session's trace waterfall from `GET /api/traces/{session}` and its memory, reloaded after
   each finished turn), and Release gate (`/v3/gate`: the four-gate pipeline,
   per-criterion intervals, sign / block / roll back / run the gate).
+- **The Command center (`v3/pages/Home.tsx`).** `readHome()` (`pages/home/todo.ts`, unit
+  tested) reads every source once and returns the list, its count, the notes and the
+  sources that did not answer; the headline and the list are both drawn from it, so they
+  cannot disagree. On the list, most urgent first: an error rate over 5 % in 24 h and
+  online quality under 50 % (exactly when those cards are red), agents whose deploy is
+  failed now, blocked / undecided / waiting releases, and — administrators only — the
+  inbox's `action` and `warn` items. Deploys in progress and `info` items are a quiet strip
+  under the list and in no count. "All is well" needs every source to have answered: a
+  failed or partial one (releases beyond the 24-agent budget included) is named and the
+  count becomes "at least". A member gets no inbox and sees only the agents the backend
+  lists for them. Announcements are one line that opens in place; the Agent lifecycle and
+  the services' setup show only while the workspace has no agent.
 - **Rebuilt modules (batch 1, Agent build).** `/v3/create` is the launch page: the
   scenario templates (`GET /api/agent-templates`) and a blank start fill a quick
   managed-Harness form (name, instructions, mounted knowledge bases) that posts the
@@ -4615,7 +4625,7 @@ backend surface.
   gated release — where every step is read from what exists (`launchSteps`, unit
   tested), never from a click; hidden per workspace once dismissed and folded to one
   line when complete. A first-visit *tour* lights one area at a time (⌘K, the launch
-  sequence, the needs-you queue, the signal colours, the module rail, help),
+  sequence, the to-handle list, the signal colours, the module rail, help),
   keyboard-driven and skippable, shown once (`launchpad_v3_tour_done`). The
   *glossary* reuses V2's `glossary.*` sentences: inline `Term` tooltips, a glossary
   dialog, and a ⌘K entry per term. The rail honours V2's business / expert mode
@@ -4629,7 +4639,7 @@ backend surface.
   V3 twin mapping (`/v2/skill-lab`, `/v3/costs?view=project`, `V3NavItem.railKey`);
   the pinned entries 指挥中心 `/v3` and 放行门 `/v3/gate` (`PINNED_HIDEABLE`; Agents and
   Chat are not hideable); and the Command center sections 启动序列 `/v3?section=launch`
-  and 轮到你 `/v3?section=turn` (`HOME_SECTIONS`). `GET /api/nav/hidden-modules` is
+  and 下一步建议 `/v3?section=turn` (`HOME_SECTIONS`). `GET /api/nav/hidden-modules` is
   every account's: the shell reads it for everyone but a steward, applies
   `withoutHidden()` / `withoutHiddenPinned()` before the business/expert slice, and
   shares the set with the page through `HiddenNavContext` (`v3/hiddenNav.ts`), which
@@ -4663,7 +4673,8 @@ backend surface.
   evaluation done, candidate deployed, gate report, release signed, issue closed) and stays until dismissed; the agent detail shows a **journey strip**
   (one segment per chapter, "Continue" or "Waiting on {role}"); storyline pages reached
   with `?agent=` show a **position line** in the page head (`StoryHeader`); the home
-  page lists **your turn / waiting on others** from `GET /api/me/next-steps`; empty
+  page lists **suggested next steps / waiting on others** from `GET /api/me/next-steps`
+  (suggestions, in no count); empty
   states list the missing steps (`Prereqs`, derived from `AGENT_STORY`); errors carry
   `next` / `needs` in the envelope, which `ErrorCallout` renders as a step to go to;
   and the Agent-DLC term cards (`terms.ts`) link the steps that use each term.
@@ -5935,7 +5946,7 @@ unfiltered and a visible resource that references a hidden one keeps working. Hi
 means hidden everywhere — lists (filtered in SQL before any count / offset / limit),
 pickers (which read the same lists), by-id routes and create-time references all
 answer the kind's ordinary not-found, so existence is not disclosed. The overview
-pass rate / run count and the online-quality tile count only what the viewer sees
+average score / run count and the online-quality tile count only what the viewer sees
 (the tile is cached per viewer), and the architect catalog lists the KBs its
 conversation **owner** can see. The setting is re-read with the workspace row on
 every request, so a switch applies to the next request and changes no data.
@@ -6195,8 +6206,25 @@ agent) are advisory here and become blocking with T26. Every decision is journal
 **The inbox (T22).** `GET /api/inbox` (ADMIN) aggregates everything waiting on a human:
 pending registrations, accounts expiring within a week, workspaces not `ready` (including
 `registered` — a registration nobody finished cannot be used and holds its
-`(account, region)` slot), failed jobs in the selected workspace, promotions awaiting
-review, and active agents never evaluated. It mixes hub-global and workspace-scoped
+`(account, region)` slot), failed work in the selected workspace, promotions awaiting
+review, and active agents never evaluated. Failed work is what is broken *now*, not every
+`failed` row (`services/inbox_failures.py`): an agent while its status is `failed` (one
+entry however many attempts failed), per agent and target the promotion that **ran** last,
+when it failed — a request that was rejected, cancelled or never executed settles nothing —
+listed in both the source workspace, where it opens, and the target, which names the source
+and switches to it; a project purge while the deletion is still asked for (it belongs to no
+workspace, so every one lists it), a preset
+uninstall while the preset is still `uninstalling`, a conversation clear while the
+conversation exists, and any other job type while the newest run about the same thing is the
+failed one. A failed bootstrap is the workspace's own item. `agent_eni_release` has no later
+record of success, so it is an `info` item that names the agent and its interfaces. Each
+entry carries the name, its own `to` and `short_reason()` (`core/failure_reason.py`): one
+sentence with credentials, URLs, hosts, IPs, ARNs, account ids and paths removed. What an
+error merely quotes goes whole — the value AWS echoes, a JSON object, a list, a quoted word
+that is not plainly a name from code — because no pattern knows every secret. Releases
+waiting for a review are listed one by one the same way, each with its project, since the
+release page shows one project only. `info`
+items, a workspace being bootstrapped included, are listed but not in `total`. It mixes hub-global and workspace-scoped
 reads on purpose, because that is how an administrator works: one environment in focus,
 the tenancy always visible. Every item carries a `to` the console renders as a link —
 an inbox whose rows cannot be acted on is a wall of numbers. It surfaces as a card at the

@@ -910,9 +910,11 @@ def test_the_inbox_and_the_plan_hide_it(client):
                                    workspace_id=DEFAULT_WORKSPACE_ID, payload={})])
         db.commit()
         promotion_id = promotion.id
-    for path in ("/api/inbox", f"/api/promotions/{promotion_id}/plan"):
+    # the inbox says why in a sentence, without the exception's class or the address
+    for path, shown in (("/api/inbox", "x" * 30),
+                        (f"/api/promotions/{promotion_id}/plan", "RuntimeError")):
         response = client.get(path)
-        assert response.status_code == 200 and "RuntimeError" in response.text
+        assert response.status_code == 200 and shown in response.text
         assert PW[:5] not in response.text and "mcpuser" not in response.text
 
 

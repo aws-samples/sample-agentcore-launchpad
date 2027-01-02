@@ -741,8 +741,11 @@ button.v2-attention-main:focus-visible { outline: 2px solid var(--v2-primary); o
   border-bottom: 1px solid var(--v2-line-2); font-size: 13px;
 }
 .v2-inbox-item:last-child { border-bottom: none; }
-.v2-inbox-item .n { font-weight: 600; min-width: 28px; }
-.v2-inbox-item .s { color: var(--v2-ink-3); font-size: 12px; }
+.v2-inbox-item .s { color: var(--v2-ink-3); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* failed work, one line each under its row */
+.v2-inbox-item:has(> ul) { flex-wrap: wrap; }
+.v2-inbox-item > ul { flex: 1 0 100%; margin: 0; padding: 0 0 2px 50px; list-style: none; display: grid; gap: 4px; color: var(--v2-ink-3); font-size: 12px; overflow-wrap: anywhere; }
+.v2-inbox-item > ul .v2-link { font-size: inherit; white-space: normal; text-align: left; }
 
 /* T38 — a marketplace entry: description on the left, actions pinned right */
 .v2-market-row {

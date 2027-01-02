@@ -19,7 +19,7 @@ from app.core.route_policy import (
     ROUTE_POLICY,
     admin_kind,
 )
-from app.models.ledger import Agent, AuditEvent
+from app.models.ledger import Agent, AuditEvent, Job
 from app.models.projects import Project
 from app.services import audit, project_quotas
 from app.services import users as users_service
@@ -267,8 +267,16 @@ def test_a_steward_s_inbox_is_accounts_and_workspaces(world, monkeypatch):
 
     monkeypatch.setattr(alert_service, "firing_rules",
                         lambda db, ws: [SimpleNamespace(name="r", kind="k", last_detail="x")])
+    db = SessionLocal()
+    try:  # a failed purge belongs to no workspace, and is still project data
+        db.get(Project, "shop").settings = {"lifecycle": {"deletion": {"purge_after": "2026"}}}
+        db.add(Job(type="project_purge", status="failed", error="agents: x", log="",
+                   payload={"project_id": "shop"}, workspace_id=None, project_id="shop"))
+        db.commit()
+    finally:
+        db.close()
     admin_keys = {i["key"] for i in world.admin.get("/api/inbox").json()["items"]}
-    assert "alerts_firing" in admin_keys
+    assert {"alerts_firing", "jobs_failed"} <= admin_keys
     res = world.sam.get("/api/inbox")
     assert res.status_code == 200, res.text
     keys = {i["key"] for i in res.json()["items"]}

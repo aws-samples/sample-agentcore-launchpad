@@ -233,17 +233,13 @@ The stored settings have each entry in one form, `s3://<bucket>/<prefix>/`. For 
 entry that is not an `s3://` address is a directory of the agent's own file system and gives no
 permission; creating another kind of agent with one is `422 agent.skill_path_invalid`.
 
-Every agent row carries `error` (the stored failure of the last deploy, user names and
-passwords in its URLs hidden) and `error_summary`: the same in one sentence for a list, with
-credentials, URLs, hosts, ARNs, account ids and paths removed (`core/failure_reason.py`);
-both are `null` without a failure.
-
 `POST /api/agents/{id}/studio-redeploy` (`perm:agents.deploy`, prod-protected) →
 `202 {agent, job_id, deployment_id}` re-publishes a Studio agent's stored code. The body
 names only what changes, and `{}` changes nothing:
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`.
 A replaced key is also removed from the stored flow. No response shows a Studio agent's provider
-keys: they read as `******`. `GET /api/agents/{id}` carries
+keys: they read as `******`. Every agent carries `error` (the last deploy failure, whole) and
+`error_summary`, the same in one sentence without credentials or addresses, for a list. `GET /api/agents/{id}` carries
 `studio: {has_code, models, mantle, unresolved, allowed_models}`: what the role will grant,
 which models could not be read from the code, and the ids stored for them. `allowed_models`
 replaces the stored list; `null` or `[]` clears it. Refusals, on every route that re-publishes a Studio
@@ -1042,7 +1038,7 @@ A hidden resource is absent everywhere, with the same answer as a missing id:
 | Lists and pickers | omitted — filtered before paging, so `GET /api/eval/runs` `total` and the 20-row experiment / canary lists count only visible rows; `GET /api/memory/resources` drops a hidden managed memory entirely (it is not listed as detected) |
 | By-id routes | the kind's not-found: `kb.not_found`, `memory.not_managed`, `dataset.not_found` (local and cloud), `pipeline.not_found`, `run.not_found`, `online_eval.not_found` (incl. `/results`; a hidden report run → `online_eval.report_not_found`), `aws.not_found` (custom evaluator `GET`/`PUT`/`DELETE`), `experiment.not_found`, `canary.not_found`, `skill_lab.job_not_found`, `skill_lab.taskset_not_found` |
 | Create-time references | as for a missing id: a run on a hidden dataset → `404 dataset.not_found`, with a hidden evaluator → `422 run.evaluator_not_found`; a hidden evaluator on an online config / experiment `gateway` / canary → `400 {online_eval,experiment,canary}.evaluator_unsupported`; SCORE NOW (`POST /api/observability/sessions/{id}/evaluate`) → `404 aws.not_found`; a pipeline output / from-sessions / experiment or canary `traffic` dataset → `404 dataset.not_found`; an experiment `recommend_source_run_id` → `404 experiment.recommend_source_not_found`; a canary `source_experiment_id` → `400 canary.source_experiment_invalid`; a Skill Lab job's task set → `404 skill_lab.taskset_not_found`, its Registry Skill (`record_id`, any of `record_ids`) → `404 aws.not_found` |
-| Aggregates | `GET /api/overview` `eval_pass_rate` / `eval_runs` and `GET /api/overview/online-quality` cover only visible runs / configs (the quality tile is cached per viewer) |
+| Aggregates | `GET /api/overview` `eval_score` / `eval_runs` and `GET /api/overview/online-quality` cover only visible runs / configs (the quality tile is cached per viewer) |
 | Architect catalog | lists only the KBs the conversation's owner can see |
 
 Internal references are untouched: a visible resource that references a hidden
@@ -2825,7 +2821,7 @@ project: the target workspace must be bound to the bundle's project, otherwise
 | `GET` | `/api/promotions/{promotion_id}/execution` | member | project | `{promotion, log[…]}`: per-stage progress and the target job's log, for a caller granted on the target |
 | `POST` | `/api/promotions/{promotion_id}/rollback` | `perm:promotion.approve` | project | `202`: re-deploys the bundle the target ran before. `409 promotion.not_rollbackable` / `promotion.no_previous_bundle` / `promotion.already_executing` |
 | `GET` | `/api/release-policies/{workspace_id}` | member | ws | `{workspace_id, tier, policy, effective}`: a target workspace's release policy |
-| `GET` | `/api/inbox` | admin | ws | `{items[{key, severity, count, to, sample[]}]}`: pending accounts, expiring accounts, workspaces needing attention, and the selected workspace's failed jobs and pending promotions |
+| `GET` | `/api/inbox` | admin | ws | `{total, items[{key, severity, count, to, sample[], entries?[]}]}`: pending accounts, expiring accounts, workspaces needing attention or being set up, and the selected workspace's failed deploys, other failed work, pending promotions, firing alerts, unevaluated agents and network interfaces left by deleted agents. `total` leaves out `severity: info`. Failed work is what is broken **now** (`services/inbox_failures.py`), with one `entries[{id, type, name, reason, at, to, project, source?, target?, workspace?}]` each, and so has every pending promotion (`type: promotion_review`); `reason` is one sentence without credentials or addresses. A failed release is listed in its source and its target workspace; in the target, `workspace` names the source, where `to` opens. A failed project purge belongs to no workspace and is listed in every one |
 | `GET` | `/api/resource-mappings` | member | project | `{workspace_id, kinds[], mappings[{id, key, kind, name, resource_id, note, scope: project\|workspace, project_id, workspace_id, updated_by, updated_at}]}`: the project's mappings and the workspace defaults |
 | `PUT` | `/api/resource-mappings/{kind}/{name}?scope=project\|workspace` | `perm:promotion.approve` | project | Body `{resource_id, note?}` → mapping. `scope=project` (default) writes this project's mapping; `scope=workspace` writes the default every project falls back to and needs an administrator in a multi-project workspace (`403 mapping.workspace_scope_forbidden`). A `resource_id` naming another project's knowledge base, memory or Skill reads as missing; a `skill` must be one Skill of the workspace (`422 agent.skill_path_invalid`). Journaled |
 | `DELETE` | `/api/resource-mappings/{kind}/{name}?scope=` | `perm:promotion.approve` | project | `{deleted: true, key}`. `404 mapping.not_found` |
@@ -2908,6 +2904,7 @@ pattern, answer, enabled, created_by, updated_by, source_issue_id, hit_count, �
 | `GET` | `/api/costs/month-to-date?project=&force=` | admin | ws | `{workspace_id, project?, est_cost_usd}`: the figure a `cost_mtd_usd` alert compares against |
 | `GET` | `/api/fleet?project=` | admin | hub | Every workspace in one table (agents, failures, pending releases, firing alerts), each also per project; `project` narrows to one project. A ledger read; an unusable workspace reports `readable: false`. `404 project.not_found` |
 | `GET` | `/api/governance/health` | member | project | `{workspace_id, generated_at, score, grade, agents_considered, findings[{…, to}]}` |
+| `GET` | `/api/overview` | member | project | `{registry_assets, active_sessions, eval_score: {mean, scores, runs, from, to}, eval_runs, services, service_state, service_detail}`. `eval_score` is the mean of every completed run's scores, lower-is-better evaluators turned around (`1 − score`), with the first and last scored run. `service_state` per service: `verified` (read from AWS for this answer, or within the 30 s cache), `configured` (an id or a past run exists, nothing was checked), `missing`, `unknown` (the check failed now, whatever an older one said). `services` keeps what was last known |
 | `GET` | `/api/overview/ttfa` | admin | project | Time to First Agent for the workspace's accounts, across every project of the workspace. Ledger read |
 | `GET` | `/api/marketplace/templates` | member | ws | `{templates[{id, title, summary, method, spec, requirements, source_workspace_id, source_agent_name, published_by, uses, own, created_at, updated_at}]}` from every workspace |
 | `POST` | `/api/marketplace/templates` | `infra` | project | Body `{agent_id, title, summary?}` → `201` template: one of this project's active agents published as a template |

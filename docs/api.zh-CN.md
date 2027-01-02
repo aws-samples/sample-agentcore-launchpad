@@ -554,7 +554,7 @@ period_not_allowed | description_too_long | dimension_keys_immutable`：1–10 �
 | 列表与选择器 | 不出现——在分页之前过滤，因此 `GET /api/eval/runs` 的 `total` 以及 20 行的实验 / 灰度列表只统计可见行；`GET /api/memory/resources` 会完全去掉被隐藏的托管记忆（不会作为"已发现"列出） |
 | 按 id 的路由 | 该种类的 not-found：`kb.not_found`、`memory.not_managed`、`dataset.not_found`（本地与云端）、`pipeline.not_found`、`run.not_found`、`online_eval.not_found`（含 `/results`；被隐藏的报告运行 → `online_eval.report_not_found`）、`aws.not_found`（自定义评估器的 `GET`/`PUT`/`DELETE`）、`experiment.not_found`、`canary.not_found`、`skill_lab.job_not_found`、`skill_lab.taskset_not_found` |
 | 创建时的引用 | 与不存在的 id 相同：在被隐藏的数据集上发起运行 → `404 dataset.not_found`，使用被隐藏的评估器 → `422 run.evaluator_not_found`；在线评估配置 / 实验 `gateway` / 灰度中的被隐藏评估器 → `400 {online_eval,experiment,canary}.evaluator_unsupported`；立即评分（`POST /api/observability/sessions/{id}/evaluate`）→ `404 aws.not_found`；pipeline 输出 / from-sessions / 实验或灰度 `traffic` 的数据集 → `404 dataset.not_found`；实验的 `recommend_source_run_id` → `404 experiment.recommend_source_not_found`；灰度的 `source_experiment_id` → `400 canary.source_experiment_invalid`；Skill Lab 任务的任务集 → `404 skill_lab.taskset_not_found`，其 Registry 技能（`record_id`、`record_ids` 中的任何一个）→ `404 aws.not_found` |
-| 聚合 | `GET /api/overview` 的 `eval_pass_rate` / `eval_runs` 与 `GET /api/overview/online-quality` 只覆盖可见的运行 / 配置（质量卡片按查看者缓存） |
+| 聚合 | `GET /api/overview` 的 `eval_score` / `eval_runs` 与 `GET /api/overview/online-quality` 只覆盖可见的运行 / 配置（质量卡片按查看者缓存） |
 | 架构助手目录 | 只列出会话所有者能看到的知识库 |
 
 内部引用不受影响：引用了隐藏资源的可见资源（管理员的实验回放某成员的数据集、pipeline 追加到其配置的
@@ -936,12 +936,10 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 
 保存的设置中，每个条目都是同一种写法：`s3://<bucket>/<prefix>/`。对 Harness 来说，不是 `s3://` 地址的条目表示 Agent 自己文件系统中的目录，不会带来任何权限；用它创建其他类型的 Agent 返回 `422 agent.skill_path_invalid`。
 
-每个 Agent 行都带 `error`（最近一次部署失败时保存的错误，URL 里的用户名和密码已隐藏）和 `error_summary`：同一错误的一句话版本，供列表使用，去掉了凭证、URL、主机、ARN、账号 ID 和路径（`core/failure_reason.py`）。没有失败时两者都是 `null`。
-
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`。
-被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。`GET /api/agents/{id}` 带有
+被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。每个 Agent 都带 `error`（最近一次部署失败的完整报错）和 `error_summary`（同一报错缩成一句话，不含凭证和地址，供列表使用）。`GET /api/agents/{id}` 带有
 `studio: {has_code, models, mantle, unresolved, allowed_models}`：角色将授权哪些模型、哪些模型无法从代码中
 读出，以及为它们保存的 ID。`allowed_models` 会替换已保存的列表，`null` 或 `[]` 表示清空。以下错误适用于所有会重新发布 Studio Agent 的路由：
 
@@ -1983,7 +1981,7 @@ Workspace 必须绑定了发布包的项目，否则 `404 project.not_found`。
 | `GET` | `/api/promotions/{promotion_id}/execution` | member | project | `{promotion, log[…]}`：逐阶段进度与目标 Job 日志，只对被授权访问目标的调用者 |
 | `POST` | `/api/promotions/{promotion_id}/rollback` | `perm:promotion.approve` | project | `202`：重新部署目标此前运行的发布包。`409 promotion.not_rollbackable` / `promotion.no_previous_bundle` / `promotion.already_executing` |
 | `GET` | `/api/release-policies/{workspace_id}` | member | ws | `{workspace_id, tier, policy, effective}`：目标 Workspace 的放行策略 |
-| `GET` | `/api/inbox` | admin | ws | `{items[{key, severity, count, to, sample[]}]}`：待审批账号、即将过期账号、需要处理的 Workspace，以及所选 Workspace 中失败的 Job 与待处理的发布申请 |
+| `GET` | `/api/inbox` | admin | ws | `{total, items[{key, severity, count, to, sample[], entries?[]}]}`：待审批账号、即将过期账号、需要处理或正在初始化的 Workspace，以及所选 Workspace 中部署失败的智能体、其他失败的任务、待处理的发布申请、触发中的告警、从未评估的智能体、已删除智能体留下的网络接口。`total` 不含 `severity: info`。失败只算**现在**仍然失败的（`services/inbox_failures.py`），每件一条 `entries[{id, type, name, reason, at, to, project, source?, target?, workspace?}]`，待审批的发布申请也逐条列出（`type: promotion_review`）；`reason` 是一句话，不含凭证和地址。失败的发布在来源和目标 Workspace 都列出；在目标一侧，`workspace` 是能打开 `to` 的来源 Workspace。项目清除失败不属于任何 Workspace，每个 Workspace 都会列出 |
 | `GET` | `/api/resource-mappings` | member | project | `{workspace_id, kinds[], mappings[{id, key, kind, name, resource_id, note, scope: project\|workspace, project_id, workspace_id, updated_by, updated_at}]}`：本项目的映射与 Workspace 默认映射 |
 | `PUT` | `/api/resource-mappings/{kind}/{name}?scope=project\|workspace` | `perm:promotion.approve` | project | 请求体 `{resource_id, note?}` → 映射。`scope=project`（默认）写本项目的映射；`scope=workspace` 写所有项目回退使用的默认映射，在多项目 Workspace 中需要管理员（`403 mapping.workspace_scope_forbidden`）。指向其他项目知识库、记忆或技能的 `resource_id` 视为不存在；`skill` 必须是本工作区的一个技能（`422 agent.skill_path_invalid`）。记入审计 |
 | `DELETE` | `/api/resource-mappings/{kind}/{name}?scope=` | `perm:promotion.approve` | project | `{deleted: true, key}`。`404 mapping.not_found` |
@@ -2060,6 +2058,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `GET` | `/api/costs/month-to-date?project=&force=` | admin | ws | `{workspace_id, project?, est_cost_usd}`：`cost_mtd_usd` 告警比较的数值 |
 | `GET` | `/api/fleet?project=` | admin | hub | 所有 Workspace 一张表（Agent、失败、待处理发布、正在告警），每项也按项目列出；`project` 收窄到一个项目。只读台账；不可用的 Workspace 报告 `readable: false`。`404 project.not_found` |
 | `GET` | `/api/governance/health` | member | project | `{workspace_id, generated_at, score, grade, agents_considered, findings[{…, to}]}` |
+| `GET` | `/api/overview` | member | project | `{registry_assets, active_sessions, eval_score: {mean, scores, runs, from, to}, eval_runs, services, service_state, service_detail}`。`eval_score` 是全部已完成运行的分数均值，“越低越好”的评估器先换算成 `1 − 分数`，并给出第一次和最后一次有分数的运行时间。`service_state` 按服务给出：`verified`（本次或 30 秒缓存内从 AWS 读到）、`configured`（有编号或跑过，没有检查）、`missing`、`unknown`（这次检查失败，不管以前读到过什么）。`services` 保留最后一次已知的结果 |
 | `GET` | `/api/overview/ttfa` | admin | project | 该 Workspace 各账号的首个 Agent 用时（TTFA），跨该 Workspace 的所有项目。只读台账 |
 | `GET` | `/api/marketplace/templates` | member | ws | 来自所有 Workspace 的 `{templates[{id, title, summary, method, spec, requirements, source_workspace_id, source_agent_name, published_by, uses, own, created_at, updated_at}]}` |
 | `POST` | `/api/marketplace/templates` | `infra` | project | 请求体 `{agent_id, title, summary?}` → `201` 模板：把本项目一个运行中的 Agent 发布为模板 |

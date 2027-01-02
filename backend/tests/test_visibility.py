@@ -1124,16 +1124,16 @@ def test_overview_counts_only_visible_runs(monkeypatch, admin, ada, bob):
     bob_id, bob_client = bob
     monkeypatch.setattr(overview_mod, "console_list", lambda _ws: [])
     monkeypatch.setattr(overview_mod, "_traces_active", lambda _ws: False)
-    monkeypatch.setattr(overview_mod, "attached_policy_engine_id", lambda _c, _ws: "")
+    monkeypatch.setattr(overview_mod, "read_policy_engine_id", lambda _c, _ws: "")
     overview_mod._cache.clear()
     _run(bob_id, status="completed", scores=[{"score": 1.0}])
     _run(ada_id, status="completed", scores=[{"score": 0.0}])
     _run(ada_id, status="completed", scores=[{"score": 0.0}])
     shared = bob_client.get("/api/overview").json()
-    assert (shared["eval_runs"], shared["eval_pass_rate"]) == (3, 0.333)
+    assert (shared["eval_runs"], shared["eval_score"]["mean"]) == (3, 0.333)
     _isolate()
     isolated = bob_client.get("/api/overview").json()
-    assert (isolated["eval_runs"], isolated["eval_pass_rate"]) == (1, 1.0)
+    assert (isolated["eval_runs"], isolated["eval_score"]["mean"]) == (1, 1.0)
     assert admin.get("/api/overview").json()["eval_runs"] == 3
 
 
