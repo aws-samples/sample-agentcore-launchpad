@@ -356,8 +356,11 @@ projects the start refuses and names the tables; file the rows with
 
 **Restore the backup only when you must** — the migrated ledger is damaged, or the
 older version cannot work with it — and only if you accept losing everything written
-since the backup (new agents, runs, users, audit rows). With the service stopped a
-plain copy is safe:
+since the backup (new agents, runs, users, audit rows). If a project was deleted for
+good on the older version, a backup made after that does not help: it holds the same
+`jobs` row with no workspace (see [Troubleshooting](#troubleshooting)), and the older
+version does not start on it. Keep the ledger the new version repaired. With the service
+stopped a plain copy is safe:
 
 ```bash
 sudo systemctl stop launchpad-backend

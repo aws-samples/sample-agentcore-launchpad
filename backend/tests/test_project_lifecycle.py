@@ -15,15 +15,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal, engine
 from app.core.project_scope import current_project, project_context
-from app.models.ledger import Agent, ApiKey, AuditEvent, ChatSession, Job
+from app.models.ledger import Agent, ApiKey, AuditEvent, ChatSession, Job, Workspace
 from app.models.platform_settings import PlatformSetting
 from app.models.projects import Project, ProjectMember, ProjectWorkspace
-from app.services import inflight, project_purge
+from app.services import image_repositories, inflight, project_purge
+from app.services import projects as projects_service
 from app.services.audit import record_audit_event
+from app.services.workspace import context_for_workspace
 from tests.conftest import TEST_DEPARTMENT, TEST_PROJECT
 from tests.test_project_scope import (  # noqa: F401
     ADMIN,
@@ -498,6 +500,8 @@ def _purge_until(world, monkeypatch, outcome: str) -> str:
 def test_the_backend_starts_again_after_a_purge(world, tmp_path, monkeypatch, outcome,
                                                 written_by):
     job_id = _purge_until(world, monkeypatch, outcome)
+    # as written, before any start repairs it: an older version may be what starts next
+    assert _row(Job, job_id).workspace_id == WS
     ledger = _ledger_copy(tmp_path)
     if written_by == "an older build":  # it filed the job under no workspace
         _sql(ledger, "UPDATE jobs SET workspace_id = NULL WHERE id = ?", job_id)
@@ -544,3 +548,111 @@ def test_a_purge_job_is_read_on_the_lifecycle_view_only(world, monkeypatch):
         assert res.status_code == 404 and res.json()["code"] == "job.not_found"
     view = world.admin.get("/api/projects/alpha/lifecycle").json()
     assert view["purge_job"]["id"] == job_id and view["purge_job"]["status"] == "failed"
+
+
+# ── a purge is not the work of the workspace its job is filed under ───────────
+
+SPOKE = "spoke-ws"
+
+
+@pytest.fixture
+def two_projects(world):
+    """alpha, bound to `default`, and delta, bound to another workspace only: both with
+    agents, both asked to be deleted and past the cooling-off."""
+    db = SessionLocal()
+    try:
+        db.add(Workspace(id=SPOKE, name="Spoke", account_id="444455556677", region="eu-west-1",
+                         bootstrap_status="ready", resources={}))
+        db.commit()
+    finally:
+        db.close()
+    res = world.admin.post("/api/projects", json={"id": "delta", "name": "Delta",
+                                                  "workspaces": [SPOKE],
+                                                  "department_id": TEST_DEPARTMENT})
+    assert res.status_code == 201, res.text
+    world.d1 = _agent("delta-one", "delta")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE agents SET workspace_id = :ws WHERE id = :id"),
+                     {"ws": SPOKE, "id": world.d1})
+    for project in ("alpha", "delta"):
+        assert world.admin.post(f"/api/projects/{project}/archive").status_code == 200
+        res = world.admin.post(f"/api/projects/{project}/delete-request")
+        assert res.status_code == 200, res.text
+        _expire_cooling_off(project)
+    return world
+
+
+def _purge(world, project: str) -> Job:
+    res = world.admin.post(f"/api/projects/{project}/purge")
+    assert res.status_code == 202, res.text
+    return _row(Job, res.json()["job_id"])
+
+
+def _fleet(world, project: str | None = None) -> tuple[dict[str, int], int]:
+    res = world.admin.get("/api/fleet", params={"project": project} if project else None)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    return ({r["id"]: r["jobs_failed"] for r in body["workspaces"]},
+            body["totals"]["needs_attention"])
+
+
+def test_the_fleet_counts_a_failed_purge_for_no_workspace(two_projects):
+    world = two_projects
+    world.fail.update({world.a1, world.d1})
+    assert [_purge(world, p).status for p in ("alpha", "delta")] == ["failed", "failed"]
+    nothing = ({WS: 0, SPOKE: 0}, 0)
+    assert _fleet(world) == nothing
+    assert _fleet(world, "alpha") == ({WS: 0}, 0) and _fleet(world, "delta") == ({SPOKE: 0}, 0)
+    # the inbox is where it is handled
+    (item,) = [i for i in world.admin.get("/api/inbox").json()["items"]
+               if i["key"] == "jobs_failed"]
+    assert {e["name"] for e in item["entries"]} == {"Alpha", "Delta"}
+    # retried and done: the failed attempts stay in the ledger and count nowhere either
+    assert [_purge(world, p).status for p in ("alpha", "delta")] == ["succeeded", "succeeded"]
+    assert _fleet(world) == nothing
+    # a failure of the workspace's own still counts
+    db = SessionLocal()
+    try:
+        db.add(Job(workspace_id=WS, project_id=TEST_PROJECT, type="deploy_agent",
+                   status="failed", payload={}))
+        db.commit()
+    finally:
+        db.close()
+    assert _fleet(world) == ({WS: 1, SPOKE: 0}, 1)
+
+
+def test_a_purge_job_is_not_a_row_the_project_holds_in_the_workspace(two_projects):
+    """What an unbind counts as standing in its way."""
+    world = two_projects
+    world.fail.update({world.a1, world.d1})
+    for project in ("alpha", "delta"):
+        assert _purge(world, project).status == "failed"
+    db = SessionLocal()
+    try:
+        assert projects_service.rows_in_workspace(db, "alpha", WS)["jobs"] == 1  # its deploy
+        # only its journal, which the deletion request already filed there
+        assert set(projects_service.rows_in_workspace(db, "delta", WS)) == {"audit_events"}
+    finally:
+        db.close()
+
+
+def test_a_running_purge_holds_up_the_image_repositories_of_its_own_workspaces(
+        two_projects, monkeypatch):
+    world = two_projects
+    seen = {}
+
+    def in_the_way(workspace_id: str) -> bool:
+        return any("jobs are queued or running" in b for b in image_repositories.blockers(
+            context_for_workspace(workspace_id)))
+
+    teardown = project_purge.AGENT_TEARDOWN
+
+    def looks_around(db, agent):
+        seen[agent.project_id] = {ws: in_the_way(ws) for ws in (WS, SPOKE)}
+        return teardown(db, agent)
+
+    monkeypatch.setattr(project_purge, "AGENT_TEARDOWN", looks_around)
+    for project in ("alpha", "delta"):
+        assert _purge(world, project).status == "succeeded"
+    assert seen == {"alpha": {WS: True, SPOKE: False}, "delta": {WS: False, SPOKE: True}}
+    assert not in_the_way(WS) and not in_the_way(SPOKE)

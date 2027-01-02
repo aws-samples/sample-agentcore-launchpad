@@ -744,18 +744,22 @@ def _project_tables() -> list[Any]:
 
 
 def rows_in_workspace(db: Session, project_id: str, workspace_id: str) -> dict[str, int]:
-    """How many of the project's rows each table holds in one workspace."""
+    """How many of the project's rows each table holds in one workspace. The purge jobs of
+    the project are the hub's, whatever workspace they are filed under."""
+    from app.services import project_purge
+
     out: dict[str, int] = {}
     with project_context(None):
         for model in _project_tables():
             table = model.__table__
             if "workspace_id" not in table.c:
                 continue
-            count = db.execute(
-                select(func.count()).select_from(table).where(
-                    table.c.project_id == project_id, table.c.workspace_id == workspace_id,
-                )
-            ).scalar_one()
+            stmt = select(func.count()).select_from(table).where(
+                table.c.project_id == project_id, table.c.workspace_id == workspace_id,
+            )
+            if model is Job:
+                stmt = stmt.where(table.c.type != project_purge.JOB_TYPE)
+            count = db.execute(stmt).scalar_one()
             if count:
                 out[table.name] = int(count)
     return out

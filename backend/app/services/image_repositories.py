@@ -34,13 +34,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from app.core import ecr_images
 from app.core.db import SessionLocal
 from app.core.project_scope import project_context
 from app.models.ledger import Agent, Job
-from app.services import agent_iam, agent_images, project_storage
+from app.models.projects import ProjectWorkspace
+from app.services import agent_iam, agent_images, project_purge, project_storage
 from app.services.agentcore.client import control_client
 from app.services.project_storage import (
     CODING_REPO,
@@ -174,11 +175,18 @@ def blockers(workspace: WorkspaceContext) -> list[str]:
     from app.core.config import get_settings
 
     found = []
+    # a project purge works in the workspaces of its project, not in the one its job is filed
+    # under; it unbinds the project once its agents are gone
+    purge = Job.type == project_purge.JOB_TYPE
+    here = or_(
+        and_(~purge, Job.workspace_id == workspace.id),
+        and_(purge, Job.project_id.in_(select(ProjectWorkspace.project_id).where(
+            ProjectWorkspace.workspace_id == workspace.id))))
     db = SessionLocal()
     try:
         with project_context(None):
             busy = db.scalars(select(Job.id).where(
-                Job.workspace_id == workspace.id, Job.status.in_(("queued", "running")))).all()
+                here, Job.status.in_(("queued", "running")))).all()
     finally:
         db.close()
     if busy:
