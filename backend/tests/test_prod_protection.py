@@ -278,6 +278,9 @@ class TestProdProtectionCoverage:
             ("POST", "/api/agents/{agent_id}/share-links"),
             # T30: a Slack/Feishu channel link is a share link of another kind
             ("POST", "/api/agents/{agent_id}/channel-links"),
+            # an administrator's word on who may talk to the agent; the agent stays as it is
+            ("POST", "/api/agents/{agent_id}/external-entry/allow"),
+            ("POST", "/api/agents/{agent_id}/external-entry/revoke"),
             # T20: bundling freezes a publish that already exists — it writes one ledger
             # row and touches no AWS resource, and refusing it in prod would make a prod
             # agent the one thing that can never be re-released from its own environment

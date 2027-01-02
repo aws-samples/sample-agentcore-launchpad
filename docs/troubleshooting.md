@@ -70,9 +70,16 @@ entry below was observed during implementation — none is speculative.
   this error. Instances that were already started go on answering, for minutes or longer, so
   a single test call can succeed; send a dozen new sessions at once. Deploying the agent
   again writes the role anew.
-- **Container images need a non-root user.** The Claude CLI's
-  `bypassPermissions` mode refuses to run as root, so the 方式A image builds
-  and runs as a non-root user — keep that if you customize the Dockerfile.
+- **Container images run as a non-root user.** The 方式A image builds and runs as the
+  user `agent` — keep that if you customize the Dockerfile.
+- **A share link, an IM channel or `/v1` answers that the agent is not available**
+  (`403 share.paused`, `403 agent.external_entry_paused`). The agent can run commands, or
+  hands questions to one that can, and no administrator has allowed it for outside
+  callers. Its detail page says why, under *Outside access*. See
+  [upgrade.md](upgrade.md#outside-callers-and-agents-that-can-run-commands).
+- **A Claude Agent SDK agent no longer runs a Skill's script.** It reads a Skill's
+  instructions and files and has no command line; the deploy log names the Skills that
+  have scripts. Use a Harness with Shell selected, or Strands with the sandboxed tools.
 
 ## Registry
 

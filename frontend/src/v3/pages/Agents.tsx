@@ -24,6 +24,9 @@ function AgentList() {
   const [params, setParams] = useSearchParams();
   const { current } = useWorkspace();
   const agents = useLoad(() => api.listAgents(), `v3-agents:${current?.id ?? ""}`);
+  // which of them had a link, a channel or a key and do not answer it; a failed read tags none
+  const paused = useLoad(() => api.pausedExternalEntries(), `v3-external-entries:${current?.id ?? ""}:${agents.data?.agents.length ?? 0}`);
+  const pausedEntries = new Set(paused.data?.paused ?? []);
   const q = params.get("q") ?? "";
   const status = params.get("status");
   const filter = (["ok", "wait", "act", "off"] as const).find((s) => s === status) ?? "all";
@@ -168,6 +171,8 @@ function AgentList() {
                     <div className="v3-name">
                       <div>
                         <Link className="v3-inline-link" to={detailHref(a)}><b>{a.display_name || a.name}</b></Link>
+                        {a.old_template && <>{" "}<Chip s="wait" title={t("externalEntry.oldTemplate.notice")}>{t("externalEntry.oldTemplate.tag")}</Chip></>}
+                        {pausedEntries.has(a.id) && <>{" "}<Chip s="act" title={t("externalEntry.pausedTagHint")}>{t("externalEntry.pausedTag")}</Chip></>}
                         <small>{a.status === "failed" ? a.error_summary ?? "" : a.name}</small>
                       </div>
                     </div>

@@ -11,6 +11,8 @@ import "../v2/v2.css";
 import "../v2/pages/chat/chat.css";
 import "./share.css";
 
+const isPaused = (err: unknown) => err instanceof ApiError && err.code === "share.paused";
+
 /**
  * The account-free chat page a share link opens (T14). Standalone on purpose: it
  * is rendered from `main.tsx` before `AuthGate`, `App` and the V2 shell exist, so
@@ -26,6 +28,8 @@ export function SharePage({ token }: { token: string }) {
   const pageClass = embed ? "v2 share-page share-embed" : "v2 share-page";
   const [info, setInfo] = useState<ShareInfo | null>(null);
   const [gone, setGone] = useState(false);
+  // the link is fine and the agent does not answer outside callers now
+  const [paused, setPaused] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,7 +49,11 @@ export function SharePage({ token }: { token: string }) {
     shareApi
       .info(token)
       .then((result) => live && setInfo(result))
-      .catch(() => live && setGone(true));
+      .catch((err: unknown) => {
+        if (!live) return;
+        if (isPaused(err)) setPaused(true);
+        else setGone(true);
+      });
     return () => {
       live = false;
     };
@@ -100,6 +108,7 @@ export function SharePage({ token }: { token: string }) {
       }
     } catch (err) {
       if (err instanceof ApiError && err.code === "share.not_found") setGone(true);
+      else if (isPaused(err)) setPaused(true);
       else setMessages((m) => [...m, { kind: "error", text: errorMessage(err) }]);
     } finally {
       setMessages((m) => m.map((msg) => (msg.streaming ? { ...msg, streaming: false } : msg)));
@@ -138,6 +147,14 @@ export function SharePage({ token }: { token: string }) {
     setCommenting(null);
   };
 
+  if (paused) {
+    return (
+      <div className={`${pageClass} share-gone`} data-testid="share-paused">
+        <h1>{t("sharePage.pausedTitle")}</h1>
+        <p>{t("sharePage.pausedBody")}</p>
+      </div>
+    );
+  }
   if (gone) {
     return (
       <div className={`${pageClass} share-gone`} data-testid="share-gone">

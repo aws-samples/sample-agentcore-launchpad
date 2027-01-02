@@ -136,6 +136,10 @@ class Agent(ProjectShared, Base):
     # Server-owned: the runtime version whose packaged entrypoint acknowledges
     # native attachments. Never copied from AgentSpec or an import descriptor.
     attachment_version: Mapped[str | None] = mapped_column(String(16), default=None)
+    # Server-owned, Claude Agent SDK agents: runtime version -> the tool contract of the
+    # entrypoint packaged for it (`claude_sdk_agent.TOOL_CONTRACT`). A version without one
+    # was built before the template limited the tools.
+    tool_contracts: Mapped[dict[str, str] | None] = mapped_column(JSON, default=None)
     # Provenance label only ("river" default, "system", "aws-discovery", the
     # architect approver's username) — not a principal. Ownership is `created_by`.
     owner: Mapped[str] = mapped_column(String(64), default="river")
@@ -158,6 +162,11 @@ class Agent(ProjectShared, Base):
     endpoint_mode: Mapped[str] = mapped_column(
         String(16), default="default", server_default="default"
     )
+    # Server-owned (`dlc/releases.py`): the version AWS last confirmed `live` serves, and the
+    # versions it was asked to serve and has not confirmed, written before AWS is asked. While
+    # there are any, `live` may serve each of them. NULL: nothing confirmed yet.
+    live_confirmed: Mapped[str | None] = mapped_column(String(16), default=None)
+    live_asked: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), default=None)
     # Inbound auth actually deployed onto the Runtime — the RESOLVED choice
     # (spec > workspace default > iam), snapshotted by the deploy stage so the
     # invoke path and the console never re-resolve against a default that may
@@ -420,6 +429,10 @@ class Deployment(ProjectShared, Base):
     # same image rather than whatever the mutable tag points at by then. None for
     # zip/harness methods and for container deployments predating digest pinning.
     image_digest: Mapped[str | None] = mapped_column(String(80), default=None)
+    # The digest of an image that was brought (byoc ``container_image``), resolved when this
+    # deployment was made. Apart from ``image_digest``, which says whose build an image is
+    # (`services/agent_images.py`): using an image never makes it one's own.
+    brought_digest: Mapped[str | None] = mapped_column(String(80), default=None)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 

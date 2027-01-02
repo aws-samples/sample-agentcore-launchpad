@@ -198,7 +198,7 @@ def test_mcp_selection_is_authoritative_and_deploys_only_selected_attachments(
     with SessionLocal() as db:
         agent = db.get(Agent, approved.json()["agent"]["id"])
         assert [tool["name"] for tool in agent.spec["tools"]] == ["deepwiki"]
-        assert agent.spec["native_tools"] == ["shell", "file_operations"]  # proposal default
+        assert agent.spec["native_tools"] == []  # a proposal names them or has neither
     # Approval locks the mounted resources even while the deployment is queued.
     cleared = _save(client, cid, tools=[])
     assert cleared.status_code == 409, cleared.text

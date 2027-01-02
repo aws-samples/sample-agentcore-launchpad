@@ -1,7 +1,9 @@
 import { Copy } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
+import { ExternalEntryFacts } from "../../../components/ExternalEntryFacts";
 import {
   type ChannelPlatform,
   errorMessage,
@@ -9,6 +11,7 @@ import {
   type ShareLinkCreated,
   type ShareLinkInfo,
 } from "../../../lib/api";
+import { useExternalEntry } from "../../../lib/external-entry";
 import { fmtTime } from "../../format";
 import { useLoad, useV2Toast } from "../../hooks";
 import { Alert, Button, Confirm, Field, LinkButton, Modal, Select, Table, Tag, type TagTone } from "../../ui";
@@ -63,6 +66,9 @@ export function ShareLinksModal({
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<ShareLinkCreated | null>(null);
   const [revoking, setRevoking] = useState<ShareLinkInfo | null>(null);
+
+  const entry = useExternalEntry(agentId);
+  const paused = entry.state?.state === "paused";
 
   const fullUrl = (link: ShareLinkCreated) => `${window.location.origin}${link.path}`;
 
@@ -127,6 +133,11 @@ export function ShareLinksModal({
       >
         <div className="v2-stack">
           <Alert tone="info">{t("shareLinks.explain")}</Alert>
+          {entry.state && paused && (
+            <Alert tone="warn" action={<Link className="v2-link" to={`/v2/agents?view=detail&id=${encodeURIComponent(agentId)}&focus=external-entry`}>{t("externalEntry.openAgent")}</Link>}>
+              <ExternalEntryFacts state={entry.state} />
+            </Alert>
+          )}
           <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
             <Field label={t("shareLinks.platform")}>
               <Select
@@ -163,7 +174,7 @@ export function ShareLinksModal({
                 testId="share-expiry"
               />
             </Field>
-            <Button kind="primary" disabled={busy} onClick={() => void create()} testId="share-create">
+            <Button kind="primary" disabled={busy || paused} onClick={() => void create()} testId="share-create">
               {target === "chat" ? t("shareLinks.create") : t("shareLinks.connect")}
             </Button>
           </div>

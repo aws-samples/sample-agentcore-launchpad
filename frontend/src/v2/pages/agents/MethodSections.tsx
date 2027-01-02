@@ -34,6 +34,7 @@ import {
   toolkitToolNames,
 } from "../../../lib/agent-spec";
 import { type ByocPythonVersion, errorMessage, HARNESS_NATIVE_TOOLS, type HarnessNativeTool } from "../../../lib/api";
+import { localMcpPrograms, secretEnvNames, secretMcpNames } from "../../../lib/command-risk";
 import { adotLauncher } from "../../../lib/byocTelemetry";
 import {
   MCP_STDIO_ARGS_MAX,
@@ -251,7 +252,7 @@ export function HarnessToolsCard(props: SectionProps) {
         <RemoteMcpField {...props} />
         <Field
           label={t("v2.agents.wizard.nativeTools")}
-          hint={form.nativeTools.length === 0 ? t("create.nativeTools.unavailable") : t("v2.agents.wizard.nativeToolsHint")}
+          hint={t("v2.agents.wizard.nativeToolsHint")}
         >
           <CheckList
             items={[...HARNESS_NATIVE_TOOLS]}
@@ -262,6 +263,7 @@ export function HarnessToolsCard(props: SectionProps) {
             empty=""
             testId="v2-agent-native-tools"
           />
+          {form.nativeTools.length > 0 && <Alert tone="warn">{t("externalEntry.form.nativeChosen")}</Alert>}
         </Field>
       </div>
     </Card>
@@ -394,6 +396,35 @@ export function StrandsToolsCard(props: SectionProps & { touched?: boolean }) {
   );
 }
 
+/** A value that looks like a secret where a command, or uploaded code, can read it. */
+function SecretsNote({ names }: { names: string[] }) {
+  const { t } = useTranslation();
+  if (names.length === 0) return null;
+  return (
+    <Alert tone="warn">
+      <span data-testid="v2-agent-secrets-note">{t("externalEntry.form.secrets", { names: names.join(t("externalEntry.nameSep")) })}</span>
+    </Alert>
+  );
+}
+
+/** What an MCP configuration adds: programs that run next to the agent, and secrets in it. */
+function McpJsonRisks({ json }: { json: string }) {
+  const { t } = useTranslation();
+  const programs = localMcpPrograms(json);
+  return (
+    <>
+      {programs.length > 0 && (
+        <Alert tone="warn">
+          <span data-testid="v2-agent-local-mcp-note">
+            {t("externalEntry.form.localProgram", { names: programs.join(t("externalEntry.nameSep")) })}
+          </span>
+        </Alert>
+      )}
+      {programs.length > 0 && <SecretsNote names={secretMcpNames(json)} />}
+    </>
+  );
+}
+
 /* ── other Agent SDK (container) ───────────────────────────────────────── */
 
 export function SdkCard({ form, set }: Omit<SectionProps, "cat" | "err">) {
@@ -426,6 +457,7 @@ export function ContainerToolsCard(props: SectionProps) {
           <div className="v2-row">
             <Tag tone="blue">{t("v2.agents.wizard.subagents")}</Tag>
           </div>
+          <Alert tone={form.skills.length > 0 ? "warn" : "info"}>{t("externalEntry.form.sdkNoCommands")}</Alert>
         </Field>
         <RemoteMcpField {...props} />
         <DelegationField {...props} />
@@ -441,6 +473,7 @@ export function ContainerToolsCard(props: SectionProps) {
             placeholder='{"docs": {"command": "uvx", "args": ["mcp-server-docs"]}}'
             data-testid="v2-agent-mcp-json"
           />
+          <McpJsonRisks json={form.mcpServers} />
         </Field>
       </div>
     </Card>
@@ -1308,6 +1341,7 @@ export function ByocEnvCard({ form, set }: Omit<SectionProps, "cat" | "err">) {
           ))}
         </div>
       )}
+      <SecretsNote names={secretEnvNames(form.byocEnvRows)} />
       <Button size="sm" onClick={() => set((prev) => ({ byocEnvRows: [...prev.byocEnvRows, { key: "", value: "" }] }))} testId="v2-agent-byoc-env-add">
         <Plus size={13} aria-hidden="true" />
         {t("create.configure.byocEnvAdd")}

@@ -557,7 +557,7 @@
       "file_operations": "file_operations：读写智能体运行环境中的文件",
       "none": "未选择",
       "unavailable": "未选择原生工具；按当前方案发布后，shell 和 file_operations 均不可用。",
-      "selectedHint": "仅允许使用所选的挂载工具、技能和原生工具。新建 Managed Harness 时两个原生工具默认勾选；不需要执行命令时取消 shell，不需要读写文件时取消 file_operations。",
+      "selectedHint": "仅允许使用所选的挂载工具、技能和原生工具。两个原生工具默认都不勾选。勾选后，和它对话的人就能让它运行命令或读写文件，也就能读到环境变量和运行角色的临时 AWS 凭证；控制台以外的人要等管理员放行才能使用它。",
       "overrideTitle": "专家工具覆盖规则已生效",
       "overrideHint": "当前由这些 allowed_tools 规则决定工具权限，下方选择不控制权限。“*”允许所有工具，包括 shell 和 file_operations；空列表不开放原生工具，但已挂载的知识库支持工具仍会保留。切换为使用所选工具后，才能修改原生工具选项。",
       "overrideSummary": "当前由保存的 allowed_tools 规则决定工具权限，原生工具选择不控制权限。“*”允许所有工具，包括 shell 和 file_operations；空列表不开放原生工具，但已挂载的知识库支持工具仍会保留。",
@@ -3649,7 +3649,15 @@
     "greenlight_steward.preview_unavailable": "此账号或区域无法使用 AWS Greenlight for Agents（预览版）。",
     "greenlight_steward.scope_changed": "自本会话打开以来，该网关的策略引擎已变化。请为它新开一个会话。",
     "greenlight_change.state_changed": "请求这项变更之后，项目中的计划或策略集已经改变，所以没有运行。请让助手重新提出。",
-    "greenlight_steward.plugin_unverified": "已安装的 AWS Greenlight for Agents 插件不是本控制台审查过的版本。请运维方安装 0.2.2 版本。"
+    "greenlight_steward.plugin_unverified": "已安装的 AWS Greenlight for Agents 插件不是本控制台审查过的版本。请运维方安装 0.2.2 版本。",
+    "share.paused": "这个助手暂时不能通过这个链接使用，请联系给你链接的人。",
+    "agent.external_entry_paused": "这个智能体暂时不回答控制台以外的请求，请联系给你访问权限的人。",
+    "external_entry.paused": "这个智能体能运行命令，或会把问题转给能运行命令的智能体。管理员放行后才能创建对外入口。",
+    "external_entry.changed": "页面打开后，它能做的事变了。请重新看一遍再放行。",
+    "external_entry.not_needed": "它本来就能对外使用，不需要放行。",
+    "external_entry.not_deployed": "它还没有部署成功的版本，请先部署。",
+    "external_entry.not_allowed": "它现在没有被放行，所以不能在发布时继续放行。请发布后再放行。",
+    "external_entry.admin_required": "只有管理员能在发布时继续放行对外访问。"
   },
   "chatPage": {
     "authRetryNote": "完成授权后，请重新发送你的消息。",
@@ -6594,7 +6602,7 @@
         "remoteMcp": "远程 MCP 服务器",
         "noMcp": "暂无已发布的远程 MCP 服务器",
         "nativeTools": "原生执行",
-        "nativeToolsHint": "默认开启：允许智能体在会话中执行 Shell 命令（例如读取当前日期）或读写文件；不需要时可取消。",
+        "nativeToolsHint": "默认不勾选。需要运行命令（Shell）或读写运行环境里的文件时再选。",
         "native": {
           "shell": "Shell",
           "file_operations": "文件操作"
@@ -11300,7 +11308,9 @@
         "alerts_firing_one": "{{count}} 条告警正在触发",
         "alerts_firing_other": "{{count}} 条告警正在触发",
         "network_leftovers_one": "{{count}} 个已删除的智能体还留有网络接口。要删除它们用过的子网或安全组，请先到 EC2 控制台检查",
-        "network_leftovers_other": "{{count}} 个已删除的智能体还留有网络接口。要删除它们用过的子网或安全组，请先到 EC2 控制台检查"
+        "network_leftovers_other": "{{count}} 个已删除的智能体还留有网络接口。要删除它们用过的子网或安全组，请先到 EC2 控制台检查",
+        "external_entry_paused_one": "{{count}} 个智能体的对外入口已停用，等你决定",
+        "external_entry_paused_other": "{{count}} 个智能体的对外入口已停用，等你决定"
       },
       "subNone": "没有要处理的事，下面只是提示",
       "listSep": "、",
@@ -11318,7 +11328,8 @@
         "coding_runtime_uninstall": "卸载 Agent IDE 运行时失败",
         "other": "一个后台任务失败",
         "promotion_review": "{{name}} 申请发布到 {{target}}，等待审批",
-        "project_purge": "清除项目 {{name}} 失败"
+        "project_purge": "清除项目 {{name}} 失败",
+        "external_entry_paused": "{{name}} 的对外入口已停用，等你决定"
       },
       "more": "还有 {{count}} 项",
       "fromWorkspace": "来自工作区 {{name}}"
@@ -13338,7 +13349,9 @@
     "thumbsThanks": "感谢你的反馈",
     "commentPlaceholder": "哪里不好？（可选）",
     "commentSend": "发送",
-    "rateFailed": "反馈保存失败"
+    "rateFailed": "反馈保存失败",
+    "pausedTitle": "这个助手暂时不能使用",
+    "pausedBody": "链接本身没有问题。请联系给你链接的人。"
   },
   "templates": {
     "title": "从场景开始",
@@ -19280,5 +19293,87 @@
     "modelsHint": "有些模型无法从代码中读出（{{places}}）。请填写准确的 Bedrock 模型 ID，用逗号分隔；不填的话，部署后调用会被拒绝。",
     "modelsExtraHint": "这些模型是以前重新部署时手工填写的。可以在这里改正；清空后，只授权代码中能读出的模型。",
     "blockedNoCode": "这个智能体没有保存代码，不能重新部署：部署会把它换成通用模板。它会照常运行；要修改请新建一个智能体。"
+  },
+  "externalEntry": {
+    "title": "对外访问",
+    "sub": "控制台以外的人能不能使用它：分享链接、Slack 和飞书、/v1 接口。",
+    "state": {
+      "open": "正常",
+      "paused": "已停用",
+      "allowed": "管理员已放行"
+    },
+    "openText": "它不能运行命令，也不会把问题转给能运行命令的智能体。有链接或密钥的人可以使用它。",
+    "pausedText": "控制台以外的人现在不能使用它：分享链接、IM 渠道和 /v1 都不回答。控制台里照常使用。原因：",
+    "allowedText": "控制台以外的人可以使用它，由管理员放行。需要放行的原因：",
+    "nameSep": "、",
+    "reason": {
+      "shell": "它有 Shell 工具，能运行命令。",
+      "files": "它能读写自己运行环境里的文件。",
+      "harness_tools_unknown": "它发布时还不能逐个选择原生工具，所以按“有 Shell 和文件读写”处理。",
+      "old_template": "它是用旧模板发布的，能运行命令。",
+      "local_program": "它会启动 MCP 配置里的本地程序，平台看不出那个程序能做什么。",
+      "environment": "它的环境变量会决定加载哪些程序（例如 PYTHONPATH），平台看不出会运行什么。",
+      "custom_tool": "它有在自己运行环境里执行的自定义 Python 工具。",
+      "own_code": "它运行自带的代码或镜像，平台看不出它能做什么。",
+      "canvas_code": "它运行旧画布生成的代码，平台看不出它能做什么。",
+      "imported": "它不是由 Launchpad 部署的，平台看不出它能做什么。",
+      "version_unknown": "没有记录正在运行的版本是怎么配置的。",
+      "not_deployed": "它还没有部署成功的版本。",
+      "specialist": "它会把问题转给能运行命令的智能体：{{names}}。",
+      "specialistMore_one": "另有 {{count}} 个你无权查看。",
+      "specialistMore_other": "另有 {{count}} 个你无权查看。",
+      "specialistHidden_one": "它会把问题转给 {{count}} 个能运行命令的智能体，你无权查看它们的名称，请问管理员。",
+      "specialistHidden_other": "它会把问题转给 {{count}} 个能运行命令的智能体，你无权查看它们的名称，请问管理员。",
+      "other": "平台判断不了它能做什么。",
+      "specialistShort": "它会把问题转给能运行命令的智能体。"
+    },
+    "endedChanged": "之前的放行已在 {{at}} 自动失效：它能做的事变多了，或运行的代码变了。",
+    "endedRevoked": "{{by}} 在 {{at}} 收回了之前的放行。",
+    "allowedBy": "{{by}} 在 {{at}} 放行。",
+    "note": "备注：{{note}}",
+    "entries": "现有入口：分享链接 {{links}} 个，IM 渠道 {{channels}} 个，API 密钥 {{keys}} 个。",
+    "entriesPaused": "受影响的入口：分享链接 {{links}} 个，IM 渠道 {{channels}} 个，API 密钥 {{keys}} 个。它们没有被删除，恢复后可以继续用。",
+    "secrets": "它的设置里像有密钥：{{names}}。能运行命令就能读到它们，建议移走并更换。",
+    "how": "恢复的办法：去掉这些能力后重新发布，或由管理员放行。",
+    "howRepublish": "恢复的办法：重新发布一次，新模板不再让它运行命令；或由管理员放行。",
+    "askAdmin": "放行要找管理员。",
+    "openAgent": "查看",
+    "allowAction": "放行…",
+    "allowTitle": "允许控制台以外的人使用“{{name}}”？",
+    "allowConfirm": "放行",
+    "allowDone": "已放行",
+    "allow": {
+      "who": "有链接、有密钥或在群里的人，不用登录就能和它对话，也就可能让它运行命令。",
+      "what": "命令能读到它的环境变量和运行角色的临时 AWS 凭证，并能用这个角色的权限做事。",
+      "ends": "以后它能做的事变多，或运行的代码变了，放行会自动失效。你也可以随时收回。"
+    },
+    "noteLabel": "备注（可选）",
+    "revokeAction": "收回放行…",
+    "revokeTitle": "收回“{{name}}”的放行？",
+    "revokeBody": "分享链接、IM 渠道和 /v1 会立刻停止回答，正在进行的对话也不能继续。",
+    "revokeConfirm": "收回",
+    "revokeDone": "已收回放行",
+    "keep": "继续放行控制台以外的人",
+    "keepHint": "仅管理员可选。如果这个版本能做的事更多，或运行的代码变了，也一并放行，并记入审计。不勾选时，遇到这种情况放行会自动失效。",
+    "pausedTag": "对外已停用",
+    "pausedTagHint": "它有分享链接、IM 渠道或 API 密钥，但现在不回答控制台以外的人。打开详情看原因。",
+    "oldTemplate": {
+      "tag": "需要重新发布",
+      "notice": "它是用旧模板发布的，还能运行命令。重新发布后只能使用你选的工具：技能的说明和参考文件照常可读，技能自带的脚本不能再运行。"
+    },
+    "form": {
+      "nativeChosen": "和它对话的人可以让它运行命令或读写文件，也就能读到环境变量和运行角色的临时 AWS 凭证。发布后，控制台以外的人要等管理员放行才能使用它。",
+      "sdkNoCommands": "这类智能体不能运行命令。技能的说明和参考文件可以读，技能自带的脚本不能运行。需要运行脚本时，请改用 Harness 并勾选 Shell，或改用 Strands 的代码解释器沙箱工具。",
+      "localProgram": "{{names}} 是用命令启动的本地程序，能读到环境变量和临时 AWS 凭证，平台也看不出它能做什么。发布后，控制台以外的人要等管理员放行才能使用这个智能体。用网址连接的 MCP 服务器没有这个限制。",
+      "secrets": "这里像有密钥：{{names}}。智能体运行的代码和程序能读到它们。建议把密钥放进 Connection，由 Gateway 或工具使用。"
+    },
+    "howSpecialist": "恢复的办法：不再把问题转给那个智能体，再重新发布；或由管理员放行这个智能体，或放行它会转给的那个。",
+    "howRemoved": "恢复的办法：从这个智能体的设置里去掉已移除的智能体，再重新发布。或者由管理员先在 AWS 确认它的 Runtime 或 Harness 已经删除，再放行这个智能体。",
+    "removedNote": "{{names}} 已从控制台移除，但它在 AWS 上可能还在运行，这个智能体仍然能调用它。",
+    "missingNote": "它还会把问题转给平台里已经没有记录的智能体，看不出那些智能体能做什么。",
+    "openHandsOn": "它自己不能运行命令。它会把问题转给能运行命令的智能体，那些智能体已由管理员放行。有链接或密钥的人可以使用它。",
+    "liveUnconfirmed": "AWS 还没有确认正式入口在用哪个版本，所以可能在用的版本都算。平台每分钟会再问一次 AWS。",
+    "liveBehind": "判断按正在对外服务的版本 {{serves}}，不是最新发布的版本 {{latest}}。",
+    "howLive": "恢复的办法：最新版本如果已经去掉这些能力，就让它对外服务：有待签署的发布就签署放行，没有就再发布一次。或由管理员放行。"
   }
 }

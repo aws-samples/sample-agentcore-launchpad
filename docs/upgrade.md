@@ -854,6 +854,98 @@ with a second role goes back to its first one with its next deploy; the second i
 tagged `launchpad:agent-id`. An image a release copied
 while the older version ran has to be released again after the next upgrade.
 
+## Outside callers and agents that can run commands
+
+**What changes.** People outside the console reach an agent through share links, Slack or
+Feishu channels and the `/v1` API. From this version an agent that can run commands does
+not answer them until an administrator allows it. Links, channels and API keys are kept;
+they answer again once the agent is allowed or can no longer run commands. The console is
+not affected. Nothing is deployed again by the upgrade.
+
+**Paused after the upgrade:**
+
+| Agent | Why | How it comes back |
+|---|---|---|
+| Claude Agent SDK, every one that exists | its template did not limit the agent's tools | publish it again |
+| Managed Harness with Shell or file access | its own tools | remove them and publish, or allow it |
+| Managed Harness last published before native tools could be chosen one by one | it has all of them | publish it with the tools chosen, or allow it |
+| Bring your own code, canvas (Studio) agents, agents converted from a Harness, imported Runtimes and Harnesses | the platform cannot tell what the code does | allow it |
+| Strands with a custom Python tool that runs in the runtime | the tool's code | run the tool in the Code Interpreter and publish, or allow it |
+| Any with an environment variable that decides which programs are loaded: `PATH`, `HOME`, `PYTHONPATH`, `NODE_OPTIONS`, `LD_PRELOAD`, `AWS_CONFIG_FILE` and the like, and `CLAUDE_…` other than limits and `CLAUDE_CODE_DISABLE_…` | the platform cannot tell what is loaded | remove the variable and publish, or allow it |
+| An agent whose agent tools or Delegation reach one of the above, also over other agents. Delegation without an allow-list counts every agent it can find | it hands the question on | allow it, or allow the agent it hands on to, or give Delegation an allow-list |
+
+Everything else goes on answering: Strands agents with the built-in, sandboxed and Gateway
+tools, and Harnesses without Shell and file access.
+
+**What to do.**
+
+1. Sign in as an administrator. The to-do list on Home names every agent whose outside
+   access is paused, with the reason, and opens it. It lists agents that are *active* and
+   have a link, a channel or an API key. System presets are not in it: the Solution
+   Architect has Shell and is paused too, and is allowed on its own detail page.
+2. Publish the Claude Agent SDK agents again (they carry a *Publish again* tag in the
+   agent list). Read the next section first. Behind a release gate the version that
+   answers changes only when the release is **signed**, so the agent stays paused until then.
+3. For an agent that must go on running commands for outside callers, open *Outside
+   access* on its detail page (V3: the access tab) and choose **Allow…**. The dialog says
+   what that means. It can be taken back at any time, and both are in the audit log
+   (`external_entry.allow`, `external_entry.revoke`).
+
+**When a permission ends by itself.** It was given for what the agent could do then. It
+ends, and the entries are paused again, when a published version can do more, runs other
+code (bring your own code, a custom tool, a local MCP program) or hands questions to
+another agent that can run commands. Changes of the prompt, the model or the knowledge
+bases do not end it. An administrator who publishes can tick *Keep outside access allowed*
+in the same step; nobody else can, and nothing is kept without the tick.
+
+**What the version and the agents it reaches are taken from.** Behind a `live` endpoint it
+is the version AWS confirmed. While a move there is under way, failed or timed out, and for
+up to a minute after the upgrade, every version the endpoint may serve counts; the platform
+asks AWS again every minute, and when the release page is opened. A confirmed version is read
+again every hour. An agent that was removed
+from the console goes on counting for the agents that call it as long as AWS may still run
+it, which is always so for an imported one. Take it out of their settings and publish, or
+check in AWS that its Runtime or Harness is deleted and allow them. An image you bring is
+told apart by its digest: another image under the same tag ends the permission.
+
+**Going back to the older version** takes these limits away: old links, channels and keys
+of every agent answer again at once.
+
+**Not covered.** Systems that call AgentCore with AWS credentials or a JWT directly do not
+go through Launchpad. Their access is the IAM policy or the identity provider; review it
+for the agents above.
+
+### Claude Agent SDK agents: what publishing again changes
+
+The current template gives an agent the tools you chose and no command line: subagents,
+MCP servers, knowledge bases, Delegation, and with Skills the Skill and the files in it.
+
+- A message is text as it was written. A file named with `@` in a message, in a subagent's
+  task or in a Skill is not put into the conversation; the agent reads it with its file tool
+  where it may. Messages that start with `/` are not commands, and a Skill is used by asking
+  for it. No `CLAUDE.md` is loaded, also not from a mounted directory.
+- The image has `claude-agent-sdk` 0.2.205, the version the tests run with, and no longer the
+  newest 0.2.x.
+- Scripts that come with a Skill are not run. Use a Harness with Shell selected, or Strands
+  with the sandboxed tools.
+- Of a Skill's header only the describing fields go into the image; `hooks` and
+  `allowed-tools` do not. The deploy log lists what was left out.
+- Directories you mounted (S3 Files, EFS, the session output folder) can be read and, when
+  they are read-write, written with file tools. Links and files with more than one name
+  are refused there. Managed session storage has no file tools.
+- An MCP server that is started by a command can still read the agent's environment, so such
+  an agent needs an administrator's permission for outside callers.
+
+Other sessions and agents can write to shared storage too. What an agent reads there is
+input like a web page, not an instruction you gave.
+
+### New Harnesses start without Shell and file access
+
+The create pages and the architect assistant select neither. Existing Harnesses keep what
+they have, and a conversion to code takes over what the Harness had. An architect assistant
+that is installed already goes on proposing both until its preset is updated (skill 1.5.9:
+the System presets page shows the update).
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in

@@ -3,7 +3,9 @@
 # API surface under a container that still deploys green and then fails every
 # invoke. Bump deliberately, then rebuild one container agent and invoke it
 # before shipping.
-claude-agent-sdk==0.2.*
+# One version, the one `tests/test_claude_sdk_cli_tools.py` runs with (backend/uv.lock):
+# what the agent can reach is decided in there. Raise both together, tests first.
+claude-agent-sdk==0.2.205
 bedrock-agentcore==1.30.*
 # agent-registry searchType / nextToken (Delegation's discover_agents) need botocore
 # 1.44.10+

@@ -130,8 +130,9 @@ def _overrides(pid: str, table: str, ids: dict[str, Any]) -> dict[str, Any]:
     agent = ids.get("agents")
     return {
         "agents": {
-            "name": f"{tag}-agent", "method": "harness", "status": "active",
-            "spec": {"name": f"{tag}-agent", "method": "harness", "system_prompt": "p"},
+            "name": f"{tag}-agent", "method": "harness", "status": "active", "version": "1",
+            "spec": {"name": f"{tag}-agent", "method": "harness", "system_prompt": "p",
+                     "native_tools": []},
             "arn": f"arn:aws:bedrock-agentcore:us-west-2:111122223333:harness/{tag}",
             "resource_id": f"{tag}-runtime", "registry_record_id": f"{tag}rec0001",
         },
@@ -139,7 +140,8 @@ def _overrides(pid: str, table: str, ids: dict[str, Any]) -> dict[str, Any]:
                           "cloud": {"dataset_id": f"{tag}cloudds"}},
         "eval_runs": {"agent_name": f"{tag}-agent", "mode": "dataset", "status": "completed"},
         "criteria_sets": {"agent_id": agent, "kind": "agent", "version": 1},
-        "spec_snapshots": {"seq": 1, "spec": {"name": f"{tag}-agent"}},
+        "spec_snapshots": {"seq": 1, "aws_version": "1",
+                           "spec": {"name": f"{tag}-agent", "native_tools": []}},
         "share_links": {"kind": share_links.KIND_CHAT},
         "online_eval_configs": {"config_id": f"{tag}onlinecfg"},
         "skill_lab_tasksets": {"mode": "auto"},

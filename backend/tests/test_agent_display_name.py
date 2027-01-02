@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 import app.routers.agents as agents_router
 from app.core.db import SessionLocal
-from app.models.ledger import Agent
+from app.models.ledger import Agent, SpecSnapshot
 from app.schemas.agent import AgentSpec, display_name_of
 
 BASE = {"name": "display-agent", "method": "harness", "system_prompt": "Be brief."}
@@ -21,6 +21,9 @@ def _activate(agent_id: str) -> None:
     agent = db.get(Agent, agent_id)
     agent.status = "active"
     agent.resource_id = "harness-xyz"
+    agent.version = "1"
+    for snap in db.query(SpecSnapshot).filter_by(agent_id=agent_id):
+        snap.aws_version = "1"
     agent.arn = "arn:aws:bedrock-agentcore:us-west-2:111:harness/xyz"
     db.commit()
     db.close()

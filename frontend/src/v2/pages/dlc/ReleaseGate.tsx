@@ -19,6 +19,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { KeepExternalEntry } from "../../../components/ExternalEntryFacts";
 import { useAuth } from "../../../auth/auth-context";
 import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { dlcApi, errorMessage } from "../../../lib/api";
@@ -468,6 +469,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
   const [repeats, setRepeats] = useState(1);
   const [signing, setSigning] = useState<"sign" | "block" | "rollback" | null>(null);
   const [note, setNote] = useState("");
+  const [keepExternal, setKeepExternal] = useState(false);
   const state = useLoad<ReleaseState>(() => dlcApi.release(agentId), `release:${agentId}:${nonce}`);
   const pending = state.data?.pending ?? null;
   // only ask for the report once runs exist: before that the server answers 409
@@ -685,6 +687,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
                       title={report.verdict !== "PASS" ? t("v2.dlc.release.onlyPassSigns") : undefined}
                       onClick={() => {
                         setNote("");
+                        setKeepExternal(false);
                         setSigning("sign");
                       }}
                     >
@@ -731,6 +734,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
               disabled={busy || underWay}
               onClick={() => {
                 setNote("");
+                setKeepExternal(false);
                 setSigning("rollback");
               }}
             >
@@ -786,12 +790,14 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
                 setSigning(null);
                 if (action === "sign") {
                   move((id) => dlcApi.signRelease(agentId, note, {
-                    request_id: id, expect_version: pending?.candidate_version ?? null }), "v2.dlc.release.signed");
+                    request_id: id, expect_version: pending?.candidate_version ?? null,
+                    keep_external_entry: keepExternal }), "v2.dlc.release.signed");
                 }
                 else if (action === "block") run(() => dlcApi.blockRelease(agentId, note), "v2.dlc.release.blocked");
                 else if (action === "rollback") {
                   move((id) => dlcApi.rollback(agentId, note, {
-                    request_id: id, expect_version: live.live_version ?? null }), "v2.dlc.release.rolledBack");
+                    request_id: id, expect_version: live.live_version ?? null,
+                    keep_external_entry: keepExternal }), "v2.dlc.release.rolledBack");
                 }
               }}
             >
@@ -811,6 +817,9 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
               { label: t("v2.dlc.release.rollbackTo"), value: pending?.previous_live_version ?? "—" },
             ]}
           />
+        )}
+        {(signing === "sign" || signing === "rollback") && (
+          <KeepExternalEntry agentId={agentId} checked={keepExternal} onChange={setKeepExternal} />
         )}
         <Field label={t("v2.dlc.release.note")} required={signing !== "sign"}>
           <textarea className="v2-input" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />

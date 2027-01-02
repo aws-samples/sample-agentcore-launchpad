@@ -13,6 +13,7 @@ flow, none of which fits a stateless, secret-per-link webhook).
 import hashlib
 import logging
 import threading
+import time
 from collections import OrderedDict
 from types import ModuleType
 
@@ -22,8 +23,8 @@ from app.core.db import SessionLocal
 from app.core.errors import NotFoundError
 from app.core.project_scope import project_context
 from app.models.ledger import ShareLink
+from app.services import external_entry, share_links
 from app.services import memory as memory_service
-from app.services import share_links
 from app.services.channels.base import Inbound
 from app.services.chat_ledger import save_message, track_session
 from app.services.invoke import invoke_agent_text
@@ -32,6 +33,14 @@ from app.services.workspace import get_workspace_row, workspace_context
 logger = logging.getLogger(__name__)
 
 GENERIC_ERROR = "The assistant could not answer right now. Please try again."
+# The answer while the agent does not take outside callers (services/external_entry). Like
+# the one above it says nothing about the agent.
+PAUSED_TEXT = (
+    "This assistant is not available here right now. Please contact the administrator.\n"
+    "这个助手暂时不能在这里使用，请联系管理员。"
+)
+# one such answer per conversation in this time, however much is written meanwhile
+PAUSED_REPLY_EVERY_S = 3600
 # IM messages are read in a chat pane, not a document; cap what one reply carries.
 MAX_REPLY_CHARS = 8000
 
@@ -88,6 +97,24 @@ def claim(link_id: str, event_id: str) -> None:
 def reset_seen() -> None:
     with _seen_lock:
         _seen.clear()
+        _told.clear()
+
+
+_told: OrderedDict[tuple[str, str], float] = OrderedDict()
+
+
+def _tell_paused(link_id: str, conversation_key: str) -> bool:
+    """Whether this conversation is owed the "not available" answer now."""
+    key, now = (link_id, conversation_key), time.monotonic()
+    with _seen_lock:
+        last = _told.get(key)
+        if last is not None and now - last < PAUSED_REPLY_EVERY_S:
+            return False
+        _told[key] = now
+        _told.move_to_end(key)
+        while len(_told) > _SEEN_MAX:
+            _told.popitem(last=False)
+        return True
 
 
 # ── the turn ────────────────────────────────────────────────────────────────────
@@ -125,6 +152,10 @@ def _run_turn(db: Session, link: ShareLink, message: Inbound) -> None:
     agent = share_links.live_agent(db, link)
     workspace_row = get_workspace_row(db, link.workspace_id or "")
     if workspace_row is None:
+        return
+    if external_entry.paused(db, agent):
+        if _tell_paused(link.id, message.conversation_key):
+            adapter.reply(link, message, PAUSED_TEXT)
         return
     workspace = workspace_context(workspace_row)
     workspace_id, agent_id = link.workspace_id or "", agent.id

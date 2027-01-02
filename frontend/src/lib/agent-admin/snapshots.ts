@@ -28,6 +28,7 @@ export function useSnapshots(
   const [diff, setDiff] = useState<[number, number] | null>(null);
   const [rollback, setRollback] = useState<SpecSnapshotInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [keepExternal, setKeepExternal] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   const confirmRollback = async () => {
@@ -35,7 +36,7 @@ export function useSnapshots(
     setBusy(true);
     setError(null);
     try {
-      await api.rollbackSnapshot(agentId, rollback.seq);
+      await api.rollbackSnapshot(agentId, rollback.seq, keepExternal);
       const seq = rollback.seq;
       setRollback(null);
       setPicked([]);
@@ -63,6 +64,7 @@ export function useSnapshots(
     rollback,
     askRollback: (snap: SpecSnapshotInfo) => {
       setError(null);
+      setKeepExternal(false);
       setRollback(snap);
     },
     cancelRollback: () => {
@@ -70,6 +72,9 @@ export function useSnapshots(
       setError(null);
     },
     confirmRollback,
+    /** an administrator keeps the agent allowed for outside callers over this rollback */
+    keepExternal,
+    setKeepExternal,
     busy,
     /** the failed rollback (raw, for the AWS detail); the list's own error is `error` */
     actionError: error,
