@@ -23,7 +23,7 @@ function lookup(locale: Locale, key: string): unknown {
 }
 
 describe("glossaryMatches", () => {
-  const registry = ["registry", "注册中心", "Registry", "共享目录：发布 Agent、MCP 服务器和技能，供他人查找和复用。"] as const;
+  const registry = ["registry", "注册中心", "Registry", "共享目录：发布智能体、MCP 服务器和技能，供他人查找和复用。"] as const;
   const match = (query: string) => glossaryMatches(registry[0], query, registry[1], registry[2], registry[3]);
 
   it("matches the localized name", () => {
@@ -46,6 +46,11 @@ describe("glossaryMatches", () => {
   it("matches everything on an empty query", () => {
     expect(match("")).toBe(true);
     expect(match("   ")).toBe(true);
+  });
+  it("finds an agent by the Chinese and by the English word, which its Chinese name keeps", () => {
+    const name = zh.glossary.name.agent;
+    expect(name).toBe("智能体（Agent）");
+    for (const query of ["Agent", "agent", "智能体"]) expect(glossaryMatches("", query, name, "", "")).toBe(true);
   });
   it("rejects an unrelated query", () => {
     expect(match("canary")).toBe(false);
