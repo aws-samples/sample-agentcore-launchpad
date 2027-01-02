@@ -29,7 +29,7 @@ from app.core.project_scope import project_context
 from app.core.url_credentials import mask_text, spec_addresses
 from app.models.ledger import Agent, Deployment, Job
 from app.schemas.runtime_config import RUNTIME_CONFIG_METHODS, RuntimeConfig
-from app.services import memory_ownership, skill_paths, workspace_bootstrap
+from app.services import memory_ownership, skill_edits, skill_paths, workspace_bootstrap
 from app.services.workspace import WorkspaceContext, context_for_workspace
 
 STAGE_ORDER = ["generate", "package", "provision", "deploy", "register"]
@@ -209,6 +209,7 @@ def create_deployment(
     deployment.job_id = job.id
     from app.services.snapshots import record_snapshot
 
+    skill_edits.require_settled(db, agent.workspace_id, agent.spec or {})
     record_snapshot(db, agent, deployment_id=deployment.id, created_by=actor, note=note)
     if commit:
         db.commit()

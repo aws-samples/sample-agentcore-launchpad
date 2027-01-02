@@ -6,6 +6,7 @@ import { Btn, Chip, Panel, useToast, ViewHead } from "../../components";
 import type { ChipTone } from "../../components";
 import { responseMessage } from "../../lib/api";
 import { parseMcpUrl, parseSkillDefinition, parseSkillMd } from "../../lib/registry";
+import { skillLockReason } from "../../lib/skill-lock";
 import type { RegistryRecord } from "../Registry";
 
 interface EditViewProps {
@@ -256,6 +257,7 @@ export function EditView({ recordId, onDone, onBack }: EditViewProps) {
 
   const statusChip = STATUS_CHIP[record.status] ?? STATUS_CHIP.DRAFT;
   const skillMeta = parseSkillDefinition(record);
+  const lock = skillLockReason(t, record);
 
   // A system-managed Skill (SE-043) has no edit form: its content is published by
   // the preset pipeline and every PUT/reimport/delete is refused server-side. A deep
@@ -350,6 +352,13 @@ export function EditView({ recordId, onDone, onBack }: EditViewProps) {
               </div>
             )}
 
+            {lock && (
+              <div className="note" data-testid="skill-lock">
+                <span className="i">[i]</span>
+                <span>{lock} {t("skillLock.description")}</span>
+              </div>
+            )}
+
             {isSkill && (
               <div className="field">
                 <label>{t("registry.edit.contentMode")}</label>
@@ -369,7 +378,8 @@ export function EditView({ recordId, onDone, onBack }: EditViewProps) {
                   <button
                     type="button"
                     className={`selchip${mode === "zip" ? " on" : ""}`}
-                    style={{ cursor: "pointer" }}
+                    style={{ cursor: lock ? "not-allowed" : "pointer" }}
+                    disabled={!!lock}
                     onClick={() => setMode("zip")}
                     data-testid="edit-mode-zip"
                   >
@@ -387,6 +397,7 @@ export function EditView({ recordId, onDone, onBack }: EditViewProps) {
                   className="input mono"
                   style={{ minHeight: 200, resize: "vertical", marginTop: 7 }}
                   value={md}
+                  readOnly={!!lock}
                   onChange={(e) => setMd(e.target.value)}
                   data-testid="edit-md-textarea"
                 />

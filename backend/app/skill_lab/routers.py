@@ -20,6 +20,7 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import claude_features
 from app.services.agentcore.registry import is_bare_record_id
 from app.services.creators import Creator
+from app.services.skill_edits import Editor, require_editor
 from app.services.visibility import Viewer, require_viewer
 from app.skill_lab import artifacts as artifacts_svc
 from app.skill_lab import jobs as jobs_svc
@@ -521,12 +522,14 @@ def publish_job(
     ws: WorkspaceScope = Depends(require_workspace),
     db: Session = Depends(get_db),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     # The job's own Skill: its record may have moved out of sight since it was submitted.
     row = jobs_svc.get_job(db, ws.id, job_id, viewer=viewer)
     if (record_id := (row.skill_source or {}).get("record_id")) is not None:
         _skill_source(ws, viewer, {"kind": "registry", "record_id": record_id})
-    return jobs_svc.publish_job(db, ws.id, ws.context, job_id, reapprove=body.reapprove)
+    return jobs_svc.publish_job(
+        db, ws.id, ws.context, job_id, reapprove=body.reapprove, editor=editor)
 
 
 @router.get("/jobs/{job_id}/train-summary")

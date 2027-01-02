@@ -13,8 +13,10 @@ import type {
   DiscoverableRegistryRecord,
   LiveAgentCard,
   RegistryRecordSystem,
+  SkillContentLock,
 } from "../lib/api";
 import { descriptorExcerpt, parseAgentCard, parseSkillDefinition } from "../lib/registry";
+import { skillLockReason } from "../lib/skill-lock";
 import { A2ADemoView } from "./registry/A2ADemoView";
 import { EditView } from "./registry/EditView";
 import { RegisterView } from "./registry/RegisterView";
@@ -34,6 +36,7 @@ export interface RegistryRecord {
    *  a system preset's Skill. Content edits are refused server-side for everyone,
    *  lifecycle actions for members — the UI mirrors that, the backend enforces it. */
   system?: RegistryRecordSystem | null;
+  content_lock?: SkillContentLock | null;
 }
 
 const SOURCE_CHIP_TONE: Record<string, ChipTone> = {
@@ -393,6 +396,7 @@ export function Registry() {
 
   const loading = records === null;
   const skillMeta = selected ? parseSkillDefinition(selected) : null;
+  const lock = skillLockReason(t, selected);
   const loaded = records ?? [];
   // rows that were loaded once stay visible through a later failed poll
   const failed = loadError !== null && loaded.length === 0;
@@ -1060,7 +1064,8 @@ export function Registry() {
                     (skillMeta?.source?.kind === "git" || skillMeta?.source?.kind === "url") &&
                     selected.status !== "DEPRECATED" && (
                       <Btn
-                        disabled={busy || reimporting}
+                        disabled={busy || reimporting || !!lock}
+                        disabledReason={lock}
                         onClick={() => void reimport(selected)}
                         data-testid="reimport-btn"
                       >
@@ -1109,7 +1114,8 @@ export function Registry() {
                   )}
                   {!selected.system && (
                     <Btn
-                      disabled={busy}
+                      disabled={busy || !!lock}
+                      disabledReason={lock}
                       style={{ color: "var(--crit)", borderColor: "var(--crit)" }}
                       onClick={() => setConfirmDelete(selected)}
                       data-testid="delete-btn"

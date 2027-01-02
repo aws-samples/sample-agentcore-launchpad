@@ -6,6 +6,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../../auth/auth-context";
 import { type AgentInfo, api, errorMessage, type LiveAgentCard } from "../../../lib/api";
 import { deletedMessage, descriptorExcerpt, parseAgentCard, parseSkillDefinition, skillPath } from "../../../lib/registry";
+import { skillLockReason } from "../../../lib/skill-lock";
 import { fmtTime } from "../../format";
 import { useLoad, useV2Toast } from "../../hooks";
 import {
@@ -236,6 +237,7 @@ export function RecordDetail({ id }: { id: string }) {
   })();
 
   const canEdit = record.type !== "A2A" && record.status !== "DEPRECATED" && !record.system;
+  const lock = skillLockReason(t, record);
   const canReimport =
     record.type === "AGENT_SKILLS" &&
     !record.system &&
@@ -320,13 +322,14 @@ export function RecordDetail({ id }: { id: string }) {
               </Button>
             )}
             {!record.system && (
-              <Button kind="danger" disabled={busy} onClick={() => setConfirm("delete")} testId="v2-registry-delete">
+              <Button kind="danger" disabled={busy || !!lock} title={lock} onClick={() => setConfirm("delete")} testId="v2-registry-delete">
                 {t("v2.common.delete")}
               </Button>
             )}
           </>
         }
       />
+      {lock && <div data-testid="skill-lock"><Alert tone="warn">{lock}</Alert></div>}
       {record.status_reason && <Alert tone={record.status === "REJECTED" ? "error" : "info"}>{record.status_reason}</Alert>}
       {republishFrom && record.status === "DRAFT" && lifecycleAllowed && (
         <div data-testid="v2-registry-republish">
@@ -460,7 +463,7 @@ export function RecordDetail({ id }: { id: string }) {
                 {t("v2.registry.evaluateInSkillLab")}
               </Button>
               {canReimport && (
-                <Button size="sm" disabled={busy || reimporting} onClick={() => void reimport()} testId="v2-registry-reimport">
+                <Button size="sm" disabled={busy || reimporting || !!lock} title={lock} onClick={() => void reimport()} testId="v2-registry-reimport">
                   {reimporting ? t("registry.drawer.reimporting") : t("v2.registry.reimport")}
                 </Button>
               )}

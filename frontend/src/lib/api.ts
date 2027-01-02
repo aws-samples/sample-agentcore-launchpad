@@ -425,9 +425,20 @@ export interface RegistrySearchResult {
   truncated: boolean;
 }
 
+/** Agents use the files of a Skill that the caller may not deploy, so they may not change them. */
+export interface SkillContentLock {
+  /** the agents the caller sees */
+  agents: string[];
+  /** there are some they do not see */
+  others: boolean;
+  ask: "deployer" | "admin";
+}
+
 /** A Registry record as `GET /api/registry/records[/{id}]` projects it. */
 export interface RegistryRecordOut {
   system: RegistryRecordSystem | null;
+  /** null when the caller may change the files of this Skill, as far as the agents that use it go */
+  content_lock?: SkillContentLock | null;
   record_id: string;
   name: string;
   description: string;

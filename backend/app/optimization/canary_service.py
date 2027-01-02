@@ -19,7 +19,7 @@ from app.optimization import canary_harness, canary_infra
 from app.optimization import service as experiment_service
 from app.optimization.models import RuntimeCanary
 from app.schemas.agent import AgentSpec
-from app.services import creators, memory_ownership, snapshots
+from app.services import creators, memory_ownership, skill_edits, snapshots
 from app.services.agentcore import harness as hc
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import api_data_client as data_client
@@ -340,6 +340,9 @@ def start_canary(
     db = SessionLocal()
     try:
         db.add(row)
+        db.flush()
+        # edited code of a Studio agent can name a Skill that the agent does not
+        skill_edits.require_settled(db, row.workspace_id, row.artifacts["edited_spec"])
         db.commit()
         row_id = row.id
     finally:

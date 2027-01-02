@@ -1684,7 +1684,20 @@ Workspace 范围的路由还有两种策略值。`perm:project.use`（对话、�
 | `inherit` | 账户自身的全局权限键，加上 `project.use` / `project.write`；账户持有 `promotion.approve` 时另加 `mcp.approve`；只存在于默认项目 |
 
 `biz_owner` 和 `release_ops` 没有 `agents.deploy`。他们可以运行实验和金丝雀（`project.write`），但启动 Studio Agent 的金丝雀时
-只能使用它现有的代码，见[谁能读到值和完整报错](#谁能读到值和完整报错)。
+只能使用它现有的代码，见[谁能读到值和完整报错](#谁能读到值和完整报错)。没有 Agent 使用的技能，他们才能修改。
+
+#### 修改 Agent 正在使用的技能
+
+修改注册技能的文件，会改变每个使用它的 Agent，所以要能重新部署其中每一个，并按该 Agent 所在的项目检查（`prod` 工作区和系统预置需要管理员）。
+哪些情况算使用、文件有哪些写入途径，见 [architecture.zh-CN.md](architecture.zh-CN.md#谁能修改技能的文件)。
+
+| 错误码 | 状态 | 条件 |
+|---|---|---|
+| `registry.skill_in_use` | 403 | 有调用者不能重新部署的 Agent 在用这个技能时，用 `PUT` 发送 `skill_md` 或 `staging_id`、`DELETE`、`/reimport`、重新注册同名技能，或发布 Skill Lab 结果。没有写入任何内容。`detail` 有 `skill`、`agents`（调用者看得到的名称）、`others`（是否还有看不到的）和 `ask`：`deployer` 或 `admin` |
+| `agent.skill_changing` | 409 | 保存 Agent 时，它用到的技能正好在写文件。没有保存任何内容，重新发送即可 |
+
+`GET /api/registry/records[/{id}]`、搜索和修改返回的记录带有 `content_lock`：调用者因此不能修改文件时，为上面的
+`{agents, others, ask}`，否则为 `null`。记录的描述和生命周期要求不变。
 
 项目级权限键为：`project.use`（对话 / 调用、反馈、标注、自己的会话）、`project.write`（项目内的普通写入）、
 `project.members`（管理本项目的成员与自定义角色）、`project.audit` / `project.share`（留待第三阶段），以及
@@ -2174,14 +2187,14 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `GET` | `/api/traces/{session_id}?lookback_hours=` | member | project | 会话的 span 链路。在绑定多个项目的 Workspace 中，只能读取当前项目的对话会话（否则 `404 trace.not_found`） |
 | `GET` | `/api/registry/records/search?q=&search_type=&type=` | member | project | `{records[…], search_type, requested_search_type, truncated}`：注册中心检索（`search_type` 默认 `HYBRID`，可选 `SEMANTIC` / `KEYWORD`；`type` 为 `A2A` / `MCP` / `AGENT_SKILLS` 时在服务端筛选，未知类型 → `422 registry.bad_type`）；翻页最多取 100 条；`search_type` 为实际使用的排序方式（不支持语义检索的区域为 KEYWORD）；项目外 Agent 的 A2A 记录被去掉 |
 | `GET` | `/api/registry/attachables?refresh=` | member | project | 创建向导可挂载的已批准 MCP 服务器与技能，按 Workspace 缓存 60 秒 |
-| `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required`；`409 registry.name_exists`，或在其他项目以前同名技能的文件还在时返回 `registry.skill_files_exist`；URL 含 `***@` 时返回 `422 registry.hidden_credentials`。响应里 URL 的用户名和密码显示为 `https://***@…` |
-| `PUT` | `/api/registry/records/{record_id}` | `infra` | project | `{description, url, skill_md, staging_id, index}` 中任意项 → 记录。改内容会递增记录版本；DEPRECATED、A2A 与系统托管的记录不可编辑。`400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`，`410 registry.staging_expired` |
-| `DELETE` | `/api/registry/records/{record_id}` | `infra` | project | `{deleted: true, record_id, files}`。id 不对应任何记录时返回 `404 registry.record_not_found`（先读取记录：`DeleteRegistryRecord` 对这种 id 本身不报错）。对 Skill，`files` = `{status, prefix?, agents?}`：平台写入的 `skills/<name>/` 对象会被删除（`deleted`），除非仍有东西在读取它们：本 hub 中存活的 Agent（`kept_in_use`，见 `agents`），或本 AWS 账号与区域内任何最新配置或端点所用版本挂载了该前缀的 Harness（`kept_in_use`，见 `harnesses`；共用账号的 hub 共用同一个桶；在有限并发下执行 ListHarnesses + GetHarness），或另一条同名记录共用这个前缀（`kept_shared`）；Harness 查询失败（权限不足、限流）时文件保留（`kept_unverified`，见 `reason`）；bundle 不是平台写入的为 `not_platform`，清理失败为 `failed`（两种情况下记录都已删除）。其他类型的记录为 `null` |
-| `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → 记录：重新获取 git 或 URL 来源的技能并递增版本。`400 registry.not_reimportable`，`422 registry.skill_invalid` / `registry.source_credentials_removed`（URL 需要密码，而密码不会保存），`503 registry.git_proxy_invalid` |
+| `POST` | `/api/registry/records` | `infra` | project | 请求体 `{type: MCP\|AGENT_SKILLS, name, description, url?（MCP）, skill_md?（技能）}` → `201` 记录。`400 registry.invalid_url` / `registry.skill_md_required`；`409 registry.name_exists`，或在其他项目以前同名技能的文件还在时返回 `registry.skill_files_exist`；URL 含 `***@` 时返回 `422 registry.hidden_credentials`。响应里 URL 的用户名和密码显示为 `https://***@…`。有 Agent 在用的技能：`403 registry.skill_in_use`（[谁可以](#修改-agent-正在使用的技能)） |
+| `PUT` | `/api/registry/records/{record_id}` | `infra` | project | `{description, url, skill_md, staging_id, index}` 中任意项 → 记录。改内容会递增记录版本；DEPRECATED、A2A 与系统托管的记录不可编辑。`400 registry.nothing_to_update` / `registry.field_conflict` / `registry.field_type_mismatch`，`410 registry.staging_expired`。有 Agent 在用的技能：`403 registry.skill_in_use`（[谁可以](#修改-agent-正在使用的技能)） |
+| `DELETE` | `/api/registry/records/{record_id}` | `infra` | project | `{deleted: true, record_id, files}`。id 不对应任何记录时返回 `404 registry.record_not_found`（先读取记录：`DeleteRegistryRecord` 对这种 id 本身不报错）。对 Skill，`files` = `{status, prefix?, agents?}`：平台写入的 `skills/<name>/` 对象会被删除（`deleted`），除非仍有东西在读取它们：本 hub 中存活的 Agent（`kept_in_use`，见 `agents`），或本 AWS 账号与区域内任何最新配置或端点所用版本挂载了该前缀的 Harness（`kept_in_use`，见 `harnesses`；共用账号的 hub 共用同一个桶；在有限并发下执行 ListHarnesses + GetHarness），或另一条同名记录共用这个前缀（`kept_shared`）；Harness 查询失败（权限不足、限流）时文件保留（`kept_unverified`，见 `reason`）；bundle 不是平台写入的为 `not_platform`，清理失败为 `failed`（两种情况下记录都已删除）。其他类型的记录为 `null`。有 Agent 在用的技能：`403 registry.skill_in_use`（[谁可以](#修改-agent-正在使用的技能)） |
+| `POST` | `/api/registry/records/{record_id}/reimport` | `infra` | project | → 记录：重新获取 git 或 URL 来源的技能并递增版本。`400 registry.not_reimportable`，`422 registry.skill_invalid` / `registry.source_credentials_removed`（URL 需要密码，而密码不会保存），`503 registry.git_proxy_invalid`。有 Agent 在用的技能：`403 registry.skill_in_use`（[谁可以](#修改-agent-正在使用的技能)） |
 | `POST` | `/api/registry/sync-defaults` | `infra` | project | `202 {job_id, status, done, results[], error, started}`：排队一个 `registry_sync_defaults` 作业，注册网关的 MCP 目标与示例技能包（每条新记录都要等到离开 CREATING，超过源站 60 秒超时）。已有排队或运行中的同步时直接返回它，`started: false`；重启后重跑（每一步都是 upsert） |
-| `GET` | `/api/registry/sync-defaults/{job_id}` | `infra` | project | `{job_id, status: queued\|running\|succeeded\|failed, done, results[{name, type, record_id, created}], error}`：同步进度；每条记录落定后 `results` 追加一项。`404 job.not_found` |
+| `GET` | `/api/registry/sync-defaults/{job_id}` | `infra` | project | `{job_id, status: queued\|running\|succeeded\|failed, done, results[{name, type, record_id, created}], error}`：同步进度；每条记录落定后 `results` 追加一项。`404 job.not_found`。示例技能被调用者不能部署的 Agent 使用时，它的结果带 `skipped: registry.skill_in_use` 和 `reason`，文件保持原样 |
 | `POST` | `/api/registry/skills/inspect` | `perm:agents.deploy` | project | multipart `.zip` 或 JSON `{source{kind: git\|url, url, ref?, subdir?, token?}}` → `{staging_id, skills[…]}`：校验后的技能包暂存以供预览，绑定调用者、Workspace 与项目。不写 S3。响应和记录里的 `source.url` 不含用户名和密码；带过它们的 `url` 来源会有 `credentials_removed: true`。仅限 `https`；首个 URL 或任一跳重定向的主机不是公网或无法解析时返回 `422 registry.skill_invalid`（[规则](architecture.zh-CN.md#技能下载可以连接到哪里)）；服务器的 git 代理配置里没有主机名时返回 `503 registry.git_proxy_invalid` |
-| `POST` | `/api/registry/skills/import` | `infra` | project | 请求体 `{staging_id, selections[{index, name?, name_override?, description_override?}]}` → `{records[{name, ok, record?, error?, error_code?}]}`。单项失败不中止整批。`410 registry.staging_expired` |
+| `POST` | `/api/registry/skills/import` | `infra` | project | 请求体 `{staging_id, selections[{index, name?, name_override?, description_override?}]}` → `{records[{name, ok, record?, error?, error_code?}]}`。单项失败不中止整批。`410 registry.staging_expired`。名称的文件仍有 Agent 在用时，`error_code` 为 `registry.skill_in_use` |
 | `GET` | `/api/registry/skills/capabilities` | member | ws | `{git{…}}`：git 导入所需的 `git` CLI 是否可用 |
 | `POST` | `/api/registry/skills/capabilities/git-install` | `infra` | project | 尽力在后端主机上安装 `git` CLI |
 | `POST` | `/api/registry/a2a-demo` | `perm:project.use` | project | 请求体 `{agent_id, question}` → SSE 流（`text/event-stream`）：这一轮运行期间每 15 秒一个 `event: heartbeat`（`{elapsed_ms}`），最后恰好一个 `event: result` `{answer, trace[…], session_id, latency_ms}` 或一个 `event: error` `{code, message, detail}`（错误信封）。向本项目中设置了 `delegation` 的 Agent（路由 Agent，如演示中的 `front-desk`）提问，走与 `POST /api/agents/{id}/invoke` 相同的调用链：上游错误映射（`agent.upstream_error` 等）、`live` 放行门与预算都适用，actor 为 `<agent>__a2a-demo`；50 秒同步时限不适用（一轮委派要 45–60 秒），由心跳保持连接。超过 600 秒时流以 `error` `invoke.timeout` 结束；这一轮从不取消。`trace` 是这一轮的 `delegation_trace`（`discover` / `invoke` 条目，最多 20 条，之后一个 `truncated` 标记）；金丝雀分流或经护栏筛查的轮次为 `[]`。流打开之前的普通 JSON 错误：`404 registry.a2a_demo_agent`（不存在、不可见或未激活），`400 registry.a2a_demo_unsupported`（没有 `delegation`），`409 project.budget_exhausted` |
@@ -2246,7 +2259,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 | `GET` | `/api/skill-lab/jobs/{job_id}/train-summary` | member | project | 训练步骤。`404 skill_lab.results_pending` |
 | `POST` | `/api/skill-lab/jobs/{job_id}/cancel` | `perm:project.write` | project | → 任务 |
 | `POST` | `/api/skill-lab/jobs/{job_id}/resume` | `perm:project.write` | project | → 任务。`400 skill_lab.job_not_resumable`，`out/` 里有链接或特殊文件时也返回它（消息会列出这些条目，不删除任何内容）；`507 skill_lab.disk_low` |
-| `POST` | `/api/skill-lab/jobs/{job_id}/publish` | `infra` | project | 请求体 `{reapprove?}` → 结果：把训练出的技能发布到 Workspace 注册中心。源记录对调用者已不可见时 `404 aws.not_found` |
+| `POST` | `/api/skill-lab/jobs/{job_id}/publish` | `infra` | project | 请求体 `{reapprove?}` → 结果：把训练出的技能发布到 Workspace 注册中心。源记录对调用者已不可见时 `404 aws.not_found`。有 Agent 在用的技能：`403 registry.skill_in_use`（[谁可以](#修改-agent-正在使用的技能)） |
 | `DELETE` | `/api/skill-lab/jobs/{job_id}` | `perm:project.write` | project | `{ok: true}` |
 
 ### 架构助手：准备、评估计划与清理
