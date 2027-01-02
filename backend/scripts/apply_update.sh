@@ -12,6 +12,8 @@
 #      rollback: <sha> must be an ancestor of the running commit; git reset --hard <sha>
 #      then swap the stage's built frontend/dist in by rename (node_modules too when
 #      the lockfile changed), uv sync --frozen
+#      then the Skill Lab environment, if this host has one (skill_lab_env.py update): a
+#      failure keeps the one in use and does not stop the update
 #   3. systemctl restart the console's units
 #   4. health check: GET $HEALTH_URL until version.sha == <sha> (HEALTH_TIMEOUT s)
 #   5. on any failure after 2 started: reset to the previous commit, restore dist,
@@ -184,6 +186,15 @@ lock_changed() {
   ! as_owner git -C "$REPO_DIR" diff --quiet "$PREV" "$SHA" -- frontend/package-lock.json
 }
 
+skill_lab_env() {  # the packages of Skill Lab, by the checkout's lock file; no failure of the update
+  [ -f "$REPO_DIR/backend/scripts/skill_lab_env.py" ] || return 0
+  if (cd "$REPO_DIR/backend" && as_owner "$UV" run --frozen python scripts/skill_lab_env.py update) >>"$LOG" 2>&1; then
+    log "Skill Lab environment checked"
+  else
+    log "Skill Lab environment not updated, the one from before stays in use — see $LOG"
+  fi
+}
+
 apply() {
   if [ "$ACTION" = update ]; then
     as_owner git -C "$REPO_DIR" merge --ff-only --quiet "$SHA" || { log "git merge --ff-only failed"; return 1; }
@@ -207,6 +218,7 @@ apply() {
   fi
   (cd "$REPO_DIR/backend" && as_owner "$UV" sync --frozen) >>"$LOG" 2>&1 || { log "uv sync --frozen failed"; return 1; }
   log "backend synced"
+  skill_lab_env
   restart || return 1
   if ! healthy "$SHA"; then
     log "health check: $HEALTH_URL did not report $SHA within ${HEALTH_TIMEOUT}s"
@@ -228,7 +240,8 @@ revert() {
   fi
   (cd "$REPO_DIR/backend" && as_owner "$UV" sync --frozen) >>"$LOG" 2>&1 || log "uv sync on rollback failed"
   restart || return 1
-  healthy "$PREV"
+  healthy "$PREV" || return 1
+  skill_lab_env
 }
 
 if apply; then

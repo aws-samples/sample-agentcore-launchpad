@@ -5,7 +5,7 @@ Vendored subset of https://github.com/xiehust/SkillEvalOpt_Studio
 
 - **Upstream pin:** commit `ae82de4df9176d7eef726a8a9e1991520bcc7ba3` (2026-08-18).
 - **Consumed by:** `backend/app/skill_lab/` — always as a *subprocess* running in the
-  dedicated venv `data/skill-lab-venv/` (built from `requirements-launchpad.txt`).
+  dedicated venv below `data/skill-lab-venvs/` (`backend/app/skill_lab/venv.py`).
   Launchpad backend code must never import modules from this tree in-process
   (`backend/app/` import rule; the boto3 funnel guard does not scan this tree).
 - Re-vendoring: re-copy the subset from a newer upstream commit, re-apply the
@@ -75,8 +75,9 @@ upstream extra to a hard dependency, because its absence makes
 `skillopt.utils.json_utils` silently drop a malformed judge/analyst edit and the
 malformed-JSON case is exactly the non-OpenAI backend this integration uses.
 Floors otherwise match upstream's, except `Pillow>=13.0` (upstream: `>=10.0`), raised for
-security fixes. Changing this file changes the venv's stamp, so the next bootstrap rebuilds
-`data/skill-lab-venv/`; `uv sync` in `backend/` does not touch that environment.
+security fixes. What is installed is `backend/app/skill_lab/requirements-lock.txt`, which is
+made from this file and has a hash for every package. After a change here, make it again with
+the command at its top; the next update or bootstrap then installs a new environment.
 
 ### 4. `scripts/validate_tasks.py` (new, launchpad addition)
 
@@ -163,8 +164,8 @@ strings. `load_tasks(..., assets_dir=...)` verifies each content-addressed blob 
 private `_asset_files` copy pairs; split serialization removes private fields and reload
 reconstructs them. `evaluate_skill.py` and `validate_tasks.py` accept `--assets-dir`, the
 training adapter accepts `assets_dir`, and rollout copies each blob to its declared relative
-path before Runtime transport. The worker image pins openpyxl 3.1.5, Pillow 11.3.0, and pypdf
-6.0.0 so supported XLSX/image/PDF inputs can be inspected in the microVM.
+path before Runtime transport. The worker image pins openpyxl 3.1.5, Pillow 13.0.0, and pypdf
+7.2.0 so supported XLSX/image/PDF inputs can be inspected in the microVM.
 
 ## Taskgen input attachments
 
@@ -201,9 +202,12 @@ for it, and the worker, which does not use the launcher, runs the vendored versi
 |---|---|---|
 | `skillopt/model/agentcore_runner.py` | `_make_clients`, `_fetch_json`, `_extract_tar_over_work_dir`, `run_remote_exec` | Sandbox output: plain files only, limits on size and number, on disk instead of in memory, free disk space, and the reply is kept when the output is refused |
 | `skillopt/model/codex_harness.py` | `_persist_artifacts` | Appends a transcript instead of reading and writing all of them again |
+| `skillopt/envs/skilleval/agentic_judge.py` | `run_deterministic_checks`, `_judge_with_snapshot`, `_build_sandbox_argv`, `_write_verdict_json`, `_persist_worker_trace` | Checks that open a task's files run in the judge's sandbox instead of this process; the sandbox is started with an empty environment; links in its directory are not followed |
 | `skillopt/envs/skilleval/rollout.py` | `_rollout_one` | Puts the reply and usage of a refused task on its row |
 | `skillopt/envs/skilleval/dataloader.py` | `_validate_id`, `_load_json_or_jsonl` | Task ids; size of a generated task file |
 
 Re-vendoring: a function that was renamed or moved stops the script at import. For one whose
 arguments or meaning changed, run `backend/tests/test_skill_lab_sandbox_output.py`, which
-runs the real evaluation, training and task generation scripts through the launcher.
+runs the real evaluation, training and task generation scripts through the launcher, and
+`backend/tests/test_skill_lab_judge_sandbox.py` with `SKILL_LAB_TEST_PYTHON` set and `bwrap`
+installed.

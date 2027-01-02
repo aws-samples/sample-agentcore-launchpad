@@ -1929,6 +1929,7 @@
       "body": "当前工作区尚未开通技能实验室执行 worker——执行 `make bootstrap` 创建。评估与优化运行依赖它；任务集现在即可编写。",
       "venv": "本机缺少技能实验室解释器，因此任务集也无法保存——执行 `make bootstrap` 创建。"
     },
+    "venvDiffers": "本机技能实验室的软件包与当前版本 Launchpad 要求的不一致，可能缺少安全修复（{{packages}}）。作业可以照常运行。要更新，请在 `backend/` 目录执行 `uv run python scripts/skill_lab_env.py update`。",
     "eval": {
       "title": "评测技能",
       "sub": "针对任务集对技能做一次性评分",

@@ -7,6 +7,7 @@ import {
   effortDefault,
   effortsOf,
   elapsed,
+  outdatedPackages,
   skillLabJudgeSuggestions,
   skillLabTargetSuggestions,
 } from "./skillLab";
@@ -100,5 +101,30 @@ describe("effort", () => {
     expect(EFFORTS).not.toContain("none");
     expect(effortsOf({ efforts: ["low", "high"] } as SkillLabStatus)).toEqual(["low", "high"]);
     expect(effortsOf({ efforts: [] } as unknown as SkillLabStatus)).toEqual(EFFORTS);
+  });
+});
+
+describe("outdatedPackages", () => {
+  const status = (venv: SkillLabStatus["venv"]) => ({ venv }) as SkillLabStatus;
+
+  it("names what differs, also a package only one side has", () => {
+    expect(
+      outdatedPackages(
+        status({
+          state: "differs",
+          differences: [
+            { package: "pyjwt", installed: "2.13.0", locked: "2.15.0" },
+            { package: "six", installed: "1.17.0", locked: null },
+          ],
+        }),
+      ),
+    ).toBe("pyjwt 2.13.0 → 2.15.0, six 1.17.0 → —");
+  });
+
+  it("says nothing when they match, to a member, and for an older backend", () => {
+    expect(outdatedPackages(status({ state: "matches", differences: [] }))).toBe("");
+    expect(outdatedPackages(status(null))).toBe("");
+    expect(outdatedPackages(status(undefined))).toBe("");
+    expect(outdatedPackages(null)).toBe("");
   });
 });

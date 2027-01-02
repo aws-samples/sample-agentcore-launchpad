@@ -12,6 +12,7 @@ English: [upgrade.md](upgrade.md)
 |---|---|---|
 | 代码 | git 检出目录 | `git merge --ff-only` 到新提交 |
 | 后端依赖 | `backend/uv.lock` → `backend/.venv` | `uv sync --frozen` |
+| Skill Lab 软件包（仅当本机装了 Skill Lab） | `backend/app/skill_lab/requirements-lock.txt` → `data/skill-lab-venvs/` | `skill_lab_env.py update`，见[下文](#skill-lab主机上的软件包) |
 | 前端 | `frontend/package-lock.json` → `node_modules`，构建到 `frontend/dist` | `npm ci && npm run build` |
 | 台账 | `data/launchpad.db`（SQLite） | **在下一次后端启动时自动迁移**，没有单独的迁移命令 |
 | 配置 | `config/launchpad.yaml`、systemd 单元的环境变量、`/etc/launchpad-*.env` | 不受影响；`config/` 和 `data/` 都被 git 忽略 |
@@ -49,7 +50,7 @@ sudo bash /tmp/lp-upgrade.sh --repo "$PWD" --install-updater   # 同上，并安
 | 2. 进行中的任务 | 运行中版本的 `inflight.py`；退出码 `3` 时停下，除非加 `--yes` | 停下，什么都没改 |
 | 3. 备份台账 | 用**目标版本**的 `ledger_backup.py` 在线备份并校验，改名为 `….bak-<时间>-preupgrade-<旧 sha>`（不参与轮换），旁边复制 `config/launchpad.yaml` 和 `data/sso-secret.key` | 停下，什么都没改 |
 | 4. 演练迁移 | 在临时 worktree 中用目标版本的 `rehearse_projects_migration.py` 迁移备份副本 | 停下，什么都没改 |
-| 5. 更新 | `git merge --ff-only`、`uv sync --frozen`、`npm ci && npm run build`（旧构建保留为 `frontend/dist.prev`） | 自动回滚 |
+| 5. 更新 | `git merge --ff-only`、`uv sync --frozen`、`npm ci && npm run build`（旧构建保留为 `frontend/dist.prev`），然后更新 [Skill Lab 软件包](#skill-lab主机上的软件包) | 自动回滚；只有 Skill Lab 软件包失败时保持原样，升级继续 |
 | 6. 重启并验证 | 重启单元（台账在这次启动时迁移），等待 `/api/auth/status` 返回目标的 `version.sha`（`--health-timeout`，默认 180 秒） | 自动回滚 |
 
 `--dry-run` 在第 4 步后结束。自动回滚会把代码和 `frontend/dist` 恢复到升级前的提交、执行 `uv sync --frozen`、重启并确认控制台恢复响应。台账保持迁移后的状态（旧版本能在上面启动，见[回滚](#回滚)），第 3 步的备份仍在。
@@ -146,6 +147,12 @@ cd backend && uv sync --frozen && cd ..
 
 systemd 单元运行的是 `uv run`，它在启动时也会同步依赖；自己先运行 `uv sync --frozen`，可以在重启之前而不是之后发现失败。
 
+然后更新 [Skill Lab 的软件包](#skill-lab主机上的软件包)。没有装 Skill Lab，或软件包没有变化时，这条命令什么都不做：
+
+```bash
+(cd backend && uv run --frozen python scripts/skill_lab_env.py update)
+```
+
 ### 6. 前端
 
 ```bash
@@ -186,13 +193,13 @@ sudo backend/scripts/install_updater.sh --user ubuntu --services "launchpad-back
 systemctl status launchpad-updater.path                 # 预期 active (waiting)
 ```
 
-安装脚本把 `backend/scripts/apply_update.sh` 复制到 `/usr/local/lib/launchpad/`（更新不会替换执行它的脚本），写入 `/etc/launchpad-updater.env` 以及 `launchpad-updater.path` / `launchpad-updater.service` 两个单元。只有在你明确想用更新的 `apply_update.sh` 时才需要重新运行。
+安装脚本把 `backend/scripts/apply_update.sh` 复制到 `/usr/local/lib/launchpad/`（更新不会替换执行它的脚本），写入 `/etc/launchpad-updater.env` 以及 `launchpad-updater.path` / `launchpad-updater.service` 两个单元。只有在你明确想用更新的 `apply_update.sh` 时才需要重新运行。在 [Skill Lab 软件包](#skill-lab主机上的软件包)有锁文件之前安装的更新器不会更新它们：请重新运行一次安装脚本，或在每次更新后手工执行那条命令。
 
 页面上的流程：
 
 1. **检查**：比较运行中的提交和 `LAUNCHPAD_UPDATE_REPO`（默认 `https://github.com/aws-samples/sample-agentcore-launchpad`）中 `LAUNCHPAD_UPDATE_BRANCH`（默认 `main`）的最新提交。只接受快进：如果主机所在的提交不是该分支的祖先，就无法在线更新，请先手动升级一次到该分支。`console-v3` 合入 `main` 后，默认值从 `console-v3` 改成了 `main`。如果主机的环境里显式设置了 `LAUNCHPAD_UPDATE_BRANCH=console-v3`，它会继续跟随那个分支；删掉这一行（或改成 `main`）并重启后端即可切换。
 2. **准备更新**：在 `data/updates/stage-<sha>` 中构建新提交（`uv sync --frozen`、`npm ci`、`npm run build`、导入自检，以及用一次性台账在临时端口上的启动自检）。运行中的控制台不受影响。
-3. **排期重启**（一分钟后，或 7 天内的指定时间）会发布公告。**如果重启会中断进行中的任务，页面会列出这些任务，必须先确认才能排期**（否则 API 返回 `update.inflight_unacknowledged`）。到点后，更新器备份台账（`ledger_backup.py --keep 10`），快进检出目录，换入构建好的 `dist`，执行 `uv sync --frozen`，重启单元，并最多等待 120 秒，直到 `/api/auth/status` 返回新的 `version.sha`。如果失败，它会重置到上一个提交，恢复旧的 `dist`，再次重启，并报告 `rolled_back`。
+3. **排期重启**（一分钟后，或 7 天内的指定时间）会发布公告。**如果重启会中断进行中的任务，页面会列出这些任务，必须先确认才能排期**（否则 API 返回 `update.inflight_unacknowledged`）。到点后，更新器备份台账（`ledger_backup.py --keep 10`），快进检出目录，换入构建好的 `dist`，执行 `uv sync --frozen`，更新 Skill Lab 软件包，重启单元，并最多等待 120 秒，直到 `/api/auth/status` 返回新的 `version.sha`。如果失败，它会重置到上一个提交，恢复旧的 `dist`，再次重启，并报告 `rolled_back`。
 4. **回滚**：准备上一次更新所替换的提交，再像更新一样排期。
 
 未安装更新器时，页面仍可检查和准备，然后显示手工应用暂存目录的命令。完整说明见 [setup.zh-CN.md](setup.zh-CN.md#托管部署) 中“托管部署”的第 4 步。
@@ -205,6 +212,7 @@ systemctl status launchpad-updater.path                 # 预期 active (waiting
 cd /home/ubuntu/agentcore_launchpad
 git reset --hard "$(cat ~/launchpad-prev-sha)"
 cd backend && uv sync --frozen && cd ..
+test ! -f backend/scripts/skill_lab_env.py || (cd backend && uv run --frozen python scripts/skill_lab_env.py update)
 rm -rf frontend/dist && mv frontend/dist.prev frontend/dist      # 或者：cd frontend && npm ci && npm run build
 sudo systemctl restart launchpad-backend
 git rev-parse HEAD; systemctl is-active launchpad-backend
@@ -226,6 +234,32 @@ sudo systemctl start launchpad-backend
 ```
 
 如果复制过 `data/sso-secret.key`，请与它所属的台账一起恢复。
+
+## Skill Lab：主机上的软件包
+
+Skill Lab 在后端主机上运行评估和训练脚本，用的是单独的解释器和软件包，与 `backend/.venv` 无关。以前它们由 `make bootstrap` 装一次，之后就停在当时的版本，包括当时的安全修复。现在 `backend/app/skill_lab/requirements-lock.txt` 写明每个软件包的版本和哈希，`upgrade.sh`、在线更新和 `make bootstrap` 都按它安装。控制台运行不依赖它们，所以失败不会中断升级，也不影响后端启动。没有装 Skill Lab 的主机不会安装任何东西。
+
+**本机是不是最新的？** 下面的命令只读，也不需要 AWS 权限；退出码 `0` = 是（或本机没有 Skill Lab），`1` = 列出不一致的软件包：
+
+```bash
+(cd backend && uv run --frozen python scripts/skill_lab_env.py check)      # 供程序读取时加 --json
+```
+
+不一致时，管理员在 Skill Lab 页面上会看到同样的列表。
+
+**更新是怎么做的。** `skill_lab_env.py update` 在 `data/skill-lab-venvs/` 下安装一个新环境（约 110 MB），与锁文件比对，用它打开每种格式的测试文件，并把每个脚本启动一次。全部通过后，`data/skill-lab-venvs/current` 才指向它。新作业使用新环境；正在运行的作业继续用启动时的那个。任何一步失败，退出码为 `2`，新环境会被删除，继续使用原来的。上一个环境会保留，更早的在没有进程使用后删除。
+
+**退回** Launchpad 旧版本时：代码退回后再执行同一条命令，它会重新使用保留的环境，不用下载。本版本之前的版本使用 `data/skill-lab-venv/`，这个目录从不改动。确定不再退回那么早的版本后，可以删除它。
+
+**你自己的更新脚本**需要加上下面两行。失败时不应中断脚本：
+
+```bash
+# 放在 `uv sync` 之后、重启之前；代码回滚之后也要再执行一次
+test ! -f backend/scripts/skill_lab_env.py || (cd backend && uv run --frozen python scripts/skill_lab_env.py update) \
+  || echo "WARNING: Skill Lab packages not updated, the previous ones stay in use"
+```
+
+**Skill Lab worker 的镜像**里也有软件包（从这个版本起是 Pillow 13.0.0 和 pypdf 7.2.0）。更新脚本都不会构建镜像：请在没有 Skill Lab 作业运行时执行 `make bootstrap`，并对其他有 worker 的工作区重新执行引导。在此之前旧镜像照常可用。
 
 ## Skill Lab：收窄 worker 角色
 
@@ -493,6 +527,8 @@ uv run python scripts/check_agent_images.py
 | 升级后不久，收到一条已触发一段时间的规则的 webhook | 正常现象，每条规则最多一次。以前如果是“立即重新检查”先发现了触发，webhook 就不会发送；升级会标记正在触发但从未通知过的规则，由第一次后台检查补发。以前通知过的规则视为已经通知，下次重新触发时才会再发。 |
 | 重新导入技能时提示它来自带用户名或密码的 URL | 从 URL 导入的技能不再保存它们。升级前保存的记录不会被改写：控制台把来源显示为 `https://***@…`，密码仍在 Registry 记录里，直到该技能重新导入一次（仍然可用）或被删除。如果其他人能读到这些记录，请更换密码。之后请在编辑页上传 `.zip` 更新这类技能。 |
 | 技能不能再从 git 导入或重新导入 | 见 [troubleshooting.zh-CN.md](troubleshooting.zh-CN.md)：技能目录里有符号链接、私有仓库依赖服务器的 git 凭证助手，或 git 低于 2.37。已注册的技能不受影响。 |
+| Skill Lab 页面提示本机软件包与要求的版本不一致，或升级日志说没有更新它们 | 新软件包安装失败，常见原因是访问不了 PyPI 或你的镜像源；或者在线更新器比这一步旧。作业继续用原来的软件包运行。请在 `backend/` 目录执行 `uv run python scripts/skill_lab_env.py update`，它会打印原因。见 [Skill Lab：主机上的软件包](#skill-lab主机上的软件包)。 |
+| Skill Lab 任务失败并提示 `the checks could not run in the sandbox` | 打开图片和文档的检查现在在评审的沙箱里运行（`skill_lab_judge_sandbox`）。提示里有原因。这一行不计入得分。 |
 | Skill Lab 任务得 0 分并提示 `the sandbox output was refused`，或任务生成作业因此失败 | 任务在工作目录里留下了链接、硬链接或特殊文件，例如来自 `npm install`、Python 虚拟环境或本地 `git clone`。现在只接受普通文件和目录。技能自己目录（`.agents`）里的链接也算，这类任务以前可以得分。请让技能或任务把它们建在工作目录之外，或在结束前删除，然后重新运行作业。 |
 | 续跑 Skill Lab 训练作业被拒绝，提示 `entries that are not plain files or directories` | 它的 `out/` 目录里有链接，来自压缩包开始检查之前，或来自会建硬链接的工具（例如某些备份工具）。没有删除任何内容。请重新提交训练作业，并在删除旧作业之前查清链接的来源。`find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` 会列出所有作业里的链接，正常应该没有输出。 |
 | Skill Lab 任务失败，提示 `larger than … MB`、`more than … files and directories` 或 `not enough free disk space` | 这是以前没有的上限，提示里写明是哪一项。如果确实需要这些产物，请调高对应设置（见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)）；否则让技能删掉不需要的内容。磁盘空间不足时，请删除旧作业或扩容。 |

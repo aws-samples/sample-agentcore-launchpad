@@ -6,6 +6,7 @@ import { Btn, ViewHead } from "../components";
 import { SkillLabNav } from "../components/SkillLabNav";
 import type { SkillLabStatus } from "../lib/api";
 import { api } from "../lib/api";
+import { outdatedPackages } from "../lib/skillLab";
 import { SkillLabEval } from "./SkillLabEval";
 import { SkillLabTasksets } from "./SkillLabTasksets";
 import { SkillLabTrain } from "./SkillLabTrain";
@@ -33,7 +34,9 @@ export function SkillLab() {
 
   // Two independent gaps, and the second one blocks task-set authoring too (the
   // validator runs on that interpreter), so it cannot stay silent.
-  const showBanner = status !== null && (!status.provisioned || !status.venv_ready) && !dismissed;
+  const packages = outdatedPackages(status);
+  const showBanner =
+    status !== null && (!status.provisioned || !status.venv_ready || packages !== "") && !dismissed;
 
   return (
     <section>
@@ -65,6 +68,12 @@ export function SkillLab() {
               <>
                 {!status.provisioned && <br />}
                 <span data-testid="skill-lab-no-venv">{t("skillLab.unprovisioned.venv")}</span>
+              </>
+            )}
+            {packages && (
+              <>
+                {!status.provisioned && <br />}
+                <span data-testid="skill-lab-venv-differs">{t("skillLab.venvDiffers", { packages })}</span>
               </>
             )}
           </span>

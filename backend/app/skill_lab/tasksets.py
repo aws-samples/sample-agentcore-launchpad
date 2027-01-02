@@ -28,7 +28,7 @@ from app.core.config import DATA_DIR, get_settings
 from app.core.errors import AppError
 from app.services import creators, visibility
 from app.services.visibility import Viewer
-from app.skill_lab import task_assets
+from app.skill_lab import task_assets, venv
 from app.skill_lab.models import SkillLabTaskset
 from app.skill_lab.vendored_cli import id_problem
 from app.skill_lab.worker_build import VENDOR_ROOT
@@ -129,7 +129,7 @@ def _validator_crashed(reason: str) -> AppError:
 
 
 def _validator_python(override: str | None) -> str:
-    python = override or get_settings().skill_lab_python
+    python = override or venv.interpreter(get_settings().skill_lab_python)
     if not Path(python).exists():
         raise AppError(
             "skill_lab.not_provisioned",

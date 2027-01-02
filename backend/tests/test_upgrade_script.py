@@ -82,6 +82,7 @@ def host(tmp_path):
         "backend/scripts/ledger_backup.py":
             (BACKEND / "scripts" / "ledger_backup.py").read_text(encoding="utf-8"),
         "backend/scripts/rehearse_projects_migration.py": "# run through uv\n",
+        "backend/scripts/skill_lab_env.py": "# run through uv\n",
         "README.md": "two\n",
     })
     (live / "frontend" / "dist").mkdir(parents=True)
@@ -107,6 +108,7 @@ esac
     uv = fake_bin(bin_dir / "uv", f"""
 echo "uv $* in $PWD" >>{calls}
 case "$*" in
+  *skill_lab_env.py*) exit "$(cat {knobs}/skill_lab 2>/dev/null || echo 0)" ;;
   *inflight.py*) exit "$(cat {knobs}/inflight 2>/dev/null || echo 0)" ;;
   *rehearse_projects_migration.py*)
     echo "OK no drift"; exit "$(cat {knobs}/rehearse 2>/dev/null || echo 0)" ;;
@@ -184,6 +186,40 @@ def test_upgrades_to_the_latest_console_v3(host):
     assert restarts(host) == ["systemctl restart launchpad-backend"]
     assert "UPGRADED" in done.stdout
     assert (host["live"] / "data" / "upgrade" / "prev-sha").read_text().strip() == host["c1"]
+
+
+def _order(host) -> list[str]:
+    """The steps that matter for the Skill Lab environment, in order."""
+    return [next(k for k in ("skill_lab_env.py update", "sync", "systemctl restart") if k in line)
+            for line in host["calls"].read_text().splitlines()
+            if re.search(r"skill_lab_env\.py|sync --frozen in .*live|systemctl restart", line)]
+
+
+def test_the_skill_lab_environment_is_updated_before_the_restart(host):
+    assert upgrade(host).returncode == 0
+    assert _order(host) == ["sync", "skill_lab_env.py update", "systemctl restart"]
+
+
+def test_a_skill_lab_environment_that_cannot_be_updated_does_not_stop_the_upgrade(host):
+    (host["knobs"] / "skill_lab").write_text("2")
+    done = upgrade(host)
+    assert done.returncode == 0 and head(host) == host["c2"]
+    assert "Skill Lab" in done.stdout and "skill_lab_env.py" in done.stdout
+
+
+def test_a_rollback_goes_back_to_the_environment_of_that_version(host):
+    """Only if that version has one of these: an older one still has its own."""
+    host["refuse"].add(host["c2"])
+    assert upgrade(host).returncode == 2
+    assert _order(host) == ["sync", "skill_lab_env.py update", "systemctl restart",
+                            "sync", "systemctl restart"]
+    sh("git", "merge", "-q", "--ff-only", host["c2"], cwd=host["live"])
+    c3 = commit(host["origin"], "c3", {"README.md": "three\n"})
+    host["refuse"].clear()
+    host["refuse"].add(c3)
+    host["calls"].unlink()
+    assert upgrade(host).returncode == 2 and head(host) == host["c2"]
+    assert _order(host)[-3:] == ["sync", "systemctl restart", "skill_lab_env.py update"]
 
 
 def test_a_second_run_is_a_no_op(host):

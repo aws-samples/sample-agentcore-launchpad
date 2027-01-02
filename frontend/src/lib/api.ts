@@ -4976,6 +4976,12 @@ export interface SkillLabStatus {
   /** workspace resource keys the exec worker still needs */
   missing: string[];
   venv_ready: boolean;
+  /** how this host's packages compare with the lock file; for administrators, else null */
+  venv?: {
+    state: "matches" | "differs" | "not_installed" | "custom";
+    /** a version is null on the side that does not have the package */
+    differences: { package: string; locked: string | null; installed: string | null }[];
+  } | null;
   /** platform defaults a job runs with when its params omit the models */
   default_target_model: string;
   default_judge_model: string;
