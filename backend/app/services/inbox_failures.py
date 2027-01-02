@@ -22,9 +22,10 @@ owns the state:
   one. A newer queued or running run is a retry. A type added later whose runs name neither
   an agent nor a conversation counts run by run until :func:`_subject` knows it.
 
-An archived project is read-only, administrators included, so its failed work and its releases
-cannot be handled: none of it is listed until the project is active again. Its failed purge is,
-and its leftover interfaces stay a note.
+An archived project is read-only, administrators included, so its own failed work and its
+releases cannot be handled: none of it is listed until the project is active again. Its failed
+purge is, and its leftover interfaces stay a note. Most job rows name a project because one was
+current when they were queued; only the types in ``_PROJECT_JOBS`` are that project's work.
 
 The caller answers administrators only (route policy ADMIN, a steward excluded): they reach
 every workspace and project named here.
@@ -65,9 +66,17 @@ _JOB_PAGES = {
 _FALLBACK_PAGE = "/v2/fleet"
 _PROJECT_TYPES = ("project_provision", "project_isolate")
 _CODING_TYPES = ("coding_runtime_install", "coding_runtime_uninstall")
+# one per workspace, and the sync reads the workspace's shared Gateway into its one Registry:
+# whichever project starts the next run settles the last
+_WORKSPACE_TYPES = {**dict.fromkeys(_CODING_TYPES, "coding_runtime"),
+                    "registry_sync_defaults": "registry_sync_defaults"}
 _PURGE_TYPE = "project_purge"
 _ENI_TYPE = "agent_eni_release"
 _COST_TAGS_TYPE = "cost_tags_backfill"
+# The runs that are the work of the project their row names, and so wait with it while it is
+# archived. Every other type is the workspace's or the platform's whatever project it was
+# started from — one added later too, until it is named here: better listed than hidden.
+_PROJECT_JOBS = (*_PROJECT_TYPES, _COST_TAGS_TYPE, "purge_assistant_conversation")
 # a promotion that changed, or tried to change, its target
 _RAN = (STATUS_EXECUTING, STATUS_SUCCEEDED, STATUS_ROLLED_BACK, STATUS_FAILED)
 # answered by a row of their own, above
@@ -183,14 +192,12 @@ def _failed_promotions(db: Session, workspace_id: str) -> list[dict[str, Any]]:
 def _subject(job: Job) -> tuple[Any, ...]:
     """What a run is about: two runs with the same subject settle each other."""
     payload = job.payload or {}
-    if job.type in _CODING_TYPES:
-        return ("coding_runtime",)
+    if job.type in _WORKSPACE_TYPES:
+        return (_WORKSPACE_TYPES[job.type],)
     if job.type == "storage_provision":
         return (job.type, payload.get("storage_id"))
     if job.type in (*_PROJECT_TYPES, _PURGE_TYPE):
         return (job.type, payload.get("project_id"))
-    if job.type == "registry_sync_defaults":
-        return (job.type, job.project_id)
     if job.type == _COST_TAGS_TYPE:
         scope = payload.get("scope") or {}
         return (job.type, scope.get("project_id"), tuple(sorted(scope.get("agent_ids") or ())))
@@ -219,12 +226,13 @@ def _still_failed(db: Session, job: Job) -> bool:
 def _job_entry(db: Session, job: Job) -> dict[str, Any]:
     payload = job.payload or {}
     to, name = _JOB_PAGES.get(job.type, _FALLBACK_PAGE), None
-    project_id = job.project_id
+    # None: the link opens in whatever project the reader is in
+    project_id = job.project_id if job.type in _PROJECT_JOBS else None
     if job.type in _PROJECT_TYPES:
         to = f"/v3/projects?id={quote(str(payload.get('project_id')))}"
     elif job.type == _PURGE_TYPE:
         # its settings hold the retry; an archived project cannot be switched to
-        project, project_id = db.get(Project, payload.get("project_id") or ""), None
+        project = db.get(Project, payload.get("project_id") or "")
         to, name = f"/v3/projects?id={quote(project.id)}&tab=settings", project.name
     elif job.type == "uninstall_system_agent":
         agent = db.get(Agent, payload.get("agent_id") or "")

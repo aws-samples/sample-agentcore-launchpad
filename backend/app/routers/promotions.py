@@ -698,7 +698,7 @@ def inbox(
     # T29: whatever the last alert evaluation saw. Read off the rows, so the inbox costs
     # no billed query — a stale `firing` is still the truth as of the last check, and the
     # Alerts page is where a fresh read is triggered.
-    firing = alert_service.firing_rules(db, ws.id)
+    firing = alert_service.firing_rules(db, ws.id, archived=False)
     if firing:
         items.append(
             {

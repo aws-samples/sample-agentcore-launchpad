@@ -266,7 +266,7 @@ def test_a_steward_s_inbox_is_accounts_and_workspaces(world, monkeypatch):
     from app.services import alerts as alert_service
 
     monkeypatch.setattr(alert_service, "firing_rules",
-                        lambda db, ws: [SimpleNamespace(name="r", kind="k", last_detail="x")])
+                        lambda db, ws, **_: [SimpleNamespace(name="r", kind="k", last_detail="x")])
     db = SessionLocal()
     try:  # a failed purge belongs to no workspace, and is still project data
         db.get(Project, "shop").settings = {"lifecycle": {"deletion": {"purge_after": "2026"}}}

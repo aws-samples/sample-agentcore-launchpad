@@ -6314,14 +6314,19 @@ days are `users.EXPIRY_NOTICE_DAYS` and nowhere else (a test holds the console's
 to it). An account that already expired — what `users.authenticate` refuses — is over and
 only an `info` item. Disabled and pending accounts are neither, and neither is a single
 sign-on account: its next sign-in renews it (`sso_mapping._renew`), which the accounts
-page says in its row, since its `expired` filter still lists it. The work of an
-**archived** project (failed deploys, jobs and releases, releases to review) is left out
-until the project is unarchived: it is read-only, administrators included, so nobody could
-settle it. Its failed purge stays. The inbox mixes hub-global and workspace-scoped reads
-on purpose, because that is how an administrator works: one environment in focus, the
-tenancy always visible. Every item carries a `to` the console renders as a link — an inbox
-whose rows cannot be acted on is a wall of numbers. It surfaces as a card at the top of
-the V2 workbench, rendered only for an administrator and only when non-empty.
+page says in its row, since its `expired` filter still lists it. An **archived** project's
+own work (failed deploys, jobs and releases, releases to review, its firing alert rules)
+is left out until the project is unarchived: it is read-only, administrators included, so
+nobody could settle it. Its failed purge stays. So does what was only started from it:
+most job rows are stamped with the project that was current, but only the types in
+`inbox_failures._PROJECT_JOBS` are that project's work. The coding runtime, the registry's
+default records (read from the workspace's shared Gateway), storage and preset uninstalls
+are the workspace's, and a type nobody placed is listed. The inbox mixes hub-global and
+workspace-scoped reads on purpose, because that is how an administrator works: one
+environment in focus, the tenancy always visible. Every item carries a `to` the console
+renders as a link — an inbox whose rows cannot be acted on is a wall of numbers. It
+surfaces as a card at the top of the V2 workbench, rendered only for an administrator and
+only when non-empty.
 
 **The target is a grant boundary too.** The route policy authorizes only the request's
 own workspace (`X-Workspace`), but a promotion names a *second* one. Every route that
