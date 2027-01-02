@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.actor import same_actor, user_id_for
@@ -170,6 +170,98 @@ def moving(agent_id: str, action: str, request_id: str | None = None) -> Iterato
                             str(getattr(failed, "message", None) or failed))[:500]}
 
 
+# ── which version `live` serves ─────────────────────────────────────────────────
+#
+# AWS decides it, not the request that asked: a move can fail after AWS took it, time out and
+# be done later, or be cut off with this process. So the version is written down before AWS is
+# asked, in the ledger, and is taken off only when AWS says what `live` serves: at the end of
+# the move, or later in `settle` (the release page, the scheduler).
+
+_ASKING: dict[str, int] = {}  # agent id -> moves this process is waiting for
+_ASKING_LOCK = threading.Lock()
+
+
+@contextmanager
+def _asking(db: Session, agent: Agent, version: str) -> Iterator[None]:
+    """Around one request to AWS to serve ``version`` at `live`. Commits first, which also
+    keeps the ledger free for others while AWS works."""
+    version = str(version)
+    with _ASKING_LOCK:
+        _ASKING[agent.id] = _ASKING.get(agent.id, 0) + 1
+    try:
+        db.refresh(agent, ["live_asked"])
+        agent.live_asked = list(dict.fromkeys([*(agent.live_asked or []), version]))
+        db.commit()
+        yield
+        with _ASKING_LOCK:
+            alone = _ASKING[agent.id] == 1
+        if alone:  # of two at once nobody here knows which was last: `settle` asks
+            agent.live_confirmed, agent.live_asked = version, None
+    finally:
+        with _ASKING_LOCK:
+            _ASKING[agent.id] -= 1
+            if not _ASKING[agent.id]:
+                del _ASKING[agent.id]
+
+
+def unsettled(agent: Agent) -> bool:
+    """Whether `live` may serve another version than the ledger has."""
+    return agent.endpoint_mode == LIVE and bool(agent.live_asked or not agent.live_confirmed)
+
+
+def settle(agent_id: str, control: Any) -> bool:
+    """Ask AWS what `live` serves, and keep the answer once no move is under way there.
+    False: still not known, so every version it was asked for goes on counting."""
+    from app.core.db import SessionLocal
+    from app.core.project_scope import project_context
+    from app.services.agentcore import harness, runtime
+
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            agent = db.get(Agent, agent_id)
+            if agent is None or agent.endpoint_mode != LIVE or agent_id in _ASKING:
+                return False
+            detail = _endpoint(control, agent, LIVE) or {}
+            serves, target = (str(detail.get(k) or "") for k in ("liveVersion", "targetVersion"))
+            status = detail.get("status")
+            failed = harness.TERMINAL_FAILURES if agent.method == "harness" \
+                else runtime.TERMINAL_FAILURES
+            if not serves or not (
+                    status in failed or (status == "READY" and target in ("", serves))):
+                return False
+            with _ASKING_LOCK:  # a move that began meanwhile has the say
+                if agent_id in _ASKING:
+                    return False
+                agent.live_confirmed, agent.live_asked = serves, None
+                db.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001 — asked again on the next tick
+        logger.warning("live version of agent %s not read: %s", agent_id, type(exc).__name__)
+        return False
+    finally:
+        db.close()
+
+
+def settle_all(db: Session) -> dict[str, Any]:
+    """The scheduler's: every agent whose `live` version is not confirmed."""
+    from app.services.agentcore.client import control_client
+    from app.services.workspace import context_for_workspace
+
+    rows = db.execute(select(Agent.id, Agent.workspace_id).where(
+        Agent.endpoint_mode == LIVE, Agent.status != "deleted",
+        or_(Agent.live_confirmed.is_(None), Agent.live_asked.is_not(None)),
+    ).order_by(Agent.updated_at).limit(50)).all()
+    db.rollback()  # nothing is held open while AWS answers
+    done = 0
+    for agent_id, workspace_id in rows:
+        try:
+            done += settle(agent_id, control_client(context_for_workspace(workspace_id)))
+        except Exception as exc:  # noqa: BLE001 — one workspace must not stop the others
+            logger.warning("live version of agent %s not read: %s", agent_id, type(exc).__name__)
+    return {"asked": len(rows), "settled": done}
+
+
 def _started(agent_id: str, version: str | None) -> None:
     with _MOVES_LOCK:
         move = _MOVES.get(agent_id)
@@ -223,22 +315,28 @@ def _expect(what: str, shown: str | None, actual: str | None) -> None:
             "decide again", {"shown": shown, "actual": actual}, status_code=409)
 
 
-def endpoint_version(control: Any, agent: Agent, name: str) -> str | None:
+def _endpoint(control: Any, agent: Agent, name: str) -> dict[str, Any] | None:
+    """The named endpoint as AWS has it, None when there is none."""
     try:
         if agent.method == "harness":
             from app.services.agentcore import harness as hc
 
-            detail = hc.get_harness_endpoint(control, agent.resource_id, name)
-        else:
-            from app.services.agentcore import runtime as rt
+            return hc.get_harness_endpoint(control, agent.resource_id, name)
+        from app.services.agentcore import runtime as rt
 
-            detail = rt.get_runtime_endpoint(
-                control, runtime_id=agent.resource_id, endpoint_name=name
-            )
+        return rt.get_runtime_endpoint(
+            control, runtime_id=agent.resource_id, endpoint_name=name
+        )
     except Exception as exc:  # noqa: BLE001
         if type(exc).__name__ in ("ResourceNotFoundException", "NotFoundException"):
             return None
         raise
+
+
+def endpoint_version(control: Any, agent: Agent, name: str) -> str | None:
+    detail = _endpoint(control, agent, name)
+    if detail is None:
+        return None
     value = detail.get("liveVersion") or detail.get("targetVersion")
     return str(value) if value is not None else None
 
@@ -253,7 +351,8 @@ def migrate_agent(db: Session, agent: Agent, control: Any, *, actor: str) -> Age
         raise AppError("release.not_active", "migrate an active agent", status_code=409,
                        next=[next_step("agent.open", agent_id=agent.id)])
     _started(agent.id, agent.version)
-    _point_live(control, agent, agent.version)
+    with _asking(db, agent, agent.version):
+        _point_live(control, agent, agent.version)
     agent.endpoint_mode = "live"
     record_audit_event(workspace_id=agent.workspace_id, actor=actor,
                        action="release.migrate_live", target=agent.id, db=db)
@@ -276,8 +375,11 @@ def after_deploy(db: Session, agent: Agent, *, note: str | None, actor: str | No
             ("promotion ", "rollback of promotion", "revert after failed promotion")
         )
         if release_mode(workspace) != "gated" or promotion_driven:
-            point_endpoint(control, agent, LIVE, agent.version)
+            with _asking(db, agent, agent.version):
+                point_endpoint(control, agent, LIVE, agent.version)
             return
+        if unsettled(agent) and settle(agent.id, control):
+            db.refresh(agent, ["live_confirmed", "live_asked"])
         previous = endpoint_version(control, agent, LIVE)
         point_endpoint(control, agent, CANDIDATE, agent.version)
         criteria_set = criteria_svc.agent_set(db, agent.workspace_id, agent.id)
@@ -425,12 +527,17 @@ def version_spec(db: Session, agent: Agent, version: str | None) -> dict[str, An
 
 
 def live_version(db: Session, agent: Agent) -> str | None:
-    """The version `live` serves, as the ledger records it (`endpoint_version` asks AWS).
-    A direct publish moves `live` and leaves no record; a gated one opens a record and
-    leaves `live` where it was until the record is released. That can be after a rollback
-    that is newer than the record, so a release counts from when it was signed."""
+    """The version `live` serves, as the ledger records it (`endpoint_version` asks AWS):
+    the one AWS last confirmed; `live_asked` has the ones it may have moved to since.
+
+    Before it confirmed any, what the records say. A direct publish moves `live` and leaves no
+    record; a gated one opens a record and leaves `live` where it was until the record is
+    released. That can be after a rollback that is newer than the record, so a release counts
+    from when it was signed."""
     from app.models.ledger import SpecSnapshot
 
+    if getattr(agent, "live_confirmed", None):
+        return agent.live_confirmed
     since = case((ReleaseRecord.decision == "released", ReleaseRecord.decided_at),
                  else_=ReleaseRecord.created_at)
     newest = db.execute(select(ReleaseRecord, since).where(
@@ -453,7 +560,8 @@ def versions_to_keep(db: Session, agent: Agent) -> set[str]:
     one `rollback` would point it back at. For what a role reads (memory) and pulls (images)."""
     if getattr(agent, "endpoint_mode", None) != LIVE:
         return set()
-    return {str(v) for v in (live_version(db, agent), rollback_version(db, agent)) if v}
+    return {str(v) for v in (
+        live_version(db, agent), rollback_version(db, agent), *(agent.live_asked or [])) if v}
 
 
 def memory_specs_in_use(db: Session, agent: Agent) -> dict[str, dict[str, Any] | None]:
@@ -856,10 +964,12 @@ def sign(db: Session, record: ReleaseRecord, agent: Agent, control: Any, *, acto
                 {"changes": [c for c in storage["changes"] if c["requires_ack"]]},
                 status_code=409,
             )
+    _started(agent.id, record.candidate_version)
+    with _asking(db, agent, record.candidate_version):
+        _point_live(control, agent, record.candidate_version)
+    if storage["requires_ack"]:
         storage["acknowledged_by"], storage["acknowledged_at"] = actor, _now().isoformat()
         _set_attachment(record, STORAGE_EVIDENCE, storage)
-    _started(agent.id, record.candidate_version)
-    _point_live(control, agent, record.candidate_version)
     record.decision = "released"
     record.decided_by = actor
     record.decided_by_user_id = actor_user_id
@@ -952,7 +1062,8 @@ def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str =
     _started(agent.id, last.previous_live_version)
     changed = agent_images.before_rollback(
         agent, context_for_workspace(agent.workspace_id), control, last.previous_live_version)
-    _point_live(control, agent, last.previous_live_version, role_changed=changed)
+    with _asking(db, agent, last.previous_live_version):
+        _point_live(control, agent, last.previous_live_version, role_changed=changed)
     last.decision = "rolled_back"
     if unrecorded:
         last.decided_by, last.decided_at = actor, _now()

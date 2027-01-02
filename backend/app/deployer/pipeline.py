@@ -708,13 +708,10 @@ def _finish(
     agent = db.get(Agent, agent_id)
     now = datetime.now(UTC)
     if error is None:
-        job.status = "succeeded"
-        deployment.status = "succeeded"
-        agent.status = "active"
-        agent.error = None
         from app.services.snapshots import stamp_version
 
         stamp_version(db, deployment_id, agent.version)
+        db.commit()  # the ledger is not held while AWS moves an endpoint, for minutes
         # gate before traffic: a migrated agent's `live` endpoint follows (direct) or a
         # release record opens on `candidate` (gated) — never fails the deploy
         from app.dlc.releases import after_deploy
@@ -722,6 +719,10 @@ def _finish(
         payload = job.payload or {}
         after_deploy(db, agent, note=payload.get("note"), actor=payload.get("actor"),
                      actor_user_id=payload.get("actor_user_id"))
+        job.status = "succeeded"
+        deployment.status = "succeeded"
+        agent.status = "active"
+        agent.error = None
     else:
         job.status = "failed"
         job.error = error

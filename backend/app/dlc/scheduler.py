@@ -395,6 +395,12 @@ def run_mcp_health(db: Session) -> dict[str, Any]:
     return {"servers": servers, "external": external}
 
 
+def _settle_live(db: Session) -> Any:
+    from app.dlc import releases
+
+    return releases.settle_all(db)
+
+
 def _sweep_eni_releases(db: Session) -> Any:
     from app.deployer import pipeline
 
@@ -431,6 +437,8 @@ TASKS = (
     ("dlc.expiry", sweep_expiries, int(SWEEP_EVERY.total_seconds())),
     # AWS teardown a delete request could not wait out (endpoints mid-deletion)
     ("dlc.teardown", sweep_deleted_resources, TICK_SECONDS),
+    # which version a `live` endpoint serves, where a move was not confirmed
+    ("dlc.live", _settle_live, TICK_SECONDS),
     # hosted MCP servers: health, tool-list drift, live endpoint (projects §15.8)
     ("mcp.health", run_mcp_health, int(MCP_HEALTH_EVERY.total_seconds())),
     # a deleted VPC agent's ENIs no live waiter is polling (projects §12.9)

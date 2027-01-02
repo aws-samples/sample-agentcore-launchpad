@@ -63,11 +63,12 @@ def local_programs(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 def reach(
     method: str, spec: Mapping[str, Any], *, tool_contract: str | None = None,
-    artifact: str | None = None, version: str | None = None,
+    artifact: str | None = None, version: str | None = None, deployment_id: str | None = None,
 ) -> dict[str, set[str]]:
     """{code: fingerprints} for one version. ``tool_contract``: what its packaged Claude
     Agent SDK entrypoint promises (``Agent.tool_contracts``). ``artifact``: the digest of the
-    image that was deployed."""
+    image that was deployed; an image without one may be another with every
+    ``deployment_id``, since its tag can be moved."""
     found: dict[str, set[str]] = {}
     if method == DISCOVERED_METHOD:
         return {IMPORTED: {fingerprint(version)}}
@@ -79,6 +80,8 @@ def reach(
     if method == "byoc":
         byoc = dict(spec.get("byoc") or {})
         source = {k: byoc.get(k) for k in ("artifact_kind", "upload_id", "image_uri", "entrypoint")}
+        if byoc.get("artifact_kind") != "code_zip" and not artifact:
+            artifact = f"unknown:{deployment_id or version}"
         return {OWN_CODE: {fingerprint([source, artifact])}}
     if method == "studio":
         return {CANVAS_CODE: {fingerprint(spec.get("code"))}}

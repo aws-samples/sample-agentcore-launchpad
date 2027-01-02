@@ -1103,6 +1103,10 @@ def _release_payload(
             control = control_client(ws.context)
         except Exception:  # noqa: BLE001 - the state view degrades, it never 500s
             control = None
+    state = release_svc.live_state(control, agent)
+    if control is not None and (release_svc.unsettled(agent) or (
+            state.get("live_version") and state["live_version"] != agent.live_confirmed)):
+        release_svc.settle(agent.id, control)
     pending = release_svc.pending_for(db, ws.id, agent.id)
     waivers = db.scalars(
         select(Waiver).where(Waiver.workspace_id == ws.id, Waiver.agent_id == agent.id)
@@ -1115,7 +1119,7 @@ def _release_payload(
     return {
         "agent_id": agent.id,
         "release_mode": release_svc.release_mode(ws.row),
-        "state": shown.document(release_svc.live_state(control, agent)),
+        "state": shown.document(state),
         # the running or last move of `live`: a request can outlast the proxy in front of it
         "operation": shown.document(release_svc.move_state(agent.id), failed=True),
         "details_hidden": not shown.whole,

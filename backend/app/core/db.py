@@ -414,6 +414,10 @@ def _migrate(bind) -> None:
         if "tool_contracts" not in existing:
             with bind.begin() as conn:
                 conn.execute(text("ALTER TABLE agents ADD COLUMN tool_contracts JSON"))
+        for column, kind in (("live_confirmed", "VARCHAR(16)"), ("live_asked", "JSON")):
+            if column not in existing:
+                with bind.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE agents ADD COLUMN {column} {kind}"))
         if "endpoint_mode" not in existing:
             with bind.begin() as conn:
                 conn.execute(
@@ -427,6 +431,10 @@ def _migrate(bind) -> None:
                 conn.execute(
                     text("ALTER TABLE deployments ADD COLUMN image_digest VARCHAR(80)")
                 )
+        if "brought_digest" not in existing:
+            with bind.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE deployments ADD COLUMN brought_digest VARCHAR(80)"))
     if "users" in inspector.get_table_names():
         existing = {c["name"] for c in inspector.get_columns("users")}
         if "permissions" not in existing:

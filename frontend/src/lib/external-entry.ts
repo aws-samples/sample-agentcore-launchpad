@@ -9,7 +9,10 @@ export function entryReasons(t: TFunction, state: Pick<ExternalEntryState, "reas
   return state.reasons.map((code) => {
     if (code !== "specialist") return t(`externalEntry.reason.${code}`, { defaultValue: t("externalEntry.reason.other") });
     const names = state.specialists.map((s) => s.display_name || s.name).join(t("externalEntry.nameSep"));
-    if (!names) return t("externalEntry.reason.specialistHidden", { count: state.specialists_hidden });
+    if (!names) {
+      return state.specialists_hidden > 0
+        ? t("externalEntry.reason.specialistHidden", { count: state.specialists_hidden }) : t("externalEntry.missingNote");
+    }
     const shown = t("externalEntry.reason.specialist", { names });
     return state.specialists_hidden > 0
       ? `${shown} ${t("externalEntry.reason.specialistMore", { count: state.specialists_hidden })}` : shown;

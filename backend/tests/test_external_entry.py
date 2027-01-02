@@ -301,7 +301,7 @@ def test_an_agent_from_before_specs_were_kept_is_judged_by_its_row(client):
 
 
 def test_behind_a_release_gate_the_live_version_counts(client):
-    agent_id = make("gated", NONE, endpoint_mode="live")
+    agent_id = make("gated", NONE, endpoint_mode="live", live_confirmed="1")
 
     def candidate(db, row):
         row.version, row.spec = "2", {**row.spec, **SHELL}
@@ -317,6 +317,7 @@ def test_behind_a_release_gate_the_live_version_counts(client):
     def signed(db, row):
         record = db.scalars(select(ReleaseRecord).where(ReleaseRecord.agent_id == row.id)).one()
         record.decision, record.decided_at = "released", datetime.now(UTC) + timedelta(seconds=2)
+        row.live_confirmed = "2"
 
     change(agent_id, signed)
     assert state(client, agent_id)["state"] == "paused"
@@ -403,8 +404,10 @@ def test_search_stays_inside_the_project_boundary(client):
 def test_allowing_the_agent_it_hands_on_to_opens_both(client):
     target = make("worker", SHELL)
     front = make("front", _delegate(target), method="zip_runtime")
+    assert state(client, front)["specialists_allowed"] == 0
     allow(client, target)
-    assert state(client, front)["state"] == "open"
+    found = state(client, front)
+    assert (found["state"], found["specialists_allowed"]) == ("open", 1)
     client.post(f"/api/agents/{target}/external-entry/revoke")
     assert state(client, front)["state"] == "paused"
 

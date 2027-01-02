@@ -6598,15 +6598,23 @@ them until an administrator allows it. `services/external_entry.py` is the one j
   a command, custom Python tools that run in the runtime, and all code the platform has not
   read (BYOC, canvas, conversions, imported resources). Sandboxed tools run apart from the
   agent and do not count. What cannot be told counts.
-- **Of which version**: the one that is served — `live` behind a release gate, both versions
-  of a running canary — from the snapshot it was published from. An edit that was not
+- **Of which version**: the one that is served — the one AWS confirmed for `live`, both
+  versions of a running canary — from the snapshot it was published from. An edit that was not
   published changes nothing. For the Claude Agent SDK the packaged entrypoint is the
   evidence: `Agent.tool_contracts` maps a version to the contract read from it
   (`deployer/input_contract.py`).
+- **What `live` serves** is AWS's to say (`dlc/releases.py`). A move writes the version to
+  `Agent.live_asked` before AWS is asked; `live_confirmed` changes and the mark goes only
+  when AWS serves it. A failed, late or interrupted move leaves the mark, and every version
+  in it counts until `releases.settle` reads the endpoint (the scheduler's `dlc.live`, the
+  release page). With nothing confirmed, every version the agent ever had counts.
 - **Handing on**: agent tools, a Delegation allow-list, or, without one, every registered
   agent Delegation can find in its project boundary, over any number of hops. The call
   between agents happens in AWS, past the backend, so the first agent is the place to ask.
-  An agent an administrator allowed ends the way.
+  An agent an administrator allowed ends the way. One that was removed counts as long as AWS
+  may still have it (an imported one, a delete that waits), and so does an id without a row.
+  Agents that call each other are decided as a set: the largest set of grants that hold
+  together stands, whatever is asked first.
 - **Asked every time**: creating a link or channel (`409 external_entry.paused`, with the
   reasons), opening a link and each turn on it (`403 share.paused`), each `/v1` call
   (`403 agent.external_entry_paused`; `GET /v1/agents` leaves the agent out), and each
@@ -6614,7 +6622,10 @@ them until an administrator allows it. `services/external_entry.py` is the one j
   never say why.
 - **Allowing** (`POST …/external-entry/allow`, administrators, not stewards) writes an
   `external_entry_grants` row with fingerprints of what was accepted. A served version with
-  more, or with other code, ends it (`external_entry.end` in the audit log). A publish,
+  more, or with other code, ends it (`external_entry.end` in the audit log). Judging only
+  reads; the one thing it ends is the grant of the agent that was asked about, and it does
+  not wait for a ledger that is busy. A brought image is known by `Deployment.brought_digest`;
+  `image_digest` stays the mark of who built an image. A publish,
   rollback or release sign-off takes `keep_external_entry` from an administrator for an
   agent that is allowed at that moment (`external_entry.keep`).
 - **Shown**: the *Outside access* card of an agent, tags in the agent lists, and the inbox

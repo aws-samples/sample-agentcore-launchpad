@@ -184,8 +184,8 @@ def v1_list_agents(
         )
         .all()
         if invoke_capability(agent)["eligible"] and api_keys_service.allows_agent(key, agent.id)
-        and not external_entry.paused(db, agent)
     ]
+    agents = external_entry.answering(db, agents)
     return {
         "agents": [
             {"id": a.id, "name": a.name, "display_name": display_name_of(a.spec),

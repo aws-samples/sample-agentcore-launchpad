@@ -796,9 +796,12 @@ tools, and Harnesses without Shell and file access.
 **What to do.**
 
 1. Sign in as an administrator. The to-do list on Home names every agent whose outside
-   access is paused, with the reason, and opens it.
+   access is paused, with the reason, and opens it. It lists agents that are *active* and
+   have a link, a channel or an API key. System presets are not in it: the Solution
+   Architect has Shell and is paused too, and is allowed on its own detail page.
 2. Publish the Claude Agent SDK agents again (they carry a *Publish again* tag in the
-   agent list). Read the next section first.
+   agent list). Read the next section first. Behind a release gate the version that
+   answers changes only when the release is **signed**, so the agent stays paused until then.
 3. For an agent that must go on running commands for outside callers, open *Outside
    access* on its detail page (V3: the access tab) and choose **Allow…**. The dialog says
    what that means. It can be taken back at any time, and both are in the audit log
@@ -811,6 +814,18 @@ another agent that can run commands. Changes of the prompt, the model or the kno
 bases do not end it. An administrator who publishes can tick *Keep outside access allowed*
 in the same step; nobody else can, and nothing is kept without the tick.
 
+**What the version and the agents it reaches are taken from.** Behind a `live` endpoint it
+is the version AWS confirmed. While a move there is under way, failed or timed out, and for
+up to a minute after the upgrade, every version the endpoint may serve counts; the platform
+asks AWS again every minute, and when the release page is opened. An agent that was removed
+from the console goes on counting for the agents that call it as long as AWS may still run
+it, which is always so for an imported one. Take it out of their settings and publish, or
+check in AWS that its Runtime or Harness is deleted and allow them. An image you bring is
+told apart by its digest: another image under the same tag ends the permission.
+
+**Going back to the older version** takes these limits away: old links, channels and keys
+of every agent answer again at once.
+
 **Not covered.** Systems that call AgentCore with AWS credentials or a JWT directly do not
 go through Launchpad. Their access is the IAM policy or the identity provider; review it
 for the agents above.
@@ -820,6 +835,11 @@ for the agents above.
 The current template gives an agent the tools you chose and no command line: subagents,
 MCP servers, knowledge bases, Delegation, and with Skills the Skill and the files in it.
 
+- A message is text as it was written. A file named with `@` in a message, in a subagent's
+  task or in a Skill is not put into the conversation; the agent reads it with its file tool
+  where it may. Messages that start with `/` are not commands, and a Skill is used by asking
+  for it. No `CLAUDE.md` is loaded, also not from a mounted directory.
+- The image needs `claude-agent-sdk` 0.2.177 or later; the build takes the newest 0.2.x.
 - Scripts that come with a Skill are not run. Use a Harness with Shell selected, or Strands
   with the sandboxed tools.
 - Of a Skill's header only the describing fields go into the image; `hooks` and

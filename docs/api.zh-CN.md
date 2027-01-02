@@ -2053,7 +2053,7 @@ expires_at, revoked_at, last_used_at, use_count, created_at}`，渠道链接另�
 
 | 方法 | 路径 | 角色 | 范围 | 结果 |
 |---|---|---|---|---|
-| `GET` | `/api/agents/{agent_id}/external-entry` | member | project | `{agent_id, state: open\|paused\|allowed, reasons[], specialists[{id, name, display_name}], specialists_hidden, entries{share_links, channels, api_keys}, secrets[], seen, can_allow, allowed{by, at, note}\|null, ended{reason: revoked\|changed, at, by}\|null}`。`specialists` 是会收到它的问题、又能运行命令的智能体，只列调用者有权查看的；其余计入 `specialists_hidden`。`secrets` 只列看起来像密钥的设置名，从不返回值 |
+| `GET` | `/api/agents/{agent_id}/external-entry` | member | project | `{agent_id, state: open\|paused\|allowed, reasons[], specialists[{id, name, display_name, removed}], specialists_hidden, specialists_missing, specialists_allowed, live{confirmed, serves, latest}\|null, entries{share_links, channels, api_keys}, secrets[], seen, can_allow, allowed{by, at, note}\|null, ended{reason: revoked\|changed, at, by}\|null}`。`specialists` 是会收到它的问题、又能运行命令的智能体，只列调用者有权查看的；其余计入 `specialists_hidden`。`secrets` 只列看起来像密钥的设置名，从不返回值 |
 | `POST` | `/api/agents/{agent_id}/external-entry/allow` | admin | project | 请求体 `{seen, note?}`，`seen` 取自页面显示的状态 → 状态。智能体此时能做的事已变化返回 `409 external_entry.changed`；另有 `external_entry.not_needed`、`external_entry.not_deployed` |
 | `POST` | `/api/agents/{agent_id}/external-entry/revoke` | admin | project | → 状态。`409 external_entry.not_allowed` |
 | `GET` | `/api/external-entries` | member | project | `{paused[智能体 id]}`：项目里有链接、渠道或密钥、但现在不回答的智能体 |

@@ -19347,6 +19347,12 @@
       "localProgram": "{{names}} starts as a local program. It can read the environment variables and the temporary AWS credentials, and the platform cannot tell what it does. Once published, people outside the console can use this agent only after an administrator allows it. MCP servers reached by URL have no such limit.",
       "secrets": "These look like secrets: {{names}}. Code and programs this agent runs can read them. Keep secrets in a Connection used by a Gateway or a tool instead."
     },
-    "howSpecialist": "To restore access: stop handing questions to that agent and publish again, or have an administrator allow this agent or the one it hands on to."
+    "howSpecialist": "To restore access: stop handing questions to that agent and publish again, or have an administrator allow this agent or the one it hands on to.",
+    "howRemoved": "To restore access: take the removed agent out of this agent's settings and publish again. Or have an administrator check in AWS that its Runtime or Harness is deleted, and then allow this agent.",
+    "removedNote": "{{names}} was removed from the console, but AWS may still run it, and this agent can still call it.",
+    "missingNote": "It also hands questions to agents the platform has no record of, so it cannot tell what they do.",
+    "openHandsOn": "It cannot run commands itself. It hands questions to agents that can, and an administrator allowed those. Anyone with a link or a key can use it.",
+    "liveUnconfirmed": "AWS has not confirmed which version the live endpoint serves, so every version it may serve counts. The platform asks AWS again every minute.",
+    "liveBehind": "This goes by version {{serves}}, which answers outside callers, and not by version {{latest}}, the last one published."
   }
 }

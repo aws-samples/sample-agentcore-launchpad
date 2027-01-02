@@ -190,6 +190,20 @@ def _stamp_provenance(ctx: StageContext, agent: Agent, provenance: dict[str, Any
         db.close()
 
 
+def _record_brought_digest(ctx: StageContext, digest: str) -> None:
+    """Which image the tag named when this deployment was made."""
+    from app.models.ledger import Deployment
+
+    db = ctx.session()
+    try:
+        row = db.get(Deployment, ctx.deployment_id) if ctx.deployment_id else None
+        if row is not None:
+            row.brought_digest = digest
+            db.commit()
+    finally:
+        db.close()
+
+
 def _stamp_spec(ctx: StageContext, agent: Agent, update: Callable[[dict], None]) -> None:
     """Apply a server-owned edit to the row's spec (and the in-memory agent)."""
     db = ctx.session()
@@ -237,6 +251,7 @@ def _stage_generate(ctx: StageContext, agent: Agent) -> StageResult:
             "uploaded_at": image.pushed_at.isoformat() if image.pushed_at else "",
         }
         _stamp_provenance(ctx, agent, provenance)
+        _record_brought_digest(ctx, digest)
         if spec.protocol == "mcp":
             _stamp_mcp_inbound(ctx, agent)
         ctx.log(f"ECR image verified · {image.named.uri} · {digest}")

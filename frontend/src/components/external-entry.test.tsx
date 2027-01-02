@@ -46,6 +46,33 @@ describe("why an agent does not answer outside callers", () => {
     expect(hidden).toContain("1 个能运行命令的智能体，你无权查看它们的名称");
   });
 
+  it("says that an agent it hands on to was removed and may still run", () => {
+    const gone = { id: "w", name: "worker", removed: true };
+    const out = facts({ reasons: ["specialist"], specialists: [gone] });
+    expect(out).toContain("worker 已从控制台移除");
+    expect(out).toContain("先在 AWS 确认");
+    const unknown = facts({ reasons: ["specialist"], specialists_missing: 1 });
+    expect(unknown).toContain("已经没有记录");
+    expect(unknown).not.toContain("你无权查看");
+  });
+
+  it("does not say it hands nothing on when it does", () => {
+    expect(facts({ state: "open", reasons: [] })).toContain("也不会把问题转给能运行命令的智能体");
+    const on = facts({ state: "open", reasons: [], specialists_allowed: 1 });
+    expect(on).toContain("已由管理员放行");
+    expect(on).not.toContain("也不会把问题转给");
+  });
+
+  it("says which version it goes by when that is not the last one published", () => {
+    expect(facts({ live: { confirmed: true, serves: "1", latest: "1" } })).not.toContain("external-entry-live");
+    expect(facts({ live: { confirmed: true, serves: "1", latest: "2" } })).toContain("正在对外服务的版本 1");
+    expect(facts({ live: { confirmed: false, serves: "1", latest: "2" } })).toContain("AWS 还没有确认");
+  });
+
+  it("writes the time as the page's language does", () => {
+    expect(facts({ ended: { reason: "changed", at: "2027-01-02T00:00:00Z", by: null } })).toMatch(/2027\/1\/\d \d/);
+  });
+
   it("says when an earlier permission ended by itself", () => {
     expect(facts({ ended: { reason: "changed", at: "2027-01-01T00:00:00Z", by: null } })).toContain("自动失效");
     expect(facts({ ended: { reason: "revoked", at: null, by: "ann" } })).toContain("ann");

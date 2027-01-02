@@ -104,8 +104,18 @@ export interface ExternalEntryState {
   /** `services/command_access` codes, `not_deployed`, `version_unknown` or `specialist` */
   reasons: string[];
   /** agents that can run commands and get this one's questions; only those the reader may see */
-  specialists: { id: string; name: string; display_name?: string | null }[];
+  specialists: {
+    id: string; name: string; display_name?: string | null;
+    /** removed from the console, while AWS may still run it */
+    removed?: boolean;
+  }[];
   specialists_hidden: number;
+  /** ids it calls that no agent of the platform has */
+  specialists_missing?: number;
+  /** agents it hands on to that can run commands and were allowed themselves */
+  specialists_allowed?: number;
+  /** an agent behind a `live` endpoint: whether AWS confirmed the version it serves */
+  live?: { confirmed: boolean; serves: string | null; latest: string | null } | null;
   entries: { share_links: number; channels: number; api_keys: number };
   /** names of what looks like a secret in its settings, never a value */
   secrets: string[];
