@@ -35,7 +35,7 @@ def _out(
     # its promotion deploys the agent, so an error may quote what is set in the spec
     db = object_session(exp)
     agent = db.get(Agent, exp.agent_id) if db is not None and exp.agent_id else None
-    shown = reader.of_spec(agent.spec if agent is not None else None)
+    shown = reader.of_copy(agent.spec if agent is not None else None, exp.agent_id, db)
     status = service.experiment_status(exp)
     return {
         "id": exp.id,

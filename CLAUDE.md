@@ -132,7 +132,8 @@ checkout that has them, the local-only Trellis specs under `.trellis/spec/launch
   whole text of an error are for who may deploy the agent. Anything that answers with
   `Agent.spec`, a copy of it, or a deploy's error, stage detail or log goes through
   `services/spec_view` (`reader: Reader = Depends(require_reader)`); the default reader shows
-  less.
+  less. A new `AgentSpec` field is hidden until it is listed in `core/spec_values.SPEC_FIELDS`, and
+  a test fails until it is.
 
 - **System-managed presets are server-owned.** `Agent.system_key` (never settable via
   `AgentSpec`) marks a platform preset (`backend/app/system_agents/`); the ordinary

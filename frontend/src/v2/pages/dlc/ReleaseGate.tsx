@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "../../../auth/auth-context";
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { dlcApi, errorMessage } from "../../../lib/api";
 import { moveError, settleMove, useMoveWatch } from "../../../lib/releaseMove";
 import { storedWorkspaceId } from "../../../lib/workspace-header";
@@ -560,6 +561,7 @@ export function ReleaseGate({ agentId }: { agentId: string }) {
         {!underWay && operation?.status === "failed" && (
           <Alert tone="error">
             {t("v2.dlc.release.moveFailed", { version: operation.version ?? "—", reason: moveError(operation).message })}
+            <DetailsHiddenNote of={state.data} />
           </Alert>
         )}
       </Card>

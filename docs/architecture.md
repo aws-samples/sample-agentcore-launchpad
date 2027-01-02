@@ -3327,28 +3327,44 @@ administrator, so nothing changes. A caller that was not handed on (`Reader.NOBO
 | | May deploy the agent | Anybody else who sees it |
 |---|---|---|
 | `env` | as stored | the names; `******` for a value, `""` stays `""` |
-| `tools[].config` | as stored | `headers` values, a URL's query string and every field whose name says it is a secret are `******` |
-| `mcp.stdio_wrapper.args` | as stored | the value of a flag that names a secret is `******` |
+| `tools[].config` | as stored | `headers` and `body` values, a URL's query string and every part of its path that is not plainly a name, and any field that is not known are `******` |
+| `mcp.stdio_wrapper.args` | as stored | the names of the flags; everything else is `******` |
+| `code_bundle` (a converted agent), `studio_flow` | as stored | the names; `******` for every content |
+| `code`, `custom_tools[].code` | as stored | the code, with the values above and any URL's query string as `[redacted]` |
+| a spec field that is not in `SPEC_FIELDS` | as stored | `******` |
 | `error`, `stages[].detail`, job `error` and `events` | whole, credentials as `[redacted]` | one sentence (`error_summary`'s rule); no stack trace |
+| a job's `payload` | whole, credentials as `[redacted]` | its progress and ids, one sentence of a failure; no other field |
 | **Code** page, runtime output | as before | the values above, where the platform's code or the agent's output repeats them, are `[redacted]` |
 
+- **Only what is listed is shown.** `core/spec_values.SPEC_FIELDS` names every field of `AgentSpec`
+  down to the last one, as shown or with the rule that hides it. What is not in it is hidden, and
+  `tests/test_spec_values.py` fails until a new field is decided; `test_spec_values_access.py` does
+  the same for the fields of an answer. That a field also holds a value is what gets forgotten.
 - **Hiding** is `core/spec_values.py` for a spec and `core/failure_reason.py` for a text:
   `short_reason` is the sentence, `whole_reason` keeps every sentence, account, ARN and address and
   hides what is a credential by its shape or by the name in front of it, and the values of the
-  agent's own variables and headers that are named like one. It is done when a row is read, so it
-  applies to rows that were stored before; nothing in the ledger changes.
+  agent's own variables, headers and start arguments that are named like one (not an ARN, a number
+  or a plain word, which an error needs). It is done when a row is read, so it applies to rows that
+  were stored before; nothing in the ledger changes. A failure is compared with every spec it may
+  quote: the agent's snapshots too, and for a release, a migration or a clear job, whose payload
+  names no agent at the top, those of every agent it works on (`spec_view.specs_of_job`).
 - **Every place** that shows a spec or such a failure asks the reader: the agent list and detail,
   conversions, snapshots and their differences, jobs, endpoints, MCP server status, release bundle
   exports and resolutions, promotions, canaries, experiments, system presets, the assistant's
-  `agent_error` and project isolation. `tests/test_spec_values_access.py` asks every `GET` route as
+  `agent_error`, a conversation's clear job and project isolation. `tests/test_spec_values_access.py` asks every `GET` route as
   people of different roles.
 - **Promotions:** who holds `promotion.approve` runs releases, so also reads the whole error of one,
-  without the values. A promotion's difference shows nobody a value.
+  without the values. A promotion's difference shows nobody a value. In the same way
+  `release.sign` reads why the `live` endpoint did not move; anybody else gets one sentence.
+- **Turns:** the error of a chat, assistant or coding turn is not a deploy's, so whoever sees the
+  turn reads all of it, without credentials and without the values they do not read. That holds for
+  the stream, resuming it, the stored thread and the synchronous call.
 - **The placeholder is never stored.** A create or a redeploy that carries `******` where the stored
   spec has something else is `422 agent.hidden_values`. It is not replaced by the stored value: who
   may save reads the values, so a page opened before the permission was granted is opened again.
   Rollback, conversion, inbound-auth switches, canaries and release bundles start from the stored
-  spec on the server, so they keep every value whoever asks for them.
+  spec on the server, so they keep every value whoever asks for them. A canary's candidate code
+  that was sent as it was shown is the stored code; edited code with a `[redacted]` in it is refused.
 - `details_hidden: true` in an answer says that it was cut short; the console then says whom to ask.
 
 Source code, the system prompt and the files of a member's own upload are shown to everybody who

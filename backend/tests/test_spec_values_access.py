@@ -8,16 +8,20 @@ route; whoever may reads them, and can send back what they read without losing o
 import json
 import re
 import socket
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 import app.routers.agents as agents_router
+from app.assistant import purge as assistant_purge
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
+from app.core.errors import AppError
 from app.core.project_scope import project_context
 from app.evaluation.models import EvalRun
-from app.models.assistant import AssistantConversation, AssistantProposal
+from app.models.assistant import AssistantConversation, AssistantMessage, AssistantProposal
 from app.models.ledger import (
     Agent,
     Deployment,
@@ -30,22 +34,40 @@ from app.models.ledger import (
 )
 from app.models.projects import ProjectMember
 from app.optimization.models import Experiment, RuntimeCanary
-from app.services import aws_clients, snapshots, visibility
+from app.services import (
+    aws_clients,
+    project_isolation,
+    project_migration,
+    promotion_exec,
+    snapshots,
+    visibility,
+)
 from tests.test_project_scope import _login, _member_of, _project, _user, app  # noqa: F401
 from tests.test_projects_api import _admin
 
 HIDDEN = "******"
 ENV = {"API_TOKEN": "fake-env-token-1", "REGION_HINT": "fake-plain-value-2", "EMPTY": ""}
 HEADER, QUERY, ARG = "fake-header-value-3", "key=fake-query-value-4", "fake-arg-value-5"
+POSITIONAL = "postgresql://u:fake-dsn-value-9@db.example.test/x"  # no flag says it is a secret
+OLD = {"API_TOKEN": "fake-env-token-1b", "NEW": "fake-old-value-7"}  # of a later version
 SHAPED = "sk-fakeshaped1234567890"  # in an error only: known by its shape
 AWS = "aws_secret_access_key=fakeawssecret6"
-VALUES = [ENV["API_TOKEN"], ENV["REGION_HINT"], HEADER, "fake-query-value-4", ARG]
+VALUES = [ENV["API_TOKEN"], ENV["REGION_HINT"], HEADER, "fake-query-value-4", ARG,
+          "fake-dsn-value-9", *OLD.values()]
 SECRETS = [ENV["API_TOKEN"], HEADER, SHAPED, "fakeawssecret6"]
 ARN = "arn:aws:iam::111122223333:role/deployer"
+# All of it in the first sentence: the second one is not in a short reason anyway.
 ERROR = (f"ClientError: An error occurred (AccessDeniedException) when calling the "
-         f"CreateAgentRuntime operation: {ARN} is not authorized to perform: iam:PassRole. "
-         f"Sent {ENV['API_TOKEN']} {ENV['REGION_HINT']} {HEADER} {SHAPED} {AWS}")
+         f"CreateAgentRuntime operation: {ARN} is not authorized to perform: iam:PassRole "
+         f"{ENV['API_TOKEN']} {ENV['REGION_HINT']} {HEADER} fake-query-value-4 {ARG} {SHAPED} "
+         f"{AWS}")
+# and where the cut at 140 characters cannot be what hides them
+SHORT = [f"RuntimeError: cannot start {value} here"
+         for value in (ENV["API_TOKEN"], ENV["REGION_HINT"], HEADER, "fake-query-value-4", ARG,
+                       POSITIONAL, SHAPED, AWS)]
+OLD_ERROR = f"RuntimeError: cannot start {OLD['API_TOKEN']} {OLD['NEW']} here"
 # the sentence an operator needs; both forms keep it
+JOBS = ("release", "migration", "provisioning", "purge", "pinned")
 NEEDED = "is not authorized to perform: iam:PassRole"
 
 
@@ -57,7 +79,9 @@ def _spec(name="team-agent", method="byoc", **fields):
             "url": f"https://orders.example.test/v1?{QUERY}", "method": "GET",
             "headers": {"X-Api-Key": HEADER}}}],
         "mcp": {"target_name": "t", "stdio_wrapper": {
-            "command": "npx", "args": ["-y", "server", "--api-key", ARG]}},
+            "command": "npx", "args": ["-y", POSITIONAL, "--api-key", ARG]}},
+        # the Harness export writes a tool's address into the code
+        "code_bundle": {"mcp_client/client.py": f"url = 'https://orders.example.test/v1?{QUERY}'"},
         **fields,
     }
 
@@ -65,8 +89,9 @@ def _spec(name="team-agent", method="byoc", **fields):
 def _seed(pid: str, prefix: str = "a", *, created_by=None, system_key=None, **agent_fields):
     """The agent with everything that repeats its spec or its failure."""
     stage = [{"name": "deploy", "status": "failed", "detail": ERROR}]
-    log = "\n".join(json.dumps({"stage": "deploy", "level": level, "msg": ERROR, "ts": "t"})
-                    for level in ("error", "debug"))
+    log = "\n".join(json.dumps({"stage": "deploy", "level": level, "msg": msg, "ts": "t"})
+                    for level, msg in (("error", ERROR), ("debug", ERROR),
+                                       *(("info", text) for text in SHORT)))
     spec = _spec(f"{prefix}-agent", **agent_fields.pop("spec", {}))
     a = f"{prefix}1"
     with SessionLocal() as db, project_context(pid):
@@ -78,7 +103,7 @@ def _seed(pid: str, prefix: str = "a", *, created_by=None, system_key=None, **ag
         if system_key:
             agent.project_id = None
         snapshots.record_snapshot(db, agent)
-        agent.spec = {**spec, "env": {**ENV, "API_TOKEN": "fake-env-token-1b", "NEW": "n-value-7"}}
+        agent.spec = {**spec, "env": {**ENV, **OLD}}
         db.flush()
         snapshots.record_snapshot(db, agent)
         agent.spec = spec
@@ -87,6 +112,11 @@ def _seed(pid: str, prefix: str = "a", *, created_by=None, system_key=None, **ag
         db.flush()
         db.add(Deployment(id=f"{prefix}-dep", agent_id=a, job_id=f"{prefix}-job", status="failed",
                           stages=stage, workspace_id=DEFAULT_WORKSPACE_ID))
+        # of the version before: what it quotes is not in today's spec
+        db.add(Deployment(id=f"{prefix}-dep0", agent_id=a, status="failed",
+                          started_at=datetime(2026, 1, 1, tzinfo=UTC),
+                          stages=[{"name": "deploy", "status": "failed", "detail": OLD_ERROR}],
+                          workspace_id=DEFAULT_WORKSPACE_ID))
         db.add(Agent(id=f"{prefix}2", name=f"{prefix}-agent-rt", method="zip_runtime",
                      status="failed", error=ERROR, workspace_id=DEFAULT_WORKSPACE_ID,
                      created_by=created_by,
@@ -97,7 +127,31 @@ def _seed(pid: str, prefix: str = "a", *, created_by=None, system_key=None, **ag
         db.flush()
         db.add(Promotion(id=f"{prefix}-promotion", bundle_id=f"{prefix}-bundle", status="failed",
                          target_workspace_id=DEFAULT_WORKSPACE_ID, error=ERROR, stages=stage,
-                         job_id=f"{prefix}-job", workspace_id=DEFAULT_WORKSPACE_ID))
+                         job_id=f"{prefix}-release", workspace_id=DEFAULT_WORKSPACE_ID))
+        # jobs as their own code writes them: none of these names an agent at the top
+        nested = [{"agent_id": a, "name": spec["name"], "status": "failed", "error": text,
+                   "detail": text, "steps": {"republish": {"status": "failed", "detail": text}}}
+                  for text in (ERROR, OLD_ERROR, *SHORT)]
+        steps = [{"name": "redeploy", "status": "failed", "detail": text} for text in SHORT]
+        scope = {"project_id": pid, "workspace_id": DEFAULT_WORKSPACE_ID}
+        for name, kind, payload in (
+            ("release", promotion_exec.JOB_TYPE,
+             {"promotion_id": f"{prefix}-promotion", "bundle_id": f"{prefix}-bundle",
+              "action": "execute"}),
+            ("migration", project_migration.JOB_TYPE,
+             {**scope, "direction": "isolate", "stages": steps, "agents": nested}),
+            ("provisioning", project_isolation.JOB_TYPE, {**scope, "stages": steps}),
+            ("purge", assistant_purge.JOB_TYPE,
+             {"conversation_id": "cv1", "step": {"key": "agent", "state": "failed",
+                                                 "detail": SHORT[0]},
+              "progress": {"agent": {"state": "failed", "detail": SHORT[1]}},
+              "blocker": {"code": "x", "message": SHORT[2], "detail": {"reason": SHORT[3]}},
+              "owned": {"agents": [{"id": a, "spec": spec}]}}),
+            ("pinned", "deploy_agent",
+             {"agent_id": a, "assistant": {"tools": spec["tools"]}, "later": {"field": ERROR}}),
+        ):
+            db.add(Job(id=f"{prefix}-{name}", type=kind, status="failed", error=SHORT[0], log=log,
+                       payload=payload, workspace_id=DEFAULT_WORKSPACE_ID, project_id=pid))
         db.add(RuntimeCanary(
             id=f"{prefix}-canary", name="c", champion_agent_id=a, champion_agent_name="x",
             challenger_agent_id=a, challenger_agent_name="x", error=ERROR,
@@ -163,7 +217,7 @@ def test_whoever_may_deploy_reads_the_values_and_the_whole_error(world, who):
         assert agent["error"].startswith("ClientError: An error occurred (AccessDenied")
         assert not [s for s in SECRETS if s in agent["error"]]
     job = _get(client, "/api/jobs/a-job").json()
-    assert ARN in job["error"] and [e["level"] for e in job["events"]] == ["error", "debug"]
+    assert ARN in job["error"] and [e["level"] for e in job["events"]][:2] == ["error", "debug"]
     assert not [s for s in SECRETS if s in json.dumps(job)]
 
 
@@ -177,11 +231,12 @@ def test_whoever_may_not_deploy_reads_names_and_one_sentence(world, who):
     config = agent["spec"]["tools"][0]["config"]
     assert config["headers"] == {"X-Api-Key": HIDDEN}
     assert config["url"] == f"https://orders.example.test/v1?{HIDDEN}"
-    assert agent["spec"]["mcp"]["stdio_wrapper"]["args"] == ["-y", "server", "--api-key", HIDDEN]
+    assert agent["spec"]["mcp"]["stdio_wrapper"]["args"] == ["-y", HIDDEN, "--api-key", HIDDEN]
+    assert agent["spec"]["code_bundle"] == {"mcp_client/client.py": HIDDEN}
     assert agent["spec"]["system_prompt"] == "hi"  # everything else is as it was
     assert agent["error"] == agent["error_summary"] and NEEDED in agent["error"]
     job = _get(client, "/api/jobs/a-job").json()
-    assert [e["level"] for e in job["events"]] == ["error"]  # no stack trace
+    assert {e["level"] for e in job["events"]} == {"error", "info"}  # no stack trace
     for text in (agent["error"], agent["deployments"][0]["stages"][0]["detail"], job["error"],
                  job["events"][0]["msg"]):
         assert NEEDED in text and "111122223333" not in text
@@ -195,7 +250,8 @@ def _every_get(client, ids):
     for path, operations in client.app.openapi()["paths"].items():
         if "get" not in operations or skipped.search(path):
             continue
-        for n in range(2 if "{seq}" in path or "{agent_id}" in path else 1):
+        for n in range(max((len(ids[name]) for name in re.findall(r"{(\w+)}", path)
+                            if name in ids), default=1)):
             url = re.sub(r"{(\w+)}", lambda m, n=n: (
                 v := ids.get(m[1], ["x"]))[n % len(v)], path)
             for query in ("", "?from_seq=1&to_seq=2", f"?target_workspace_id="
@@ -217,8 +273,8 @@ def offline(monkeypatch):
 
 
 @pytest.mark.parametrize(("who", "private"), [
-    ("viewer", [*VALUES, SHAPED, "fakeawssecret6", "fake-env-token-1b", "n-value-7"]),
-    ("ops", [*VALUES, SHAPED, "fakeawssecret6", "fake-env-token-1b", "n-value-7"]),
+    ("viewer", [*VALUES, SHAPED, "fakeawssecret6"]),
+    ("ops", [*VALUES, SHAPED, "fakeawssecret6"]),
     ("dev", [SHAPED, "fakeawssecret6"]), ("admin", [SHAPED, "fakeawssecret6"]),
 ])
 def test_no_get_route_answers_with_what_the_caller_may_not_read(world, offline, who, private):
@@ -226,14 +282,18 @@ def test_no_get_route_answers_with_what_the_caller_may_not_read(world, offline, 
         user = db.query(User).filter(User.username == who).first()
         principal = f"user:{user.id}" if user else "config-admin"
         db.add(AssistantConversation(id="cv1", owner=who, owner_principal=principal, title="t",
-                                     catalog={}, workspace_id=DEFAULT_WORKSPACE_ID))
+                                     catalog={}, workspace_id=DEFAULT_WORKSPACE_ID,
+                                     purge_job_id="a-purge"))
         db.flush()
+        db.add(AssistantMessage(workspace_id=DEFAULT_WORKSPACE_ID, conversation_id="cv1", turn=1,
+                                role="error", text=f"E: {SHAPED} {AWS}"))
         db.add(AssistantProposal(
             id="pp1", workspace_id=DEFAULT_WORKSPACE_ID, conversation_id="cv1", revision=1,
             source="model", status="approved", content={"name": "x"}, content_hash="h",
             bindings={}, created_by=who, agent_id="a1", job_id="a-job"))
         db.commit()
-    ids = {"agent_id": ["a1", "a2"], "job_id": ["a-job"], "seq": ["1", "2"],
+    ids = {"agent_id": ["a1", "a2"], "seq": ["1", "2"],
+           "job_id": ["a-job", *(f"a-{name}" for name in JOBS)],
            "bundle_id": ["a-bundle"], "promotion_id": ["a-promotion"], "canary_id": ["a-canary"],
            "exp_id": ["a-exp"], "conversation_id": ["cv1"], "run_id": ["a-run"],
            "project_id": ["shop"],
@@ -249,12 +309,15 @@ def test_no_get_route_answers_with_what_the_caller_may_not_read(world, offline, 
     assert {
         "/api/agents", "/api/agents/a1", "/api/agents/a1/conversions",
         "/api/agents/a1/snapshots/1", "/api/agents/a1/snapshots/diff?from_seq=1&to_seq=2",
-        "/api/jobs/a-job", "/api/promotions", "/api/promotions/a-promotion",
+        "/api/jobs/a-job", *(f"/api/jobs/a-{name}" for name in JOBS), "/api/promotions",
+        "/api/projects/shop/isolation", "/api/projects/shop/isolation/migration",
+        "/api/agents/a1/release", "/api/promotions/a-promotion",
         "/api/promotions/a-promotion/plan", "/api/promotions/a-promotion/execution",
         "/api/release-bundles/a-bundle/export",
         f"/api/release-bundles/a-bundle/resolution?target_workspace_id={DEFAULT_WORKSPACE_ID}",
         "/api/runtime-canaries", "/api/runtime-canaries/a-canary", "/api/experiments",
         "/api/experiments/a-exp", "/api/assistant/architect/conversations/cv1",
+        "/api/assistant/architect/conversations/cv1/footprint",
         "/api/eval/runs", "/api/eval/runs/a-run", "/api/eval/scorecard",
     } <= answered
 
@@ -369,7 +432,7 @@ def test_a_difference_names_the_variable_that_changed_and_not_its_value(world):
         **rows["env.API_TOKEN"], "kind": "changed", "before": HIDDEN, "after": HIDDEN}
     assert (rows["env.NEW"]["before"], rows["env.NEW"]["after"]) == (None, HIDDEN)
     rows = {r["field"]: r for r in _get(world.dev, url).json()["changes"]}
-    assert rows["env.API_TOKEN"]["after"] == "fake-env-token-1b"
+    assert rows["env.API_TOKEN"]["after"] == OLD["API_TOKEN"]
 
 
 # ── nothing is lost and no placeholder is stored ─────────────────────────────
@@ -563,3 +626,349 @@ def test_a_canarys_step_is_still_told_from_its_error(world):
             error = _get(client, url).json()["error"]
             assert error.startswith(step) and NEEDED in error
             assert not [s for s in SECRETS if s in error]
+
+
+# ── turns: what a stream says of a failure ───────────────────────────────────
+
+
+def _frames(response):
+    assert response.status_code == 200, response.text
+    return [json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:")]
+
+
+@pytest.mark.parametrize("who", ["biz", "dev"])
+def test_a_chat_turn_that_fails_repeats_no_credential(editable, monkeypatch, who):
+    """A chat may be anybody's: the stream, resuming it, the thread and the sync call."""
+    from app.services import chat as chat_service
+    from app.services import chat_turns
+
+    with SessionLocal() as db, project_context(None):
+        db.get(Agent, "z1").arn = "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/z"
+        db.commit()
+
+    def fails(*args, **kwargs):
+        raise RuntimeError(ERROR)
+        yield
+
+    monkeypatch.setattr(chat_service, "invoke_agent_events", fails)
+    client = getattr(editable, who)
+    session = "s" * 40
+    texts = [client.post("/api/chat/z1", json={"prompt": "hi", "session_id": session})]
+    assert any("is not authorized" in str(frame.get("message")) for frame in _frames(texts[0]))
+    turn = next(iter(chat_turns.registry._turns.values()))
+    texts.append(client.get(f"/api/chat/z1/turns/{turn.id}/events?after=0"))
+    texts.append(client.get(f"/api/chat/z1/history?session_id={session}"))
+    assert [m["role"] for m in texts[2].json()["messages"]] == ["user", "error"]
+
+    def refused(*args, **kwargs):
+        raise ClientError({"Error": {"Code": "ServiceUnavailableException", "Message": ERROR}},
+                          "InvokeAgentRuntime")
+
+    monkeypatch.setattr(agents_router, "invoke_agent_text", refused)
+    texts.append(client.post("/api/agents/z1/invoke", json={"prompt": "hi"}))
+    assert texts[3].status_code == 502 and "upstream_message" in texts[3].json()["detail"]
+    set_here = [ENV["API_TOKEN"], ENV["REGION_HINT"], HEADER, "fake-query-value-4"]
+    private = SECRETS if who == "dev" else [*set_here, *SECRETS]
+    for response in texts:
+        assert not [v for v in private if v in response.text], response.text
+
+
+def test_an_assistant_turn_that_fails_repeats_no_credential(world, monkeypatch):
+    from app.assistant import service
+
+    monkeypatch.setattr(service, "data_client", lambda workspace: None)
+    source = service.run_turn
+
+    def fails(db, conversation, *args, **kwargs):
+        # the failure inside a turn: raised where the Harness is invoked
+        monkeypatch.setattr(service.hc, "invoke_harness_events", _raises)
+        yield from source(db, conversation, *args, **kwargs)
+
+    def _raises(*args, **kwargs):
+        raise RuntimeError(f"cannot start {SHAPED} {AWS}")
+        yield
+
+    monkeypatch.setattr(service, "run_turn", fails)
+    _architect(world)
+    shown = world.biz.post("/api/assistant/architect/conversations/cv9/turns", json={"prompt": "x"})
+    assert any("cannot start" in str(frame.get("message")) for frame in _frames(shown)), shown.text
+    thread = world.biz.get("/api/assistant/architect/conversations/cv9")
+    assert "cannot start" in thread.text
+    for response in (shown, thread):
+        assert not [v for v in (SHAPED, "fakeawssecret6") if v in response.text]
+
+
+def _architect(world):
+    from app.system_agents.presets import get_preset
+
+    preset = get_preset("aws-agent-solution-architect")
+    with SessionLocal() as db, project_context("shop"):
+        uid = db.query(User).filter(User.username == "biz").one().id
+        row = db.get(Workspace, DEFAULT_WORKSPACE_ID)
+        row.bootstrap_status = "ready"
+        db.add(Agent(id="arch", name=preset.name, method="harness", status="active",
+                     system_key=preset.key, resource_id="h", arn="arn:aws:x:us-west-2:1:harness/h",
+                     spec={"name": preset.name, "method": "harness"}, project_id=None,
+                     workspace_id=DEFAULT_WORKSPACE_ID))
+        db.flush()
+        db.get(Agent, "arch").project_id = None
+        db.add(AssistantConversation(id="cv9", owner="biz", owner_principal=f"user:{uid}",
+                                     title="t", catalog={}, preset_agent_id="arch",
+                                     workspace_id=DEFAULT_WORKSPACE_ID))
+        db.commit()
+
+
+def test_the_coding_stream_repeats_no_credential(world, monkeypatch):
+    from app.coding import runtime_client, stream
+    from app.coding.models import CodingRepo, CodingTurn
+
+    with SessionLocal() as db, project_context("shop"):
+        uid = db.query(User).filter(User.username == "biz").one().id
+        db.add(CodingRepo(id="r1", name="repo", workspace_id=DEFAULT_WORKSPACE_ID, created_by=uid,
+                          created_by_name="biz", owner_principal=f"user:{uid}", session_id="c" * 40,
+                          status="idle"))
+        db.flush()
+        db.add(CodingTurn(id="t1", repo_id="r1", turn_id="t1", status="failed", prompt="x",
+                          error=f"failed {SHAPED} {AWS}", workspace_id=DEFAULT_WORKSPACE_ID))
+        db.commit()
+
+    def fails(*args, **kwargs):
+        raise RuntimeError(f"cannot read {SHAPED} {AWS}")
+
+    monkeypatch.setattr(runtime_client, "repo_call", fails)
+    monkeypatch.setattr(runtime_client, "require_runtime_arn", lambda ctx: "arn")
+    monkeypatch.setattr(stream, "MAX_STREAM_SECONDS", 5)
+    shown = world.biz.get("/api/coding/repos/r1/events")
+    assert "cannot read" in shown.text
+    detail = world.biz.get("/api/coding/repos/r1")
+    assert "failed [redacted]" in detail.text
+    for response in (shown, detail):
+        assert not [v for v in (SHAPED, "fakeawssecret6") if v in response.text]
+
+
+# ── moving a gated agent's live endpoint ─────────────────────────────────────
+
+
+def test_why_the_live_endpoint_did_not_move(world):
+    """Whole for who may sign the release, without the values; one sentence for the rest."""
+    from app.dlc import releases
+
+    with pytest.raises(RuntimeError):
+        with releases.moving("a1", "rollback"):
+            releases._started("a1", "2")
+            raise RuntimeError(ERROR)
+    try:
+        said = {who: _get(getattr(world, who), "/api/agents/a1/release").json()
+                for who in ("viewer", "biz", "ops", "dev", "admin")}
+    finally:
+        releases._MOVES.clear()
+    for who, payload in said.items():
+        text = payload["operation"]["error"]["message"]
+        assert NEEDED in text and not [v for v in SECRETS if v in text]
+        assert (ARN in text) is (who in ("ops", "dev", "admin")), who
+        assert payload["details_hidden"] is (who in ("viewer", "biz"))
+        if who in ("viewer", "biz", "ops"):
+            assert not [v for v in VALUES if v in text]
+    # in production only an administrator signs, so operations reads what the others do
+    with SessionLocal() as db:
+        db.get(Workspace, DEFAULT_WORKSPACE_ID).tier = "prod"
+        db.commit()
+    assert _get(world.ops, "/api/agents/a1/release").json()["details_hidden"] is True
+
+
+# ── what the review found ────────────────────────────────────────────────────
+
+
+def test_a_converted_agent_shows_no_query_string_in_its_code(editable, monkeypatch):
+    """The conversion writes a tool's address into the code; only the anchors of the CLI
+    export are replaced here."""
+    import app.services.harness_convert as hc
+    from tests.test_harness_convert import MAIN_PY, PYPROJECT
+
+    with SessionLocal() as db, project_context("shop"):
+        db.add(Agent(id="h1", name="h-agent", method="harness", status="active", resource_id="r-h",
+                     arn="arn:aws:bedrock-agentcore:us-west-2:111122223333:harness/h",
+                     workspace_id=DEFAULT_WORKSPACE_ID,
+                     spec={"name": "h-agent", "method": "harness", "system_prompt": "sp",
+                           "allowed_tools": ["@docs/search"],
+                           "tools": [{"type": "mcp", "name": "docs", "config": {
+                               "url": f"https://docs.example.test/mcp?{QUERY}"}}]}))
+        db.commit()
+    main = MAIN_PY if "mcp_clients = []" in MAIN_PY else MAIN_PY.replace(
+        "\napp = ", "\nmcp_clients = []\napp = ", 1)
+    monkeypatch.setattr(hc, "export_harness",
+                        lambda arn: {"main.py": main, "pyproject.toml": PYPROJECT})
+    monkeypatch.setattr(hc, "discover_env", lambda *args: {})
+    for graft in ("graft_gateway_softfail", "graft_lazy_gateway_token"):
+        monkeypatch.setattr(hc, graft, lambda text: text)
+    made = editable.dev.post("/api/agents/h1/convert")
+    assert made.status_code == 202, made.text
+    twin = made.json()["agent"]["id"]
+    assert "fake-query-value-4" in json.dumps(_stored(twin)["code_bundle"])
+    for url in (f"/api/agents/{twin}", "/api/agents", "/api/agents/h1/conversions",
+                f"/api/agents/{twin}/snapshots/1"):
+        assert "fake-query-value-4" not in _get(editable.viewer, url).text, url
+        assert "fake-query-value-4" in _get(editable.dev, url).text, url
+
+
+def test_a_canary_of_code_that_was_shown_cut_keeps_the_stored_code(world):
+    """`project.write` starts one, and the form begins with the code as it was shown."""
+    from app.optimization import canary_routers
+    from app.services.spec_view import Reader
+
+    code = f"KEY = {ENV['API_TOKEN']!r}\nURL = 'https://h.example.test/x?{QUERY}'\nprint(1)\n"
+    agent = Agent(id="st", name="s-agent", method="studio", spec={
+        "name": "s-agent", "method": "studio", "env": dict(ENV), "code": code, "model_id": "m"})
+    member = Reader()
+    shown = member.of(agent).spec_out()["code"]
+    assert not [v for v in VALUES if v in shown] and "print(1)" in shown
+
+    def candidate(text, reader=member):
+        return reader.of(agent).stored_code(text)
+
+    assert candidate(shown) == code  # unchanged: the stored code, whole
+    for edited in (shown.replace("print(1)", "print(2)"), shown + "# [redacted]"):
+        with pytest.raises(AppError) as refused:
+            candidate(edited)
+        assert refused.value.code == "agent.hidden_values"
+    assert candidate("print('new')") == "print('new')"
+    assert candidate(code.replace("print(1)", "print(2)"), Reader(deploys=True)).endswith(
+        "print(2)\n")
+    assert canary_routers._resolve_edited_spec.__annotations__["reader"] is Reader
+
+
+def test_a_releases_difference_shows_nobody_a_value(world):
+    with SessionLocal() as db, project_context("shop"):
+        bundle = db.get(ReleaseBundle, "a-bundle")
+        # the target runs the agent without its tools and its server's arguments
+        target = db.get(Agent, "a1")
+        target.spec = {**bundle.spec, "tools": [], "mcp": None, "code_bundle": None, "env": {}}
+        db.commit()
+    for who in ("admin", "dev", "ops", "viewer"):
+        diff = _get(getattr(world, who), "/api/promotions/a-promotion").json()["diff"]
+        assert {"tools", "mcp", "env"} <= {row["field"] for row in diff}
+        assert not [v for v in VALUES if v in json.dumps(diff)], who
+
+
+def test_a_projects_isolation_shows_a_member_one_sentence(world):
+    for url in ("/api/projects/shop/isolation", "/api/projects/shop/isolation/migration",
+                f"/api/projects/shop/provisioning?workspace={DEFAULT_WORKSPACE_ID}"):
+        whole, cut = _get(world.admin, url).text, _get(world.dev, url).text
+        assert "cannot start" in whole and "cannot start" in cut
+        assert not [v for v in SECRETS if v in whole]
+        assert not [v for v in VALUES if v in cut] and "111122223333" not in cut
+    runs = _get(world.admin, "/api/projects/shop/isolation/migration").json()["workspaces"]
+    assert ARN in runs[0]["run"]["agents"][0]["error"]
+
+
+def test_an_old_deploy_hides_what_a_variable_was_then(world):
+    detail = _get(world.viewer, "/api/agents/a1").json()["deployments"][1]["stages"][0]["detail"]
+    assert detail.startswith("cannot start") and not [v for v in OLD.values() if v in detail]
+
+
+# ── a field nobody has decided about, in an answer ───────────────────────────
+
+# What these answers hold, by who writes it. `reader`: it goes through services/spec_view.
+READER = "reader"
+ANSWERS = {
+    "agent": {
+        READER: "error error_summary spec details_hidden deployment deployments conversions",
+        "ids, states, names and what the platform derives": (
+            "id name display_name method status arn resource_id registry_record_id version owner "
+            "created_by created_by_name system experiment_capability canary_capability "
+            "invoke_capability attachment_capability inbound_auth_mode inbound_auth_config "
+            "serving_memory created_at updated_at revision studio")},
+    "deployment": {READER: "stages", "ids and times":
+                   "id agent_id job_id status started_at ended_at"},
+    "stage": {READER: "detail", "names and times": "name status started_at ended_at"},
+    "job": {READER: "payload error events details_hidden",
+            "ids and times": "id type status created_at updated_at"},
+    "event": {READER: "msg", "names and times": "ts stage level"},
+    "snapshot": {READER: "spec details_hidden", "ids, times and the publisher's note":
+                 "seq agent_id aws_version deployment_id created_by note created_at"},
+    "promotion": {
+        READER: "error stages details_hidden",
+        "ids, times, what people wrote and the gates": (
+            "id bundle_id bundle source_workspace_id target_workspace_id status requested_by "
+            "change_note rollback_note reviewed_by review_note reviewed_at gates job_id "
+            "previous_bundle_id started_at finished_at failed_stage action created_at updated_at "
+            "target_visible"),
+        "promotion.spec_diff, which shows nobody a value": "diff",
+        "ids and a flag": "target_agent target_name_taken"},
+    "bundle": {"ids, coordinates, scores and the publisher's note": (
+        "id agent_id agent_name display_name method snapshot_seq digest artifact evaluation "
+        "policy workspace_id created_by note created_at")},
+    "canary": {
+        READER: "artifacts error details_hidden",
+        "ids, states and progress": (
+            "id name champion_agent_id champion_agent_name challenger_agent_id "
+            "challenger_agent_name source_experiment_id status stage stages running_action "
+            "progress created_at early_complete_allowed created_by created_by_name")},
+    "experiment": {
+        READER: "artifacts error details_hidden",
+        "ids, states and progress": (
+            "id name agent_id agent_name status stage stages running_action progress created_at "
+            "created_by created_by_name")},
+    "approval": {READER: "agent_error details_hidden", "ids and states": (
+        "approved_by approved_at agent_id agent_name agent_status deployment_id job_id "
+        "job_status")},
+    "release": {
+        READER: "state operation details_hidden",
+        "the gate's own records": "agent_id release_mode criteria_set pending records waivers"},
+}
+
+
+def test_every_field_of_an_answer_is_decided(world):
+    """A new field here: can it hold a setting's value, or quote one? Then it goes through the
+    reader (``services/spec_view``); either way, say so above."""
+    principal = _get(world.viewer, "/api/auth/status").json()
+    assert principal["username"] == "viewer"
+    with SessionLocal() as db, project_context("shop"):
+        uid = db.query(User).filter(User.username == "viewer").one().id
+        db.add(AssistantConversation(id="cv1", owner="viewer", owner_principal=f"user:{uid}",
+                                     title="t", catalog={}, workspace_id=DEFAULT_WORKSPACE_ID))
+        db.flush()
+        db.add(AssistantProposal(
+            id="pp1", workspace_id=DEFAULT_WORKSPACE_ID, conversation_id="cv1", revision=1,
+            source="model", status="approved", content={}, content_hash="h", bindings={},
+            created_by="viewer", agent_id="a1", job_id="a-job"))
+        db.commit()
+
+    def read(url):
+        return _get(world.viewer, url).json()
+
+    listed = next(a for a in read("/api/agents")["agents"] if a["id"] == "a1")
+    agent, job = read("/api/agents/a1"), read("/api/jobs/a-job")
+    promotion = read("/api/promotions/a-promotion")
+    found = {
+        "agent": [listed, agent, *read("/api/agents/a1/conversions")["conversions"]],
+        "deployment": [listed["deployment"], *agent["deployments"]],
+        "stage": [s for d in agent["deployments"] for s in d["stages"]],
+        "job": [job, *(read(f"/api/jobs/a-{name}") for name in JOBS)], "event": job["events"],
+        "snapshot": [read("/api/agents/a1/snapshots/1")],
+        "promotion": [promotion, *read("/api/promotions")["promotions"]],
+        "bundle": [promotion["bundle"]],
+        "canary": [read("/api/runtime-canaries/a-canary")],
+        "experiment": [read("/api/experiments/a-exp")],
+        "approval": [p["approval"] for p in read(
+            "/api/assistant/architect/conversations/cv1")["proposals"]],
+        "release": [read("/api/agents/a1/release")],
+    }
+    assert found.keys() == ANSWERS.keys()
+    undecided = {
+        name: extra for name, rows in found.items()
+        if (extra := sorted({key for row in rows for key in row}
+                            - {key for keys in ANSWERS[name].values() for key in keys.split()}))}
+    assert undecided == {}
+
+
+def test_a_jobs_own_state_is_shown_by_name(world):
+    """Any kind of job keeps what it likes in its payload: who reads one sentence gets the
+    fields the console follows a job by, and no other."""
+    for who, hidden in (("viewer", True), ("dev", False)):
+        payloads = {n: _get(getattr(world, who), f"/api/jobs/a-{n}").json()["payload"]
+                    for n in JOBS}
+        assert ("owned" in payloads["purge"], "assistant" in payloads["pinned"],
+                "later" in payloads["pinned"]) == ((False,) * 3 if hidden else (True,) * 3)
+        assert payloads["purge"]["step"]["key"] == "agent"
+        assert payloads["migration"]["agents"][0]["agent_id"] == "a1"

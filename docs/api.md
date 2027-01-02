@@ -268,11 +268,15 @@ A caller who may not deploy an agent (`POST /api/agents/{id}/redeploy` would ref
 `agents.deploy` or because the workspace is `prod`; for a system preset anybody but an
 administrator) gets `details_hidden: true` and, in that answer:
 
-- `******` for every value that is set in `spec.env`, in a tool's `config.headers`, in the query
-  string of a tool's URL, in a field or start argument whose name says it is a secret. An empty value
-  stays `""`.
+- `******` for every value that is set in `spec.env`, in a tool's `config.headers` and `body`, in the
+  query string and in a path part of a tool's URL that is not plainly a name, for every start argument
+  but a flag's name, and for the contents of `code_bundle`. So is any field this list and the
+  backend's `SPEC_FIELDS` do not know. An empty value stays `""`. `code` has `[redacted]` in place of
+  such a value.
 - one sentence in place of `error`, of each stage's `detail` and of each job event's `msg`; `debug`
   events (stack traces) are left out.
+- a job's `payload` with only its ids and progress (`stages`, `step`, `progress`, `agents`, `blocker`,
+  `result`…).
 
 Everybody else gets `details_hidden: false`, the values, and the whole text with credentials shown
 as `[redacted]`. This applies to `GET /api/agents`, `/api/agents/{id}`, `…/conversions`,
@@ -280,11 +284,14 @@ as `[redacted]`. This applies to `GET /api/agents`, `/api/agents/{id}`, `…/con
 `…/runtime-logs`, `/api/jobs/{id}`, `/api/release-bundles/{id}/export` and `…/resolution`,
 `/api/promotions…`, `/api/runtime-canaries…`, `/api/experiments…`, `/api/system-agents`, the
 assistant's `approval.agent_error`, `/api/projects/{id}/isolation…`, and the answers of the routes
-that change an agent. `promotion.approve` also reads the whole error of a promotion.
+that change an agent. `promotion.approve` also reads the whole error of a promotion, and
+`release.sign` that of a move of the `live` endpoint (`GET /api/agents/{id}/release`: `operation`,
+`state.error`, `details_hidden`). The error of a chat, assistant or coding turn stays whole for
+whoever sees the turn, without credentials and without the values they do not read.
 
 | Code | Status | When |
 |---|---|---|
-| `agent.hidden_values` | 422 | `POST /api/agents` or `…/redeploy` with `******` where the stored spec has something else; `detail.fields`. Read the agent again, or send the value. The stored spec is unchanged |
+| `agent.hidden_values` | 422 | `POST /api/agents` or `…/redeploy` with `******`, or a canary candidate's code with `[redacted]`, where the stored spec has something else; `detail.fields`. Read the agent again, or send the value. The stored spec is unchanged |
 
 See [architecture.md](architecture.md#who-reads-the-values-in-a-spec-and-a-whole-error).
 

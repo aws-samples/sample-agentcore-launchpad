@@ -46,12 +46,15 @@ _NAMES_CODE = re.compile(r"(?:module named|package|requirement|argument|paramete
 # ── secrets ──────────────────────────────────────────────────────────────────
 
 _SECRET_WORD = (r"(?:secret|token(?!s)|passw(?:or)?d|passphrase|pwd|api[ _-]?key|access[ _-]?key|"
-                r"credential|authorization|cookie|signature|(?<![a-z])(?:auth|sig)(?![a-z]))")
+                r"(?:encryption|private|signing|master|shared)[ _-]?key|"
+                r"(?<=[_-])(?:pass|pat)(?![a-z])|"
+                r"credential|authorization|cookie|signature|(?<![a-z])(?:auth|sig|pat)(?![a-z]))")
 # An ordinary word after "password", "token", …: a sentence goes on. Any other may be the value.
 _ORDINARY = (
     r"(?:about|access|after|already|and|are|argument|arn|as|at|audience|authentication|"
     r"authorization|because|been|before|being|bucket|budget|but|by|can|cannot|client|configured|"
-    r"connection|connections|corrupt|could|count|counts|denied|did|disabled|do|does|doesn|empty|endpoint|error|exceeded|"
+    r"connection|connections|corrupt|could|count|counts|denied|did|disabled|do|does|doesn|empty|"
+    r"endpoint|error|exceeded|"
     r"exchange|expired|expires|expiry|failed|failure|field|fields|for|format|found|from|given|had|"
     r"has|have|header|headers|id|ids|if|in|included|incorrect|invalid|is|isn|issuer|it|its|key|"
     r"keys|length|lifetime|limit|limits|malformed|manager|may|mismatch|missing|must|name|names|"
@@ -60,12 +63,12 @@ _ORDINARY = (
     r"revoked|rotation|scope|scopes|server|service|session|set|should|signature|size|store|"
     r"supplied|than|that|the|this|to|too|type|types|unauthorized|unavailable|unknown|unsupported|"
     r"usage|used|user|using|valid|validation|value|values|vault|verification|was|were|when|which|"
-    r"while|will|with|would|wrong)(?![\w-])")
+    r"while|will|with|would|wrong)(?![\w=-])")
 _SECRETS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern, re.IGNORECASE), shown) for pattern, shown in (
         (r"-----BEGIN [^-]*-----.*", HIDDEN),  # one cut before its end; a whole one is gone
         # `api_key=…`, `\"client_secret\": \"…\"`, `Cookie: a=…; b=…`, `Authorization: Basic …`
-        (rf"""[\w-]{{0,40}}{_SECRET_WORD}[\w-]{{0,40}}(?:\\*["'])?\s*[:=]\s*(?:"""
+        (rf"""[\w-]{{0,40}}{_SECRET_WORD}[\w-]{{0,40}}(?:\\*["'])?\s*(?::|=(?!=))\s*(?:"""
          r"""\\*"[^"]*"|\\*'[^']*'|(?:(?:bearer|basic|digest|token|aws4-hmac-sha256)\s+)?"""
          r"""[^\s,;)}\]]+(?:;\s*[\w.-]+=[^\s;,]*)*)""", HIDDEN),
         # "password hunter2", "API key provided: …", "secret key is '…'"
@@ -73,6 +76,7 @@ _SECRETS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
          rf"""(?:(?:is|was|provided|supplied|given|value)\s*[:=]?\s*)?(?:\\*(["'])(?:(?!\2).)*\2|(?!{_ORDINARY}|{HIDDEN})"""
          r"""[\w.+/=~!@#$%^&*-]{3,})""", rf"\1 {HIDDEN}"),
         (rf"\b(?:bearer|basic)\s+(?!{_ORDINARY})[\w.~+/=-]+", HIDDEN),
+        (r"(?<![\w-])(-u|--user)\s+[^\s:\"']+:[^\s\"']+", rf"\1 {HIDDEN}"),  # curl -u name:password
         # issued with a prefix that says what they are
         (r"(?<![a-z0-9])(?:(?:sk|pk|rk)[-_][\w-]{8,}|xox[a-z]-[\w-]+|gh[a-z]_\w{8,}|"
          r"github_pat_\w+|glpat-[\w-]+|AIza[\w-]{10,}|hf_\w{8,}|npm_\w{10,}|pypi-[\w-]{10,}|"
@@ -89,7 +93,7 @@ _IN_WHOLE: tuple[re.Pattern[str], ...] = (
         # read from where a name begins, so that a long word is looked at once
         r"(?P<kept>(?<![\w-])(?![\w-]{0,120}(?:Exception|Error|Failed|Failure|Fault|Timeout|"
         r"secretsmanager)\s*:)"
-        rf"""[\w-]{{0,80}}{_SECRET_WORD}[\w-]{{0,40}}(?:\\*["'])?\s*(?:=|:(?!\s+{_ORDINARY}))\s*"""
+        rf"""[\w-]{{0,80}}{_SECRET_WORD}[\w-]{{0,40}}(?:\\*["'])?\s*(?:=(?!=)|:(?!\s+{_ORDINARY}))\s*"""
         # what was hidden when the row was written is left as it is
         r"""(?!(?:\\*["'])?(?:\w+\s+)?(?:\[redacted\]|\*{3}))"""
         r"""(?:\\*["'])?(?:(?:bearer|basic|digest|token|aws4-hmac-sha256)\s+)?)"""
@@ -100,6 +104,12 @@ _IN_WHOLE: tuple[re.Pattern[str], ...] = (
         r"""(?:(?:is|was|provided|supplied|given|value)\s*[:=]?\s*)?)(?:\\*(["'])(?:(?!\2).)*\2|"""
         rf"""(?!{_ORDINARY}|[\w-]*[:=])[\w.+/=~!@#$%^&*-]{{3,}})""", re.IGNORECASE),
     re.compile(rf"(?P<kept>\b(?:bearer|basic)\s+)(?!{_ORDINARY})[\w.~+/=-]+", re.IGNORECASE),
+    re.compile(r"(?P<kept>(?<![\w-])(?:-u|--user)\s+[^\s:\"']{1,200}:)(?!\d+(?!\S))[^\s\"']+"),
+    # whoever has the address of a chat webhook may post to it
+    re.compile(r"(?P<kept>https://hooks\.slack\.com/)[^\s\"'<>]+", re.IGNORECASE),
+    # a header written as {"name": …, "value": …}
+    re.compile(rf"""(?P<kept>["']name["']\s*:\s*["'][\w-]{{0,40}}{_SECRET_WORD}[\w-]{{0,40}}["']\s*,"""
+               r"""\s*["']value["']\s*:\s*["'])[^"']+""", re.IGNORECASE),
     _SECRETS[-1][0],
 )
 

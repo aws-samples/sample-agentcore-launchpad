@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.assistant.principal import principal_of
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.models.ledger import Agent
 from app.routers.auth import Identity
 from app.services import creators
@@ -155,7 +156,7 @@ def turn_out(row: CodingTurn) -> dict[str, Any]:
         "model": row.model,
         "effort": row.effort,
         "status": row.status,
-        "error": row.error,
+        "error": whole_reason(row.error),
         "usage": row.usage,
         "started_at": _iso(row.started_at),
         "completed_at": _iso(row.completed_at),

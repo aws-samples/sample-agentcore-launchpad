@@ -450,12 +450,13 @@ def test_spec_diff_truncates_and_labels_each_kind():
         )
     }
     assert set(rows) == {"changed", "removed", "added"}
+    assert rows["changed"]["after"] == "******"  # no field of a spec: nobody decided about it
     assert rows["changed"]["kind"] == "changed"
     assert rows["removed"]["kind"] == "removed" and rows["removed"]["after"] == "—"
     assert rows["added"]["kind"] == "added" and rows["added"]["before"] == "—"
 
     long_value = "x" * 900
-    [row] = promotion_service.spec_diff({}, {"prompt": long_value})
+    [row] = promotion_service.spec_diff({}, {"system_prompt": long_value})
     assert row["after"].endswith("…") and len(row["after"]) <= 601
 
 

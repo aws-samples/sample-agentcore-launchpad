@@ -52,7 +52,7 @@ from app.deployer.pipeline import StageContext, StageResult, create_deployment
 from app.models.ledger import Agent, Deployment, Job, Workspace
 from app.schemas.agent import AgentSpec
 from app.services import agent_iam
-from app.services.spec_view import Shown
+from app.services.spec_view import Reader
 from app.services.workspace import WorkspaceContext
 from app.system_agents import presets as catalogue
 from app.system_agents.presets import InstallOptions, PresetEdit, SystemPreset
@@ -353,7 +353,7 @@ def preset_status(
 
     requirements = workspace_requirements(row)
     agent = find_installed(db, row.id, preset)
-    shown = Shown(is_admin, is_admin, agent.spec if agent else None)
+    shown = Reader(deploys=is_admin, is_admin=is_admin).of(agent)
     holder = find_name_holder(db, row.id, preset)
     if agent is None:
         status = STATUS_CONFIGURATION_REQUIRED if requirements else STATUS_NOT_INSTALLED

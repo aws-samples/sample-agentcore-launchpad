@@ -185,7 +185,7 @@ def bundle_resolution(
         source_resources=ws.row.resources,
         target_resources=target.resources,
     )
-    shown = reader.of_spec(resolution.spec)
+    shown = reader.of_copy(resolution.spec, None, None)
     return {
         "target_workspace_id": target.id,
         "complete": resolution.complete,

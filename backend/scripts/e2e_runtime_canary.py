@@ -32,6 +32,7 @@ from app.optimization.canary_routers import CandidateEdit, _resolve_edited_spec
 from app.optimization.models import RuntimeCanary
 from app.services.agentcore.client import control_client
 from app.services.invoke import invoke_agent_text
+from app.services.spec_view import Reader
 from app.services.workspace import default_workspace_context
 
 
@@ -102,7 +103,7 @@ def main() -> int:
             + "\n\n[canary-e2e candidate] Always end replies with 'CANARY-OK'."
         )
     )
-    edited_spec = _resolve_edited_spec(agent, candidate)
+    edited_spec = _resolve_edited_spec(agent, candidate, Reader(deploys=True))
     canary = cs.start_canary(agent, edited_spec, workspace)
     canary_id = canary.id
     print(f"── created canary row {canary_id}", flush=True)

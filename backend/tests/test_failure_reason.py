@@ -205,6 +205,8 @@ def test_an_everyday_failure_is_shown_whole(error):
     "InvalidTokenException: token expired\n  File \"/srv/app/token_vault.py\", line 5, in get\n"
     "    token = get_token(name)",
     "max_tokens: 4096 is above the limit; input tokens: 5",
+    "ERROR: No matching distribution found for tokenizers==0.9.9",
+    "docker run -u 1000:1000 image: PASS: 3, failed: 0",
     "build failed: s3://bucket/agents/a/context.zip at ip-10-0-1-5.ec2.internal:8443",
     "api key Connection 'openai' not found; credential provider launchpad-idp was not found",
 ])
@@ -224,6 +226,13 @@ def test_what_is_needed_to_find_the_cause_stays(error):
     ("key AKIAIOSFODNN7EXAMPLE was used", "AKIAIOSFODNN7EXAMPLE"),
     ("pip --extra-index-url https://ci:hunter2@pypi.example.com/simple", "hunter2"),
     ("npx server --api-key hunter2 --port 1", "hunter2"),
+    ("DB_PASS=hunter2 is wrong", "hunter2"),
+    ("GITLAB_PAT=hunter2 is wrong", "hunter2"),
+    ("curl -u admin:hunter2 https://h.example.com failed", "hunter2"),
+    ("ENCRYPTION_KEY=hunter2 is too short", "hunter2"),
+    ("Set-Cookie: session=hunter2; Path=/", "hunter2"),
+    ("POST https://hooks.slack.com/services/T0/B0/hunter2 failed", "hunter2"),
+    ('headers [{"name": "X-Api-Key", "value": "hunter2"}]', "hunter2"),
     ("{'OPENAI_API_KEY': 'hunter2', 'REGION': 'x'}", "hunter2"),
     ("-----BEGIN RSA PRIVATE KEY----- MIIEow cut\nMIIEox", "MIIEo"),
     ("the JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc was rejected", "eyJ"),

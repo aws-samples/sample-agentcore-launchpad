@@ -963,18 +963,23 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 调用者不能部署某个 Agent 时（`POST /api/agents/{id}/redeploy` 会因为缺少 `agents.deploy` 或工作区是 `prod` 而拒绝；系统预置则是
 管理员以外的所有人），响应带 `details_hidden: true`，并且：
 
-- `spec.env`、工具的 `config.headers`、工具 URL 的查询串，以及名称表明是密钥的字段或启动参数，有值时显示 `******`；空值仍是 `""`。
+- `spec.env`、工具的 `config.headers` 和 `body`、工具 URL 的查询串以及路径中不是普通名称的部分、启动参数中除参数名以外的内容、
+  `code_bundle` 的内容，有值时显示 `******`；这里和后端 `SPEC_FIELDS` 都没有列出的字段也一样。空值仍是 `""`。`code` 里的这些值
+  显示为 `[redacted]`。
 - `error`、各阶段的 `detail`、任务每条事件的 `msg` 都只有一句话原因；`debug` 事件（堆栈）不返回。
+- 任务的 `payload` 只有 ID 和进度（`stages`、`step`、`progress`、`agents`、`blocker`、`result` 等）。
 
 其他人得到 `details_hidden: false`、原值和完整报错，其中的凭证显示为 `[redacted]`。适用于 `GET /api/agents`、
 `/api/agents/{id}`、`…/conversions`、`…/snapshots/{seq}`、`…/snapshots/diff`、`…/versions`（`failure_reason`）、`…/mcp`、
 `…/source`、`…/runtime-logs`、`/api/jobs/{id}`、`/api/release-bundles/{id}/export` 和 `…/resolution`、`/api/promotions…`、
 `/api/runtime-canaries…`、`/api/experiments…`、`/api/system-agents`、架构助手的 `approval.agent_error`、
-`/api/projects/{id}/isolation…`，以及修改 Agent 的接口的响应。有 `promotion.approve` 的人也能看到晋升的完整报错。
+`/api/projects/{id}/isolation…`，以及修改 Agent 的接口的响应。有 `promotion.approve` 的人也能看到晋升的完整报错；有 `release.sign` 的人也能看到 `live` 端点切换的
+完整报错（`GET /api/agents/{id}/release` 的 `operation`、`state.error` 和 `details_hidden`）。对话、架构助手和 Agent IDE 的报错，
+能看到这次对话的人都能看到全文，但不含凭证和自己看不到的值。
 
 | 错误码 | 状态 | 条件 |
 |---|---|---|
-| `agent.hidden_values` | 422 | `POST /api/agents` 或 `…/redeploy` 带着 `******`，而已保存的内容不是它；附 `detail.fields`。请重新读取 Agent，或填写真实的值。已保存的 spec 不变 |
+| `agent.hidden_values` | 422 | `POST /api/agents` 或 `…/redeploy` 带着 `******`，或金丝雀候选代码带着 `[redacted]`，而已保存的内容不是它；附 `detail.fields`。请重新读取 Agent，或填写真实的值。已保存的 spec 不变 |
 
 见 [architecture.zh-CN.md](architecture.zh-CN.md#谁能读到-spec-里的值和完整报错)。
 

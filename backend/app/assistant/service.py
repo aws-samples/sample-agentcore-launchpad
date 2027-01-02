@@ -86,6 +86,7 @@ from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project
 from app.deployer.pipeline import create_deployment
 from app.evaluation import agentcore_eval as ac
@@ -1247,7 +1248,7 @@ def conversation_detail(
                 "id": m.id,
                 "turn": m.turn,
                 "role": m.role,
-                "text": m.text,
+                "text": whole_reason(m.text) if m.role == "error" and m.text else m.text,
                 "name": m.name,
                 # rows from before authors were recorded were always the owner's
                 "author": (m.author or row.owner) if m.role == "user" else None,
@@ -2704,9 +2705,9 @@ def run_turn(
                              trace=_turn_trace(attempt_window[0], attempt_stats[0], exc)
                              if producer is not None else None)
             terminal = True
-            payload: dict[str, Any] = {"message": f"{type(exc).__name__}: {exc}"}
+            payload: dict[str, Any] = {"message": whole_reason(f"{type(exc).__name__}: {exc}")}
             if isinstance(exc, AppError):
-                payload = {"code": exc.code, "message": exc.message}
+                payload = {"code": exc.code, "message": whole_reason(exc.message)}
             yield {"event": "error", "data": payload}
             return
         if run.cancelled:

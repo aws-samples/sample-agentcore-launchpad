@@ -76,6 +76,7 @@ from app.services import (
     oauth_sessions,
     project_purge,
     project_quotas,
+    promotion_exec,
     registry_console,
     resource_traces,
     runtime_logs,
@@ -101,7 +102,7 @@ from app.services.runtime_discovery import (
     scan_harnesses,
     scan_runtimes,
 )
-from app.services.spec_view import Reader, Shown, require_reader
+from app.services.spec_view import Reader, Shown, of_job, require_reader
 from app.services.suggestions import suggested_questions
 from app.services.sync_deadline import call_within, ensure_session_id
 from app.services.visibility import Viewer, require_viewer
@@ -1864,6 +1865,7 @@ def invoke_agent(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> InvokeResponse:
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
@@ -1903,6 +1905,7 @@ def invoke_agent(
         upstream = upstream_invoke_error(exc)
         if upstream is None:
             raise
+        upstream.detail = reader.of(agent).told(upstream.detail or {})
         raise upstream from exc
     coa_asks = [
         ask for ask in result.get("auth_required") or []
@@ -2020,16 +2023,16 @@ def get_job(
         raise NotFoundError("job.not_found", "job not found")
     events = [json.loads(line) for line in job.log.splitlines() if line.strip()]
     agent = db.get(Agent, job_agent_id) if job_agent_id else None
-    known = url_credentials.spec_addresses(agent.spec) if agent is not None else []
-    shown = reader.of(agent)
-    payload_out = url_credentials.mask_value(job.payload, known)
+    shown = of_job(reader, db, job, agent)
+    if job.type == promotion_exec.JOB_TYPE:  # who approves releases reads why one failed
+        shown = replace(shown, whole=shown.whole or reader.releases)
     return {
         "id": job.id,
         "type": job.type,
         "status": job.status,
-        "payload": payload_out if shown.values else spec_values.hide_values_deep(payload_out),
+        "payload": shown.job_payload(job.payload, failed=job.status == "failed"),
         "error": shown.failure(job.error),
-        "events": shown.events(url_credentials.mask_value(events, known)),
+        "events": shown.events(events),
         "details_hidden": shown.details_hidden,
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "updated_at": job.updated_at.isoformat() if job.updated_at else None,

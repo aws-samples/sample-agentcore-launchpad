@@ -37,7 +37,7 @@ from app.routers.auth import Identity, require_identity, require_permission, res
 from app.routers.auth import enabled as auth_enabled
 from app.routers.workspaces import WorkspaceScope, _authorize, require_workspace
 from app.services.chat import sse_encode
-from app.services.spec_view import Reader, require_reader
+from app.services.spec_view import Reader, of_job, require_reader
 
 router = APIRouter(prefix="/api/assistant/architect", tags=["assistant"])
 
@@ -768,6 +768,7 @@ def conversation_footprint(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """What CLEAR would remove for this conversation (Agents deployed from its
     approvals, the canaries and experiments run on them, evaluation-assets operations
@@ -776,6 +777,8 @@ def conversation_footprint(
     identity = _caller(request)
     row = service.owned_conversation(db, ws.id, principal_of(identity), conversation_id)
     fp = purge_mod.footprint(db, row)
+    if row.purge_job_id and (job := db.get(Job, row.purge_job_id)):
+        fp["purge"] = of_job(reader, db, job).report(fp["purge"], failed=job.status == "failed")
     can = _can(request, identity)
     return {**fp, "can_clear": all(can(p) for p in fp["required_permissions"])}
 
@@ -787,6 +790,7 @@ def delete_conversation(
     response: Response,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Delete the conversation and everything it created. Owner-bound; the caller also
     needs ``agents.deploy`` for cloud assets and ``agents.delete`` for an Agent. Refuses
@@ -807,4 +811,6 @@ def delete_conversation(
     purge_mod.start_purge_async(job.id)
     response.status_code = 202
     db.expire_all()
-    return purge_mod.job_result(db.get(Job, job.id))
+    job = db.get(Job, job.id)
+    return of_job(reader, db, job).report(
+        purge_mod.job_result(job), failed=job.status == "failed")

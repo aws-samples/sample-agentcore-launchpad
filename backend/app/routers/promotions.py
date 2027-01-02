@@ -12,7 +12,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core.db import get_db
 from app.core.errors import AppError
@@ -105,7 +105,9 @@ def _for_reader(payload: dict[str, Any], visible: bool) -> dict[str, Any]:
 def _shown(reader: Reader, bundle: ReleaseBundle | None) -> Shown:
     """A release's failures: whole for who may deploy the agent here, and for who approves
     and runs releases — that is the permission to deploy it into the target."""
-    return reader.of_spec(bundle.spec if bundle is not None else None, "promotion.approve")
+    if bundle is None:
+        return reader.of_copy(None, None, None, releasing=True)
+    return reader.of_copy(bundle.spec, bundle.agent_id, object_session(bundle), releasing=True)
 
 
 def _target(db: Session, workspace_id: str, identity: Identity, request: Request) -> Workspace:

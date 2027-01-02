@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.assistant import purge as assistant_purge
 from app.core import billing_policy, url_credentials
@@ -44,7 +44,8 @@ def _out(
     row: RuntimeCanary, reader: Reader = Reader.NOBODY
 ) -> dict[str, Any]:
     # a canary's artifacts hold the candidate's whole spec
-    shown = reader.of_spec((row.artifacts or {}).get("edited_spec"))
+    shown = reader.of_copy(
+        (row.artifacts or {}).get("edited_spec"), row.champion_agent_id, object_session(row))
     return {
         "id": row.id,
         "name": row.name,
@@ -243,7 +244,9 @@ def _eligible_agent(
     return agent
 
 
-def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
+def _resolve_edited_spec(
+    agent: Agent, candidate: CandidateEdit, reader: Reader
+) -> AgentSpec:
     """Apply the candidate edit onto the agent's current spec (mirrors
     ``service.act_promote``) and return the AgentSpec that setup will mint."""
     spec_data = dict(agent.spec or {})
@@ -264,7 +267,7 @@ def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
     })
     if agent.method == "studio" and candidate.code is not None:
         # the form starts from the code as it is shown
-        spec_data["code"] = url_credentials.restore_code(candidate.code, agent.spec or {})
+        spec_data["code"] = reader.of(agent).stored_code(candidate.code)
     try:
         spec = AgentSpec(**memory_ownership.with_stored_long_term(spec_data))
     except ValidationError as exc:
@@ -375,7 +378,7 @@ def create_runtime_canary(
                 {"source_experiment_id": source.id},
                 status_code=400,
             )
-    edited_spec = _resolve_edited_spec(agent, candidate)
+    edited_spec = _resolve_edited_spec(agent, candidate, reader)
     # the candidate is packaged from the agent's own Skills
     checked = skill_paths.check(db, ws.context, agent.spec or {}, project_id=agent.project_id)
     evaluators, primary = _validate_evaluators(req, ws, db, viewer)

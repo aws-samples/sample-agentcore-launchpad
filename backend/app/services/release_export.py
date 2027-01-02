@@ -67,7 +67,7 @@ def export_yaml(bundle: ReleaseBundle, reader: Reader = Reader.NOBODY) -> str:
     may deploy the agent; a file made by somebody else has placeholders for the values of its
     environment, and its digest is still the release's."""
     body = yaml.safe_dump(
-        bundle_document(bundle, reader.of_spec(bundle.spec)),
+        bundle_document(bundle, reader.of_copy(bundle.spec, None, None)),
         sort_keys=True,
         default_flow_style=False,
         allow_unicode=True,
