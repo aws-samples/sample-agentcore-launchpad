@@ -8101,7 +8101,8 @@ check, and records process ownership plus logs under `.run/`. `./stop.sh`
 gracefully stops only those recorded process groups. The default uses
 development servers; `./start.py --prod` builds the platform frontend and
 serves its production bundle without backend auto-reload. `bash scripts/dev.sh`
-(`make dev`) remains the foreground, terminal-attached alternative.
+(`make dev`) remains the foreground, terminal-attached alternative; it binds to
+loopback by default and reads the same two host variables as `start.py`.
 
 | Service | Port | Override |
 |---|---|---|
