@@ -3,13 +3,14 @@
 import base64
 import io
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, StreamObject
 
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.errors import AppError
@@ -74,6 +75,34 @@ def scanned_pdf() -> bytes:
     return buffer.getvalue()
 
 
+def pages_pdf(*contents: StreamObject | DictionaryObject | None) -> bytes:
+    """One page per entry, each with exactly that object as its content."""
+    writer = PdfWriter()
+    for content in contents:
+        page = writer.add_blank_page(width=600, height=240)
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })}),
+        })
+        if content is not None:
+            page[NameObject("/Contents")] = writer._add_object(content)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def content(data: bytes) -> DecodedStreamObject:
+    stream = DecodedStreamObject()
+    stream.set_data(data)
+    return stream
+
+
+READABLE = b"BT /F1 24 Tf 35 160 Td (file-code-732) Tj ET"
+
+
 def test_native_file_bytes_and_filename_mapping():
     data = png()
     result = prepare_attachments(
@@ -105,6 +134,68 @@ def test_old_or_custom_agents_get_text_files_without_republish(method):
     )
     assert not result.native
     assert "中文 file-code-732" in result.prompt("")
+
+
+def test_a_blank_page_does_not_stop_the_others():
+    data = pages_pdf(content(READABLE), None, content(b""), content(READABLE))
+    result = prepare_attachments(agent_row("harness"), [attachment("x.pdf", data)])
+    assert result.prompt("").count("file-code-732") == 2
+
+
+@pytest.mark.parametrize("damaged", [
+    DictionaryObject(), content(b"q ] 1 0 0 >> \xff\xfe ] Q"),
+], ids=["not a stream", "not readable"])
+def test_a_damaged_page_fails_the_pdf_instead_of_going_missing(damaged):
+    data = pages_pdf(content(READABLE), damaged)
+    with pytest.raises(AppError) as exc:
+        prepare_attachments(agent_row("harness"), [attachment("x.pdf", data)])
+    assert exc.value.code == "chat.attachment_pdf_unreadable"
+
+
+def test_chinese_pdf_text_is_extracted():
+    cmap = (b"begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange "
+            b"3 beginbfchar <0001> <8BC4> <0002> <5BA1> <0003> <FF1A> endbfchar endcmap")
+    writer = PdfWriter(clone_from=io.BytesIO(
+        pages_pdf(content(b"BT /F1 24 Tf 35 160 Td <000100020003> Tj ET"))))
+    writer.pages[0]["/Resources"]["/Font"][NameObject("/F1")] = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type0"),
+        NameObject("/BaseFont"): NameObject("/Sample"),
+        NameObject("/Encoding"): NameObject("/Identity-H"),
+        NameObject("/ToUnicode"): writer._add_object(content(cmap)),
+    })
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    result = prepare_attachments(agent_row("harness"), [attachment("x.pdf", buffer.getvalue())])
+    assert "评审：" in result.prompt("")
+
+
+@pytest.mark.parametrize("user_password", ["secret", ""])
+def test_an_encrypted_pdf_is_refused(user_password):
+    writer = PdfWriter(clone_from=io.BytesIO(pdf()))
+    writer.encrypt(user_password, "owner", algorithm="AES-256")
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    for agent in (agent_row("harness"), agent_row()):
+        with pytest.raises(AppError) as exc:
+            prepare_attachments(agent, [attachment("x.pdf", buffer.getvalue())])
+        assert exc.value.code == "chat.attachment_pdf_unreadable"
+
+
+def test_a_pdf_over_the_page_limit_is_refused():
+    with pytest.raises(AppError) as exc:
+        prepare_attachments(agent_row(), [attachment("x.pdf", pages_pdf(*[None] * 51))])
+    assert exc.value.code == "chat.attachment_pdf_too_long"
+
+
+def test_a_small_pdf_that_expands_enormously_is_refused_within_the_limits():
+    data = pages_pdf(content(b" " * 200_000_000 + READABLE).flate_encode())
+    assert len(data) < 1_000_000
+    started = time.monotonic()
+    with pytest.raises(AppError) as exc:
+        prepare_attachments(agent_row("harness"), [attachment("x.pdf", data)])
+    assert exc.value.code == "chat.attachment_pdf_unreadable"
+    assert time.monotonic() - started < 10
 
 
 def test_scanned_pdf_has_no_text_fallback_but_native_keeps_original_bytes():
