@@ -2473,6 +2473,7 @@
     "system_agent.not_installed": "This system preset is not installed in the current workspace.",
     "system_agent.unknown": "Unknown system preset.",
     "registry.skill_files_exist": "Files of an earlier Skill with this name are still there. Choose another name.",
+    "registry.skill_in_use": "Agents that you cannot deploy use the files of this Skill, so you cannot change them. Ask someone who can deploy all of those agents, or an administrator. You can also register a Skill of your own under another name.",
     "registry.name_exists": "A record with this name already exists.",
     "registry.invalid_url": "MCP registration needs a http(s) server URL.",
     "registry.skill_md_required": "Skill registration needs SKILL.md content.",
@@ -2632,6 +2633,7 @@
     "agent.iam_value_invalid": "A setting of this agent holds a wildcard or a variable that its role policy cannot take. Remove the character and deploy again.",
     "agent.skill_not_found": "A selected Skill is not available in this project. Pick one from the list, or upload it again.",
     "agent.skill_other_project": "Skill “{{skill}}” is registered by another project, so this agent cannot be deployed with it. Remove it from the agent, or ask that project for its files and upload your own copy. The running version is not affected.",
+    "agent.skill_changing": "The files of Skill {{skill}} are being changed right now. Try again in a moment.",
     "agent.skill_path_invalid": "A Skill entry is not a Skill of this workspace. Pick one from the list, or upload it.",
     "agent.memory_not_managed": "The selected memory is not managed by this workspace. Pick one from the Memory resources list, or ask an administrator to adopt it.",
     "agent.memory_extracts_long_term": "The selected memory extracts long-term records on its own, and long-term memory is off for this agent. Turn on \"Remember user preferences and facts across sessions\" (API: memory.long_term = true), or select a memory without long-term strategies.",
@@ -10505,6 +10507,8 @@
       "overview": "Account overview",
       "pendingAlert": "This registration awaits approval. Approving it grants the selected workspaces and starts the validity window.",
       "expiredAlert": "This account has expired and can no longer sign in. Extend its validity to restore access.",
+      "expiredSsoAlert": "This account's validity has ended, and so has its session. It uses single sign-on: the next sign-in renews it, so nobody has to extend it.",
+      "ssoRenews": "Renews at the next single sign-on",
       "disabledAlert": "This account is disabled and can no longer sign in.",
       "validityTitle": "Validity",
       "validitySub": "extensions stack on the remaining time",
@@ -10537,6 +10541,7 @@
       "state": {
         "pending": "Pending approval",
         "active": "Active",
+        "expiring": "Expires within 3 days",
         "expired": "Expired",
         "disabled": "Disabled"
       },
@@ -11274,8 +11279,10 @@
       "item": {
         "accounts_pending_one": "{{count}} registration awaiting approval",
         "accounts_pending_other": "{{count}} registrations awaiting approval",
-        "accounts_expiring_one": "{{count}} account expires within a week",
-        "accounts_expiring_other": "{{count}} accounts expire within a week",
+        "accounts_expiring_one": "{{count}} account expires within 3 days",
+        "accounts_expiring_other": "{{count}} accounts expire within 3 days",
+        "accounts_expired_one": "{{count}} account has expired",
+        "accounts_expired_other": "{{count}} accounts have expired",
         "workspaces_attention_one": "{{count}} workspace is not set up",
         "workspaces_attention_other": "{{count}} workspaces are not set up",
         "workspaces_bootstrapping_one": "{{count}} workspace is being set up",
@@ -11294,6 +11301,8 @@
         "network_leftovers_other": "{{count}} deleted agents left network interfaces. Before you delete their subnets or security groups, check the EC2 console"
       },
       "subNone": "Nothing to handle. Just notes below",
+      "listSep": ", ",
+      "soonest": "Soonest: {{list}}",
       "job": {
         "promotion_execute": "Releasing {{name}} to {{target}} failed",
         "uninstall_system_agent": "Uninstalling the preset {{name}} failed",
@@ -18830,6 +18839,14 @@
     "models.open": "Open model settings",
     "network.open": "Open network profiles",
     "storage.open": "Open storage"
+  },
+  "skillLock": {
+    "comma": ", ",
+    "hidden": "agents that you cannot see",
+    "namedAndHidden": "{{names}} and agents that you cannot see",
+    "deployer": "You cannot change or delete the files of this Skill. It is used by {{users}}, and a change would also change what they do. Ask someone who can deploy all of these agents, or an administrator.",
+    "admin": "You cannot change or delete the files of this Skill. It is used by {{users}}, and a change would also change what they do. Ask an administrator.",
+    "description": "You can still edit the description."
   },
   "detailsHidden": {
     "error": "Only a short reason is shown. Ask someone who can deploy this agent for the full error.",

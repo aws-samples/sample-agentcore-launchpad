@@ -228,7 +228,7 @@ def test_reimport_zero_bundle_git_4xx(monkeypatch):
 def test_reimport_endpoint_returns_record(client, monkeypatch):
     monkeypatch.setattr(
         registry_router.console, "reimport_skill",
-        lambda _ws, rid: {"recordId": rid, "name": "s", "descriptorType": "AGENT_SKILLS",
+        lambda _ws, rid, editor: {"recordId": rid, "name": "s", "descriptorType": "AGENT_SKILLS",
                      "status": "DRAFT", "recordVersion": "1.1.0"},
     )
     res = client.post("/api/registry/records/r1/reimport")
@@ -240,7 +240,7 @@ def test_reimport_endpoint_returns_record(client, monkeypatch):
 
 
 def test_reimport_endpoint_surfaces_not_reimportable(client, monkeypatch):
-    def boom(_ws, rid):
+    def boom(_ws, rid, editor):
         raise AppError("registry.not_reimportable", "inline record", status_code=400)
 
     monkeypatch.setattr(registry_router.console, "reimport_skill", boom)

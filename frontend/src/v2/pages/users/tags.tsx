@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { ConsoleRole, ConsoleUser, UserState } from "../../../lib/api";
 import { fmtTime } from "../../format";
 import { Tag } from "../../ui";
-import { STATE_TONE } from "./common";
+import { needsExtending, renewsAtSignIn, STATE_TONE } from "./common";
 
 export function RoleTag({ role }: { role: ConsoleRole }) {
   const { t } = useTranslation();
@@ -34,9 +34,10 @@ export function ValidityCell({ user }: { user: ConsoleUser }) {
   return (
     <>
       {fmtTime(user.expires_at)}
-      <span className={`sub${user.state === "active" && (user.days_remaining ?? 0) <= 3 ? " v2-users-soon" : ""}`}>
+      <span className={`sub${needsExtending(user) ? " v2-users-soon" : ""}`}>
         {t("usersPage.daysRemaining", { count: user.days_remaining ?? 0 })}
       </span>
+      {renewsAtSignIn(user) && <span className="sub">{t("v2.users.ssoRenews")}</span>}
     </>
   );
 }

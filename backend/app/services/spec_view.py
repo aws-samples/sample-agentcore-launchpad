@@ -34,7 +34,7 @@ from app.core.project_scope import project_context
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, SpecSnapshot
 from app.services import studio_agents
 
-_REDEPLOY = ("POST", "/api/agents/{agent_id}/redeploy")
+REDEPLOY = ("POST", "/api/agents/{agent_id}/redeploy")
 _RELEASE = ("POST", "/api/promotions/{promotion_id}/execute")
 _SIGN = ("POST", "/api/agents/{agent_id}/release/sign")
 _QUOTED_FIELDS = ("env", "tools", "mcp")
@@ -329,7 +329,7 @@ class Reader:
         from app.routers.auth import require_identity
 
         reader = cls(
-            deploys=may_call(request, *_REDEPLOY), releases=may_call(request, *_RELEASE),
+            deploys=may_call(request, *REDEPLOY), releases=may_call(request, *_RELEASE),
             signs=may_call(request, *_SIGN), is_admin=require_identity(request).is_admin,
         )
         request.state.spec_reader = reader

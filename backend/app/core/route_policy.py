@@ -1133,23 +1133,34 @@ def is_prod_protected(method: str, path_format: str) -> bool:
 
 def _prod_guarded(scope: Any, method: str, path_format: str) -> bool:
     """A route only an administrator may call in this workspace, because it is `prod`."""
-    return ((getattr(scope.row, "tier", None) or "dev") == TIER_PROD
-            and is_prod_protected(method, path_format))
+    return is_production(scope) and is_prod_protected(method, path_format)
+
+
+def is_production(scope: Any) -> bool:
+    return (getattr(scope.row, "tier", None) or "dev") == TIER_PROD
 
 
 def may_call(request: Request, method: str, path_format: str) -> bool:
     """Whether the caller of this request passes the permission and the prod guard of
     another `perm:` route in the same workspace and project. For a read that shows more to
     who may change the thing; it refuses and journals nothing."""
+    try:
+        identity = require_identity(request)
+    except AppError:
+        return False
+    return passes(identity, getattr(request.state, "workspace", None),
+                  getattr(request.state, "project", None), method, path_format)
+
+
+def passes(identity: Any, scope: Any, project: Any, method: str, path_format: str) -> bool:
+    """`may_call` for somebody in a project that need not be the request's: ``scope`` is the
+    workspace, ``project`` the `access.ProjectScope` (None: the account's own permissions)."""
     role = required_role(method, path_format) or ""
     if not role.startswith(_PERM_PREFIX):
         raise ValueError(f"{method} {path_format} is not decided by a permission")
-    try:
-        identity = require_permission(request, role.removeprefix(_PERM_PREFIX))
-    except AppError:
-        return False
-    scope = getattr(request.state, "workspace", None)
-    return identity.is_admin or scope is None or not _prod_guarded(scope, method, path_format)
+    holder = identity if project is None else project
+    return holder.can(role.removeprefix(_PERM_PREFIX)) and (
+        identity.is_admin or scope is None or not _prod_guarded(scope, method, path_format))
 
 
 def _guard_prod(request: Request, scope: Any, method: str, path_format: str) -> None:

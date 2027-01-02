@@ -21,7 +21,7 @@ from app.core.config import REPO_ROOT
 from app.core.errors import AppError, cleanup_error, is_not_found
 from app.core.project_scope import current_project
 from app.models.ledger import Agent
-from app.services import invoke_access, mcp_client, project_gateway, user_gateways
+from app.services import invoke_access, mcp_client, project_gateway, skill_edits, user_gateways
 from app.services.agentcore import harness as harness_api
 from app.services.agentcore import policy as policy_api
 from app.services.agentcore import registry as reg
@@ -32,6 +32,7 @@ from app.services.agentcore.client import (
     registry_control_client,
     registry_data_client,
 )
+from app.services.skill_edits import Editor, SkillInUseError
 from app.services.skill_ingest import (
     SKILL_MD_MAX_BYTES,
     SKILL_NAME_RE,
@@ -347,8 +348,12 @@ def upload_skill_bundle(
 def ensure_default_records(
     workspace: WorkspaceContext,
     on_result: Callable[[dict[str, Any]], None] | None = None,
+    editor: Editor = Editor.NOBODY,
 ) -> list[dict[str, Any]]:
     """Register the gateway targets (MCP) + sample skill bundle (AGENT_SKILLS).
+
+    The sample Skill is left as it is, and its result says ``skipped``, when agents use it
+    that ``editor`` may not deploy.
 
     Slow on a real workspace (each new record is waited out of CREATING before it is
     submitted), so the console runs it as the `registry_sync` job; ``on_result`` is
@@ -393,22 +398,33 @@ def ensure_default_records(
         if on_result is not None:
             on_result(results[-1])
 
-    bundle = upload_skill_bundle(workspace)
-    record, created = reg.upsert_record(
-        client,
-        registry_id,
-        name=SKILL_NAME,
-        description=bundle["definition"]["description"][:RECORD_DESCRIPTION_MAX],
-        descriptor_type="AGENT_SKILLS",
-        descriptors=reg.build_skills_descriptors(
-            skill_md=bundle["skill_md"], definition=bundle["definition"]
-        ),
-    )
-    if created:
-        reg.wait_record_settled(client, registry_id, record["recordId"])
-        reg.submit_record(client, registry_id, record["recordId"])
-    results.append({"name": SKILL_NAME, "type": "AGENT_SKILLS",
-                    "record_id": record["recordId"], "created": created})
+    existing = reg.find_record(client, registry_id, SKILL_NAME, "AGENT_SKILLS") or {}
+    record_id = str(existing.get("recordId") or "")
+    try:
+        with skill_edits.editing(workspace, SKILL_NAME, editor,
+                                 record_id=record_id or skill_edits.UNOWNED):
+            bundle = upload_skill_bundle(workspace)
+            record, created = reg.upsert_record(
+                client,
+                registry_id,
+                name=SKILL_NAME,
+                description=bundle["definition"]["description"][:RECORD_DESCRIPTION_MAX],
+                descriptor_type="AGENT_SKILLS",
+                descriptors=reg.build_skills_descriptors(
+                    skill_md=bundle["skill_md"], definition=bundle["definition"]
+                ),
+            )
+    except SkillInUseError as exc:
+        results.append({"name": SKILL_NAME, "type": "AGENT_SKILLS", "created": False,
+                        "record_id": record_id or None, "skipped": exc.code,
+                        # without their names: others of the project read a job too
+                        "reason": "agents use this Skill that the caller may not deploy"})
+    else:
+        if created:
+            reg.wait_record_settled(client, registry_id, record["recordId"])
+            reg.submit_record(client, registry_id, record["recordId"])
+        results.append({"name": SKILL_NAME, "type": "AGENT_SKILLS",
+                        "record_id": record["recordId"], "created": created})
     if on_result is not None:
         on_result(results[-1])
     return results
@@ -597,10 +613,13 @@ def _refresh_stale_card(
         db.close()
 
 
-def console_delete(workspace: WorkspaceContext, record_id: str) -> dict[str, Any]:
+def console_delete(
+    workspace: WorkspaceContext, record_id: str, *, editor: Editor = Editor.NOBODY,
+) -> dict[str, Any]:
     """Delete a record — 404 when the id names none — and, for a Skill, the bundle
     files the platform wrote for it (see ``_drop_skill_files``). Returns the file
-    cleanup outcome (``None`` for other record types)."""
+    cleanup outcome (``None`` for other record types). A Skill that agents use is for
+    who may deploy them (``skill_edits``)."""
     from app.system_agents.skill_registry import refuse_protected_mutation
 
     refuse_protected_mutation(workspace, record_id, "delete")  # before any AWS client
@@ -612,10 +631,13 @@ def console_delete(workspace: WorkspaceContext, record_id: str) -> dict[str, Any
             "registry.record_not_found", "registry record not found",
             {"record_id": record_id}, status_code=404,
         )
-    reg.delete_record(client, registry_id, record_id)
     if record.get("descriptorType") != "AGENT_SKILLS":
+        reg.delete_record(client, registry_id, record_id)
         return {"files": None}
-    return {"files": _drop_skill_files(workspace, client, registry_id, record)}
+    with skill_edits.editing(workspace, (record.get("name") or "").strip(), editor,
+                             record_id=record_id):
+        reg.delete_record(client, registry_id, record_id)
+        return {"files": _drop_skill_files(workspace, client, registry_id, record)}
 
 
 def _skill_files_prefix(workspace: WorkspaceContext, record: dict[str, Any]) -> str | None:
@@ -1540,10 +1562,14 @@ def register_skill_bundle(
     *,
     name_override: str | None = None,
     description_override: str | None = None,
+    editor: Editor = Editor.NOBODY,
 ) -> dict[str, Any]:
     """Register any acquired skill bundle: validate → reserve the name → upload
     every file under ``bundle.root`` to ``skills/{name}/{rel}`` → create the
     AGENT_SKILLS record with the real file list + provenance. Starts in DRAFT.
+
+    Agents can still use the files of an earlier record of this name, so registering it
+    again is for who may deploy them (``skill_edits``).
 
     The single funnel every source (inline/zip and later git/url) converges on.
     Best-effort: if record creation fails after upload, the uploaded objects are
@@ -1592,25 +1618,26 @@ def register_skill_bundle(
     s3 = workspace.client("s3")
     from app.services import skill_paths
 
-    skill_paths.claim(workspace, s3, prefix)
-    uploaded: list[str] = []
-    try:
-        upload_bundle_files(bundle, bucket, prefix, s3, uploaded=uploaded)
+    with skill_edits.editing(workspace, name, editor, record_id=None):
+        skill_paths.claim(workspace, s3, prefix)
+        uploaded: list[str] = []
+        try:
+            upload_bundle_files(bundle, bucket, prefix, s3, uploaded=uploaded)
 
-        record, _ = reg.upsert_record(
-            client,
-            registry_id,
-            name=name,
-            description=(description or name)[:RECORD_DESCRIPTION_MAX],
-            descriptor_type="AGENT_SKILLS",
-            descriptors=reg.build_skills_descriptors(
-                skill_md=bundle.skill_md, definition=definition
-            ),
-        )
-        return reg.wait_record_settled(client, registry_id, record["recordId"])
-    except Exception:
-        _delete_keys(s3, bucket, uploaded)  # best-effort orphan cleanup
-        raise
+            record, _ = reg.upsert_record(
+                client,
+                registry_id,
+                name=name,
+                description=(description or name)[:RECORD_DESCRIPTION_MAX],
+                descriptor_type="AGENT_SKILLS",
+                descriptors=reg.build_skills_descriptors(
+                    skill_md=bundle.skill_md, definition=definition
+                ),
+            )
+            return reg.wait_record_settled(client, registry_id, record["recordId"])
+        except Exception:
+            _delete_keys(s3, bucket, uploaded)  # best-effort orphan cleanup
+            raise
 
 
 def upload_bundle_files(
@@ -1647,7 +1674,8 @@ def _delete_keys(s3: Any, bucket: str, keys: list[str]) -> None:
 
 
 def register_skill(
-    workspace: WorkspaceContext, name: str, description: str, skill_md: str
+    workspace: WorkspaceContext, name: str, description: str, skill_md: str,
+    *, editor: Editor = Editor.NOBODY,
 ) -> dict[str, Any]:
     """Register a skill from raw SKILL.md content (the console paste path). Thin
     wrapper over ``register_skill_bundle`` via the inline acquirer — behaviour is
@@ -1655,7 +1683,8 @@ def register_skill(
     bundle = bundle_from_inline(skill_md)
     try:
         return register_skill_bundle(
-            bundle, workspace, name_override=name, description_override=description or None
+            bundle, workspace, name_override=name, description_override=description or None,
+            editor=editor,
         )
     finally:
         bundle.close()
@@ -1692,7 +1721,9 @@ def _delete_prefix(s3: Any, bucket: str, prefix: str) -> None:
     _delete_keys(s3, bucket, keys)
 
 
-def reimport_skill(workspace: WorkspaceContext, record_id: str) -> dict[str, Any]:
+def reimport_skill(
+    workspace: WorkspaceContext, record_id: str, *, editor: Editor = Editor.NOBODY,
+) -> dict[str, Any]:
     """Re-run the ingestion pipeline for a git/url-sourced skill record: re-acquire
     from the stored provenance, replace the whole S3 prefix, and update the record
     with a bumped ``recordVersion`` and a refreshed ``imported_at``.
@@ -1738,9 +1769,12 @@ def reimport_skill(workspace: WorkspaceContext, record_id: str) -> dict[str, Any
             status_code=400,
         )
 
+    # before the source is fetched; asked again where the files are written
+    skill_edits.require_editable(workspace, name, editor, record_id=record_id)
     bundle = bundle_from_source(source)
     try:
-        return _reupload_and_update(client, registry_id, record, name, bundle, workspace)
+        return _reupload_and_update(
+            client, registry_id, record, name, bundle, workspace, editor=editor)
     finally:
         bundle.close()
 
@@ -1753,6 +1787,7 @@ def _reupload_and_update(
     bundle: SkillBundle,
     workspace: WorkspaceContext,
     *,
+    editor: Editor,
     description: str | None = None,
 ) -> dict[str, Any]:
     """Validate the re-acquired bundle, clear the old S3 prefix, upload the fresh
@@ -1798,19 +1833,20 @@ def _reupload_and_update(
     # file list). Rolling them back would strand the live record over an empty
     # prefix — strictly worse. A failed update leaves only stale descriptor
     # metadata (version/files/imported_at), corrected on the next reimport.
-    _delete_prefix(s3, bucket, prefix)
-    upload_bundle_files(bundle, bucket, prefix, s3)
-    reg.upsert_record(
-        client,
-        registry_id,
-        name=name,
-        description=(description or name)[:RECORD_DESCRIPTION_MAX],
-        descriptor_type="AGENT_SKILLS",
-        descriptors=reg.build_skills_descriptors(
-            skill_md=bundle.skill_md, definition=definition
-        ),
-        record_version=new_version,
-    )
+    with skill_edits.editing(workspace, name, editor, record_id=record["recordId"]):
+        _delete_prefix(s3, bucket, prefix)
+        upload_bundle_files(bundle, bucket, prefix, s3)
+        reg.upsert_record(
+            client,
+            registry_id,
+            name=name,
+            description=(description or name)[:RECORD_DESCRIPTION_MAX],
+            descriptor_type="AGENT_SKILLS",
+            descriptors=reg.build_skills_descriptors(
+                skill_md=bundle.skill_md, definition=definition
+            ),
+            record_version=new_version,
+        )
     return reg.wait_record_settled(client, registry_id, record["recordId"])
 
 
@@ -1822,6 +1858,7 @@ def update_record(
     url: str | None = None,
     skill_md: str | None = None,
     bundle: SkillBundle | None = None,
+    editor: Editor = Editor.NOBODY,
 ) -> dict[str, Any]:
     """Edit an existing MCP/AGENT_SKILLS record from the console edit sub-page.
 
@@ -1841,6 +1878,9 @@ def update_record(
     The record's registered name is never editable (the S3 prefix and record
     identity are keyed by it). DEPRECATED records are terminal and A2A records are
     owned by agent deploys — both refuse editing (400 ``registry.not_editable``).
+    The files of a Skill that agents use are changed by who may deploy those agents
+    (403 ``registry.skill_in_use``, ``skill_edits``); its description, which no agent is
+    given, by anybody who may edit the record.
     """
     from app.system_agents.skill_registry import refuse_protected_mutation
 
@@ -1878,11 +1918,12 @@ def update_record(
         return _update_mcp_url(client, registry_id, record, name, url, new_desc)
     if skill_md is not None:
         return _update_skill_md(
-            client, registry_id, record, name, skill_md, new_desc, workspace
+            client, registry_id, record, name, skill_md, new_desc, workspace, editor
         )
     if bundle is not None:
         return _reupload_and_update(
-            client, registry_id, record, name, bundle, workspace, description=description
+            client, registry_id, record, name, bundle, workspace, editor=editor,
+            description=description,
         )
     # description-only: resend the current descriptors unchanged (AWS update
     # always requires descriptors) with the new description, no version bump.
@@ -1930,6 +1971,7 @@ def _update_skill_md(
     skill_md: str,
     description: str,
     workspace: WorkspaceContext,
+    editor: Editor,
 ) -> dict[str, Any]:
     """Overwrite ONLY ``skills/{name}/SKILL.md`` and refresh the descriptor,
     leaving every supporting file in the prefix untouched (no prefix clear). The
@@ -1977,16 +2019,16 @@ def _update_skill_md(
     # Only SKILL.md changed — overwrite exactly that object; do NOT clear the
     # prefix (that would strand the supporting files the deploy-time consumer
     # downloads alongside it).
-    s3.put_object(Bucket=bucket, Key=f"{prefix}SKILL.md", Body=skill_md.encode("utf-8"))
-
     new_version = _bump_minor(record.get("recordVersion") or "1.0.0")
-    reg.upsert_record(
-        client,
-        registry_id,
-        name=name,
-        description=(definition["description"] or name)[:RECORD_DESCRIPTION_MAX],
-        descriptor_type="AGENT_SKILLS",
-        descriptors=reg.build_skills_descriptors(skill_md=skill_md, definition=definition),
-        record_version=new_version,
-    )
+    with skill_edits.editing(workspace, name, editor, record_id=record["recordId"]):
+        s3.put_object(Bucket=bucket, Key=f"{prefix}SKILL.md", Body=skill_md.encode("utf-8"))
+        reg.upsert_record(
+            client,
+            registry_id,
+            name=name,
+            description=(definition["description"] or name)[:RECORD_DESCRIPTION_MAX],
+            descriptor_type="AGENT_SKILLS",
+            descriptors=reg.build_skills_descriptors(skill_md=skill_md, definition=definition),
+            record_version=new_version,
+        )
     return reg.wait_record_settled(client, registry_id, record["recordId"])

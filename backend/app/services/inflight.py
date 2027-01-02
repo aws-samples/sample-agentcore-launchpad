@@ -35,6 +35,7 @@ from app.models.assistant import AssistantConversation, EvaluationAssetOperation
 from app.models.greenlight import GreenlightConversation
 from app.models.lambda_tools import McpServerState
 from app.models.ledger import Agent, Job, PolicyChange
+from app.models.skill_path import SkillEdit
 from app.models.system_update import PREPARING as SYSTEM_UPDATE_PREPARING
 from app.models.system_update import SystemUpdate
 from app.optimization.models import Experiment, RuntimeCanary
@@ -79,6 +80,8 @@ CODING_TURN = "coding_turn"
 GREENLIGHT_DELETION = "greenlight_deletion"
 # the rollback or Cedar scaffold of an MCP server (`mcp_servers.operation`)
 MCP_OPERATION = "mcp_operation"
+# the files of a Skill being written (`skill_edits`): an agent cannot be saved with it
+SKILL_EDIT = "skill_edit"
 # `live` of an agent being moved by a sign-off or a rollback. Only the process that does it
 # knows (`dlc.releases.running_moves`), so the script does not list it, the console does
 RELEASE_MOVE = "release_move"
@@ -88,6 +91,7 @@ RELEASE_MOVE = "release_move"
 # to a reason instead. Drift-guarded: tests/test_inflight.py parses main.py.
 STARTUP_HOOKS: dict[str, tuple[str, ...] | str] = {
     "clear_stale_turn_claims": (ASSISTANT_TURN, ASSISTANT_PREPARATION),
+    "skill_edits.forget_unfinished": (SKILL_EDIT,),
     "resume_pending_jobs": (JOB,),
     "migrate_preset_timeouts": (
         "queues a preset repair job (a Job row, resumed like any other) for a preset still "
@@ -359,6 +363,11 @@ def collect_inflight(
         add(ASSISTANT_PREPARATION, r.id, r.workspace_id, "preparing",
             f"architect conversation {r.title} — preparation claim cleared, retry it",
             r.updated_at, CLEARED_RETRY, "clear_stale_turn_claims")
+
+    for r in reader.rows(SkillEdit, ["id", "workspace_id", "prefix", "created_at"]):
+        add(SKILL_EDIT, r.id, r.workspace_id, "writing",
+            f"files of {r.prefix} — some may be missing after a restart, save the Skill again",
+            r.created_at, FAILS_INTERRUPTED, "skill_edits.forget_unfinished")
 
     for r in reader.rows(SystemUpdate, ["id", "kind", "target_sha", "status", "updated_at"],
                          lambda m: m.status == SYSTEM_UPDATE_PREPARING):

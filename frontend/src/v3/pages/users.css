@@ -3,6 +3,7 @@
 @media (max-width: 1180px) { .v3 .v3-usr-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .v3 .v3-usr-muted { color: var(--v3-text-3); }
 .v3 .v3-usr-soon { color: var(--v3-wait); }
+.v3 .v3-usr-renews { display: block; }
 .v3 .v3-usr-trend { display: flex; gap: 6px; align-items: flex-end; height: 120px; }
 .v3 .v3-usr-trend .col { flex: 1; display: grid; grid-template-rows: auto 1fr auto; height: 100%; gap: 4px; text-align: center; min-width: 0; }
 .v3 .v3-usr-trend .n { font-family: var(--v3-mono); font-size: 11px; color: var(--v3-text-2); min-height: 14px; }
