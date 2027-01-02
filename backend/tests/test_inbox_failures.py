@@ -5,6 +5,7 @@ says when its failure still needs someone: a deploy while the agent is `failed`,
 types while the newest run about the same thing is the failed one.
 """
 
+import ast
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -430,6 +431,23 @@ SHARED = {
 ELSEWHERE = {"project_purge", "agent_eni_release"}  # the tests below
 
 
+def _job_types(source: str) -> set[str]:
+    """The types a module queues: written into `Job(type=…)`, or its `…JOB_TYPE` constants."""
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "Job"]
+    given = [word.value for call in calls for word in call.keywords if word.arg == "type"]
+    found = {value.value for value in given if isinstance(value, ast.Constant)}
+    if len(found) < len(given):  # a name
+        found |= set(re.findall(r'^\w*JOB_TYPE = "(\w+)"', source, re.M))
+    return found
+
+
+def test_a_job_type_is_found_however_it_is_written():
+    assert _job_types('Job(workspace_id=w, type="a")') == {"a"}
+    assert _job_types('JOB_TYPE = "b"\ndb.add(Job(type=JOB_TYPE, payload={}))') == {"b"}
+    assert _job_types('JOB_TYPE = "b"\nselect(Job).where(Job.type == JOB_TYPE)') == set()
+
+
 def test_every_job_type_says_whose_work_it_is():
     """A type missing here is listed whatever becomes of the project: nothing is hidden by
     default. Say which it is, and hide it only if it is the project's own."""
@@ -438,10 +456,7 @@ def test_every_job_type_says_whose_work_it_is():
     for path in app_dir.rglob("*.py"):
         if "skill_lab" in path.parts:
             continue  # its jobs are rows of their own table
-        text = path.read_text(encoding="utf-8")
-        if re.search(r"(?<![A-Za-z])Job\(", text):
-            declared |= set(re.findall(r'^\w*JOB_TYPE = "(\w+)"', text, re.M))
-            declared |= set(re.findall(r'^\s+type="(\w+)",$', text, re.M)) & {"deploy_agent"}
+        declared |= _job_types(path.read_text(encoding="utf-8"))
     assert declared == OWN | SHARED | ELSEWHERE
     # a deploy and a release are read from their own rows, by the agent's / release's project
     assert set(inbox_failures._PROJECT_JOBS) == OWN - {"deploy_agent", "promotion_execute"}
@@ -461,6 +476,21 @@ def test_work_of_the_workspace_is_listed_whatever_becomes_of_the_project(client,
         assert (entry["type"], entry["project"]) == (type_, None), status
     _job(type_, payload, "succeeded", error=None)  # started from another project
     assert "jobs_failed" not in _items(client)
+
+
+def test_a_registry_sync_and_the_coding_runtime_do_not_settle_each_other(client):
+    def failed() -> list[str]:
+        item = _items(client).get("jobs_failed", {"entries": []})
+        return sorted(entry["type"] for entry in item["entries"])
+
+    _job("registry_sync_defaults", {}, age=5)
+    _job("coding_runtime_install", {}, age=5)
+    assert failed() == ["coding_runtime_install", "registry_sync_defaults"]
+    _job("registry_sync_defaults", {}, "succeeded", age=3, error=None)
+    assert failed() == ["coding_runtime_install"]
+    _job("registry_sync_defaults", {}, age=2)
+    _job("coding_runtime_install", {}, "succeeded", age=1, error=None)
+    assert failed() == ["registry_sync_defaults"]
 
 
 def test_a_preset_that_failed_to_uninstall_is_listed_whatever_the_row_names(client):
