@@ -27,6 +27,7 @@ import {
   Tag,
   type TagTone,
 } from "../ui";
+import { agentStatusLabel, jobStatusLabel } from "./agents/statusLabel";
 import { TierTag } from "./workspaces/tags";
 
 /**
@@ -100,7 +101,8 @@ function CompareView() {
     {
       key: "status",
       title: t("v2.environments.colStatus"),
-      render: (row) => (row.agent ? row.agent.status : <span className="v2-muted">—</span>),
+      className: "nowrap",
+      render: (row) => (row.agent ? agentStatusLabel(row.agent.status, t) : <span className="v2-muted">—</span>),
     },
     {
       key: "version",
@@ -121,7 +123,7 @@ function CompareView() {
         row.agent?.last_deploy ? (
           <>
             {fmtTime(row.agent.last_deploy.started_at)}
-            <span className="sub">{row.agent.last_deploy.status}</span>
+            <span className="sub">{jobStatusLabel(row.agent.last_deploy.status, t)}</span>
           </>
         ) : (
           <span className="v2-muted">{t("v2.environments.notDeployed")}</span>

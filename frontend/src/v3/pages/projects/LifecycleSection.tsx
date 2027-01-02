@@ -6,6 +6,7 @@ import { ApiErrorDetail } from "../../../components/ApiErrorDetail";
 import { ErrorCallout } from "../../../components/ErrorCallout";
 import { type PurgePlan, projectLifecycleApi } from "../../../lib/api/project-lifecycle";
 import { type ProjectDetail, projectsApi } from "../../../lib/api/projects";
+import { jobStatusLabel } from "../../../v2/pages/agents/statusLabel";
 import { useFailure } from "../../failure";
 import { useLoad, useToast } from "../../hooks";
 import { Btn, Chip, Confirm, Notice, Panel, Skeleton } from "../../ui";
@@ -145,7 +146,7 @@ export function LifecycleSection({ project, onChanged }: { project: ProjectDetai
 
         {job && (
           <small className="v3-hint" data-testid="project-lifecycle-job">
-            {t("v3.projects.lifecycle.job", { id: job.id, status: job.status, stage: job.stage ?? "—" })}
+            {t("v3.projects.lifecycle.job", { id: job.id, status: jobStatusLabel(job.status, t), stage: job.stage ?? "—" })}
             {job.error ? ` · ${job.error}` : ""}
           </small>
         )}

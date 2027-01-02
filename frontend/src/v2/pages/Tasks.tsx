@@ -22,7 +22,7 @@ const TAB_DESC: Record<TasksTab, string> = {
 /**
  * 评估任务 — every evaluation, by how it runs: once (batch evaluation runs) or
  * continuously (online evaluation configs, the former 在线评估 page). Three list tabs:
- * 按 Agent (the default, no param — each agent's scores across its evaluations),
+ * 按智能体 (the default, no param — each agent's scores across its evaluations),
  * 一次性评估 (`tab=runs`; the pre-merge `tab=all` reads the same) and 持续评估
  * (`tab=online`, every online config). Sub-pages are `?view=` states:
  * - `new`: a strategy switch over two forms — the 2-step run wizard (`from=run:<id>` to

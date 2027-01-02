@@ -4,6 +4,10 @@ import type { TFunction } from "i18next";
 export const agentStatusLabel = (status: string, t: TFunction): string =>
   t(`v2.agents.list.status.${status}`, { defaultValue: status });
 
+/** A job's or a deployment's status (queued, running, succeeded, failed); a value not known here stays as it is. */
+export const jobStatusLabel = (status: string, t: TFunction): string =>
+  t(`v2.workspaces.jobStatus.${status}`, { defaultValue: status });
+
 const AWS_STATUS: Record<string, string> = {
   READY: "ready",
   CREATING: "deploying",

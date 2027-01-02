@@ -121,7 +121,7 @@ export function SessionView({
   const canChat = !!tr?.available && tr.agent_id != null && tr.source === "chat";
   const online = detail?.online_scores;
   const showOnline = online != null && (online.total > 0 || online.configs_exist);
-  const agentName = tr?.agent_name ?? detail?.summary.agent ?? "Agent";
+  const agentName = tr?.agent_name ?? detail?.summary.agent ?? t("v2.tasks.colAgent");
   const s = detail?.summary;
   // on-demand scoring (evaluator picker, confirm, results) stays in the full view
   const scoreHref = `/v2/observability?tab=sessions&view=session&id=${encodeURIComponent(sessionId)}${range !== "24h" ? `&range=${range}` : ""}&full=1`;

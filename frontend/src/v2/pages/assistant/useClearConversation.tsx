@@ -17,6 +17,7 @@ import {
 import { api, type AssistantConversationFootprint, type AssistantPurgeJobState } from "../../../lib/api";
 import { useV2Toast } from "../../hooks";
 import { Alert, Button, Confirm, Modal } from "../../ui";
+import { agentStatusLabel } from "../agents/statusLabel";
 import { useApiMessage } from "./common";
 
 /**
@@ -173,7 +174,7 @@ export function useClearConversation(onCleared: (id: string) => void) {
             <div>{t("assistantPage.clear.intro", { turns: fp.turns, proposals: fp.proposals })}</div>
             {fp.agents.length > 0 && (
               <div>
-                {t("assistantPage.clear.agents", { list: clearAgentList(fp, methodLabel) })}
+                {t("assistantPage.clear.agents", { list: clearAgentList(fp, methodLabel, (s) => agentStatusLabel(s, t)) })}
               </div>
             )}
             {fp.canaries.length > 0 && (

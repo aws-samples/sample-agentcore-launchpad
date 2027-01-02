@@ -144,7 +144,7 @@ export function V3NetworkProfiles() {
                     </td>
                     <td className="mono" style={{ whiteSpace: "nowrap" }}>{p.vpc_id || "—"}</td>
                     <td>{p.subnet_ids.length}{azs.length ? ` · ${azs.join(", ")}` : ""}</td>
-                    <td>{t(`v3.network.purpose.${p.purpose}`)}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{t(`v3.network.purpose.${p.purpose}`)}</td>
                     <td>
                       <Chip s={STATUS_SIGNAL[p.status] ?? "off"}>{t(`v3.network.status.${p.status}`, { defaultValue: p.status })}</Chip>
                       {counts.block + counts.warn > 0 && <small> {t("v3.network.counts", { block: counts.block, warn: counts.warn })}</small>}

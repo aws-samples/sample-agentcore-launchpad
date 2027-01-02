@@ -10,7 +10,7 @@ export type NewStrategy = "history" | "continuous";
 
 const TASKS_PATH = "/v2/eval/tasks";
 
-/** The list tab: none → 按 Agent; `runs` (and the pre-merge `all`, still in old links and
+/** The list tab: none → 按智能体; `runs` (and the pre-merge `all`, still in old links and
  *  saved Back state) → 一次性评估; `online` → 持续评估. */
 export function parseTasksTab(params: URLSearchParams): TasksTab {
   const tab = params.get("tab");
@@ -18,7 +18,7 @@ export function parseTasksTab(params: URLSearchParams): TasksTab {
   return tab === "runs" || tab === "all" ? "runs" : "agents";
 }
 
-/** The search params a tab writes (按 Agent is the bare page). */
+/** The search params a tab writes (按智能体 is the bare page). */
 export function tasksTabParams(tab: TasksTab): Record<string, string> {
   return tab === "agents" ? {} : { tab };
 }

@@ -1,19 +1,20 @@
-/** The agent pages and the shell around every page: one Chinese word for an agent, one word per status. */
-import { readFileSync } from "node:fs";
-
+/** One word per agent status, on every page that shows one. (What an agent is called: `locales/wording.test.ts`.) */
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
-import { api, type AgentInfo, type AssistantApproval, type AssistantEvalOperation } from "../../../lib/api";
-import type { DeployedAgent } from "../../../lib/assistant";
+import {
+  api, type AgentInfo, type AssistantApproval, type AssistantConversationFootprint, type AssistantEvalOperation, environmentApi,
+  type EnvironmentComparison,
+} from "../../../lib/api";
+import { clearAgentList, type DeployedAgent } from "../../../lib/assistant";
 import { mount, stubDom } from "../../../lib/mount-for-tests";
-import zh from "../../../locales/zh-CN/common.json";
-import { V2_NAV } from "../../nav";
 import { V2Agents } from "../Agents";
 import { NextStepsCard } from "../assistant/NextSteps";
 import { Outcome } from "../assistant/Proposal";
 import { RecentAgents } from "../home/RecentAgents";
+import { V3Environments } from "../../../v3/pages/Environments";
+import { agentStatusLabel } from "./statusLabel";
 
 vi.mock("../../../auth/auth-context", async (original) => ({
   ...(await original<object>()), useAuth: () => ({ isAdmin: true, can: () => true }),
@@ -24,93 +25,6 @@ vi.mock("../../../workspace/workspace-context", async (original) => ({
 vi.mock("../../../workspace/project-context", async (original) => ({
   ...(await original<object>()), useProject: () => ({ current: null, projects: [] }),
 }));
-
-/** "Agent" for an agent — not in a product name, a path, a package or an identifier. */
-const WORD =
-  /(?<![\w./@-])(?!(?<=Strands |Greenlight for )Agents\b)[Aa]gents?(?!\w| (?:SDK|IDE|Context|Insights|Registry|OAuth)|-(?:to-|DLC))/;
-const GAP = /智能体 [\u4e00-\u9fff]|[\u4e00-\u9fff] 智能体/;
-
-const copy = new Map<string, string>();
-(function walk(node: object, at: string) {
-  for (const [key, value] of Object.entries(node)) {
-    if (typeof value === "string") copy.set(at + key, value);
-    else walk(value as object, `${at}${key}.`);
-  }
-})(zh, "");
-
-/** Copy whose keys the pages put together, or get from the server. */
-const WHOLE = new RegExp(`^(${[
-  "v2\\.(agents|nav|palette|onboard|connections|myConnections|registry\\.demo|workspaces\\.tierHint)", "v3\\.(nav|create)",
-  "delegation|templates|strandsBuilder|studioRetired|inboundAuth|agentTools|glossary|apiErrors",
-].join("|")})\\.`);
-
-const SOURCES = import.meta.glob<string>(
-  [
-    "./*.{ts,tsx}", "../Agents.tsx", "../../../lib/agent-admin/*.ts", "../../../workspace/useProdLock.ts",
-    "../../../lib/{agent-spec,agent-tools-text,delegation,identity-ui,inbound-auth,storage-mounts}.ts",
-    "../../{CommandPalette,V2Shell}.tsx", "../../nav.ts", "../{Connections,MyConnections}.tsx", "../connections/*.{ts,tsx}", "../registry/A2ADemo.tsx",
-    "../../../v3/{CommandPalette,Shell}.tsx", "../../../v3/nav.ts", "../../../v3/pages/Create.tsx", "../../../v3/pages/create/*.{ts,tsx}", "!**/*.test.*",
-  ],
-  { query: "?raw", import: "default", eager: true },
-);
-
-/** The keys a source names: whole ones, and every key under the start of a template (`a.b.${x}`). */
-function keysIn(source: string): string[] {
-  const named = [...source.matchAll(/["'`]([A-Za-z]\w*(?:\.\w+)+)["'`]/g)].map((m) => m[1]).filter((key) => copy.has(key));
-  const starts = [...source.matchAll(/`([A-Za-z]\w*\.(?:\w+\.)*)\$\{/g)].map((m) => m[1]);
-  return [...named, ...[...copy.keys()].filter((key) => starts.some((start) => key.startsWith(start)))];
-}
-
-describe("the Chinese copy of the agent pages and the shell", () => {
-  const keys = new Set([
-    ...Object.values(SOURCES).flatMap(keysIn),
-    ...[...copy.keys()].filter((key) => WHOLE.test(key)),
-  ]);
-
-  it("is found", () => {
-    expect(Object.keys(SOURCES).length).toBeGreaterThan(40);
-    for (const key of [
-      "v2.agents.new", "create.configure.byocModelsHint", "identity.mode.as_agent", "network.sub", "storage.mount.noteByo",
-      "v2.contextLayer.wizard.noteStrands", "apiErrors.agent.not_found", "apiErrors.promotion.v1_retired",
-      "v2.nav.groupBuild", "v2.palette.placeholder", "v2.workspaces.tierHint.prod", "v2.myConnections.empty", "registry.a2aDemo.noHits", "v3.create.wayIdeSub",
-    ]) expect(keys, key).toContain(key);
-  });
-
-  it("calls an agent 智能体, without a space next to Chinese", () => {
-    // the glossary entry also gives the English word, to look it up by
-    expect(copy.get("glossary.name.agent")).toBe("智能体（Agent）");
-    const wrong = [...keys].filter((key) => key !== "glossary.name.agent" && (WORD.test(copy.get(key)!) || GAP.test(copy.get(key)!)));
-    expect(wrong.map((key) => `${key}: ${copy.get(key)}`)).toEqual([]);
-  });
-
-  it("calls the management page and the card of an agent the same on every page of V2 and V3", () => {
-    const everywhere = import.meta.glob<string>(["../../**/*.{ts,tsx}", "../../../v3/**/*.{ts,tsx}", "!**/*.test.*"], { query: "?raw", import: "default", eager: true });
-    const used = [...new Set(Object.values(everywhere).flatMap(keysIn))].map((key) => `${key}: ${copy.get(key)}`);
-    expect(used.filter((line) => /智能体(管理|名片)/.test(line)).length).toBeGreaterThan(10);
-    expect(used.filter((line) => /agent ?(管理|名片)/i.test(line))).toEqual([]);
-  });
-
-  it("names a menu group the same where another page does", () => {
-    const { categories, sections } = JSON.parse(readFileSync(new URL("../../../../../backend/app/data/video_sections.json", import.meta.url), "utf8")) as {
-      categories: { id: string; title: Record<string, string> }[];
-      sections: { id: string; title: Record<string, string> }[];
-    };
-    for (const lng of ["en", "zh-CN"]) {
-      const t = i18n.getFixedT(lng);
-      expect(categories.map(({ id, title }) => [id, title[lng]])).toEqual(V2_NAV.map((group) => [group.key, t(group.labelKey)]));
-    }
-    expect(sections.filter(({ title }) => WORD.test(title["zh-CN"]))).toEqual([]);
-    expect(copy.get("v3.greenlight.eyebrow")).toBe(`${copy.get("v2.nav.groupRun")} · Greenlight`);
-  });
-
-  it("tells an agent from a product name", () => {
-    for (const bad of ["新建 Agent", "子 Agent（内置）", "Claude Agent SDK Agent", "Strands Agent", "3 个 agents"]) expect(bad).toMatch(WORD);
-    for (const good of [
-      "Claude Agent SDK", "AgentCore Runtime", "Agent IDE", "Agent Context", "Agent-to-Agent 协议", "Agent-DLC", "Agent OAuth 客户端",
-      "AWS Greenlight for Agents", "Strands Agents", ".claude/agents", "strands-agents-tools", "agentic",
-    ]) expect(good).not.toMatch(WORD);
-  });
-});
 
 describe("an agent's status", () => {
   let page: ReturnType<typeof mount>;
@@ -167,7 +81,39 @@ describe("an agent's status", () => {
     expect(await says({ agentStatus: "deploying", jobStatus: "running" }, "en")).toContain("(Deploying)");
     expect(await says({ agentStatus: "deploying", jobStatus: "running" }, "zh-CN")).toContain("（部署中）");
     expect(await says({ agentStatus: "something_new" }, "zh-CN")).toContain("（something_new）");
-    expect(await says({ jobStatus: "queued" }, "en")).toContain("(queued)");
+    // no agent yet: the deployment's own status
+    expect(await says({ jobStatus: "queued" }, "en")).toContain("(Queued)");
+    expect(await says({ jobStatus: "queued" }, "zh-CN")).toContain("（排队中）");
+    expect(await says({ jobStatus: "something_new" }, "en")).toContain("(something_new)");
+  });
+
+  it("is in words on the architect's deployment and in what clearing a conversation deletes", async () => {
+    for (const [lng, job, agent] of [["en", "Succeeded", "Running"], ["zh-CN", "成功", "运行中"]]) {
+      await i18n.changeLanguage(lng);
+      const approval = { agent_name: "lab", agent_status: "active", job_id: "j1", job_status: "succeeded" } as unknown as AssistantApproval;
+      await page.render(<MemoryRouter><Outcome revision={1} approval={approval} job={null} agent={null} /></MemoryRouter>);
+      expect(page.text()).toContain(`j1${job}`);
+      expect(page.text()).not.toMatch(/SUCCEEDED|ACTIVE/);
+      const footprint = { agents: [{ name: "lab", method: "harness", status: "active" }] } as unknown as AssistantConversationFootprint;
+      expect(clearAgentList(footprint, () => "Harness", (status) => agentStatusLabel(status, i18n.t))).toBe(`lab (Harness · ${agent})`);
+    }
+  });
+
+  it("is in words on V3's environments", async () => {
+    vi.spyOn(api, "listAgents").mockResolvedValue({ agents: [] } as unknown as Awaited<ReturnType<typeof api.listAgents>>);
+    const at = (id: string, status: string, deploy: string) => ({
+      workspace: { id, name: id, tier: "dev", region: "us-west-2", status: "READY" }, current: false, present: true, vs_reference: "same",
+      agent: { id, status, method: "harness", version: "1", spec_digest: "abc", image_digest: null, last_deploy: { status: deploy, started_at: null, ended_at: null, image_digest: null }, updated_at: null },
+    });
+    vi.spyOn(environmentApi, "compare").mockResolvedValue({
+      agent: "lab", reference_workspace: null, summary: { present: 2, distinct_spec_digests: 1, aligned: true },
+      environments: [at("one", "active", "succeeded"), at("two", "something_new", "failed")],
+    } as unknown as EnvironmentComparison);
+    for (const [lng, running, done, failed] of [["en", "Running", "Succeeded", "Failed"], ["zh-CN", "运行中", "成功", "失败"]]) {
+      await i18n.changeLanguage(lng);
+      await page.render(<MemoryRouter key={++opened} initialEntries={["/v3/environments?agent=lab"]}><V3Environments /></MemoryRouter>);
+      for (const text of [running, `${done} · `, "something_new", `${failed} · `]) expect(page.text()).toContain(text);
+    }
   });
 
   it("has the list's words for a status, not the stored value", async () => {
