@@ -13,6 +13,29 @@ PLATFORM_UI_PORT="${PLATFORM_UI_PORT:-5173}"
 UI_HOST="${LAUNCHPAD_HOST:-127.0.0.1}"
 API_HOST="${LAUNCHPAD_API_HOST:-127.0.0.1}"
 
+# The same refusal as ./start.py: no console without a password on a reachable address.
+(cd "$ROOT/backend" && uv run python - "$ROOT" "$UI_HOST" "$API_HOST" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import start
+
+try:
+    start._check_console_is_protected(sys.argv[2:])
+except start.LaunchError as exc:
+    sys.exit(f"Error: {exc}")
+PY
+)
+
+# The frontend forwards /api to the backend started here, also on another port or address.
+case "$API_HOST" in
+  0.0.0.0) API_TARGET=127.0.0.1 ;;
+  ::) API_TARGET="[::1]" ;;
+  *:*) API_TARGET="[$API_HOST]" ;;
+  *) API_TARGET="$API_HOST" ;;
+esac
+export LAUNCHPAD_API="${LAUNCHPAD_API:-http://$API_TARGET:$PLATFORM_API_PORT}"
+
 cleanup() { kill 0 2>/dev/null || true; }
 trap cleanup EXIT
 

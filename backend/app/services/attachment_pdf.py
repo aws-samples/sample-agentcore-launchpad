@@ -14,6 +14,7 @@ from app.schemas.attachments import MAX_FILE_BYTES, MAX_PDF_PAGES, MAX_TEXT_CHAR
 
 def inspect_pdf(data: bytes, *, extract: bool) -> dict:
     from pypdf import PdfReader
+    from pypdf.generic import NullObject
 
     reader = PdfReader(BytesIO(data))
     if reader.is_encrypted:
@@ -27,6 +28,13 @@ def inspect_pdf(data: bytes, *, extract: bool) -> dict:
     for page in reader.pages:
         text = (page.extract_text() or "").strip()
         contents = page.get_contents()
+        if not text:
+            # pypdf 7 answers "no text" for page content it cannot read, where 6 raised.
+            # Such a page must fail the file, not go missing from it.
+            if contents is not None:
+                _ = contents.operations  # parses the content; raises on a damaged one
+            elif "/Contents" in page and not isinstance(page["/Contents"], NullObject | None):
+                return {"error": "pdf_unreadable"}
         # A genuinely blank page is harmless. A page with drawing operations but
         # no readable text requires native PDF support (scans/vector diagrams).
         if not text and contents and contents.get_data().strip():

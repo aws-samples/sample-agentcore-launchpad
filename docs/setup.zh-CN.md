@@ -92,7 +92,7 @@ ssh -L 5173:127.0.0.1:5173 <user>@<dev-host>
 ```
 
 `LAUNCHPAD_HOST`（前端）和 `LAUNCHPAD_API_HOST`（后端）可以改为监听其他地址。只应在可信网络中设置：此时前端是 Vite
-开发服务器，它不适合直接暴露在网络上。
+开发服务器，它不适合直接暴露在网络上。没有配置 `auth_password` 时，两个启动方式都会拒绝监听这样的地址。
 
 本文档中提到的每一个配置项，都既可以写成 `config/launchpad.yaml` 里的 key，也可以
 写成同名大写加 `LAUNCHPAD_` 前缀的进程环境变量（`database_url` →
