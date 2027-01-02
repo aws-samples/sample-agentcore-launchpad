@@ -49,9 +49,10 @@ def _log(job: Job, message: str, level: str = "info") -> None:
     job.log = (job.log + "\n" + line) if job.log else line
 
 
-def queue(db: Session, workspace_id: str, actor: str | None = None) -> tuple[Job, bool]:
+def queue(db: Session, workspace_id: str, principal: str | None = None) -> tuple[Job, bool]:
     """The workspace's active sync for the current project, or a new queued one
-    (committed). Returns ``(job, created)``; the caller starts a created job."""
+    (committed). Returns ``(job, created)``; the caller starts a created job. ``principal``
+    (`assistant/principal.py`): for whom it changes a Skill that agents use."""
     project_id = current_project()
     with _QUEUE_LOCK:
         with project_context(None):
@@ -64,7 +65,7 @@ def queue(db: Session, workspace_id: str, actor: str | None = None) -> tuple[Job
             return active, False
         job = Job(workspace_id=workspace_id, type=JOB_TYPE, status="queued",
                   project_id=project_id,
-                  payload={"workspace_id": workspace_id, "actor": actor, "results": []})
+                  payload={"workspace_id": workspace_id, "principal": principal, "results": []})
         db.add(job)
         db.commit()
         db.refresh(job)
@@ -75,6 +76,7 @@ def execute(job_id: str, workspace_factory: Callable[[str | None], Any] | None =
             on_done: Callable[[str], None] | None = None) -> None:
     """Run (or re-run, on resume) one sync inside the job's project; never raises."""
     from app.services import registry_console
+    from app.services.skill_edits import Editor
     from app.services.workspace import context_for_workspace
 
     db = SessionLocal()
@@ -99,12 +101,16 @@ def execute(job_id: str, workspace_factory: Callable[[str | None], Any] | None =
                 payload = dict(row.payload or {})
                 payload["results"] = [*payload.get("results", []), result]
                 row.payload = payload  # reassigned: in-place JSON edits are not tracked
-                _log(row, f"{result['type']} {result['name']}: "
-                          f"{'created' if result['created'] else 'refreshed'}")
+                _log(row, f"{result['type']} {result['name']}: " + (
+                    f"left as it is ({result['reason']})" if result.get("skipped")
+                    else "created" if result["created"] else "refreshed"))
                 db.commit()
 
             try:
-                registry_console.ensure_default_records(workspace, on_result=record)
+                # asked when it runs, also after a restart: they may have lost the permission
+                editor = Editor.of_principal(db, job.payload.get("principal"), workspace_id)
+                registry_console.ensure_default_records(
+                    workspace, on_result=record, editor=editor)
             except Exception as exc:  # noqa: BLE001 — the job carries the failure
                 db.rollback()
                 logger.warning("%s %s failed", JOB_TYPE, job_id, exc_info=True)

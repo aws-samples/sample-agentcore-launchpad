@@ -466,7 +466,7 @@ class TestProjectOwnedSkillRecords:
                   "status": "DRAFT"}
         calls: list[tuple[str, str]] = []
         monkeypatch.setattr(registry_router.console, "register_skill",
-                            lambda ctx, name, desc, md: dict(record))
+                            lambda ctx, name, desc, md, editor: dict(record))
         monkeypatch.setattr(registry_router.console, "console_action",
                             lambda ctx, rid, action, is_admin: calls.append((rid, action)))
         monkeypatch.setattr(registry_router.console, "console_get",

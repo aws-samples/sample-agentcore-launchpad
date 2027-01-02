@@ -33,3 +33,15 @@ class SkillPath(ProjectOwned, Base):
     prefix: Mapped[str] = mapped_column(String(512), index=True)  # `skills/<name>/`, no bucket
     source: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class SkillEdit(Base):
+    """A change of a Skill's files that is going on (`services/skill_edits.py`). While it is
+    there, no agent is saved with that Skill. It is gone once the files are written."""
+
+    __tablename__ = "skill_edits"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    prefix: Mapped[str] = mapped_column(String(512), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

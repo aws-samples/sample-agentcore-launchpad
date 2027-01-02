@@ -16,8 +16,10 @@ import app.services.registry_console as console_mod
 from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.models.ledger import Agent
+from app.routers.auth import Identity
 from app.services import aws_clients
 from app.services.agentcore import registry as reg
+from app.services.skill_edits import Editor
 
 from .conftest import client_error, ws_ctx
 
@@ -212,7 +214,8 @@ def test_skill_files_stay_while_a_live_agent_mounts_them(cloud):
     ])
     db.commit()
     db.close()
-    out = console_mod.console_delete(WS, RID)
+    admin = Editor(Identity("admin", "admin"))  # may deploy the agent, so may delete
+    out = console_mod.console_delete(WS, RID, editor=admin)
     assert out["files"]["status"] == "kept_in_use"
     assert out["files"]["agents"] == ["mounts-it"]
     assert s3.deleted == []
@@ -247,7 +250,7 @@ def test_non_skill_records_report_no_file_cleanup(cloud):
 
 def test_delete_route_returns_the_file_outcome(client, monkeypatch):
     monkeypatch.setattr(registry_router.console, "console_delete",
-                        lambda _ws, rid: {"files": {"status": "deleted", "prefix": "p"}})
+                        lambda _ws, rid, editor: {"files": {"status": "deleted", "prefix": "p"}})
     res = client.delete(f"/api/registry/records/{RID}")
     assert res.status_code == 200
     body = res.json()

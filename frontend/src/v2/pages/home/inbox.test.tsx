@@ -62,6 +62,19 @@ it("notes alone are not something to handle", () => {
   expect(out).toContain("没有要处理的事，下面只是提示");
 });
 
+it("accounts about to expire are one thing, the expired ones a note, each with its list", () => {
+  const out = html([
+    { key: "accounts_expiring", severity: "warn", count: 7, as_one: true, to: "/v2/users?status=expiring", sample: ["an.li", "bo.sun"] },
+    { key: "accounts_expired", severity: "info", count: 120, to: "/v2/users?status=expired", sample: [] },
+  ], 1);
+  expect(out).toContain("共 1 项");
+  expect(out).toContain("7 个账号将在 3 天内到期");
+  expect(out).toContain("最早到期：an.li、bo.sun");
+  expect(out).toContain('href="/v2/users?status=expiring"');
+  expect(out).toContain("120 个账号已过期");
+  expect(out).toContain('href="/v2/users?status=expired"');
+});
+
 it("a member sees nothing", () => {
   expect(html([{ key: "deploys_failed", severity: "action", count: 1, to: "/v2/agents", sample: [], entries: [entry] }], 1, false)).toBe("");
 });

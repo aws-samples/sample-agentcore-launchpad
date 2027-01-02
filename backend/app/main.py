@@ -105,7 +105,7 @@ from app.routers.tools import router as tools_router
 from app.routers.users import router as users_router
 from app.routers.videos import router as videos_router
 from app.routers.workspaces import router as workspaces_router
-from app.services import byoc_uploads
+from app.services import byoc_uploads, skill_edits
 from app.services.attachment_body import AttachmentBodyCap
 from app.services.governance import reconcile_policy_changes
 from app.services.mcp_servers import clear_interrupted_operations
@@ -338,6 +338,7 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     app.include_router(share_annotate_router)
     if resume_jobs:
         clear_stale_turn_claims()  # only a live request of THIS process can hold one
+        skill_edits.forget_unfinished()  # the same
         resume_greenlight_deletions()  # Memory events a restart left to delete
         resumed = resume_pending_jobs()
         if resumed:

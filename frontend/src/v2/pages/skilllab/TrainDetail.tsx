@@ -21,6 +21,7 @@ import {
   saveBlob,
   stepVerdict,
 } from "../../../lib/skillLab";
+import { skillLockReason } from "../../../lib/skill-lock";
 import { useV2Toast } from "../../hooks";
 import {
   Alert,
@@ -234,6 +235,7 @@ export function TrainDetail({ id }: { id: string }) {
   if (!job) return error ? <Alert tone="error">{error}</Alert> : <Spin />;
 
   const uploadSourced = job.skill_source?.kind === "upload";
+  const lock = skillLockReason(t, record);
   const publishable = job.status === "succeeded" && !uploadSourced && diff?.changed === true;
 
   const act = async () => {
@@ -459,7 +461,8 @@ export function TrainDetail({ id }: { id: string }) {
               <div className="v2-row" style={{ marginTop: 12 }}>
                 <Button
                   kind="primary"
-                  disabled={busy || !publishable}
+                  disabled={busy || !publishable || !!lock}
+                  title={lock}
                   onClick={() => {
                     setPublishError(null);
                     setPublishOpen(true);
@@ -468,6 +471,7 @@ export function TrainDetail({ id }: { id: string }) {
                 >
                   {t("skillLab.train.publish.action")}
                 </Button>
+                {publishable && lock && <span className="v2-muted" data-testid="skill-lock">{lock}</span>}
                 {!publishable && <span className="v2-muted">{t("skillLab.train.publish.noChange")}</span>}
               </div>
             </>

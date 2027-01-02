@@ -428,7 +428,9 @@ export function V3Shell({ hosted }: { hosted?: "v2" | "classic" } = {}) {
     location.pathname === "/v2/agents" && new URLSearchParams(location.search).get("view") !== "new";
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const displayName = authRequired ? (username ?? "—") : "operator";
-  const failing = (agents.data?.agents ?? []).filter((a) => a.status === "failed").length;
+  // an archived project is read-only: the Command center counts none of its failures either
+  const archived = project.current != null && project.current.status !== "active";
+  const failing = archived ? 0 : (agents.data?.agents ?? []).filter((a) => a.status === "failed").length;
 
   return (
     <div className="v3 v3-shell" data-testid="v3-shell" data-rail-open={railOpen}>

@@ -13,6 +13,7 @@ from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.errors import AppError
 from app.main import create_app
 from app.models.ledger import Job, Workspace
+from app.models.projects import Project, ProjectWorkspace
 from app.services import users as users_service
 from tests.conftest import client_error, set_default_resources
 
@@ -345,3 +346,33 @@ def test_admin_uninstall_answers_202_and_is_refused_while_repos_run(admin, start
     assert ok.status_code == 202
     assert _job(ok.json()["job_id"]).type == install.UNINSTALL_JOB_TYPE
     assert started == [ok.json()["job_id"]]
+
+
+@pytest.mark.parametrize("verb", ["install", "uninstall"])
+def test_a_failed_runtime_stays_in_the_inbox_when_the_project_it_was_started_in_is_archived(
+    admin, started, monkeypatch, verb
+):
+    """There is one runtime per workspace: any other project can still retry it."""
+    monkeypatch.setattr(install, "running_repos", lambda db, wid: 0)
+    db = SessionLocal()
+    try:
+        set_default_resources(INSTALLED)
+        db.add(Project(id="pilot", name="Pilot", status="active"))
+        db.flush()
+        db.add(ProjectWorkspace(project_id="pilot", workspace_id=DEFAULT_WORKSPACE_ID))
+        db.commit()
+        pilot = {"X-Project": "pilot"}
+        asked = (admin.post("/api/coding/runtime/install", headers=pilot) if verb == "install"
+                 else admin.delete("/api/coding/runtime", headers=pilot))
+        assert asked.status_code == 202, asked.text
+        job = db.get(Job, asked.json()["job_id"])
+        assert job.project_id == "pilot"  # stamped, though the runtime is not pilot's
+        job.status, job.error = "failed", "RuntimeError: CodeBuild failed"
+        db.get(Project, "pilot").status = "archived"
+        db.commit()
+    finally:
+        db.close()
+    items = {i["key"]: i for i in admin.get("/api/inbox").json()["items"]}
+    (entry,) = items["jobs_failed"]["entries"]
+    assert (entry["type"], entry["project"]) == (f"coding_runtime_{verb}", None)
+    assert entry["to"] == "/v2/coding"

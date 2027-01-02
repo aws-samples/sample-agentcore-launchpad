@@ -22,12 +22,16 @@ owns the state:
   one. A newer queued or running run is a retry. A type added later whose runs name neither
   an agent nor a conversation counts run by run until :func:`_subject` knows it.
 
+An archived project is read-only, administrators included, so its own failed work and its
+releases cannot be handled: none of it is listed until the project is active again. Its failed
+purge is, and its leftover interfaces stay a note. Most job rows name a project because one was
+current when they were queued; only the types in ``_PROJECT_JOBS`` are that project's work.
+
 The caller answers administrators only (route policy ADMIN, a steward excluded): they reach
 every workspace and project named here.
 """
 
 import re
-from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
@@ -42,6 +46,7 @@ from app.models.projects import Project
 from app.schemas.agent import display_name_of
 from app.services import external_entry
 from app.services.project_purge import lifecycle
+from app.services.projects import STATUS_ACTIVE_PROJECT
 from app.services.promotion import STATUS_PENDING
 from app.services.promotion_exec import (
     STATUS_EXECUTING,
@@ -62,9 +67,17 @@ _JOB_PAGES = {
 _FALLBACK_PAGE = "/v2/fleet"
 _PROJECT_TYPES = ("project_provision", "project_isolate")
 _CODING_TYPES = ("coding_runtime_install", "coding_runtime_uninstall")
+# one per workspace, and the sync reads the workspace's shared Gateway into its one Registry:
+# whichever project starts the next run settles the last
+_WORKSPACE_TYPES = {**dict.fromkeys(_CODING_TYPES, "coding_runtime"),
+                    "registry_sync_defaults": "registry_sync_defaults"}
 _PURGE_TYPE = "project_purge"
 _ENI_TYPE = "agent_eni_release"
 _COST_TAGS_TYPE = "cost_tags_backfill"
+# The runs that are the work of the project their row names, and so wait with it while it is
+# archived. Every other type is the workspace's or the platform's whatever project it was
+# started from — one added later too, until it is named here: better listed than hidden.
+_PROJECT_JOBS = (*_PROJECT_TYPES, _COST_TAGS_TYPE, "purge_assistant_conversation")
 # a promotion that changed, or tried to change, its target
 _RAN = (STATUS_EXECUTING, STATUS_SUCCEEDED, STATUS_ROLLED_BACK, STATUS_FAILED)
 # answered by a row of their own, above
@@ -79,13 +92,6 @@ def _agent_name(agent: Agent) -> str:
     return display_name_of(agent.spec) or agent.name
 
 
-def _projects(db: Session, ids: Iterable[str | None]) -> dict[str, dict[str, str]]:
-    wanted = {i for i in ids if i}
-    names = {p.id: p.name for p in db.scalars(
-        select(Project).where(Project.id.in_(wanted or [""])))}
-    return {i: {"id": i, "name": names.get(i, i)} for i in wanted}
-
-
 def _entry(row_id: str, *, to: str, at: Any, reason: str | None, project_id: str | None,
            **extra: Any) -> dict[str, Any]:
     """One thing that is broken: what it is, why in a sentence, and the page to fix it on.
@@ -95,11 +101,22 @@ def _entry(row_id: str, *, to: str, at: Any, reason: str | None, project_id: str
             "project": project_id, **extra}
 
 
-def _named(db: Session, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    projects = _projects(db, (e["project"] for e in entries))
+def _named(
+    db: Session, entries: list[dict[str, Any]], *, read_only: bool = False
+) -> list[dict[str, Any]]:
+    """Newest first, each with its project's name; ``read_only`` keeps those of a project
+    that takes no change."""
+    projects = {p.id: p for p in db.scalars(select(Project).where(
+        Project.id.in_({e["project"] for e in entries if e["project"]})))}
+    out = []
     for entry in entries:
-        entry["project"] = projects.get(entry["project"])
-    return sorted(entries, key=lambda e: e["at"] or "", reverse=True)
+        pid = entry["project"]
+        project = projects.get(pid)
+        if project is not None and project.status != STATUS_ACTIVE_PROJECT and not read_only:
+            continue
+        entry["project"] = {"id": pid, "name": project.name if project else pid} if pid else None
+        out.append(entry)
+    return sorted(out, key=lambda e: e["at"] or "", reverse=True)
 
 
 def failed_deploys(db: Session, workspace_id: str) -> list[dict[str, Any]]:
@@ -187,14 +204,12 @@ def _failed_promotions(db: Session, workspace_id: str) -> list[dict[str, Any]]:
 def _subject(job: Job) -> tuple[Any, ...]:
     """What a run is about: two runs with the same subject settle each other."""
     payload = job.payload or {}
-    if job.type in _CODING_TYPES:
-        return ("coding_runtime",)
+    if job.type in _WORKSPACE_TYPES:
+        return (_WORKSPACE_TYPES[job.type],)
     if job.type == "storage_provision":
         return (job.type, payload.get("storage_id"))
     if job.type in (*_PROJECT_TYPES, _PURGE_TYPE):
         return (job.type, payload.get("project_id"))
-    if job.type == "registry_sync_defaults":
-        return (job.type, job.project_id)
     if job.type == _COST_TAGS_TYPE:
         scope = payload.get("scope") or {}
         return (job.type, scope.get("project_id"), tuple(sorted(scope.get("agent_ids") or ())))
@@ -223,12 +238,13 @@ def _still_failed(db: Session, job: Job) -> bool:
 def _job_entry(db: Session, job: Job) -> dict[str, Any]:
     payload = job.payload or {}
     to, name = _JOB_PAGES.get(job.type, _FALLBACK_PAGE), None
-    project_id = job.project_id
+    # None: the link opens in whatever project the reader is in
+    project_id = job.project_id if job.type in _PROJECT_JOBS else None
     if job.type in _PROJECT_TYPES:
         to = f"/v3/projects?id={quote(str(payload.get('project_id')))}"
     elif job.type == _PURGE_TYPE:
         # its settings hold the retry; an archived project cannot be switched to
-        project, project_id = db.get(Project, payload.get("project_id") or ""), None
+        project = db.get(Project, payload.get("project_id") or "")
         to, name = f"/v3/projects?id={quote(project.id)}&tab=settings", project.name
     elif job.type == "uninstall_system_agent":
         agent = db.get(Agent, payload.get("agent_id") or "")
@@ -272,4 +288,4 @@ def network_leftovers(db: Session, workspace_id: str) -> list[dict[str, Any]]:
             job.id, type=job.type, name=_agent_name(agent) if agent else agent_id,
             to="/v3/network", at=job.updated_at, reason=None, project_id=job.project_id,
             resources=re.findall(r"eni-[0-9a-f]+", job.error or "")))
-    return _named(db, out)
+    return _named(db, out, read_only=True)

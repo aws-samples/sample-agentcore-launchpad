@@ -8,6 +8,7 @@ import { WorkspaceLink } from "../../../components/WorkspaceLink";
 import { entryReasonsShort } from "../../../lib/external-entry";
 import { useLoad } from "../../hooks";
 import { Card, Spin, Tag, type TagTone } from "../../ui";
+import { sampleLine } from "./common";
 
 /**
  * T22 — the administrator's to-do list on the workbench.
@@ -16,7 +17,7 @@ import { Card, Spin, Tag, type TagTone } from "../../ui";
  * expire, workspaces that were never finished, failed jobs, promotions awaiting review,
  * agents nobody has evaluated. Every row is a link — an inbox whose items cannot be
  * acted on is just a wall of numbers — and failed work and releases to review are named one by one.
- * Notes (`info`) are listed but not in the count.
+ * Notes (`info`) are listed but not in the count, and an `as_one` item counts once.
  *
  * Renders nothing for a non-administrator (the endpoint is ADMIN) and nothing when the
  * inbox is empty, so a quiet workspace does not carry an empty card.
@@ -70,7 +71,7 @@ export function Inbox({ isAdmin, tick }: { isAdmin: boolean; tick: number }) {
         <div key={item.key} className="v2-inbox-item" data-testid={`v2-inbox-${item.key}`}>
           <Tag tone={TONE[item.severity]}>{t(`v2.inbox.severity.${item.severity}`)}</Tag>
           <span>{t(`v2.inbox.item.${item.key}`, { count: item.count })}</span>
-          {!item.entries?.length && item.sample.length > 0 && <span className="s">{item.sample.join(" · ")}</span>}
+          {!item.entries?.length && item.sample.length > 0 && <span className="s">{sampleLine(t, item)}</span>}
           {/* each entry below carries its own link; this one is for those not shown */}
           {(!item.entries?.length || item.entries.length > SHOWN) && (
             <Link to={item.to} style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>

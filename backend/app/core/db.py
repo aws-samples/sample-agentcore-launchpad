@@ -105,6 +105,8 @@ WORKSPACE_SCOPED_TABLES = (
     "project_images",
     # administrators' decisions about outside callers (models/external_entry.py)
     "external_entry_grants",
+    # a change of a Skill's files that is going on (models/skill_path.py)
+    "skill_edits",
 )
 
 # Project boundary (design §4). STRICT rows always belong to one project; SHARED rows
@@ -1601,6 +1603,7 @@ def _migrate_workspace_columns(bind) -> None:
         "external_entry_grants": (
             "ALTER TABLE external_entry_grants ADD COLUMN workspace_id VARCHAR(32)"
         ),
+        "skill_edits": "ALTER TABLE skill_edits ADD COLUMN workspace_id VARCHAR(32)",
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN workspace_id VARCHAR(32)",
         "lambda_tool_targets": (

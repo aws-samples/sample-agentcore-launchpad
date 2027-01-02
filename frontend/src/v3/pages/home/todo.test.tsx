@@ -256,6 +256,70 @@ describe("other work", () => {
   });
 });
 
+describe("accounts that expire", () => {
+  const soon = (count: number, names: string[]) =>
+    item("accounts_expiring", "warn", count, { as_one: true, to: "/v2/users?status=expiring", sample: names });
+  const expired = (count: number) => item("accounts_expired", "info", count, { to: "/v2/users?status=expired" });
+  const five = ["an.li", "bo.sun", "chen.wu", "dan.xu", "er.hu"];
+  const real = healthy({ inbox: read(inbox(soon(7, five), expired(120))) });
+
+  it("are one thing to handle, however many", () => {
+    const home = readHome(real);
+    expect([home.count, sum(real), title(real)]).toEqual([1, 1, "有 1 件事要处理"]);
+    const out = html(<TodoPanel home={home} onRetry={() => undefined} />);
+    expect(out).toContain('data-count="1"');
+    expect(out).toContain("7 个账号将在 3 天内到期");
+    expect(out).toContain("最早到期：an.li、bo.sun、chen.wu、dan.xu、er.hu");
+    expect(out).toContain('href="/v3/users?status=expiring"');
+    expect(out).not.toContain("120");
+  });
+
+  it("names them plainly when it names them all", () => {
+    const out = html(<TodoPanel home={readHome(healthy({ inbox: read(inbox(soon(1, ["an.li"]))) }))} onRetry={() => undefined} />);
+    expect(out).toContain("1 个账号将在 3 天内到期");
+    expect(out).toContain("an.li");
+    expect(out).not.toContain("最早到期");
+  });
+
+  it("already expired are a quiet line under the list, with their list", () => {
+    const out = html(<HomeNotes home={readHome(real)} />);
+    expect(out).toContain("120 个账号已过期");
+    expect(out).toContain('href="/v3/users?status=expired"');
+    expect(title(healthy({ inbox: read(inbox(expired(120))) }))).toBe("一切正常，没有要处理的事");
+  });
+
+  it("say the same in English, one or many", async () => {
+    await i18n.changeLanguage("en");
+    try {
+      const panel = (n: number, names: string[]) =>
+        html(<TodoPanel home={readHome(healthy({ inbox: read(inbox(soon(n, names))) }))} onRetry={() => undefined} />);
+      expect(title(real)).toBe("1 thing needs handling");
+      expect(panel(7, five)).toContain("7 accounts expire within 3 days");
+      expect(panel(7, five)).toContain("Soonest: an.li, bo.sun");
+      expect(panel(1, ["an.li"])).toContain("1 account expires within 3 days");
+      expect(html(<HomeNotes home={readHome(real)} />)).toContain("120 accounts have expired");
+      expect(html(<HomeNotes home={readHome(healthy({ inbox: read(inbox(expired(1))) }))} />)).toContain("1 account has expired");
+    } finally {
+      await i18n.changeLanguage("zh-CN");
+    }
+  });
+
+  it("registrations still count one by one", () => {
+    expect(readHome(healthy({ inbox: read(inbox(item("accounts_pending", "action", 3), soon(7, five))) })).count).toBe(4);
+  });
+});
+
+describe("an archived project", () => {
+  it("has nothing anyone can handle: its failed agents and releases are not on the list", () => {
+    const blocked = { state: { endpoint_mode: "live" }, pending: { decision: "pending", gate_report: { verdict: "BLOCKED" }, created_at: "2027-01-01" } } as unknown as ReleaseState;
+    const s = healthy({
+      agents: read([agent("b", "failed"), agent("x", "active")]), releases: read({ states: { x: blocked }, unavailable: 0, unchecked: 0 }),
+    });
+    expect(readHome(s).count).toBe(2);
+    expect(readHome({ ...s, readOnly: true }).todo).toEqual([]);
+  });
+});
+
 describe("notes and work in progress", () => {
   const s = healthy({
     agents: read([agent("c", "deploying", { display_name: "导购" }), agent("d", "deploying")]),

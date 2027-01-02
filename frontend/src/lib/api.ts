@@ -456,9 +456,20 @@ export interface RegistrySearchResult {
   truncated: boolean;
 }
 
+/** Agents use the files of a Skill that the caller may not deploy, so they may not change them. */
+export interface SkillContentLock {
+  /** the agents the caller sees */
+  agents: string[];
+  /** there are some they do not see */
+  others: boolean;
+  ask: "deployer" | "admin";
+}
+
 /** A Registry record as `GET /api/registry/records[/{id}]` projects it. */
 export interface RegistryRecordOut {
   system: RegistryRecordSystem | null;
+  /** null when the caller may change the files of this Skill, as far as the agents that use it go */
+  content_lock?: SkillContentLock | null;
   record_id: string;
   name: string;
   description: string;
@@ -4804,7 +4815,8 @@ export interface WorkspacePurgeResult {
 /* ── console accounts (admin user management) ──────────────────────────── */
 
 export type UserState = "pending" | "active" | "expired" | "disabled";
-export type UserStatusFilter = "all" | UserState;
+/** `expiring`: the accounts the home page says are about to expire */
+export type UserStatusFilter = "all" | UserState | "expiring";
 
 export interface ConsoleUser {
   id: string;
@@ -4815,6 +4827,8 @@ export interface ConsoleUser {
   state: UserState;
   expires_at: string | null;
   days_remaining: number | null;
+  /** active, and ends within the days the backend gives notice of (`users.EXPIRY_NOTICE_DAYS`) */
+  expires_soon?: boolean;
   /** null only on the built-in admin, which has no ledger row */
   created_at: string | null;
   last_login_at: string | null;
@@ -6361,6 +6375,8 @@ export interface InboxItem {
   key: string;
   severity: "action" | "warn" | "info";
   count: number;
+  /** one thing to handle, whatever number it names; otherwise each of `count` is one */
+  as_one?: boolean;
   to: string;
   sample: string[];
   /** failed work and releases to review, one by one */

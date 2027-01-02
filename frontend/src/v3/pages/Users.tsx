@@ -10,7 +10,7 @@ import { ErrorCallout } from "../../components/ErrorCallout";
 import { AGENT_PERMISSIONS, togglePermission, api, type ConsoleUser, type UserState } from "../../lib/api";
 import { isSteward } from "../../lib/api/steward";
 import { type ProjectUser, usersApi } from "../../lib/api/users";
-import { PAGE_SIZE, USER_STATES } from "../../v2/pages/users/common";
+import { PAGE_SIZE, renewsAtSignIn, USER_FILTERS } from "../../v2/pages/users/common";
 import { useWorkspace } from "../../workspace/workspace-context";
 import { ago } from "../format";
 import { useLoad } from "../hooks";
@@ -23,6 +23,7 @@ import { BulkAddDialog } from "./users/BulkAdd";
 import { isPlatformRole, listFilterFrom } from "./users/forms";
 import { GrantChip } from "./users/GrantChip";
 import { useRoleLabel, useStructure } from "./users/structure";
+import { V3Validity } from "./users/Validity";
 import { Select } from "../select";
 
 const STATE_SIGNAL: Record<UserState, Signal> = { pending: "wait", active: "ok", expired: "act", disabled: "off" };
@@ -39,21 +40,6 @@ function RoleChip({ role, builtin }: { role: ConsoleUser["role"]; builtin?: bool
     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
       <Chip s={role === "admin" ? "info" : role === "steward" ? "wait" : undefined}>{t(`v2.users.role.${role}`)}</Chip>
       {builtin && <Chip>{t("v3.users.builtin.chip")}</Chip>}
-    </span>
-  );
-}
-
-/** Expiry + days left; a pending account's window only starts on approval. */
-function Validity({ user }: { user: ConsoleUser }) {
-  const { t } = useTranslation();
-  if (!user.expires_at) {
-    return <span className="v3-usr-muted">{t(user.state === "pending" ? "usersPage.startsOnApproval" : "usersPage.neverExpires")}</span>;
-  }
-  const soon = user.state === "active" && (user.days_remaining ?? 0) <= 3;
-  return (
-    <span className={soon ? "v3-usr-soon" : undefined}>
-      {t("usersPage.daysRemaining", { count: user.days_remaining ?? 0 })}
-      <small className="v3-usr-muted"> · {user.expires_at.slice(0, 10)}</small>
     </span>
   );
 }
@@ -208,7 +194,7 @@ function UserList() {
           onChange={(v) => setParam("status", v === "all" ? null : v)}
           options={[
             { value: "all", label: t("v3.users.all") },
-            ...USER_STATES.map((v) => ({ value: v, label: t(`v2.users.state.${v}`), s: STATE_SIGNAL[v] })),
+            ...USER_FILTERS.map((v) => ({ value: v, label: t(`v2.users.state.${v}`), s: v === "expiring" ? "wait" as const : STATE_SIGNAL[v] })),
           ]}
         />
         <Select className="v3-select" style={{ width: "auto" }} value={filter.role ?? ""} aria-label={t("v3.users.filter.role")}
@@ -295,7 +281,7 @@ function UserList() {
                         </span>
                       )}
                     </td>
-                    <td><Validity user={u} /></td>
+                    <td><V3Validity user={u} /></td>
                     <td className="num" style={{ color: "var(--v3-text-3)" }}>
                       {ago(u.last_login_at)}
                       <small style={{ display: "block" }}>{t("v2.users.logins", { count: u.login_count })}</small>
@@ -479,7 +465,9 @@ function UserDetail({ username }: { username: string }) {
       <ErrorCallout error={actions.failed.error} onDismiss={actions.failed.clear} data-testid="v3-user-error" />
 
       {user.state === "pending" && <Notice s="wait">{t("v2.users.pendingAlert")}</Notice>}
-      {user.state === "expired" && <Notice s="act">{t("v2.users.expiredAlert")}</Notice>}
+      {user.state === "expired" && (renewsAtSignIn(user)
+        ? <Notice s="info">{t("v2.users.expiredSsoAlert")}</Notice>
+        : <Notice s="act">{t("v2.users.expiredAlert")}</Notice>)}
       {user.state === "disabled" && <Notice s="wait">{t("v2.users.disabledAlert")}</Notice>}
 
       <div className="v3-grid c4">
@@ -487,7 +475,7 @@ function UserDetail({ username }: { username: string }) {
           <Stat label={t("v2.users.col.state")} value={t(`v2.users.state.${user.state}`)} />
         </Panel>
         <Panel><Stat label={t("v2.users.col.role")} value={t(`v2.users.role.${user.role}`)} /></Panel>
-        <Panel><Stat label={t("v2.users.col.validity")} value={<Validity user={user} />} /></Panel>
+        <Panel><Stat label={t("v2.users.col.validity")} value={<V3Validity user={user} />} /></Panel>
         <Panel><Stat label={t("v2.users.col.lastLogin")} value={ago(user.last_login_at)} foot={t("v2.users.logins", { count: user.login_count })} /></Panel>
       </div>
 

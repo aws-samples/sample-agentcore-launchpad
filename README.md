@@ -218,8 +218,8 @@ supervisor.
 | Platform API | `http://localhost:8000` | `PLATFORM_API_PORT` |
 
 Override UI and API bindings with `LAUNCHPAD_HOST` and
-`LAUNCHPAD_API_HOST`. The launcher fails before starting if a configured port
-is already occupied.
+`LAUNCHPAD_API_HOST`; `make dev` reads them too, and binds to loopback unless they
+are set. The launcher fails before starting if a configured port is already occupied.
 
 With the gate on, the login page also offers **registration** (username +
 company email + password). A new account lands in `pending` and **cannot sign in

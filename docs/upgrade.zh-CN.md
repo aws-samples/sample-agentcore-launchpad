@@ -398,6 +398,19 @@ uv run python scripts/check_agent_skill_paths.py
 
 知识库：已有的数据源不受影响；新的数据源不能再指向平台自己的存储桶。
 
+### 修改 Agent 正在使用的技能
+
+修改注册技能的文件，现在需要能部署每个使用它的 Agent（[谁可以](architecture.zh-CN.md#谁能修改技能的文件)）。已保存的内容都不变。
+
+| 谁 | 以前 | 现在 |
+|---|---|---|
+| `biz_owner`、`release_ops`，以及有 `project.write` 但没有 `agents.deploy` 的自定义角色 | 可以编辑、重新导入、删除、从 Skill Lab 发布 | 只能处理没有 Agent 使用的技能 |
+| `developer`、`project_owner` | 项目里的任何技能 | 共享技能被其他项目的 Agent 使用时，还要在那些项目里有 `agents.deploy` |
+| `prod` 工作区的成员 | 项目里的任何技能 | 只能处理没有 Agent 使用的技能，其余由管理员修改 |
+| 管理员 | 所有技能 | 不变 |
+
+还能回滚到的旧版本也算使用。如果某人需要继续修改技能，请在项目里授予 `agents.deploy`，或请对方换一个名称注册自己的技能。
+
 ## 关闭长期记忆后真的不记
 
 新建智能体默认不开启长期记忆；关闭后，平台不再为这个智能体读取或写入长期记录。升级本身不会改变正在运行的智能体，新行为从它下一次发布开始。之前已经抽取的记录仍留在记忆资源里。
@@ -536,6 +549,7 @@ uv run python scripts/check_agent_images.py
 | 成员看到环境变量显示为 `‹launchpad:hidden›`，或部署失败只有简短原因；API 客户端把读到的 spec 送回时收到 `agent.hidden_values` | 这些内容只给能部署该 Agent 的人看：在项目里有 `agents.deploy`；`prod` 工作区里只有管理员。请授予权限，或请有权限的人查看。已保存的值和已部署的 Agent 都不变。 |
 | 保存 Agent 时提示 `agent.hidden_credentials`，或工具、MCP 记录的 URL 显示为 `https://***@…` | 这类 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
 | 部署或回滚 Agent 时返回 `agent.skill_path_invalid`、`agent.skill_not_found` 或 `agent.skill_other_project` | 某个技能条目不是本工作区的一个技能，或本项目不能使用它。正在运行的版本不受影响。打开该 Agent，移除这个技能，再从列表中选择或重新上传。见[检查 Agent 使用的技能](#检查-agent-使用的技能)。 |
+| 编辑、重新导入或删除技能的按钮变灰，或返回 `registry.skill_in_use` | 有你不能部署的 Agent 在用这个技能。见[修改 Agent 正在使用的技能](#修改-agent-正在使用的技能)。 |
 | 保存、部署或回滚 BYOC Agent 时返回 `byoc.image_not_available` 或 `byoc.image_invalid` | 镜像不是本项目可用的，或不存在，或地址不是恰好一个 ECR 镜像。正在运行的版本不受影响。见[检查 Agent 使用的容器镜像](#检查-agent-使用的容器镜像)。 |
 | Dockerfile 构建失败，提示使用了私有 ECR 镜像库中的镜像 | 构建时不能使用私有基础镜像，请改用公共镜像，见[检查 Agent 使用的容器镜像](#检查-agent-使用的容器镜像)。 |
 | `curl /api/auth/status` 返回旧的 `version.sha` | 进程没有重启，或运行的是另一个检出目录：用 `systemctl cat launchpad-backend` 检查 `WorkingDirectory`。 |

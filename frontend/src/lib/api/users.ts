@@ -7,7 +7,7 @@
  * Hub-global and admin-only like the rest of `/api/users`. The base account calls
  * (create without memberships, stats, delete) stay in `lib/api.ts`.
  */
-import { type ConsoleUser, type UserCreateBody, type UserListResult, getJson, sendJson } from "../api";
+import { type ConsoleUser, type UserCreateBody, type UserListResult, type UserStatusFilter, getJson, sendJson } from "../api";
 import { type MyAccess, type ProjectRoleSource, type ProjectStatus, queryString } from "./projects";
 
 const enc = encodeURIComponent;
@@ -34,7 +34,7 @@ export interface ProjectUserList extends Omit<UserListResult, "items"> {
 
 export interface UserListFilter {
   q?: string;
-  status?: "all" | "pending" | "active" | "expired" | "disabled";
+  status?: UserStatusFilter;
   role?: "admin" | "operator" | "member" | "steward";
   /** members of the project */
   project?: string;

@@ -23,6 +23,7 @@ import type {
   SkillLabTrainSummary,
 } from "../lib/api";
 import { api, ApiError } from "../lib/api";
+import { skillLockReason } from "../lib/skill-lock";
 import type { RegistryRecord } from "./Registry";
 import { ArtifactBrowser } from "./skillLab/ArtifactBrowser";
 import { JobLogPane } from "./skillLab/JobLogPane";
@@ -363,6 +364,7 @@ export function SkillLabTrain({ status }: { status: SkillLabStatus | null }) {
   /* ── detail ─────────────────────────────────────────────────────────────── */
 
   const uploadSourced = detail?.skill_source?.kind === "upload";
+  const lock = skillLockReason(t, record);
   const publishable =
     detail !== null && detail.status === "succeeded" && !uploadSourced && diff?.changed === true;
 
@@ -640,7 +642,8 @@ export function SkillLabTrain({ status }: { status: SkillLabStatus | null }) {
               <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
                 <Btn
                   primary
-                  disabled={busy || !publishable}
+                  disabled={busy || !publishable || !!lock}
+                  disabledReason={publishable ? lock : undefined}
                   data-testid="train-publish"
                   onClick={() => {
                     setPublishError(null);
