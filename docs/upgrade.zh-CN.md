@@ -473,7 +473,7 @@ uv run python scripts/check_agent_images.py
 | 重启后页面没有变化 | 跳过了 `npm run build` 或构建失败，`frontend/dist` 仍是旧构建。重新构建，并在浏览器中强制刷新。 |
 | 服务起不来 | `sudo journalctl -u launchpad-backend -n 200 --no-pager`，找第一个 `Traceback`。`ImportError` / `ModuleNotFoundError` 表示依赖没有同步：以属主运行 `uv sync --frozen`。`.venv`、`node_modules` 或 `data/` 下的 `Permission denied` 表示某一步用 root 执行过：`sudo chown -R ubuntu: <路径>`。 |
 | `ledger schema is behind the models` | 代码需要的某一列没有被 `_migrate` 添加。不要手工修改台账：回滚代码（台账仍可使用），并报告日志中列出的 `ALTER TABLE` 行。 |
-| `ledger rows with no workspace_id` / `ledger rows with no project_id` | 启动检查无法归属的行。如果是多项目工作区中的 `project_id`，停止后端后运行 `backend/scripts/backfill_projects.py --workspace <id> --project <id>`。如果是 `workspace_id`，回滚代码并报告。 |
+| `ledger rows with no workspace_id` / `ledger rows with no project_id` | 启动检查无法归属的行。如果是多项目工作区中的 `project_id`，停止后端后运行 `backend/scripts/backfill_projects.py --workspace <id> --project <id>`。如果是 `workspace_id`，回滚代码没有用：这一行在台账里，旧版本同样拒绝启动。彻底删除过项目之后出现的 `jobs=<n>`，本版本首次启动时会自动修复，因此应当升级而不是回滚。其他情况：保留这行日志并报告；在修复版本发布之前，只有这一行写入之前的台账备份能启动，之后写入的数据会丢失。 |
 | 其他迁移错误，或演练失败 | 停下。保存日志或演练输出，回滚代码；只有当迁移后的台账无法在旧版本上使用时才恢复备份。 |
 | 告警规则的详情以 `webhook refused (…)` 结尾 | 该规则的 webhook URL 是在平台加入检查之前保存的，现在不合规：不是 https、带有用户名或密码、主机名无法解析，或解析到非公网地址。平台不再向它发送，但没有改动 URL 本身。用 `PATCH /api/alerts/{id}`（`webhook_url`）改成公网 https 地址，或删除规则后重新创建。规则若仍在触发，改好后会补发之前没发出去的通知。 |
 | 升级后不久，收到一条已触发一段时间的规则的 webhook | 正常现象，每条规则最多一次。以前如果是“立即重新检查”先发现了触发，webhook 就不会发送；升级会标记正在触发但从未通知过的规则，由第一次后台检查补发。以前通知过的规则视为已经通知，下次重新触发时才会再发。 |
