@@ -233,6 +233,11 @@ The stored settings have each entry in one form, `s3://<bucket>/<prefix>/`. For 
 entry that is not an `s3://` address is a directory of the agent's own file system and gives no
 permission; creating another kind of agent with one is `422 agent.skill_path_invalid`.
 
+Every agent row carries `error` (the stored failure of the last deploy, user names and
+passwords in its URLs hidden) and `error_summary`: the same in one sentence for a list, with
+credentials, URLs, hosts, ARNs, account ids and paths removed (`core/failure_reason.py`);
+both are `null` without a failure.
+
 `POST /api/agents/{id}/studio-redeploy` (`perm:agents.deploy`, prod-protected) →
 `202 {agent, job_id, deployment_id}` re-publishes a Studio agent's stored code. The body
 names only what changes, and `{}` changes nothing:

@@ -109,3 +109,31 @@
 .v2 .v2-rtlogs { max-height: 520px; white-space: pre-wrap; }
 .v2 .v2-rtlogs-line { line-height: 1.5; }
 .v2 .v2-rtlogs-ts, .v2 .v2-rtlogs-stream { color: var(--v2-ink-3); }
+
+/* agents list: a row's Chat link and "⋯" menu, and why a deploy failed */
+.v2 .v2-agents-ops { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.v2 .v2-agents-more { flex: none; width: 28px; height: 28px; }
+.v2 button.v2-agents-more {
+  display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--v2-radius-sm);
+  background: none; color: var(--v2-ink-2); cursor: pointer;
+}
+.v2 button.v2-agents-more:hover, .v2 button.v2-agents-more[aria-expanded="true"] { border-color: var(--v2-line); background: var(--v2-fill); color: var(--v2-primary); }
+/* on the window, not in the table: the table scrolls sideways and would cut it off */
+.v2 .v2-agents-menu {
+  position: fixed; z-index: 30; min-width: 168px; max-width: min(280px, calc(100vw - 16px)); padding: 4px; text-align: left;
+  background: var(--v2-card); border: 1px solid var(--v2-line); border-radius: 6px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+}
+.v2 .v2-agents-menu [role="menu"] { display: grid; gap: 2px; }
+.v2 .v2-agents-menu button {
+  padding: 7px 10px; border: 0; border-radius: 4px; background: none; color: var(--v2-ink);
+  font-size: 14px; line-height: 20px; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.v2 .v2-agents-menu button:hover, .v2 .v2-agents-menu button:focus-visible { background: var(--v2-fill); }
+.v2 .v2-agents-menu button:focus-visible { outline-color: var(--v2-primary); outline-offset: -2px; }
+.v2 .v2-agents-menu button.danger { color: var(--v2-danger-ink); }
+.v2 .v2-agents-menu button[aria-disabled="true"] { color: var(--v2-ink-4); cursor: not-allowed; }
+.v2 .v2-agents-menu p { margin: 4px 0 0; padding: 8px 10px 6px; border-top: 1px solid var(--v2-line-2); color: var(--v2-ink-2); font-size: 12.5px; line-height: 1.5; white-space: normal; }
+.v2 .v2-agents-why { display: block; max-width: 320px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v2-danger-ink); font-size: 12px; }
+.v2 .v2-agents-clear { margin-top: 8px; }
+/* on a laptop the columns sit closer, so that a failure line leaves the actions on screen */
+@media (max-width: 1440px) { .v2 .v2-table:has(.v2-agents-ops) :is(th, td) { padding-left: 10px; padding-right: 10px; } }

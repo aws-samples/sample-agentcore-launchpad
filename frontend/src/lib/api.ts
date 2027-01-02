@@ -117,6 +117,8 @@ export interface AgentInfo {
    *  legacy rows, system presets and discovered runtimes. */
   created_by_name?: string | null;
   error: string | null;
+  /** `error` in one sentence, without addresses or credentials */
+  error_summary?: string | null;
   spec: Record<string, unknown>;
   /** memory flags of the version `live` serves, for a gated agent; null ⇒ `spec` serves */
   serving_memory?: { short_term: boolean; long_term: boolean } | null;

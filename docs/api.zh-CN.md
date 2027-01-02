@@ -936,6 +936,8 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 
 保存的设置中，每个条目都是同一种写法：`s3://<bucket>/<prefix>/`。对 Harness 来说，不是 `s3://` 地址的条目表示 Agent 自己文件系统中的目录，不会带来任何权限；用它创建其他类型的 Agent 返回 `422 agent.skill_path_invalid`。
 
+每个 Agent 行都带 `error`（最近一次部署失败时保存的错误，URL 里的用户名和密码已隐藏）和 `error_summary`：同一错误的一句话版本，供列表使用，去掉了凭证、URL、主机、ARN、账号 ID 和路径（`core/failure_reason.py`）。没有失败时两者都是 `null`。
+
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`。

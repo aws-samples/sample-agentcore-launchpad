@@ -6380,9 +6380,19 @@
       "title": "Agents",
       "desc": "Every agent of the workspace: its creation method, deploy status and AgentCore resources.",
       "kpiTotal": "Agents",
-      "kpiActive": "Running",
-      "kpiDeploying": "Deploying",
-      "kpiFailed": "Failed",
+      "list": {
+        "new": "New agent",
+        "deleteTitle": "Delete agent",
+        "prodLocked": "This is a production workspace: agents cannot be created, edited or deleted here directly — changes must arrive through promotion.",
+        "rowMenu": "More actions for {{name}}",
+        "status": {
+          "active": "Running",
+          "deploying": "Deploying",
+          "failed": "Failed",
+          "draft": "Draft",
+          "uninstalling": "Uninstalling"
+        }
+      },
       "new": "New agent",
       "import": "Import existing runtime",
       "search": "Search agent name / ID",

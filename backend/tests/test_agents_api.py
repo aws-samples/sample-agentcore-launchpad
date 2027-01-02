@@ -638,3 +638,20 @@ def test_harness_and_strands_specs_without_a_model_default_to_kimi(client):
     explicit = AgentSpec(name="claude-pinned", method="harness", system_prompt="hi",
                          model_id="global.anthropic.claude-sonnet-5")
     assert explicit.model_id == "global.anthropic.claude-sonnet-5"
+
+
+def test_the_list_says_why_a_deploy_failed_without_what_is_private(client):
+    """The console's agents list shows `error_summary` in the row (core/failure_reason)."""
+    agent_id = client.post("/api/agents", json=SPEC).json()["agent"]["id"]
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+        agent.status = "failed"
+        agent.error = (
+            "ValidationException: An error occurred (ValidationException) when calling the "
+            "CreateAgentRuntime operation: cannot reach https://bob:hunter2@tools.example.com/mcp "
+            "with api_key=sk-live-123 set. Check the address."
+        )
+        db.commit()
+    row = next(a for a in client.get("/api/agents").json()["agents"] if a["id"] == agent_id)
+    assert row["error_summary"] == "cannot reach … with … set"
+    assert "hunter2" not in row["error"]
