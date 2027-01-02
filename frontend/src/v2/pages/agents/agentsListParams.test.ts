@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   LIST_DEFAULTS,
   listOnly,
+  nextSort,
   parseListParams,
+  sortAgents,
+  sortState,
   withView,
   writeListParams,
 } from "./agentsListParams";
@@ -20,6 +23,7 @@ describe("parseListParams", () => {
       q: "hr bot",
       status: "failed",
       method: "harness",
+      sort: "",
     });
   });
 
@@ -28,6 +32,7 @@ describe("parseListParams", () => {
       q: "x",
       status: "",
       method: "",
+      sort: "",
     });
   });
 
@@ -51,7 +56,7 @@ describe("writeListParams", () => {
   });
 
   it("keeps other params untouched", () => {
-    const next = writeListParams(p("view=detail&id=a1"), { q: "", status: "active", method: "" });
+    const next = writeListParams(p("view=detail&id=a1"), { ...LIST_DEFAULTS, status: "active" });
     expect(next.get("view")).toBe("detail");
     expect(next.get("id")).toBe("a1");
     expect(next.get("status")).toBe("active");
@@ -64,7 +69,7 @@ describe("writeListParams", () => {
   });
 
   it("round-trips through parse", () => {
-    const f = { q: "a&b=c", status: "deploying", method: "zip_runtime" } as const;
+    const f = { q: "a&b=c", status: "deploying", method: "zip_runtime", sort: "-name" } as const;
     expect(parseListParams(writeListParams(p(""), f))).toEqual(f);
   });
 });
@@ -80,11 +85,53 @@ describe("listOnly / withView", () => {
     const next = withView(p("view=detail&id=old&q=hr&method=harness"), "identity", "a2");
     expect(next.get("view")).toBe("identity");
     expect(next.get("id")).toBe("a2");
-    expect(parseListParams(next)).toEqual({ q: "hr", status: "", method: "harness" });
+    expect(parseListParams(next)).toEqual({ q: "hr", status: "", method: "harness", sort: "" });
     expect(listOnly(next).toString()).toBe("q=hr&method=harness");
   });
 
   it("withView on a bare list is just view + id", () => {
     expect(withView(p(""), "detail", "a1").toString()).toBe("view=detail&id=a1");
+  });
+});
+
+describe("sorting", () => {
+  const row = (id: string, name: string, updated_at: string | null, display_name?: string) =>
+    ({ id, name, updated_at, display_name }) as Parameters<typeof sortAgents>[0][number];
+  const rows = [
+    row("a", "beta", "2026-07-10T00:00:00"),
+    row("b", "alpha-10", "2026-07-15T00:00:00"),
+    row("c", "zzz", "2026-07-09T00:00:00", "Alpha-2"),
+    row("d", "gamma", null),
+  ];
+  const ids = (sort: Parameters<typeof sortAgents>[1]) => sortAgents(rows, sort, "en").map((a) => a.id).join("");
+
+  it("defaults to the time the list shows, newest first, and keeps that out of the URL", () => {
+    expect(sortState("")).toEqual({ key: "updated", dir: "desc" });
+    expect(ids("")).toBe("bacd");
+    expect(writeListParams(p(""), { ...LIST_DEFAULTS, sort: "" }).toString()).toBe("");
+  });
+
+  it("sorts by the name on screen, numbers as numbers", () => {
+    expect(ids("name")).toBe("cbad");
+    expect(ids("-name")).toBe("dabc");
+  });
+
+  it("sorts oldest first, an agent without a time still last", () => {
+    expect(ids("updated")).toBe("cabd");
+  });
+
+  it("a header click sorts by that column, a second one turns it around", () => {
+    expect(nextSort("", "name")).toBe("name");
+    expect(nextSort("name", "name")).toBe("-name");
+    expect(nextSort("-name", "name")).toBe("name");
+    expect(nextSort("-name", "updated")).toBe("");
+    expect(nextSort("", "updated")).toBe("updated");
+    expect(nextSort("updated", "updated")).toBe("");
+  });
+
+  it("is a URL param that an unknown value leaves at the default, and a detail round-trip keeps", () => {
+    expect(parseListParams(p("sort=-name")).sort).toBe("-name");
+    expect(parseListParams(p("sort=owner")).sort).toBe("");
+    expect(listOnly(withView(p("sort=name&q=x"), "detail", "a")).toString()).toBe("q=x&sort=name");
   });
 });

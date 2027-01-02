@@ -74,6 +74,7 @@ from app.services import (
     memory_ownership,
     mount_policy,
     oauth_sessions,
+    project_purge,
     project_quotas,
     registry_console,
     resource_traces,
@@ -2002,7 +2003,9 @@ def get_job(
     reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     job = db.get(Job, job_id)
-    if job is None or job.workspace_id != ws.id:
+    # a project purge is the hub's, not its workspace's: administrators follow it on
+    # GET /api/projects/{id}/lifecycle
+    if job is None or job.workspace_id != ws.id or job.type == project_purge.JOB_TYPE:
         raise NotFoundError("job.not_found", "job not found")
     # a deploy job of an agent hidden by workspace isolation — or of another project's
     # agent (a platform-level job is readable from every project) — reads as missing

@@ -372,8 +372,19 @@ box the same way as dev, with these prod-specific readings:
   jobs — the in-flight probe (`scripts/inflight.py`, §3 update recipe) lists
   them as `resumes`; expect the resumed job to continue after the restart.
 - **Startup refuses to boot on any NULL `workspace_id` ledger row** (the
-  journal names the table). That indicates a write-path bug introduced by an
-  update; roll back the update rather than hand-patching rows.
+  journal names the table and the count). The row is in the ledger, so rolling the
+  code back does not help: the older build has the same check and refuses it too.
+  Do not hand-patch rows either.
+  - `jobs=<n>` after a project was purged: builds before this repair filed the
+    purge job under no workspace, whether the purge succeeded, failed or was
+    interrupted. Start a build that has the repair
+    (`_adopt_unscoped_project_purges` in `backend/app/core/db.py`): it files those
+    rows under `default` and boots. The older build starts on that ledger
+    afterwards, until it purges a project again.
+  - Any other table, or a `jobs` row of another type: a write path did not stamp
+    the row. Keep the journal line and report it; the fix is a build that repairs
+    the row. Until there is one, only a ledger backup from before the row was
+    written boots, and restoring it loses everything written since.
 - **Member sessions are workspace-gated**: a member with no grants sees an
   empty console by design; grants are edited on the Users page or at
   registration approval. Admin accounts bypass grants.

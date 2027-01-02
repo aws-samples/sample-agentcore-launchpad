@@ -4196,7 +4196,16 @@ through the same backend routes and permission checks as the classic pages.
   select, search, table + pager, card, wizard steps, modal, drawer, descriptions,
   KPI, toast) instead of reusing the classic components.
 - **Agent management (native).** `/v2/agents` (`v2/pages/Agents.tsx`) lists the
-  workspace's agents with the classic permission rules per row; `?view=detail&id=`
+  workspace's agents. A row has its Chat link and a "⋯" menu (`agents/RowMenu.tsx`:
+  edit, convert, delete or remove), whose entries are V3's `rowEntries`, so both lists
+  apply the same permission, prod-lock and method rules; an entry the caller may not use
+  now is greyed with its own reason under it. The list refreshes itself while an agent
+  deploys, so an open menu closes when its row moves or what it offers changes. The list
+  is ordered by the time it shows, newest first; name and updated time sort from the
+  header and, like the filters, live in the URL (`sort=name|-name|updated`). A failed
+  deploy shows `error_summary` under the status (one sentence, without credentials or
+  addresses); the whole error is on the detail page.
+  `?view=detail&id=`
   shows basic information, the five-stage deploy pipeline with the job log (polled
   while deploying), AWS versions/endpoints, BYOC artifact, conversion provenance and
   knowledge bases; `?view=new` is the creation wizard (`v2/pages/agents/AgentWizard.tsx`).
@@ -6117,7 +6126,8 @@ preset exists; `POST` (ADMIN) provisions it, since that creates a real Bedrock r
 
 **Fleet (T37).** `GET /api/fleet` (ADMIN, hub-global — the one read that deliberately spans
 environments) puts every workspace in one table: agents active/deploying/failed, failed
-jobs, pending releases, firing alerts. It is a **ledger read on purpose**: fanning Logs
+jobs (a project purge belongs to no workspace and is not counted; the inbox lists it),
+pending releases, firing alerts. It is a **ledger read on purpose**: fanning Logs
 Insights across every account would be slow, billed per scan, and would blank the whole page
 when one spoke's role lapsed. The per-workspace telemetry stays one click away on that
 workspace's own pages. A workspace whose bootstrap is `registered`, `bootstrapping` or

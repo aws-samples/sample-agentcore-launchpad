@@ -42,6 +42,7 @@ import { ProjectField } from "./agents/ProjectCard";
 import { IntegrationCard } from "./agents/IntegrationCard";
 import { MountsCard } from "./agents/MountsCard";
 import { ReleaseCard } from "./agents/ReleaseCard";
+import { RowMenu } from "./agents/RowMenu";
 import { SnapshotsCard } from "./agents/SnapshotsCard";
 import { StudioAgentSettings } from "./agents/StudioAgentSettings";
 import { ToolsCard } from "./agents/ToolsCard";
@@ -49,8 +50,12 @@ import { TryChat } from "./agents/TryChat";
 import { v2EditPath } from "./agents/classicUrl";
 import {
   type AgentsListFilters,
+  LIST_DEFAULTS,
   listOnly,
+  nextSort,
   parseListParams,
+  sortAgents,
+  sortState,
   withView,
   writeListParams,
 } from "./agents/agentsListParams";
@@ -77,15 +82,6 @@ import {
 } from "../ui";
 
 type Method = AgentInfo["method"];
-
-const METHOD_TONE: Record<Method, TagTone> = {
-  harness: "orange",
-  container: "blue",
-  zip_runtime: "green",
-  studio: "green",
-  byoc: "blue",
-  discovered_runtime: "gray",
-};
 
 const STATUS_TONE: Record<string, TagTone> = {
   active: "green",
@@ -160,7 +156,10 @@ function versionLabel(agent: AgentInfo): string {
 }
 
 /** Delete / convert confirmations shared by the list and the detail page. */
-function useAgentActions(onDone: (action: "deleted" | "converted", agent: AgentInfo) => void) {
+function useAgentActions(
+  onDone: (action: "deleted" | "converted", agent: AgentInfo) => void,
+  deleteTitleKey = "v2.agents.deleteTitle",
+) {
   const { t } = useTranslation();
   const toast = useV2Toast();
   const { pending, busy, askDelete, askConvert, cancel, confirm } = useSharedAgentActions({
@@ -187,7 +186,7 @@ function useAgentActions(onDone: (action: "deleted" | "converted", agent: AgentI
           ? t("v2.agents.convertTitle")
           : external
             ? t("v2.agents.removeTitle")
-            : t("v2.agents.deleteTitle")
+            : t(deleteTitleKey)
       }
       body={
         <>
@@ -225,15 +224,18 @@ function useAgentActions(onDone: (action: "deleted" | "converted", agent: AgentI
 
 // ─── list ──────────────────────────────────────────────────────────────────
 function AgentList() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { can } = useAuth();
   const perms = useAgentPermissions();
   const { data, loading, error, reload } = useLoad(() => api.listAgents(), "agents");
-  const actions = useAgentActions(() => reload());
+  const actions = useAgentActions(() => reload(), "v2.agents.list.deleteTitle");
+  // this page's own words for the shared prod-lock sentence and statuses
+  const lockTitle = perms.locked ? t("v2.agents.list.prodLocked") : undefined;
+  const statusLabel = (s: string) => t(`v2.agents.list.status.${s}`, { defaultValue: s });
   // filters live in the URL (defaults omitted) so Back from a detail and a reload keep them
-  const { method, status, q } = parseListParams(params);
+  const { method, status, q, sort } = parseListParams(params);
 
   const agents = useMemo(() => data?.agents ?? [], [data]);
   // a filter from the URL stays pickable (and labelled) even when no agent matches it
@@ -253,7 +255,8 @@ function AgentList() {
       return !needle || `${a.display_name ?? ""} ${a.name} ${a.id}`.toLowerCase().includes(needle);
     });
   }, [agents, method, status, q]);
-  const paged = usePaged(rows, 12);
+  const sorted = useMemo(() => sortAgents(rows, sort, i18n.language), [rows, sort, i18n.language]);
+  const paged = usePaged(sorted, 12);
   const filter = (patch: Partial<AgentsListFilters>) => {
     setParams((prev) => writeListParams(prev, { ...parseListParams(prev), ...patch }), { replace: true });
     paged.setPage(1);
@@ -275,6 +278,7 @@ function AgentList() {
     {
       key: "name",
       title: t("v2.agents.colName"),
+      sortable: true,
       render: (a) => (
         <>
           <span className="v2-row" style={{ flexWrap: "nowrap" }}>
@@ -282,7 +286,7 @@ function AgentList() {
               {a.display_name || a.name}
             </LinkButton>
             {a.system && (
-              <Tag tone="blue" title={t("v2.agents.systemHint")}>
+              <Tag tone="outline" title={t("v2.agents.systemHint")}>
                 {t("v2.agents.system")}
               </Tag>
             )}
@@ -294,56 +298,49 @@ function AgentList() {
     {
       key: "method",
       title: t("v2.agents.colMethod"),
-      render: (a) => <Tag tone={METHOD_TONE[a.method] ?? "gray"}>{methodLabel(a.method)}</Tag>,
+      render: (a) => <Tag tone="outline">{methodLabel(a.method)}</Tag>,
     },
     {
       key: "status",
       title: t("v2.agents.colStatus"),
       render: (a) => (
-        <Tag tone={STATUS_TONE[a.status] ?? "gray"} dot title={a.status === "failed" ? (a.error ?? undefined) : undefined}>
-          {t(`status.${a.status}`, { defaultValue: a.status })}
-        </Tag>
+        <>
+          <Tag tone={STATUS_TONE[a.status] ?? "gray"} dot>
+            {statusLabel(a.status)}
+          </Tag>
+          {/* the masked sentence only; the detail page has the whole error */}
+          {a.status === "failed" && a.error_summary && (
+            <div className="v2-fluid">
+              <span className="v2-agents-why" title={a.error_summary}>
+                {a.error_summary}
+              </span>
+            </div>
+          )}
+        </>
       ),
     },
     { key: "version", title: t("v2.agents.colVersion"), render: (a) => <span className="mono">{versionLabel(a)}</span> },
     { key: "creator", title: t("v2.common.creator"), render: (a) => creatorLabel(a) },
-    { key: "updated", title: t("v2.agents.colUpdated"), className: "nowrap", render: (a) => fmtTime(a.updated_at) },
+    { key: "updated", title: t("v2.agents.colUpdated"), sortable: true, className: "nowrap", render: (a) => fmtTime(a.updated_at) },
     {
       key: "ops",
       title: t("v2.common.actions"),
       className: "right",
       render: (a) => (
-        <div className="v2-actions">
+        <div className="v2-agents-ops">
           {a.invoke_capability.eligible && (
             <LinkButton onClick={() => navigate(`/v2/chat?agent=${a.id}`)}>{t("v2.agents.chat")}</LinkButton>
           )}
-          <LinkButton onClick={() => open(a)}>{t("v2.common.view")}</LinkButton>
-          {perms.canEdit(a) && (
-            <LinkButton
-              onClick={() => navigate(editPath(a))}
-              disabled={perms.locked}
-              title={perms.lockTitle ?? t(EDIT_HINT_KEY)}
-              testId={`v2-agent-edit-${a.name}`}
-            >
-              {t(EDIT_LABEL_KEY)}
-            </LinkButton>
-          )}
-          {perms.canConvert(a) && (
-            <LinkButton onClick={() => actions.askConvert(a)} disabled={perms.locked} title={perms.lockTitle}>
-              {t("v2.agents.convert")}
-            </LinkButton>
-          )}
-          {perms.canDelete(a) && (
-            <LinkButton
-              danger
-              onClick={() => actions.askDelete(a)}
-              disabled={perms.locked}
-              title={perms.lockTitle}
-              testId={`v2-agent-delete-${a.name}`}
-            >
-              {a.method === "discovered_runtime" ? t("v2.agents.remove") : t("v2.common.delete")}
-            </LinkButton>
-          )}
+          <RowMenu
+            agent={a}
+            perms={perms}
+            lockTitle={lockTitle}
+            run={{
+              edit: () => navigate(editPath(a)),
+              convert: () => actions.askConvert(a),
+              delete: () => actions.askDelete(a),
+            }}
+          />
         </div>
       ),
     },
@@ -354,14 +351,14 @@ function AgentList() {
       <PageHeader title={t("v2.agents.title")} desc={t("v2.agents.desc")} />
       {perms.locked && (
         <Alert tone="warn">
-          <span data-testid="v2-agents-prod-locked">{perms.lockTitle}</span>
+          <span data-testid="v2-agents-prod-locked">{lockTitle}</span>
         </Alert>
       )}
       <div className="v2-kpis">
         <Kpi label={t("v2.agents.kpiTotal")} value={data ? agents.length : "—"} testId="v2-agents-kpi-total" />
-        <Kpi label={t("v2.agents.kpiActive")} value={data ? count("active") : "—"} tone="good" />
-        <Kpi label={t("v2.agents.kpiDeploying")} value={data ? count("deploying") : "—"} />
-        <Kpi label={t("v2.agents.kpiFailed")} value={data ? count("failed") : "—"} tone={count("failed") ? "bad" : undefined} />
+        <Kpi label={statusLabel("active")} value={data ? count("active") : "—"} tone="good" />
+        <Kpi label={statusLabel("deploying")} value={data ? count("deploying") : "—"} />
+        <Kpi label={statusLabel("failed")} value={data ? count("failed") : "—"} tone={count("failed") ? "bad" : undefined} />
       </div>
       <Card>
         <div className="v2-toolbar">
@@ -370,13 +367,13 @@ function AgentList() {
             kind="primary"
             onClick={() => setParams({ view: "new" })}
             disabled={!can("agents.deploy") || perms.locked}
-            title={perms.lockTitle ?? (can("agents.deploy") ? undefined : t("v2.agents.noPermission"))}
+            title={lockTitle ?? (can("agents.deploy") ? undefined : t("v2.agents.noPermission"))}
             testId="v2-agent-new"
           >
             <Plus size={14} aria-hidden="true" />
-            {t("v2.agents.new")}
+            {t("v2.agents.list.new")}
           </Button>
-          <Button onClick={() => navigate("/agents/import")} disabled={perms.locked} title={perms.lockTitle}>
+          <Button onClick={() => navigate("/agents/import")} disabled={perms.locked} title={lockTitle}>
             <Download size={14} aria-hidden="true" />
             {t("v2.agents.import")}
           </Button>
@@ -392,7 +389,7 @@ function AgentList() {
             value={status}
             allLabel={t("v2.common.all")}
             onChange={(v) => filter({ status: v as AgentsListFilters["status"] })}
-            options={statuses.map((s) => ({ value: s, label: t(`status.${s}`, { defaultValue: s }) }))}
+            options={statuses.map((s) => ({ value: s, label: statusLabel(s) }))}
           />
           <div className="end">
             <SearchInput value={q} onChange={(v) => filter({ q: v })} placeholder={t("v2.agents.search")} testId="v2-agents-search" />
@@ -406,7 +403,22 @@ function AgentList() {
           loading={loading}
           error={error}
           onRetry={reload}
-          empty={agents.length ? t("v2.agents.noMatch") : t("v2.agents.empty")}
+          empty={
+            agents.length ? (
+              <>
+                {t("v2.agents.noMatch")}
+                <div className="v2-agents-clear">
+                  <LinkButton onClick={() => filter({ ...LIST_DEFAULTS, sort })} testId="v2-agents-clear">
+                    {t("v3.ux.clearFilters")}
+                  </LinkButton>
+                </div>
+              </>
+            ) : (
+              t("v2.agents.empty")
+            )
+          }
+          sort={sortState(sort)}
+          onSort={(key) => filter({ sort: nextSort(sort, key) })}
           testId="v2-agents-table"
         />
         <Pager page={paged.page} pages={paged.pages} total={paged.total} onPage={paged.setPage} />
@@ -660,7 +672,7 @@ function AgentDetail({ id }: { id: string }) {
             { label: "ID", value: <span className="mono">{agent.id}</span> },
             {
               label: t("v2.agents.colMethod"),
-              value: <Tag tone={METHOD_TONE[agent.method] ?? "gray"}>{methodLabel(agent.method)}</Tag>,
+              value: <Tag tone="outline">{methodLabel(agent.method)}</Tag>,
             },
             { label: t("v2.agents.colVersion"), value: <span className="mono">{versionLabel(agent)}</span> },
             { label: t("v2.agents.model"), value: spec.model_id ? <span className="mono">{String(spec.model_id)}</span> : "—" },
