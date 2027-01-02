@@ -268,6 +268,9 @@ def test_schedule_needs_the_updater(env, db):
     state = su.state(db)
     assert state["version"]["can_schedule"] is False
     assert any(f"git merge --ff-only {env['c2']}" == c for c in state["manual_commands"])
+    steps = [i for i, c in enumerate(state["manual_commands"])
+             if "uv sync" in c or "skill_lab_env.py update" in c or "systemctl restart" in c]
+    assert len(steps) == 3 and "skill_lab_env" in state["manual_commands"][steps[1]]
 
 
 def test_schedule_now_counts_down_and_announces(env, db):

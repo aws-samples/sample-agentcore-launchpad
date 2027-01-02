@@ -338,7 +338,7 @@ Skill Lab 负责评估与训练 Registry 里的技能记录：vendored 的 Skill
 
 | 配置项 | 默认值 | 作用 |
 |---|---|---|
-| `skill_lab_python` | `<repo>/data/skill-lab-venv/bin/python` | 运行 vendored 的 `evaluate_skill.py` / `train.py` / 任务集校验器的解释器。bootstrap 依据 `vendor/skillopt/requirements-launchpad.txt` 构建它，并在该文件变化时重建；后端进程自身永不 import vendored 目录树。该路径缺失时 `GET /api/skill-lab/status` 会返回 `venv_ready: false`——这就是未开通的 workspace 的样子。 |
+| `skill_lab_python` | `<repo>/data/skill-lab-venv/bin/python` | 运行 vendored 的 `evaluate_skill.py` / `train.py` / 任务集校验器的解释器。默认值代表由 Launchpad 管理的环境：bootstrap 按 `backend/app/skill_lab/requirements-lock.txt` 把它装在 `data/skill-lab-venvs/` 下，升级时会[更新它](upgrade.zh-CN.md#skill-lab主机上的软件包)。填其他路径表示你自己的解释器，Launchpad 不会更新它。后端进程自身永不 import vendored 目录树。没有环境时 `GET /api/skill-lab/status` 会返回 `venv_ready: false`——这就是未开通的 workspace 的样子。 |
 | `skill_lab_max_concurrent_jobs` | `1`（1–4） | 同时运行的评估/训练任务数。每个任务是一个 CLI 子进程外加它自己的 worker 会话，因此这是在墙上时间与主机 CPU/内存、worker runtime 压力之间取舍；超出的任务排队而不是失败。 |
 | `skill_lab_max_output_mb` | `512`（1–1024） | 单个任务从沙箱传回内容的上限，单位 MiB：压缩包大小，以及其中文件的总大小。任务目录会连同输入一起传回，输入最多是 100 MiB 任务文件加 50 MiB 技能。设定时统计了 854 个真实任务目录，最大 302 KB。上界是作业进程能写的最大单个文件。 |
 | `skill_lab_max_output_files` | `20000`（1–200000） | 压缩包里文件和目录的数量上限。实测最多 17 个；一个技能最多 200 个文件。 |
@@ -349,7 +349,7 @@ Skill Lab 负责评估与训练 Registry 里的技能记录：vendored 的 Skill
 | `skill_lab_codex_target_model_id` | `global.openai.gpt-6.1-sol` | `codex_exec` 目标后端下的同一个默认值，可以是 OpenAI 或 Kimi（`moonshotai`）的 profile——`global.openai.gpt-6.1-sol`、`global.openai.gpt-6.1-terra`、`global.openai.gpt-6-astra` 和 `global.moonshotai.kimi-k3` 已在 worker 上实测通过。codex 自行解析模型：配置里内置的 `amazon-bedrock-runtime` provider 直接调用这个 **inference-profile id**（裸 model id 会因不支持按需吞吐而被拒绝），并从宿主的模型目录（`skill_lab_codex_catalog_path`）读取它的元数据；目录里没有的 id 也能运行，codex 会改用兜底元数据，并在 rollout 日志里给出警告。单独设一个 key，是为了让每个后端都拿到自己 CLI 能接受的 id。 |
 | `skill_lab_target_effort` | `high` | 任务 `params.effort` 留空时，目标 rollout 与 taskgen 生成所用的推理强度：`low`、`medium`、`high`、`xhigh` 或 `max`（`none` 会被拒绝——GPT-6.1 Sol 和 GPT-6 Astra 不接受它）。codex 以 `model_reasoning_effort` 接收，claude CLI 以 `--effort` 接收（`xhigh` 按 `max` 运行）。向导会预填它，每个任务也可以另选；agentic 判分器仍固定用 `low`。 |
 | `skill_lab_codex_catalog_path` | `~/.codex/model-catalogs/bedrock-models.json` | 构建时从后端主机读取、并塞进 worker 镜像 codex-home 的 Bedrock 模型目录。该文件内嵌了专有的模型指令，因此从不入库；缺失时构建会塞一个空的 `{}` 目录并在日志里写明——那个镜像上的 codex 目标也就没有目录可供解析。 |
-| `skill_lab_judge_sandbox` | `bwrap` | agentic 判分器的产物解析器所用的沙箱启动 argv（按 shlex 切分），它跑在后端**主机**上——worker microVM 无法运行 bubblewrap。若主机上非特权 `bwrap` 被 AppArmor 拦住，改成 `sudo -n bwrap`。`GET /api/skill-lab/status` 会探测该 argv 的第一个词来给出 `agentic_judge_ready`，vendored 那层 fail-closed 的边界校验仍然叠加生效。 |
+| `skill_lab_judge_sandbox` | `bwrap` | 打开产物类任务文件时所用的沙箱启动 argv（按 shlex 切分），包括判分器的工具和不需要模型的检查；沙箱里只有 `/usr` 下的程序（`/usr/bin`、`/bin`、`/usr/local/bin`），所以请用系统软件包安装 `poppler-utils`（PDF）和 `libreoffice`（旧版 Office 文件）；装在别处的会在 Skill Lab 页面上列出，需要它的检查不计分；它跑在后端**主机**上——worker microVM 无法运行 bubblewrap。若主机上非特权 `bwrap` 被 AppArmor 拦住，改成 `sudo -n bwrap`。`GET /api/skill-lab/status` 会探测该 argv 的第一个词来给出 `agentic_judge_ready`，vendored 那层 fail-closed 的边界校验仍然叠加生效。 |
 | `skill_lab_worker_cli_version` | `2.1.294` | 报告 worker 镜像里内置的 `claude` CLI 版本。这是一个上限：从 2.1.295 起，镜像里的 CLI（HOME 为空）会让 Opus 5.5 把正常的 rollout 判为 `[cyber]` 而拒答（2026-11-03 二分定位），升级前请先复测。 |
 | `skill_lab_worker_codex_version` | `0.166.0` | 报告 worker 镜像里内置的 `codex` CLI 版本。 |
 

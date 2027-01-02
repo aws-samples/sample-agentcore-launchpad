@@ -2262,7 +2262,7 @@ answer, enabled, created_by, updated_by, source_issue_id, hit_count, …}`。
 
 | 方法 | 路径 | 角色 | 范围 | 结果 |
 |---|---|---|---|---|
-| `GET` | `/api/skill-lab/status` | member | ws | `{provisioned, missing[], venv_ready, default_target_model, default_judge_model, default_codex_target_model, default_effort, efforts[], target_backends[], judge_modes[], agentic_judge_ready, judge_codex_ready, judge_claude_ready, judge_cli_ready}` |
+| `GET` | `/api/skill-lab/status` | member | ws | `{provisioned, missing[], venv_ready, venv, unreachable_programs[], default_target_model, default_judge_model, default_codex_target_model, default_effort, efforts[], target_backends[], judge_modes[], agentic_judge_ready, judge_codex_ready, judge_claude_ready, judge_cli_ready}`。`venv` 对管理员是 `{state, differences[{package, locked, installed}]}`（`matches`、`differs`、`not_installed`、`unusable` 或 `custom`：本机软件包与锁文件的比对），对成员是 `null`。`unreachable_programs[]` 是本机有、但任务文件检查用不到的程序，对成员为空。 |
 | `GET` | `/api/skill-lab/tasksets` | member | project | `[任务集]`：本项目的任务集 |
 | `POST` | `/api/skill-lab/tasksets` | `perm:project.write` | project | 请求体 `{name, description?, mode, tasks_by_split{…}}` → `201` 任务集。任务 `id` 以字母或数字开头，只能包含字母、数字、`.`、`_` 和 `-`；`422 skill_lab.taskset_invalid` |
 | `GET` | `/api/skill-lab/tasksets/{taskset_id}?full=` | member | project | 单个任务集（`full=true` 含全部任务） |

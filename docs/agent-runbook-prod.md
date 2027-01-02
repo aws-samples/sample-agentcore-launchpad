@@ -189,6 +189,8 @@ cd /home/ubuntu/workspace/agentcore_launchpad
 git fetch origin main && git diff --name-only HEAD..origin/main        # scope the delta
 git merge --ff-only origin/main
 # only if the delta touched **/pyproject.toml or uv.lock:      cd backend && uv sync
+# always (a no-op without Skill Lab or a changed lock file; a failure must not stop the update):
+(cd backend && /home/ubuntu/.local/bin/uv run --frozen python scripts/skill_lab_env.py update)
 # only if the delta touched package*.json:                     cd frontend && npm ci
 # only if the delta touched frontend/:                         cd frontend && npm run build
 (cd backend && /home/ubuntu/.local/bin/uv run python scripts/inflight.py); echo "inflight exit=$?"
@@ -286,6 +288,19 @@ tail -f /home/ubuntu/lp-deploy/update-<tag>.log     # ends with EXIT=0 on succes
    3 minutes, which also covers the pre-restart process, so read the journal from the
    restart time (`journalctl -u launchpad-backend --since <restart time>`) instead of
    trusting that number.
+
+**Skill Lab packages.** The script on the box needs one line of its own for them, between
+step 4 and the restart, and again after it resets the checkout, as `ubuntu` and not with `sudo`
+([upgrade.md](upgrade.md#skill-lab-the-packages-on-the-host)). `uv run` tells the command where
+`uv` is, so `PATH` does not matter. It stops by itself after 5 minutes:
+
+```bash
+[ ! -f backend/scripts/skill_lab_env.py ] || (cd backend && /home/ubuntu/.local/bin/uv run --frozen \
+  python scripts/skill_lab_env.py update) || echo "WARNING: Skill Lab packages not updated"
+```
+
+A delta that changes only `backend/app/skill_lab/requirements-lock.txt` does not touch
+`vendor/`, so it does not stop the script.
 
 Any failure **before** step 7 resets the checkout to `<OLD_SHA>`, rebuilds the frontend
 and leaves the services untouched. A failure at or after the restart does not roll

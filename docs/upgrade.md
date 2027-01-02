@@ -17,6 +17,7 @@ code, the backend and frontend dependencies, and the SQLite ledger
 |---|---|---|
 | Code | the git checkout | `git merge --ff-only` to the new commit |
 | Backend dependencies | `backend/uv.lock` → `backend/.venv` | `uv sync --frozen` |
+| Skill Lab packages, if this host has Skill Lab | `backend/app/skill_lab/requirements-lock.txt` → `data/skill-lab-venvs/` | `skill_lab_env.py update`, see [below](#skill-lab-the-packages-on-the-host) |
 | Frontend | `frontend/package-lock.json` → `node_modules`, built into `frontend/dist` | `npm ci && npm run build` |
 | Ledger | `data/launchpad.db` (SQLite) | **migrates itself on the next backend start** — there is no separate migration command |
 | Configuration | `config/launchpad.yaml`, the systemd unit environment, `/etc/launchpad-*.env` | untouched; `config/` and `data/` are ignored by git |
@@ -69,7 +70,7 @@ sudo bash /tmp/lp-upgrade.sh --repo "$PWD" --install-updater   # the same, then 
 | 2. In-flight work | the running version's `inflight.py`; exit `3` stops the run unless `--yes` | stops, nothing changed |
 | 3. Ledger backup | the **target's** `ledger_backup.py`, online and verified, renamed `….bak-<stamp>-preupgrade-<old sha>` (out of the rotation), with `config/launchpad.yaml` and `data/sso-secret.key` copied next to it | stops, nothing changed |
 | 4. Rehearsal | the target's `rehearse_projects_migration.py` migrates a copy of that backup in a temporary worktree | stops, nothing changed |
-| 5. Update | `git merge --ff-only`, `uv sync --frozen`, `npm ci && npm run build` (the old build kept as `frontend/dist.prev`) | rolled back |
+| 5. Update | `git merge --ff-only`, `uv sync --frozen`, `npm ci && npm run build` (the old build kept as `frontend/dist.prev`), then the [Skill Lab packages](#skill-lab-the-packages-on-the-host) | rolled back; only the Skill Lab packages stay as they were and the upgrade goes on |
 | 6. Restart and verify | restarts the units (the ledger migrates on this start) and waits for `/api/auth/status` to report the target's `version.sha` (`--health-timeout`, default 180 s) | rolled back |
 
 `--dry-run` ends after step 4. The automatic rollback restores the code and `frontend/dist` of the previous commit, runs `uv sync --frozen`, restarts and checks the console answers again. The ledger stays migrated (old versions start on it — see [Rollback](#rollback)); the step-3 backup is still there.
@@ -232,6 +233,13 @@ system libraries first — on Debian / Ubuntu
 The `systemd` unit runs `uv run`, which would also sync on start; running
 `uv sync --frozen` yourself surfaces a failure before the restart instead of after.
 
+Then the [packages of Skill Lab](#skill-lab-the-packages-on-the-host). The command does
+nothing on a host without Skill Lab, and when they have not changed:
+
+```bash
+(cd backend && uv run --frozen python scripts/skill_lab_env.py update)
+```
+
 ### 6. Frontend
 
 ```bash
@@ -289,7 +297,9 @@ systemctl status launchpad-updater.path                 # expect active (waiting
 It copies `backend/scripts/apply_update.sh` to `/usr/local/lib/launchpad/` (an update
 never replaces the script that applies it), writes `/etc/launchpad-updater.env` and
 the units `launchpad-updater.path` / `launchpad-updater.service`. Re-run it only when
-you deliberately want a newer `apply_update.sh`.
+you deliberately want a newer `apply_update.sh`. An updater installed before the
+[Skill Lab packages](#skill-lab-the-packages-on-the-host) had a lock file does not update
+them: run the installer again once, or that command after each update.
 
 On the page:
 
@@ -310,7 +320,7 @@ On the page:
    them and you must acknowledge them before it schedules** (the API answers
    `update.inflight_unacknowledged` otherwise). At the time, the updater backs up
    the ledger (`ledger_backup.py --keep 10`), fast-forwards the checkout, swaps the
-   built `dist` in, runs `uv sync --frozen`, restarts the units and waits up to 120 s
+   built `dist` in, runs `uv sync --frozen`, updates the Skill Lab packages, restarts the units and waits up to 120 s
    for `/api/auth/status` to report the new `version.sha`. If that fails, it resets to
    the previous commit, restores the old `dist`, restarts and reports `rolled_back`.
 4. **Roll back** prepares the commit the last update replaced; schedule it like an
@@ -328,6 +338,7 @@ Roll back the code when the new version does not start or misbehaves:
 cd /home/ubuntu/agentcore_launchpad
 git reset --hard "$(cat ~/launchpad-prev-sha)"
 cd backend && uv sync --frozen && cd ..
+test ! -f backend/scripts/skill_lab_env.py || (cd backend && uv run --frozen python scripts/skill_lab_env.py update)
 rm -rf frontend/dist && mv frontend/dist.prev frontend/dist      # or: cd frontend && npm ci && npm run build
 sudo systemctl restart launchpad-backend
 git rev-parse HEAD; systemctl is-active launchpad-backend
@@ -371,6 +382,63 @@ sudo systemctl start launchpad-backend
 
 Restore `data/sso-secret.key` together with the ledger it belongs to, if you copied
 one.
+
+## Skill Lab: the packages on the host
+
+Skill Lab runs its evaluation and training scripts on the backend host with an interpreter
+and packages of their own, separate from `backend/.venv`. They used to be installed once by
+`make bootstrap` and then stayed as they were, with the security fixes of that day. Now
+`backend/app/skill_lab/requirements-lock.txt` names every package with its version and hash,
+and `upgrade.sh`, the online update and `make bootstrap` install what it says. The console
+runs without them, so a failure never stops an upgrade or a start of the backend. A host
+without Skill Lab gets nothing installed.
+
+**Is this host up to date?** Read-only, without AWS access; exit `0` = yes (or no Skill Lab
+here), `1` = the packages that differ are listed:
+
+```bash
+(cd backend && uv run --frozen python scripts/skill_lab_env.py check)      # --json for a program
+```
+
+Exit `2` means that it cannot be read or used, for example because another user installed it.
+An administrator sees the same list on the Skill Lab page while they differ.
+
+**How an update works.** `skill_lab_env.py update` installs a new environment below
+`data/skill-lab-venvs/` (about 110 MB), compares it with the lock file, opens a test file of
+each kind with it and starts each script once. Only then `data/skill-lab-venvs/current`
+points to it. New jobs use it; a job that is running keeps the one it started with. If a step
+fails, the exit code is `2`, the new one is removed and the one from before stays in use. The
+previous environment is kept, older ones are removed once no process uses them. Only
+environments it made itself are removed, and nothing else in that directory.
+
+- **Who runs it:** the owner of `data/`, which is the user the backend runs as. It refuses any
+  other, also root: the backend may not be able to read what another user installs. If that has
+  happened, Skill Lab goes on with the environment from before; run the command once as the
+  right user and it installs a new one. The same holds for this step of `make bootstrap`.
+- **How long it takes:** usually 10 to 60 seconds, for about 45 MB to download. It stops after
+  5 minutes. During an upgrade the version from before keeps running until then. What is
+  downloaded stays in uv's cache, so a second run can get further.
+- **Where it is:** `data/skill-lab-venvs` must be a real directory. If it is a link, the
+  command refuses. To have it on another disk, mount that disk there.
+
+**Going back** to an older version of Launchpad: run the same command after the code is back;
+it uses the kept environment again and downloads nothing. A version from before this one uses
+`data/skill-lab-venv/`, which is never changed. Delete that directory when you no longer
+intend to go back that far.
+
+**An update script of your own** needs these two lines, run as the owner of `data/` and not as
+root. A failure should not stop it:
+
+```bash
+# after `uv sync`, before the restart — and again after a rollback of the code
+test ! -f backend/scripts/skill_lab_env.py || (cd backend && uv run --frozen python scripts/skill_lab_env.py update) \
+  || echo "WARNING: Skill Lab packages not updated, the previous ones stay in use"
+```
+
+**The image of the Skill Lab worker** has packages too (Pillow 13.0.0 and pypdf 7.2.0 since
+this version). No update script builds it: run `make bootstrap` while no Skill Lab job is
+running, and re-bootstrap the other workspaces that have a worker. Until then the old image
+keeps working.
 
 ## Skill Lab: narrow the worker role
 
@@ -827,6 +895,9 @@ sign-on, cost tags, network profiles and storage are configured on their
 | Right after the upgrade a webhook arrives for a rule that has been firing for a while | Expected, once per rule. Before, a **Re-check now** that saw the breach first left the webhook unsent; the upgrade marks firing rules that were never notified, and the first background check sends them. A firing rule that was notified before is assumed to have been told and stays quiet until it fires again. |
 | Re-importing a Skill says it came from a URL with a user name or password | They are no longer stored with a Skill imported from a URL. Records saved before the upgrade are not rewritten: the console shows their source as `https://***@…`, and the password stays in the Registry record until the Skill is re-imported once (which still works) or deleted. If others could read those records, change the password. Afterwards, update such a Skill with a `.zip` on its edit page. |
 | A Skill can no longer be imported or re-imported from git | See [troubleshooting.md](troubleshooting.md#registry): a symbolic link in the Skill's directory, a private repository that relied on the server's git credential helper, or git older than 2.37. Skills already registered keep working. |
+| The Skill Lab page says the packages on this host are not the expected versions, or the upgrade log says they were not updated | The installation of the new ones failed, often because PyPI or your mirror was not reachable, or the online updater is older than this step. Jobs run with the previous packages. Run `uv run python scripts/skill_lab_env.py update` in `backend/` as the owner of `data/`; it prints the reason. See [Skill Lab: the packages on the host](#skill-lab-the-packages-on-the-host). |
+| A Skill Lab task fails with `the checks could not run in the sandbox` | The checks that open images and documents run in the judge's sandbox now (`skill_lab_judge_sandbox`). The message has the reason. The row does not count for the score. |
+| A check of a PDF, `.doc`, `.xls` or `.ppt` file is not scored, with `the judge's sandbox cannot run …` | The sandbox has only the programs below `/usr`, and this host has the named one somewhere else, for example in `/opt`, in `/snap` or in a home directory. Install the package of the operating system: `poppler-utils` for PDF, `libreoffice` for older Office files. An administrator sees the same on the Skill Lab page. |
 | A Skill Lab task scores 0 with `the sandbox output was refused`, or a task generation job fails with it | The task left a link, a hard link or a special file in its working directory, for example from `npm install`, a Python virtual environment or a local `git clone`. Only plain files and directories are accepted now. Links in the Skill's own directory (`.agents`) count too; tasks with those could pass before. Let the Skill or the task create them outside the working directory, or delete them before it finishes, and run the job again. |
 | Resuming a Skill Lab training job is refused with `entries that are not plain files or directories` | Its `out/` directory has links, which can only come from before archives were checked, or from a tool that makes hard links, such as some backup tools. Nothing was deleted. Submit a new training job, and look into where the links come from before you delete the old one. `find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` lists them for all jobs and should print nothing. |
 | A Skill Lab task fails with `larger than … MB`, `more than … files and directories` or `not enough free disk space` | A limit that did not exist before; the message names it. If the output is wanted, raise the setting (see [setup.md](setup.md#skill-lab)); otherwise let the Skill delete what it does not need. For disk space, delete old jobs or enlarge the disk. |
