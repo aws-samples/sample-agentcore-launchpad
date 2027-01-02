@@ -35,7 +35,7 @@ import { Btn, Chip, Empty, Lamp, Notice, Panel, Skeleton, Spark } from "../../ui
 import { AtShell, HostedV2, ScoreChip } from "./common";
 
 const PAGE = 25;
-/** `eval.agents`: the same browser-local dismissals as V2's 按 Agent panel. */
+/** `eval.agents`: the same browser-local dismissals as V2's 按智能体 panel. */
 const DISMISS_SCOPE = "eval.agents";
 
 const when = (value: string | null | undefined) => `${shortDate(value)} ${shortTime(value)}`.trim();
@@ -49,7 +49,7 @@ function Delta({ value }: { value: number }) {
 }
 
 /**
- * 按 Agent (the 评估任务 default tab): one row per evaluated agent — its main benchmark,
+ * 按智能体 (the 评估任务 default tab): one row per evaluated agent — its main benchmark,
  * latest composite, the change against the previous version (or why there is none), a
  * trend line, counts and 再评一次 — under a 需要关注 panel of regressions and failed runs.
  * V2's `AgentScoreList` on V3's kit: the same ledger-only scorecard read and pure rules

@@ -19,7 +19,7 @@ import { useModelCatalog } from "../../../lib/model-catalog";
 import { modelOptionsFor, type ModelSource } from "../../../lib/models";
 import { fmtTime } from "../../format";
 import { Alert, Descriptions, Field, Select, Table, Tag } from "../../ui";
-import { agentStatusLabel } from "../agents/statusLabel";
+import { agentStatusLabel, jobStatusLabel } from "../agents/statusLabel";
 import { AGENT_TONE, JOB_TONE, shortId, STAGE_TONE } from "./common";
 import { V2Fishbone } from "./Fishbone";
 
@@ -495,7 +495,7 @@ export function Outcome({
             value: (
               <span className="v2-row">
                 <span className="mono">{shortId(approval.job_id)}</span>
-                {jobStatus && <Tag tone={JOB_TONE[jobStatus] ?? "gray"}>{String(jobStatus).toUpperCase()}</Tag>}
+                {jobStatus && <Tag tone={JOB_TONE[jobStatus] ?? "gray"}>{jobStatusLabel(jobStatus, t)}</Tag>}
               </span>
             ),
           },

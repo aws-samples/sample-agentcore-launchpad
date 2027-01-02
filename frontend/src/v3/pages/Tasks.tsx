@@ -20,13 +20,13 @@ import { RunList } from "./tasks/List";
 import { strategyUrl } from "./tasks/model";
 import { TaskWizard } from "./tasks/Wizard";
 
-/** The list tabs, 按 Agent first: it is the bare URL. */
+/** The list tabs, 按智能体 first: it is the bare URL. */
 const TABS: TasksTab[] = ["agents", "runs", "online"];
 const TAB_DESC: Record<TasksTab, string> = { agents: "v2.scorecard.desc", runs: "v2.tasks.desc", online: "v2.online.desc" };
 
 /**
  * 评估任务 (V3) — every evaluation, with V2's URL contract (`v2/pages/tasks/urls.ts`):
- * 按 Agent (the bare page — each agent's scores across its evaluations), 一次性评估
+ * 按智能体 (the bare page — each agent's scores across its evaluations), 一次性评估
  * (`tab=runs`; the pre-merge `tab=all` reads the same) and 持续评估 (`tab=online`,
  * every online config — the former `/v3/online` page). Sub-pages are `?view=` states:
  * - `new` — the run strategy decides the form: the run wizard (`from=run:<id>` to copy,

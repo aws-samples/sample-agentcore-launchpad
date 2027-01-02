@@ -186,7 +186,7 @@ export function OnlineList() {
                       <div className="v3-name">
                         <div>
                           <b>{configName(row)}</b>
-                          <small>
+                          <small style={{ whiteSpace: "nowrap" }}>
                             {t(`v2.online.owner.${row.owner}`)}
                             {row.status && row.status !== "ACTIVE" ? ` · ${row.status}` : ` · ${t(`v2.online.exec.${row.execution_status === "ENABLED" ? "on" : "off"}`)}`}
                           </small>

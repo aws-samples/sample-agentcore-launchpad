@@ -1,4 +1,4 @@
-// The 按 Agent tab's "needs a look" queue (v2-attention-signals): regressions of a new
+// The 按智能体 tab's "needs a look" queue (v2-attention-signals): regressions of a new
 // agent version on a dataset benchmark, the same drop on a dataset whose content changed
 // (to confirm), and recent failed runs. Pure and computed on read from the scorecard the
 // list already loads; the page turns each entry into a row and owns the copy and navigation.

@@ -14,6 +14,7 @@ import {
 } from "../../lib/api";
 import { methodLabel } from "../../components/methodChipMeta";
 import { clearAgentList, clearOperationsText, isContextTrimmed, shortConversationTitle } from "../../lib/assistant";
+import { agentStatusLabel } from "../../v2/pages/agents/statusLabel";
 import { useWorkspace } from "../../workspace/workspace-context";
 import { useFailure } from "../failure";
 import { ago } from "../format";
@@ -80,7 +81,7 @@ function useClear(onCleared: () => void) {
       ) : (
         <div style={{ display: "grid", gap: 8 }}>
           <div>{t("assistantPage.clear.intro", { turns: fp.turns, proposals: fp.proposals })}</div>
-          {fp.agents.length > 0 && <div>{t("assistantPage.clear.agents", { list: clearAgentList(fp, methodLabel) })}</div>}
+          {fp.agents.length > 0 && <div>{t("assistantPage.clear.agents", { list: clearAgentList(fp, methodLabel, (s) => agentStatusLabel(s, t)) })}</div>}
           {cloud.length > 0 && (
             <div>{clearOperationsText(t, cloud)}</div>
           )}

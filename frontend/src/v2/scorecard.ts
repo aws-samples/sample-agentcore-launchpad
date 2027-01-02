@@ -1,5 +1,5 @@
 // Pure derivations of the agent-centric evaluation scorecard (`/v2/eval/tasks`, the
-// 按 Agent tab and `?view=agent&key=`): an agent's benchmarks and its main one, the
+// 按智能体 tab and `?view=agent&key=`): an agent's benchmarks and its main one, the
 // benchmark composite, the headline delta against the previous version (or why there is
 // none), the trend's version bands and dataset-revision markers, the version × evaluator
 // matrix, the series colour slots and the re-run source. Ledger rows only
@@ -351,7 +351,7 @@ export function agentRows(sc: EvaluationScorecard): AgentRow[] {
     .sort((a, b) => (order.get(b.newest?.id ?? "") ?? -1) - (order.get(a.newest?.id ?? "") ?? -1));
 }
 
-/* ---------- the 按 Agent filters ---------- */
+/* ---------- the 按智能体 filters ---------- */
 
 /** 状态: `active` (the default) hides deleted agents, `deleted` shows only them, "" all. */
 export type AgentStatusFilter = "" | "active" | "deleted";

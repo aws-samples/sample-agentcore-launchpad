@@ -869,7 +869,7 @@ button.v2-attention-main:focus-visible { outline: 2px solid var(--v2-primary); o
 .v2-sc-agent .v2-link { min-width: 0; font-weight: 600; }
 .v2-sc-big .v2-score { font-size: 16px; }
 .v2-sc-reason { color: var(--v2-ink-3); font-size: 12.5px; white-space: nowrap; }
-/* the two 评估任务 lists (按 Agent, 全部任务): their 8 columns fit from 1280 px with 12 px
+/* the two 评估任务 lists (按智能体, 全部任务): their 8 columns fit from 1280 px with 12 px
    cell sides, so the sticky 操作 column never covers a cell; rows keep the default height */
 .v2-tasks-list .v2-table th, .v2-tasks-list .v2-table td { padding-left: 12px; padding-right: 12px; }
 /* the agent name gives way last: it keeps room for a readable prefix */

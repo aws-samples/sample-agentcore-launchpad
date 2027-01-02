@@ -424,7 +424,7 @@ export function FeedbackPanel({ range }: { range: V2Range }) {
                 <th />
                 <th>{t("feedbackCard.colQuestion")}</th>
                 <th>{t("feedbackCard.colAnswer")}</th>
-                <th>Agent</th>
+                <th>{t("v2.tasks.colAgent")}</th>
                 <th>{t("feedbackCard.colSource")}</th>
                 <th className="num">{t("v2.insights.colTime")}</th>
                 <th />
@@ -536,7 +536,7 @@ function ResultDialog({
           <dd>{row.label ?? "—"}</dd>
           <dt>{t("v2.insights.colTask")}</dt>
           <dd>{row.taskName}</dd>
-          <dt>Agent</dt>
+          <dt>{t("v2.tasks.colAgent")}</dt>
           <dd>{row.agent}</dd>
           <dt>{t("v2.traces.colSession")}</dt>
           <dd className="mono">{row.sessionId ?? "—"}</dd>
@@ -558,7 +558,7 @@ function ResultDialog({
               const user = turn.role.toLowerCase() === "user";
               return (
                 <div key={i} className={user ? "v3-ins-turn user" : "v3-ins-turn"}>
-                  <span className="who">{user ? t("v2.traces.user") : "Agent"}</span>
+                  <span className="who">{user ? t("v2.traces.user") : t("v2.tasks.colAgent")}</span>
                   <div>{turn.text}</div>
                 </div>
               );
@@ -610,7 +610,7 @@ export function ResultsPanel({
         t("v2.insights.colLabel"),
         t("v2.insights.colEvaluator"),
         t("v2.insights.colTask"),
-        "Agent",
+        t("v2.tasks.colAgent"),
         t("v2.traces.colSession"),
         t("v2.insights.explanation"),
       ],

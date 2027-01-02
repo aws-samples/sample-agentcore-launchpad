@@ -114,7 +114,7 @@ export function TracesTab() {
         </>
       ),
     },
-    { key: "agent", title: "Agent", render: (row) => row.agent || "—" },
+    { key: "agent", title: t("v2.tasks.colAgent"), render: (row) => row.agent || "—" },
     {
       key: "session",
       title: t("v2.traces.colSession"),
@@ -157,7 +157,7 @@ export function TracesTab() {
           options={RANGES.map((r) => ({ value: r, label: rangeLabel(t, r) }))}
         />
         <FilterSelect
-          label="Agent"
+          label={t("v2.tasks.colAgent")}
           value={agent}
           allLabel={t("v2.common.all")}
           onChange={setAgent}
@@ -262,7 +262,7 @@ export function TraceDetail({ traceId }: { traceId: string }) {
           <Card title={t("v2.traces.sessionInfo")}>
             <Descriptions
               items={[
-                { label: "Agent", value: meta.agent || "—" },
+                { label: t("v2.tasks.colAgent"), value: meta.agent || "—" },
                 { label: t("v2.traces.colSession"), value: meta.session_id ? <span className="mono">{meta.session_id}</span> : "—" },
                 { label: "Trace ID", value: <span className="mono">{traceId}</span> },
                 { label: t("v2.traces.colStart"), value: fmtTime(meta.start) },
@@ -305,7 +305,7 @@ export function TraceDetail({ traceId }: { traceId: string }) {
             ) : (
               turns.map((turn, i) => (
                 <div key={i} className={turn.role.toLowerCase() === "user" ? "v2-turn user" : "v2-turn"}>
-                  <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : "Agent"}</span>
+                  <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : t("v2.tasks.colAgent")}</span>
                   <div className="msg">{turn.text}</div>
                 </div>
               ))

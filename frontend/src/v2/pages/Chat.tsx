@@ -818,7 +818,7 @@ export function V2Chat() {
             <Thread
               messages={messages}
               userLabel={userLabel}
-              agentLabel={agent?.name ?? "Agent"}
+              agentLabel={agent?.name ?? t("v2.tasks.colAgent")}
               restoring={restoring}
               onRate={(index, verdict) => void rate(index, verdict)}
               onRetry={(prompt) => void send(prompt)}

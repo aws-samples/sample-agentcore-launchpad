@@ -322,7 +322,7 @@ export function PipelineEditor({ id }: { id: string | null }) {
   );
   const runResults = useLoad(() => (runId ? api.evaluationRunResults(runId) : Promise.resolve(null)), `pipeline-run-results:${runId}`);
   // AgentCore 生成 reads one platform agent's sessions
-  // and the Agent 轨迹 preview reads each session's content with its platform agent
+  // and the 智能体轨迹 preview reads each session's content with its platform agent
   const needAgents = isAgentcore || (!!draft && !isLogs);
   const agentList = useLoad(() => (needAgents ? api.listAgents() : Promise.resolve(null)), `pipeline-agents:${needAgents ? "on" : "off"}`);
 
@@ -513,7 +513,7 @@ export function PipelineEditor({ id }: { id: string | null }) {
               />
             ) : (
             <div className="v2-form cols-2">
-              <Field label="Agent" hint={t("v2.pipelines.agentHint")}>
+              <Field label={t("v2.tasks.colAgent")} hint={t("v2.pipelines.agentHint")}>
                 <Select
                   value={draft.source.agent ?? ""}
                   placeholder={t("v2.pipelines.allAgents")}

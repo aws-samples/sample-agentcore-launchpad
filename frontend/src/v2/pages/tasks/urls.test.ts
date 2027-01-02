@@ -13,7 +13,7 @@ import {
 const q = (search: string) => new URLSearchParams(search);
 
 describe("tasks tab", () => {
-  it("opens 按 Agent without a tab, and on anything it does not know", () => {
+  it("opens 按智能体 without a tab, and on anything it does not know", () => {
     expect(parseTasksTab(q(""))).toBe("agents");
     expect(parseTasksTab(q("tab=agents"))).toBe("agents");
     expect(parseTasksTab(q("tab=nope"))).toBe("agents");
@@ -25,7 +25,7 @@ describe("tasks tab", () => {
     expect(parseTasksTab(q("tab=online"))).toBe("online");
   });
 
-  it("writes the bare page for 按 Agent and tab= for the others, round-tripping", () => {
+  it("writes the bare page for 按智能体 and tab= for the others, round-tripping", () => {
     expect(tasksTabParams("agents")).toEqual({});
     expect(tasksTabParams("runs")).toEqual({ tab: "runs" });
     expect(tasksTabParams("online")).toEqual({ tab: "online" });

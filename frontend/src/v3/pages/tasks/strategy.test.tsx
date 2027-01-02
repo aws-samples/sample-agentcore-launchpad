@@ -51,11 +51,11 @@ describe("create: the run strategy picks the form", () => {
 });
 
 describe("the list tabs and sub-pages (V2's URL contract)", () => {
-  it("按 Agent is the bare page; 一次性评估 is tab=runs / the pre-merge tab=all; 持续评估 is tab=online", () => {
+  it("按智能体 is the bare page; 一次性评估 is tab=runs / the pre-merge tab=all; 持续评估 is tab=online", () => {
     expect(at("")).toContain('data-form="by-agent"');
     for (const search of ["?tab=runs", "?tab=all"]) expect(at(search), search).toContain('data-form="runs"');
     expect(at("?tab=online")).toContain('data-form="online-list"');
-    // 按 Agent leads the tabs
+    // 按智能体 leads the tabs
     const html = at("");
     expect(html.indexOf(i18n.t("v2.scorecard.tabs.agents"))).toBeLessThan(html.indexOf(i18n.t("v2.scorecard.tabs.runs")));
   });
