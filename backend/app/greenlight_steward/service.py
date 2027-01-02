@@ -23,7 +23,7 @@ from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
-from app.core.failure_reason import whole_reason
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import project_context
 from app.models.greenlight import GreenlightChange, GreenlightConversation
 from app.services.agentcore import harness as hc
@@ -470,7 +470,7 @@ def run_turn(
                         break
             yield event
     finally:
-        why = (whole_reason(str(failure)) or "")[:500]
+        why = kept_reason(str(failure), 500)
         db.refresh(conversation)
         for row in decided:
             row.reported = True

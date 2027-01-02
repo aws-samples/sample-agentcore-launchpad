@@ -56,6 +56,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError, is_not_found
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import project_context
 from app.models.lambda_tools import McpServerState
 from app.models.ledger import Agent
@@ -591,7 +592,7 @@ def publish_approved(workspace: WorkspaceContext, agent_id: str, review_id: str)
             error = f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"
         db.refresh(review)
         review.publish_status = "failed" if error else "published"
-        review.publish_error = error[:2000] if error else None
+        review.publish_error = kept_reason(error, 2000) or None
         db.commit()
     finally:
         db.close()
@@ -810,7 +811,8 @@ def check_health(workspace: WorkspaceContext, agent: Agent) -> dict[str, Any]:
         failures = int(previous.get("consecutive_failures") or 0) + 1
         health.update(
             status="failing", consecutive_failures=failures,
-            error=f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:500],
+            error=kept_reason(
+                f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}", 500),
         )
         if failures >= HEALTH_ALERT_AFTER:
             logger.warning("agent %s: MCP health check failed %d times in a row: %s",
@@ -957,8 +959,8 @@ def run_rollback(
     except Exception as exc:  # noqa: BLE001 — also a wait that took too long
         if not isinstance(exc, (AppError, ClientError, BotoCoreError, RuntimeError, TimeoutError)):
             logger.exception("agent %s: MCP rollback failed", agent_id)
-        operation.update(status="failed", error=(
-            f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:2000]))
+        operation.update(status="failed", error=kept_reason(
+            f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}", 2000))
     operation["completed_at"] = _iso_now()
     _update_state(agent, operation=operation)
     return operation
@@ -1035,8 +1037,8 @@ def start_scaffold(
         except Exception as exc:  # noqa: BLE001 — whatever it is, the operation is over
             if not isinstance(exc, (AppError, ClientError, BotoCoreError, RuntimeError)):
                 logger.exception("agent %s: MCP scaffold failed", agent.id)
-            operation.update(status="failed", error=(
-                f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:2000]))
+            operation.update(status="failed", error=kept_reason(
+                f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}", 2000))
         operation["completed_at"] = _iso_now()
         _update_state(agent, operation=operation)
 

@@ -7,9 +7,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from app.core import url_credentials
 from app.core.db import SessionLocal
 from app.core.errors import AppError, cleanup_error, is_not_found
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import project_context
 from app.deployer.runtime_config import carry_runtime_config
 from app.evaluation import agentcore_eval as ac
@@ -93,7 +93,7 @@ def run_action(
                 canary_id,
                 running_action=None,
                 progress=None,
-                error=url_credentials.mask_text(f"{action}: {type(exc).__name__}: {exc}")[:500],
+                error=kept_reason(f"{action}: {type(exc).__name__}: {exc}", 500),
             )
 
     _update(canary_id, running_action=action, error=None)

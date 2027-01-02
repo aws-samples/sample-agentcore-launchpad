@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
+from app.core.failure_reason import kept_reason
+
 if TYPE_CHECKING:
     from app.services.workspace import WorkspaceContext
 
@@ -100,7 +102,7 @@ class OptimizeResult:
 
     @classmethod
     def failed(cls, error: str, **meta: Any) -> OptimizeResult:
-        return cls(status="FAILED", error=error[:300], meta=meta)
+        return cls(status="FAILED", error=kept_reason(error, 300), meta=meta)
 
 
 class PromptOptimizationProvider(Protocol):

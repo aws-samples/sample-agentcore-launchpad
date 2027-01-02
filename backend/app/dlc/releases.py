@@ -167,7 +167,7 @@ def moving(agent_id: str, action: str, request_id: str | None = None) -> Iterato
                     move["error"] = {
                         "code": getattr(failed, "code", None) or type(failed).__name__,
                         "message": whole_reason(
-                            str(getattr(failed, "message", None) or failed))[:500]}
+                            str(getattr(failed, "message", None) or failed))}
 
 
 def _started(agent_id: str, version: str | None) -> None:
@@ -185,7 +185,8 @@ def running_moves() -> list[dict[str, Any]]:
 
 
 def move_state(agent_id: str) -> dict[str, Any] | None:
-    """The running or last move of the agent's `live` endpoint, for the release page."""
+    """The running or last move of the agent's `live` endpoint, for the release page. Its error
+    is not cut either."""
     with _MOVES_LOCK:
         move = _MOVES.get(agent_id)
         if move is None or move["status"] == "checking" or (
@@ -980,6 +981,7 @@ def rollback(db: Session, agent: Agent, control: Any, *, actor: str, note: str =
 
 
 def live_state(control: Any, agent: Agent) -> dict[str, Any]:
+    """Its ``error`` is not cut: what the agent has set is hidden in it first (`routers/dlc.py`)."""
     state: dict[str, Any] = {"endpoint_mode": agent.endpoint_mode or "default",
                              "ledger_version": agent.version}
     ok, reason = gateable(agent)
@@ -989,7 +991,7 @@ def live_state(control: Any, agent: Agent) -> dict[str, Any]:
             state["live_version"] = endpoint_version(control, agent, LIVE)
             state["candidate_version"] = endpoint_version(control, agent, CANDIDATE)
         except Exception as exc:  # noqa: BLE001
-            state["error"] = (whole_reason(f"{type(exc).__name__}: {exc}") or "")[:200]
+            state["error"] = whole_reason(f"{type(exc).__name__}: {exc}")
     return state
 
 

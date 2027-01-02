@@ -86,7 +86,7 @@ from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
-from app.core.failure_reason import whole_reason
+from app.core.failure_reason import cut_reason, kept_reason, whole_reason
 from app.core.project_scope import current_project
 from app.deployer.pipeline import create_deployment
 from app.evaluation import agentcore_eval as ac
@@ -108,7 +108,7 @@ from app.services.creators import Creator
 from app.services.kb_gateway import gateway_identity
 from app.services.memory import scoped_actor
 from app.services.skill_ingest import SKILL_BUNDLE_MAX_BYTES
-from app.services.spec_view import Reader
+from app.services.spec_view import Reader, Shown
 from app.services.visibility import Viewer
 from app.services.workspace import WorkspaceContext
 from app.system_agents import service as system_agents
@@ -559,8 +559,31 @@ def catalog_section(catalog: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+_SHORT_CHARS = 200
+WARNING_CHARS = 2_000
+
+
+def _reason(exc: BaseException) -> str:
+    """Why a resource could not be read, for a catalog warning: longer than it is shown, since
+    the sentence a caller reads is made of all of it (``shown_catalog``)."""
+    return kept_reason(f"{type(exc).__name__}: {exc}", WARNING_CHARS)
+
+
 def _short(exc: BaseException) -> str:
-    return f"{type(exc).__name__}: {str(exc)[:200]}"
+    return kept_reason(f"{type(exc).__name__}: {exc}", _SHORT_CHARS)
+
+
+# "<what> unavailable: <why>", and for a tool what to do about it
+_WARNING = re.compile(
+    r"(?P<what>.*? (?:unavailable|unreadable): )(?P<why>.*?)(?P<then>; refresh the catalog .*)?",
+    re.DOTALL)
+
+
+def _shown_warning(warning: str, shown: Shown) -> str:
+    """Its reason as any other failure of this caller. A warning of another form is all reason."""
+    parts = _WARNING.fullmatch(warning)
+    what, why, then = parts.groups("") if parts else ("", warning, "")
+    return f"{what}{cut_reason(shown.failure(why) or '', _SHORT_CHARS)}{then}"
 
 
 def _skill_files(workspace: WorkspaceContext, path: str) -> skill_paths.SkillFiles:
@@ -709,32 +732,38 @@ def restrict_catalog(
                                            list(catalog["knowledge_bases"]))}
 
 
-def owner_catalog(db: Session | None, conversation: AssistantConversation) -> dict[str, Any]:
+def owner_catalog(
+    db: Session | None, conversation: AssistantConversation, reader: Reader = Reader.NOBODY,
+) -> dict[str, Any]:
     """The conversation's stored catalog snapshot as its owner may see it NOW.
 
     The snapshot is taken at create / refresh; a workspace switched to isolated
     afterwards must not keep showing (or prompting with) KBs the owner can no
     longer see; the project's storage entries are re-read too (storage-mounts §8.3).
     For the page and the model: a user name and password in an MCP server's address is
-    hidden. A proposal is resolved against the stored catalog, which has it."""
+    hidden. A proposal is resolved against the stored catalog, which has it. ``reader``: the
+    caller; the model is nobody, since it repeats a warning to whoever asks."""
     catalog = conversation.catalog or {}
     if db is None:
-        return shown_catalog(catalog)
+        return shown_catalog(catalog, reader)
     return shown_catalog(restrict_catalog(
         db, conversation.workspace_id,
         owner_viewer(db, conversation.workspace_id, conversation.owner_principal), catalog,
-    ))
+    ), reader)
 
 
-def shown_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
+def shown_catalog(catalog: dict[str, Any], reader: Reader = Reader.NOBODY) -> dict[str, Any]:
     """``catalog`` with the user names and passwords in addresses hidden, also in a warning
-    that quotes one."""
+    that quotes one, and with as much of a warning's reason as ``reader`` reads of a failure."""
     tools = [tool for tool in catalog.get("tools") or [] if isinstance(tool, dict)]
     known = [tool["url"] for tool in tools if isinstance(tool.get("url"), str)]
     shown = url_credentials.mask_value(catalog, known)
     for tool, hidden in zip(tools, shown.get("tools") or [], strict=False):
         if "description" in tool:
             hidden["description"] = registry_console.shown_description(tool["description"])
+    if shown.get("warnings"):
+        caller = reader.of(None)
+        shown["warnings"] = [_shown_warning(str(w), caller) for w in shown["warnings"]]
     return shown
 
 
@@ -817,7 +846,7 @@ def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
                     entry["auth_type"] = att.get("auth_type")
                     entry["outbound_auth"] = att.get("outbound_auth")
             except (AppError, ClientError, KeyError, ValueError) as exc:
-                warnings.append(f"gateway resolution unavailable: {_short(exc)}")
+                warnings.append(f"gateway resolution unavailable: {_reason(exc)}")
                 for entry in tools:
                     if entry["kind"] == "gateway":
                         entry["attachable"] = False
@@ -831,7 +860,7 @@ def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
             try:
                 snapshot = skill_content_snapshot(workspace, skill["path"])
             except (AppError, ClientError, KeyError, ValueError) as exc:
-                warnings.append(f"skill '{skill['name']}' content unreadable: {_short(exc)}")
+                warnings.append(f"skill '{skill['name']}' content unreadable: {_reason(exc)}")
             skills.append({
                 "key": skill["name"],
                 "name": skill["name"],
@@ -844,7 +873,7 @@ def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
                 "total_bytes": (snapshot or {}).get("total_bytes"),
             })
     except (AppError, ClientError, KeyError, ValueError) as exc:
-        warnings.append(f"registry catalog unavailable: {_short(exc)}")
+        warnings.append(f"registry catalog unavailable: {_reason(exc)}")
     try:
         for item in knowledge.list_kbs(workspace):
             if item.get("status") == "ACTIVE" and item.get("kb_id"):
@@ -854,7 +883,7 @@ def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
                     "description": item.get("description") or "",
                 })
     except (AppError, ClientError, KeyError, ValueError) as exc:
-        warnings.append(f"knowledge base catalog unavailable: {_short(exc)}")
+        warnings.append(f"knowledge base catalog unavailable: {_reason(exc)}")
     res = _agent_resources(workspace)
     kb_gateway: dict[str, Any] | None = None
     if res.get("kb_gateway_id"):
@@ -862,7 +891,7 @@ def fetch_catalog(workspace: WorkspaceContext) -> dict[str, Any]:
             detail = control_client(workspace).get_gateway(gatewayIdentifier=res["kb_gateway_id"])
             kb_gateway = gateway_identity(detail)
         except Exception as exc:  # unreadable → not mountable here (never created)
-            warnings.append(f"knowledge-base gateway unreadable: {_short(exc)}")
+            warnings.append(f"knowledge-base gateway unreadable: {_reason(exc)}")
     evaluators = catalog_evaluators(workspace, warnings)
     return {
         "fetched_at": datetime.now(UTC).isoformat(),
@@ -914,7 +943,7 @@ def catalog_evaluators(workspace: WorkspaceContext, warnings: list[str]) -> list
     try:
         listed = ac.list_evaluators(control_client(workspace))
     except Exception as exc:  # the built-ins still stand
-        warnings.append(f"third-party evaluator listing unavailable: {_short(exc)}")
+        warnings.append(f"third-party evaluator listing unavailable: {_reason(exc)}")
     ids = [str(ev.get("evaluatorId") or "") for ev in listed]
     offered = {eid for eid in ids if eid.startswith("Builtin.")}
     out = [
@@ -1238,10 +1267,10 @@ def conversation_detail(
     db: Session, row: AssistantConversation, viewer: str | None = None,
     reader: Reader = Reader.NOBODY,
 ) -> dict[str, Any]:
-    """``reader``: how much of a failed deploy the caller reads (``services/spec_view``)."""
+    """``reader``: how much of a failure the caller reads (``services/spec_view``)."""
     return {
         **conversation_summary(db, row, viewer),
-        "catalog": owner_catalog(db, row),
+        "catalog": owner_catalog(db, row, reader),
         "preparation": preparation.view(db, row),
         "messages": [
             {
@@ -2153,7 +2182,7 @@ def _persist_partial(
         db.add(_trace_row((conversation_id, workspace_id), turn, session_id, trace))
     db.add(AssistantMessage(
         workspace_id=workspace_id, conversation_id=conversation_id,
-        turn=turn, role="error", text=error[:4000], runtime_session_id=session_id,
+        turn=turn, role="error", text=kept_reason(error, 4000), runtime_session_id=session_id,
     ))
     db.commit()
     return True

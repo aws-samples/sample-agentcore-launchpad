@@ -97,7 +97,7 @@ from app.assistant.principal import (
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
-from app.core.failure_reason import whole_reason
+from app.core.failure_reason import kept_reason, whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation.agentcore_eval import ALL_BUILTIN_EVALUATORS, FAILURE_ANALYSIS
@@ -209,7 +209,7 @@ def _code(exc: BaseException) -> str:
 
 
 def _safe_error(exc: BaseException) -> str:
-    return f"{_code(exc)}: {str(exc)[:400]}"
+    return f"{_code(exc)}: {kept_reason(str(exc), 400)}"
 
 
 def _now() -> datetime:
@@ -1319,9 +1319,9 @@ class _Runner:
                 final, error = "succeeded", None
             else:
                 final = "partial" if any(s == "ready" for s in statuses) else "failed"
-                error = "; ".join(f"{r['key']}: {r.get('error')}" for r in op.resources or []
-                                  if r.get("status") in ("failed", "conflict", "blocked",
-                                                         "unknown"))[:2000]
+                error = kept_reason("; ".join(
+                    f"{r['key']}: {r.get('error')}" for r in op.resources or []
+                    if r.get("status") in ("failed", "conflict", "blocked", "unknown")), 2000)
             self.fence.save(db, op, op.resources or [], "finished", status=final, error=error,
                             worker_token=None, dataset_id=op.dataset_id)
         except _LeaseLost:
