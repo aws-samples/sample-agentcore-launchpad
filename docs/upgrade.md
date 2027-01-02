@@ -856,7 +856,8 @@ MCP servers, knowledge bases, Delegation, and with Skills the Skill and the file
   task or in a Skill is not put into the conversation; the agent reads it with its file tool
   where it may. Messages that start with `/` are not commands, and a Skill is used by asking
   for it. No `CLAUDE.md` is loaded, also not from a mounted directory.
-- The image needs `claude-agent-sdk` 0.2.177 or later; the build takes the newest 0.2.x.
+- The image has `claude-agent-sdk` 0.2.205, the version the tests run with, and no longer the
+  newest 0.2.x.
 - Scripts that come with a Skill are not run. Use a Harness with Shell selected, or Strands
   with the sandboxed tools.
 - Of a Skill's header only the describing fields go into the image; `hooks` and

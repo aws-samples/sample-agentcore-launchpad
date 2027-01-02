@@ -63,11 +63,11 @@ def local_programs(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # Variables that name a file, a directory or a plugin that the agent's own programs load and
-# run: the interpreters', the Claude Code command line's and the AWS SDK's. Claude Code has
-# many and gets new ones, so of its names only the harmless are listed.
+# run: the interpreters', the Claude Code command line's, OpenSSL's and the AWS SDK's. Claude
+# Code has many and gets new ones, so of its names only the harmless are listed.
 _LOADS = re.compile(
     r"^(CLAUDE|BUN_|PYTHON)|^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|PATH|HOME"
-    r"|AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE)$")
+    r"|OPENSSL_CONF|AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE)$")
 _LOADS_NOTHING = re.compile(
     r"^(CLAUDE_CODE_(DISABLE_\w+|MAX_\w+|USE_BEDROCK|SUBAGENT_MODEL|EFFORT_LEVEL)"
     r"|PYTHON(UNBUFFERED|DONTWRITEBYTECODE|IOENCODING|UTF8|HASHSEED))$")

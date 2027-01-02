@@ -32,7 +32,7 @@ dev = [
     "strands-agents-tools==0.8.3",
     # Nor does the backend run the Claude Agent SDK itself: the container template it
     # renders does, and its tests import that rendered code in-process.
-    "claude-agent-sdk>=0.2.177,<0.3",
+    "claude-agent-sdk==0.2.205",
 ]
 
 [tool.uv]

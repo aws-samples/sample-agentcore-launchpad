@@ -7,7 +7,7 @@ ARM64 image for AgentCore Runtime. Pinned versions verified 2026-08-16:
 | python base | `python:3.12-slim-bookworm` (arm64) |
 | node | 22.x (nodesource) |
 | `claude` CLI | the one in the SDK wheel (2.1.317 and 2.1.358 verified) |
-| `claude-agent-sdk` (python) | ≥0.2.177,<0.3 (0.2.177 and 0.2.205 verified) |
+| `claude-agent-sdk` (python) | 0.2.205, the version in `backend/uv.lock` |
 | `bedrock-agentcore` | 1.18.* |
 | `aws-opentelemetry-distro` | 0.19.* |
 | `openinference-instrumentation-claude-agent-sdk` | ≥0.1.3,<0.2 (0.1.10 verified) |
@@ -42,7 +42,7 @@ too), `CLAUDE_CODE_DISABLE_FILE_MENTIONS` (subagent tasks, Skills and their argu
 directory). Each covers something the others do not. 0.2.177 is the first SDK with all of
 them and with `on_failure="block"`, which refuses a call when `_file_guard` gives no answer.
 `tests/test_claude_sdk_cli_tools.py` checks all of it with the real command line; run it
-with both ends of the version window before changing it.
+with the new version before raising the pin.
 
 Subagents/skills: drop markdown definitions into `.claude/agents/` (none ship by
 default) — registry/custom skills selected in the wizard are bundled into

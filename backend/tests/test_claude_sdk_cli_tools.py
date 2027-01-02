@@ -12,18 +12,20 @@ import importlib.util
 import json
 import os
 import sys
-from importlib import metadata
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from packaging.requirements import Requirement
+from packaging.version import Version
 
 from app.schemas.agent import AgentSpec
 from app.templates.claude_sdk_agent import TEMPLATE_DIR, render_main_py
 from app.templates.claude_sdk_agent.skill_headers import describing_header, keep_text_only
 from tests.claude_cli_fake import fake_bedrock
 
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 NO_COMMANDS = {"Bash", "BashOutput", "KillShell", "PowerShell", "Monitor", "NotebookEdit",
                "Grep", "WebFetch", "Workflow"}
 
@@ -588,14 +590,16 @@ def test_a_check_that_does_not_answer_refuses(boundary, monkeypatch):
         ("Read", {"file_path": f"{boundary.shared}/note.txt"}))
 
 
-def test_the_image_takes_a_command_line_that_has_the_switches():
-    """``on_failure`` of a hook is the newest of them (CLI 2.1.317)."""
+def test_the_image_has_the_version_these_tests_run_with():
+    """The platform records what an image promises without looking at what was installed, so
+    the image takes one version: the one in the lock file, which the gate installs. The
+    options are all there from 0.2.177 on (``on_failure`` of a hook is the newest)."""
     lines = (TEMPLATE_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    pinned = next(Requirement(x) for x in lines if x.startswith("claude-agent-sdk"))
-    for version, taken in (("0.2.176", False), ("0.2.177", True), ("0.2.205", True),
-                           ("0.3.0", False)):
-        assert pinned.specifier.contains(version) is taken, version
-    assert pinned.specifier.contains(metadata.version("claude-agent-sdk"))
+    wanted = [str(Requirement(x)) for x in lines if x.startswith("claude-agent-sdk")]
+    lock = tomllib.loads((BACKEND_DIR / "uv.lock").read_text(encoding="utf-8"))
+    tested = [p["version"] for p in lock["package"] if p["name"] == "claude-agent-sdk"]
+    assert len(tested) == 1 and Version(tested[0]) >= Version("0.2.177")
+    assert wanted == [f"claude-agent-sdk=={tested[0]}"]
 
 
 # ── a Skill cannot widen it ────────────────────────────────────────────────────

@@ -1051,7 +1051,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "claude-agent-sdk", specifier = ">=0.2.177,<0.3" },
+    { name = "claude-agent-sdk", specifier = "==0.2.205" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-xdist", specifier = ">=3.6" },
