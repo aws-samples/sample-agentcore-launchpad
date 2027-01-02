@@ -227,7 +227,7 @@ skill_lab_env() {  # the packages of Skill Lab, by the checkout's lock file; no 
   [ -f "$REPO/backend/scripts/skill_lab_env.py" ] || return 0
   say "Skill Lab environment"
   (cd "$REPO/backend" && as_owner "$UV" run --frozen python scripts/skill_lab_env.py update) >>"$LOG" 2>&1 \
-    || say "the Skill Lab environment was not updated, the one from before stays in use — see $LOG, then run: (cd $REPO/backend && uv run python scripts/skill_lab_env.py update)"
+    || say "the Skill Lab environment was not updated, the one from before stays in use — see $LOG, then run it again as $OWNER: cd $REPO/backend && sudo -u $OWNER -H $UV run python scripts/skill_lab_env.py update"
 }
 revert() {
   say "rolling back to ${PREV:0:8}"

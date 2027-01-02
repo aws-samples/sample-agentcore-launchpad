@@ -49,6 +49,7 @@ function Landing({ tab }: { tab: Tab }) {
   const broken = all.filter((j) => j.status === "failed" || j.status === "interrupted").length;
   const st = status.data;
   const packages = outdatedPackages(st);
+  const programs = (st?.unreachable_programs ?? []).join(", ");
   const sets = tasksets.data ?? [];
 
   return (
@@ -56,12 +57,13 @@ function Landing({ tab }: { tab: Tab }) {
       <PageHead eyebrow={t("v3.skilllab.eyebrow")} title={t("skillLab.title")} sub={t("v3.skilllab.sub")} end={<NewButton tab={tab} />} />
 
       {!claudeOnly && <Notice s="wait">{t("skillLab.claudeOnlyOff")}</Notice>}
-      {st && (packages || !(st.provisioned && st.venv_ready)) && (
+      {st && (packages || programs || !(st.provisioned && st.venv_ready)) && (
         <Notice s="wait">
           {!st.provisioned && <div>{t("skillLab.unprovisioned.body")}</div>}
           {st.missing.length > 0 && <div className="mono" style={{ opacity: 0.8 }}>{st.missing.join(" · ")}</div>}
           {!st.venv_ready && <div>{t("skillLab.unprovisioned.venv")}</div>}
           {packages && <div>{t("skillLab.venvDiffers", { packages })}</div>}
+          {programs && <div>{t("skillLab.programsUnreachable", { programs })}</div>}
         </Notice>
       )}
 

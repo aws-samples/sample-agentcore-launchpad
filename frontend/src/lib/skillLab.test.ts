@@ -121,6 +121,11 @@ describe("outdatedPackages", () => {
     ).toBe("pyjwt 2.13.0 → 2.15.0, six 1.17.0 → —");
   });
 
+  it("names them too when the newer environment cannot be used", () => {
+    const differences = [{ package: "mcp", installed: "1.29.0", locked: "1.30.0" }];
+    expect(outdatedPackages(status({ state: "unusable", differences }))).toBe("mcp 1.29.0 → 1.30.0");
+  });
+
   it("says nothing when they match, to a member, and for an older backend", () => {
     expect(outdatedPackages(status({ state: "matches", differences: [] }))).toBe("");
     expect(outdatedPackages(status(null))).toBe("");

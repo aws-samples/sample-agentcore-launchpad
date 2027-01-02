@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
@@ -26,7 +25,7 @@ from app.services.skill_edits import Editor, require_editor
 from app.services.visibility import Viewer, require_viewer
 from app.skill_lab import artifacts as artifacts_svc
 from app.skill_lab import jobs as jobs_svc
-from app.skill_lab import runner, venv
+from app.skill_lab import runner, vendored_cli, venv
 from app.skill_lab import task_assets as asset_svc
 from app.skill_lab import tasksets as svc
 
@@ -67,12 +66,15 @@ def skill_lab_status(
     optional resources (a workspace bootstrapped before this feature has none)."""
     resources = ws.context.resources
     settings = get_settings()
+    admin = require_identity(request).is_admin
     missing = [key for key in WORKER_RESOURCE_KEYS if not resources.get(key)]
     return {
         "provisioned": not missing,
         "missing": missing,
-        "venv_ready": Path(venv.interpreter()).exists(),
-        "venv": _venv_status() if require_identity(request).is_admin else None,
+        "venv_ready": venv.usable(venv.interpreter()),
+        "venv": _venv_status() if admin else None,
+        # programs of this host that the checks of a task's files cannot run
+        "unreachable_programs": vendored_cli.unreachable_programs() if admin else [],
         # What a job runs with when its params omit the models — the wizard
         # prefills these so it can't drift from an operator's config override.
         "default_target_model": settings.skill_lab_target_model_id,

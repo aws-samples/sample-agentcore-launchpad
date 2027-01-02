@@ -30,6 +30,11 @@ describe("ProvisionAlert", () => {
     expect(shown).toContain("skill_lab_env.py update");
   });
 
+  it("names the programs that the checks cannot run", async () => {
+    const shown = await text({ ...ready, unreachable_programs: ["/opt/x/pdfinfo"] });
+    expect(shown).toContain("/opt/x/pdfinfo");
+  });
+
   it("is absent when they match, and for a member", async () => {
     expect(await text({ ...ready, venv: { state: "matches", differences: [] } })).toBe("");
     expect(await text({ ...ready, venv: null })).toBe("");

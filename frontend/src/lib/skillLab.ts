@@ -128,7 +128,7 @@ export const canSubmitJobs = (status: SkillLabStatus | null) =>
 /** The packages of this host that differ from the lock file, in one line ("" when none do, or
  *  when the reader is not an administrator). */
 export const outdatedPackages = (status: SkillLabStatus | null) =>
-  (status?.venv?.state === "differs" ? status.venv.differences : [])
+  (status?.venv?.differences ?? [])
     .map(({ package: name, installed, locked }) => `${name} ${installed ?? "—"} → ${locked ?? "—"}`)
     .join(", ");
 

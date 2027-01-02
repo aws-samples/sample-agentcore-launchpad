@@ -168,7 +168,7 @@ def require_worker(workspace: WorkspaceContext) -> dict[str, str]:
             "support assumed-role workspaces yet",
             status_code=400,
         )
-    if not Path(venv.interpreter(get_settings().skill_lab_python)).exists():
+    if not venv.usable(venv.interpreter(get_settings().skill_lab_python)):
         raise AppError(
             "skill_lab.not_provisioned",
             "skill-lab interpreter missing — run `make bootstrap`",

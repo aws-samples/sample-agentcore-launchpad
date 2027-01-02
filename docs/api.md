@@ -3137,7 +3137,7 @@ everything, as before.
 
 | Method | Path | Role | Scope | Result |
 |---|---|---|---|---|
-| `GET` | `/api/skill-lab/status` | member | ws | `{provisioned, missing[], venv_ready, venv, default_target_model, default_judge_model, default_codex_target_model, default_effort, efforts[], target_backends[], judge_modes[], agentic_judge_ready, judge_codex_ready, judge_claude_ready, judge_cli_ready}`. `venv` is `{state, differences[{package, locked, installed}]}` for an administrator (`matches`, `differs`, `not_installed` or `custom`: the packages on the host against the lock file) and `null` for a member. |
+| `GET` | `/api/skill-lab/status` | member | ws | `{provisioned, missing[], venv_ready, venv, unreachable_programs[], default_target_model, default_judge_model, default_codex_target_model, default_effort, efforts[], target_backends[], judge_modes[], agentic_judge_ready, judge_codex_ready, judge_claude_ready, judge_cli_ready}`. `venv` is `{state, differences[{package, locked, installed}]}` for an administrator (`matches`, `differs`, `not_installed`, `unusable` or `custom`: the packages on the host against the lock file) and `null` for a member. `unreachable_programs[]` are programs of this host that the checks of a task's files cannot run; empty for a member. |
 | `GET` | `/api/skill-lab/tasksets` | member | project | `[taskset]`: the project's task sets |
 | `POST` | `/api/skill-lab/tasksets` | `perm:project.write` | project | Body `{name, description?, mode, tasks_by_split{…}}` → `201` task set. A task's `id` starts with a letter or digit and has only letters, digits, `.`, `_` and `-`; `422 skill_lab.taskset_invalid` |
 | `GET` | `/api/skill-lab/tasksets/{taskset_id}?full=` | member | project | One task set (`full=true` includes every task) |

@@ -39,7 +39,9 @@ export function ProvisionAlert({ status }: { status: SkillLabStatus | null }) {
   const { t } = useTranslation();
   const [dismissed, setDismissed] = useState(false);
   const packages = outdatedPackages(status);
-  if (status === null || dismissed || (status.provisioned && status.venv_ready && !packages)) return null;
+  const programs = (status?.unreachable_programs ?? []).join(", ");
+  const quiet = status?.provisioned && status.venv_ready && !packages && !programs;
+  if (status === null || dismissed || quiet) return null;
   return (
     <div data-testid="v2-skilllab-unprovisioned">
       <Alert
@@ -54,6 +56,7 @@ export function ProvisionAlert({ status }: { status: SkillLabStatus | null }) {
         {status.missing.length > 0 && <div className="mono v2-muted">{status.missing.join(" · ")}</div>}
         {!status.venv_ready && <div>{t("skillLab.unprovisioned.venv")}</div>}
         {packages && <div>{t("skillLab.venvDiffers", { packages })}</div>}
+        {programs && <div>{t("skillLab.programsUnreachable", { programs })}</div>}
       </Alert>
     </div>
   );

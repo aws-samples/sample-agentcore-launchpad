@@ -35,8 +35,11 @@ export function SkillLab() {
   // Two independent gaps, and the second one blocks task-set authoring too (the
   // validator runs on that interpreter), so it cannot stay silent.
   const packages = outdatedPackages(status);
+  const programs = (status?.unreachable_programs ?? []).join(", ");
   const showBanner =
-    status !== null && (!status.provisioned || !status.venv_ready || packages !== "") && !dismissed;
+    status !== null &&
+    (!status.provisioned || !status.venv_ready || packages !== "" || programs !== "") &&
+    !dismissed;
 
   return (
     <section>
@@ -76,6 +79,7 @@ export function SkillLab() {
                 <span data-testid="skill-lab-venv-differs">{t("skillLab.venvDiffers", { packages })}</span>
               </>
             )}
+            {programs && <div>{t("skillLab.programsUnreachable", { programs })}</div>}
           </span>
           <Btn onClick={() => setDismissed(true)}>{t("common.close")}</Btn>
         </div>

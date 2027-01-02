@@ -205,6 +205,8 @@ def test_a_skill_lab_environment_that_cannot_be_updated_does_not_stop_the_upgrad
     done = upgrade(host)
     assert done.returncode == 0 and head(host) == host["c2"]
     assert "Skill Lab" in done.stdout and "skill_lab_env.py" in done.stdout
+    me = sh("id", "-un", cwd=host["live"])
+    assert f"as {me}" in done.stdout and f"sudo -u {me}" in done.stdout  # not as root
 
 
 def test_a_rollback_goes_back_to_the_environment_of_that_version(host):

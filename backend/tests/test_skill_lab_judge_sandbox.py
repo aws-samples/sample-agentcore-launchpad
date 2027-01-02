@@ -14,10 +14,12 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+from app.skill_lab import routers, vendored_cli
 from app.skill_lab.runner import VENDOR_ROOT, VENDORED_CLI
 
 PYTHON = os.environ.get("SKILL_LAB_TEST_PYTHON", sys.executable)
@@ -119,7 +121,7 @@ def judge(tmp_path):
             timeout=120, cwd=tmp_path, input=json.dumps({
                 "vendor": str(VENDOR_ROOT), "work": str(work), "out": str(out),
                 "checks": list(checks), "sandbox": sandbox or [str(fake)], **request}),
-            env={"PATH": os.environ["PATH"], "HOME": str(tmp_path),
+            env={"PATH": os.pathsep.join([*run.path, os.environ["PATH"]]), "HOME": str(tmp_path),
                  "PYTHONPATH": str(here / "site"), "AWS_SECRET_ACCESS_KEY": SECRET})
         if request:
             return done
@@ -130,6 +132,7 @@ def judge(tmp_path):
         return [json.loads(line) for line in (here / "launches.jsonl").read_text().splitlines()]
 
     run.work, run.out, run.launches, run.tmp = work, out, launches, tmp_path
+    run.path = []
     run.forge = lambda script: (here / "forged").write_text(script)
     return run
 
@@ -216,6 +219,61 @@ def test_files_written_next_to_the_sandboxes_own_do_not_follow_its_links(judge):
     assert target.read_text() == "kept"
     assert json.loads((judge.out / "verdict.json").read_text()) == {"status": "forged"}
     assert not (judge.out / "judge-usage.json").is_symlink()
+
+
+def _program(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("file,tool", [("a.pdf", "pdfinfo"), ("a.doc", "soffice")])
+def test_a_program_the_sandbox_cannot_reach_is_named(judge, file, tool):
+    """The check would fail in the sandbox, or say nothing about the file, only because of
+    where this host has the program."""
+    program = _program(judge.tmp / "opt" / tool)
+    judge.path.append(str(program.parent))
+    (judge.work / file).write_bytes(b"%PDF-1.4")
+    result = judge([_check(file, "opens", "opens")])
+    assert (result["judge_status"], result["score_valid"]) == ("evaluation_error", False), result
+    assert str(program) in result["judge_error"] and "/usr" in result["judge_error"]
+    assert judge([_check()])["judge_status"] == "valid_pass"  # an image does not need it
+
+
+def test_which_programs_the_sandbox_cannot_reach(tmp_path, monkeypatch):
+    places = {name: tmp_path / name for name in ("usr", "opt", "home")}
+    monkeypatch.setattr(vendored_cli, "_SANDBOX_PATH", str(places["usr"] / "bin"))
+    monkeypatch.setattr(vendored_cli, "_SANDBOX_TREES", (str(places["usr"]),))
+    monkeypatch.setenv("PATH", os.pathsep.join(
+        str(places[name] / "bin") for name in ("home", "usr")))
+    assert vendored_cli.unreachable_programs() == []  # none: as it was before the sandbox
+    hidden = _program(places["home"] / "bin" / "pdfinfo")
+    assert vendored_cli.unreachable_programs() == [str(hidden)]
+    _program(places["usr"] / "bin" / "pdfinfo")
+    assert vendored_cli.unreachable_programs() == []
+    # a link in /usr to a program outside of it, as LibreOffice's own packages make
+    office = places["usr"] / "bin" / "libreoffice"
+    office.symlink_to(_program(places["opt"] / "program" / "soffice"))
+    assert vendored_cli.unreachable_programs() == [str(office)]
+    assert vendored_cli.unreachable_programs({".pdf"}) == []
+    _program(places["usr"] / "bin" / "soffice")  # one of the two is enough
+    assert vendored_cli.unreachable_programs() == []
+
+
+def test_the_sandbox_looks_in_usr_local_too(judge):
+    judge([_check()])
+    for launch in judge.launches():
+        argv = launch["argv"]
+        assert argv[argv.index("PATH") + 1] == "/usr/bin:/bin:/usr/local/bin"
+
+
+def test_an_administrator_is_told_about_them(client, monkeypatch):
+    monkeypatch.setattr(routers.vendored_cli, "unreachable_programs", lambda: ["/opt/x/pdfinfo"])
+    assert client.get("/api/skill-lab/status").json()["unreachable_programs"] == ["/opt/x/pdfinfo"]
+    monkeypatch.setattr(
+        routers, "require_identity", lambda request: SimpleNamespace(is_admin=False))
+    assert client.get("/api/skill-lab/status").json()["unreachable_programs"] == []
 
 
 # ── the real sandbox ───────────────────────────────────────────────────────

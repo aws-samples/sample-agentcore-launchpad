@@ -400,6 +400,7 @@ here), `1` = the packages that differ are listed:
 (cd backend && uv run --frozen python scripts/skill_lab_env.py check)      # --json for a program
 ```
 
+Exit `2` means that it cannot be read or used, for example because another user installed it.
 An administrator sees the same list on the Skill Lab page while they differ.
 
 **How an update works.** `skill_lab_env.py update` installs a new environment below
@@ -407,15 +408,26 @@ An administrator sees the same list on the Skill Lab page while they differ.
 each kind with it and starts each script once. Only then `data/skill-lab-venvs/current`
 points to it. New jobs use it; a job that is running keeps the one it started with. If a step
 fails, the exit code is `2`, the new one is removed and the one from before stays in use. The
-previous environment is kept, older ones are removed once no process uses them.
+previous environment is kept, older ones are removed once no process uses them. Only
+environments it made itself are removed, and nothing else in that directory.
+
+- **Who runs it:** the owner of `data/`, which is the user the backend runs as. It refuses any
+  other, also root: the backend may not be able to read what another user installs. If that has
+  happened, Skill Lab goes on with the environment from before; run the command once as the
+  right user and it installs a new one. The same holds for this step of `make bootstrap`.
+- **How long it takes:** usually 10 to 60 seconds, for about 45 MB to download. It stops after
+  5 minutes. During an upgrade the version from before keeps running until then. What is
+  downloaded stays in uv's cache, so a second run can get further.
+- **Where it is:** `data/skill-lab-venvs` must be a real directory. If it is a link, the
+  command refuses. To have it on another disk, mount that disk there.
 
 **Going back** to an older version of Launchpad: run the same command after the code is back;
 it uses the kept environment again and downloads nothing. A version from before this one uses
 `data/skill-lab-venv/`, which is never changed. Delete that directory when you no longer
 intend to go back that far.
 
-**An update script of your own** needs these two lines. A failure
-should not stop it:
+**An update script of your own** needs these two lines, run as the owner of `data/` and not as
+root. A failure should not stop it:
 
 ```bash
 # after `uv sync`, before the restart — and again after a rollback of the code
@@ -883,8 +895,9 @@ sign-on, cost tags, network profiles and storage are configured on their
 | Right after the upgrade a webhook arrives for a rule that has been firing for a while | Expected, once per rule. Before, a **Re-check now** that saw the breach first left the webhook unsent; the upgrade marks firing rules that were never notified, and the first background check sends them. A firing rule that was notified before is assumed to have been told and stays quiet until it fires again. |
 | Re-importing a Skill says it came from a URL with a user name or password | They are no longer stored with a Skill imported from a URL. Records saved before the upgrade are not rewritten: the console shows their source as `https://***@…`, and the password stays in the Registry record until the Skill is re-imported once (which still works) or deleted. If others could read those records, change the password. Afterwards, update such a Skill with a `.zip` on its edit page. |
 | A Skill can no longer be imported or re-imported from git | See [troubleshooting.md](troubleshooting.md#registry): a symbolic link in the Skill's directory, a private repository that relied on the server's git credential helper, or git older than 2.37. Skills already registered keep working. |
-| The Skill Lab page says the packages on this host are not the expected versions, or the upgrade log says they were not updated | The installation of the new ones failed, often because PyPI or your mirror was not reachable, or the online updater is older than this step. Jobs run with the previous packages. Run `uv run python scripts/skill_lab_env.py update` in `backend/`; it prints the reason. See [Skill Lab: the packages on the host](#skill-lab-the-packages-on-the-host). |
+| The Skill Lab page says the packages on this host are not the expected versions, or the upgrade log says they were not updated | The installation of the new ones failed, often because PyPI or your mirror was not reachable, or the online updater is older than this step. Jobs run with the previous packages. Run `uv run python scripts/skill_lab_env.py update` in `backend/` as the owner of `data/`; it prints the reason. See [Skill Lab: the packages on the host](#skill-lab-the-packages-on-the-host). |
 | A Skill Lab task fails with `the checks could not run in the sandbox` | The checks that open images and documents run in the judge's sandbox now (`skill_lab_judge_sandbox`). The message has the reason. The row does not count for the score. |
+| A check of a PDF, `.doc`, `.xls` or `.ppt` file is not scored, with `the judge's sandbox cannot run …` | The sandbox has only the programs below `/usr`, and this host has the named one somewhere else, for example in `/opt`, in `/snap` or in a home directory. Install the package of the operating system: `poppler-utils` for PDF, `libreoffice` for older Office files. An administrator sees the same on the Skill Lab page. |
 | A Skill Lab task scores 0 with `the sandbox output was refused`, or a task generation job fails with it | The task left a link, a hard link or a special file in its working directory, for example from `npm install`, a Python virtual environment or a local `git clone`. Only plain files and directories are accepted now. Links in the Skill's own directory (`.agents`) count too; tasks with those could pass before. Let the Skill or the task create them outside the working directory, or delete them before it finishes, and run the job again. |
 | Resuming a Skill Lab training job is refused with `entries that are not plain files or directories` | Its `out/` directory has links, which can only come from before archives were checked, or from a tool that makes hard links, such as some backup tools. Nothing was deleted. Submit a new training job, and look into where the links come from before you delete the old one. `find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` lists them for all jobs and should print nothing. |
 | A Skill Lab task fails with `larger than … MB`, `more than … files and directories` or `not enough free disk space` | A limit that did not exist before; the message names it. If the output is wanted, raise the setting (see [setup.md](setup.md#skill-lab)); otherwise let the Skill delete what it does not need. For disk space, delete old jobs or enlarge the disk. |

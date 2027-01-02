@@ -392,6 +392,31 @@ json.dump(answer, out)
 """
 _MAX_CHECKS_BYTES = 8 * MIB
 
+# What the sandbox has of the host's programs: where it looks, and the trees it can read.
+_SANDBOX_PATH = "/usr/bin:/bin:/usr/local/bin"
+_SANDBOX_TREES = ("/usr", "/bin", "/lib", "/lib64")
+# The files that need a program, and its names
+_PROGRAMS = (
+    ({".pdf"}, ("pdfinfo",)), ({".pdf"}, ("pdftotext",)), ({".pdf"}, ("pdftoppm",)),
+    ({".xls", ".doc", ".ppt"}, ("libreoffice", "soffice")),
+)
+
+
+def unreachable_programs(suffixes: set[str] | None = None) -> list[str]:
+    """Programs that this host has and the sandbox cannot run, for these files or for all."""
+    hidden = []
+    for needs, names in _PROGRAMS:
+        if suffixes is not None and not needs & suffixes:
+            continue
+        here = next(filter(None, map(shutil.which, names)), None)
+        inside = (shutil.which(name, path=_SANDBOX_PATH) for name in names)
+        if here and not any(
+            path and os.path.realpath(path).startswith(tuple(f"{t}/" for t in _SANDBOX_TREES))
+            for path in inside
+        ):
+            hidden.append(here)
+    return hidden
+
 
 def _check_rows(text: bytes, checks: list[dict]) -> tuple[list[dict], frozenset[str]]:
     """The answer of `_CHECKS`. A file that took over the process which decoded it can have
@@ -523,7 +548,9 @@ def _patch_judge(module: Any) -> None:
         # The first process in the sandbox is the launcher, and /proc shows the others what
         # it was started with. `--clearenv` is only for what it starts.
         keep = [f"{name}={os.environ[name]}" for name in ("PATH", "HOME") if name in os.environ]
-        return ["env", "-i", *keep, *build_argv(**kwargs)]
+        argv = build_argv(**kwargs)
+        argv[argv.index("PATH") + 1] = _SANDBOX_PATH
+        return ["env", "-i", *keep, *argv]
 
     def _judge_with_snapshot(*, config: Any, **kwargs: Any) -> dict[str, Any]:
         _task.judge = config
@@ -534,6 +561,11 @@ def _patch_judge(module: Any) -> None:
     ) -> tuple[list[dict], frozenset[str]]:
         if not checks or not os.listdir(evidence_dir):  # nothing to open
             return run_checks(checks, evidence_dir=evidence_dir, scratch_dir=scratch_dir)
+        if hidden := unreachable_programs(
+                {os.path.splitext(check["path"])[1].lower() for check in checks}):
+            raise module.EvaluationError(
+                f"the judge's sandbox cannot run {', '.join(hidden)}: it has only the programs "
+                "below /usr. Install the package of the operating system")
         config = _task.judge
         with (
             tempfile.TemporaryDirectory(

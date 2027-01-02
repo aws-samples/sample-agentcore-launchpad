@@ -245,13 +245,17 @@ Skill Lab 在后端主机上运行评估和训练脚本，用的是单独的解�
 (cd backend && uv run --frozen python scripts/skill_lab_env.py check)      # 供程序读取时加 --json
 ```
 
-不一致时，管理员在 Skill Lab 页面上会看到同样的列表。
+退出码 `2` 表示读不出来或用不了，例如它是别的用户装的。不一致时，管理员在 Skill Lab 页面上会看到同样的列表。
 
-**更新是怎么做的。** `skill_lab_env.py update` 在 `data/skill-lab-venvs/` 下安装一个新环境（约 110 MB），与锁文件比对，用它打开每种格式的测试文件，并把每个脚本启动一次。全部通过后，`data/skill-lab-venvs/current` 才指向它。新作业使用新环境；正在运行的作业继续用启动时的那个。任何一步失败，退出码为 `2`，新环境会被删除，继续使用原来的。上一个环境会保留，更早的在没有进程使用后删除。
+**更新是怎么做的。** `skill_lab_env.py update` 在 `data/skill-lab-venvs/` 下安装一个新环境（约 110 MB），与锁文件比对，用它打开每种格式的测试文件，并把每个脚本启动一次。全部通过后，`data/skill-lab-venvs/current` 才指向它。新作业使用新环境；正在运行的作业继续用启动时的那个。任何一步失败，退出码为 `2`，新环境会被删除，继续使用原来的。上一个环境会保留，更早的在没有进程使用后删除。只删除它自己建的环境，不动这个目录里的其他内容。
+
+- **用哪个用户执行：** `data/` 的属主，也就是运行后端的用户。其他用户一律拒绝，包括 root，因为别的用户装出来的环境，后端可能读不了。如果已经发生，Skill Lab 会继续用原来的环境；换成正确的用户再执行一次，就会装好新的。`make bootstrap` 里的这一步也一样。
+- **要多久：** 一般 10 到 60 秒，约下载 45 MB；最长 5 分钟，到时停止。升级过程中，在此期间旧版本一直在运行。已下载的内容留在 uv 的缓存里，再执行一次可以接着往下走。
+- **位置：** `data/skill-lab-venvs` 必须是真实的目录，如果是链接就拒绝执行。要放到另一块盘上，请把那块盘挂载到这里。
 
 **退回** Launchpad 旧版本时：代码退回后再执行同一条命令，它会重新使用保留的环境，不用下载。本版本之前的版本使用 `data/skill-lab-venv/`，这个目录从不改动。确定不再退回那么早的版本后，可以删除它。
 
-**你自己的更新脚本**需要加上下面两行。失败时不应中断脚本：
+**你自己的更新脚本**需要加上下面两行，用 `data/` 的属主执行，不要用 root。失败时不应中断脚本：
 
 ```bash
 # 放在 `uv sync` 之后、重启之前；代码回滚之后也要再执行一次
@@ -527,8 +531,9 @@ uv run python scripts/check_agent_images.py
 | 升级后不久，收到一条已触发一段时间的规则的 webhook | 正常现象，每条规则最多一次。以前如果是“立即重新检查”先发现了触发，webhook 就不会发送；升级会标记正在触发但从未通知过的规则，由第一次后台检查补发。以前通知过的规则视为已经通知，下次重新触发时才会再发。 |
 | 重新导入技能时提示它来自带用户名或密码的 URL | 从 URL 导入的技能不再保存它们。升级前保存的记录不会被改写：控制台把来源显示为 `https://***@…`，密码仍在 Registry 记录里，直到该技能重新导入一次（仍然可用）或被删除。如果其他人能读到这些记录，请更换密码。之后请在编辑页上传 `.zip` 更新这类技能。 |
 | 技能不能再从 git 导入或重新导入 | 见 [troubleshooting.zh-CN.md](troubleshooting.zh-CN.md)：技能目录里有符号链接、私有仓库依赖服务器的 git 凭证助手，或 git 低于 2.37。已注册的技能不受影响。 |
-| Skill Lab 页面提示本机软件包与要求的版本不一致，或升级日志说没有更新它们 | 新软件包安装失败，常见原因是访问不了 PyPI 或你的镜像源；或者在线更新器比这一步旧。作业继续用原来的软件包运行。请在 `backend/` 目录执行 `uv run python scripts/skill_lab_env.py update`，它会打印原因。见 [Skill Lab：主机上的软件包](#skill-lab主机上的软件包)。 |
+| Skill Lab 页面提示本机软件包与要求的版本不一致，或升级日志说没有更新它们 | 新软件包安装失败，常见原因是访问不了 PyPI 或你的镜像源；或者在线更新器比这一步旧。作业继续用原来的软件包运行。请用 `data/` 的属主在 `backend/` 目录执行 `uv run python scripts/skill_lab_env.py update`，它会打印原因。见 [Skill Lab：主机上的软件包](#skill-lab主机上的软件包)。 |
 | Skill Lab 任务失败并提示 `the checks could not run in the sandbox` | 打开图片和文档的检查现在在评审的沙箱里运行（`skill_lab_judge_sandbox`）。提示里有原因。这一行不计入得分。 |
+| PDF、`.doc`、`.xls` 或 `.ppt` 文件的检查没有计分，提示 `the judge's sandbox cannot run …` | 沙箱只能运行 `/usr` 下的程序，而本机把提示里的那个程序装在了别处，例如 `/opt`、`/snap` 或某个用户的主目录。请安装操作系统自带的软件包：PDF 用 `poppler-utils`，旧版 Office 文件用 `libreoffice`。管理员在 Skill Lab 页面上也能看到。 |
 | Skill Lab 任务得 0 分并提示 `the sandbox output was refused`，或任务生成作业因此失败 | 任务在工作目录里留下了链接、硬链接或特殊文件，例如来自 `npm install`、Python 虚拟环境或本地 `git clone`。现在只接受普通文件和目录。技能自己目录（`.agents`）里的链接也算，这类任务以前可以得分。请让技能或任务把它们建在工作目录之外，或在结束前删除，然后重新运行作业。 |
 | 续跑 Skill Lab 训练作业被拒绝，提示 `entries that are not plain files or directories` | 它的 `out/` 目录里有链接，来自压缩包开始检查之前，或来自会建硬链接的工具（例如某些备份工具）。没有删除任何内容。请重新提交训练作业，并在删除旧作业之前查清链接的来源。`find data/skill-lab/jobs \( -type l -o -type f -links +1 \)` 会列出所有作业里的链接，正常应该没有输出。 |
 | Skill Lab 任务失败，提示 `larger than … MB`、`more than … files and directories` 或 `not enough free disk space` | 这是以前没有的上限，提示里写明是哪一项。如果确实需要这些产物，请调高对应设置（见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)）；否则让技能删掉不需要的内容。磁盘空间不足时，请删除旧作业或扩容。 |

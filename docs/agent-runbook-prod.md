@@ -290,9 +290,9 @@ tail -f /home/ubuntu/lp-deploy/update-<tag>.log     # ends with EXIT=0 on succes
    trusting that number.
 
 **Skill Lab packages.** The script on the box needs one line of its own for them, between
-step 4 and the restart, and again after it resets the checkout
+step 4 and the restart, and again after it resets the checkout, as `ubuntu` and not with `sudo`
 ([upgrade.md](upgrade.md#skill-lab-the-packages-on-the-host)). `uv run` tells the command where
-`uv` is, so `PATH` does not matter:
+`uv` is, so `PATH` does not matter. It stops by itself after 5 minutes:
 
 ```bash
 [ ! -f backend/scripts/skill_lab_env.py ] || (cd backend && /home/ubuntu/.local/bin/uv run --frozen \

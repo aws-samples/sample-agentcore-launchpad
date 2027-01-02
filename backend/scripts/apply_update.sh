@@ -191,7 +191,7 @@ skill_lab_env() {  # the packages of Skill Lab, by the checkout's lock file; no 
   if (cd "$REPO_DIR/backend" && as_owner "$UV" run --frozen python scripts/skill_lab_env.py update) >>"$LOG" 2>&1; then
     log "Skill Lab environment checked"
   else
-    log "Skill Lab environment not updated, the one from before stays in use — see $LOG"
+    log "Skill Lab environment not updated, the one from before stays in use — see $LOG, then run it again as $OWNER: cd $REPO_DIR/backend && sudo -u $OWNER -H uv run python scripts/skill_lab_env.py update"
   fi
 }
 

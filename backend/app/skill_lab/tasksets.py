@@ -130,7 +130,7 @@ def _validator_crashed(reason: str) -> AppError:
 
 def _validator_python(override: str | None) -> str:
     python = override or venv.interpreter(get_settings().skill_lab_python)
-    if not Path(python).exists():
+    if not venv.usable(python):
         raise AppError(
             "skill_lab.not_provisioned",
             f"skill-lab interpreter missing ({python}) — run `make bootstrap`",

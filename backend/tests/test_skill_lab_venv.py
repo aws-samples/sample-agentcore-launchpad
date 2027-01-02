@@ -6,8 +6,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -53,6 +57,10 @@ def test_the_lock_and_the_worker_image_have_the_fixed_versions():
     assert _numbers(image["Pillow"]) >= (13, 0, 0) and _numbers(image["pypdf"]) >= (7, 2, 0)
 
 
+NOT_PASSED = ("AWS_SECRET_ACCESS_KEY", "LAUNCHPAD_AUTH_PASSWORD", "GITHUB_TOKEN",
+              "ANTHROPIC_API_KEY", "DATABASE_URL", "UV_PUBLISH_TOKEN", "PYTHONPATH")
+
+
 # ── installing it ──────────────────────────────────────────────────────────
 
 
@@ -65,9 +73,10 @@ def host(tmp_path, monkeypatch):
         monkeypatch.setattr(venv, name, value)
     monkeypatch.setattr(
         venv, "get_settings", lambda: SimpleNamespace(skill_lab_python=configured["python"]))
-    monkeypatch.setattr(venv.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(venv.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
     calls: list[list[str]] = []
     fail: set[str] = set()
+    pause: dict[str, float] = {}
 
     def packages(directory: Path, versions: dict[str, str]) -> Path:
         site = directory / "lib" / "python3.12" / "site-packages"
@@ -80,12 +89,18 @@ def host(tmp_path, monkeypatch):
             python.symlink_to(sys.executable)
         return directory
 
-    def run(command, *, env):
+    def run(command, *, env, until):
         calls.append(command)
+        assert 0 < until - time.monotonic() <= 300
+        time.sleep(pause.get("s", 0))
         step = command[1] if command[0] == "/usr/bin/uv" else "try"
-        assert env.keys().isdisjoint({"AWS_SECRET_ACCESS_KEY", "LAUNCHPAD_AUTH_PASSWORD"})
+        assert "FAKE" not in [env.get(name) for name in NOT_PASSED], env.keys()
+        # where the packages come from, and the password for it, is for uv alone
+        assert ("UV_INDEX_URL" in env and "HTTPS_PROXY" in env) == (step != "try")
+        assert env["PATH"] and env["HOME"]
         if step == "venv":
             packages(Path(command[2]), {})
+            assert "--clear" not in command  # it would remove the mark
         elif command[1:3] == ["pip", "install"]:
             assert "--require-hashes" in command and str(lock) in command
             step = "install"
@@ -100,13 +115,13 @@ def host(tmp_path, monkeypatch):
 
     monkeypatch.setattr(venv, "_run", run)
     monkeypatch.delenv("UV", raising=False)
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "FAKE")
-    monkeypatch.setenv("LAUNCHPAD_AUTH_PASSWORD", "FAKE")
+    for name in (*NOT_PASSED, "UV_INDEX_URL", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "FAKE")
     set_lock(pillow="13.0.0", pyjwt="2.15.0")
     return SimpleNamespace(
         legacy=legacy, envs=envs, calls=calls, fail=fail, packages=packages, set_lock=set_lock,
-        configured=configured, made=lambda: {p.name for p in envs.iterdir() if p.is_dir()
-                                             and not p.is_symlink()})
+        configured=configured, pause=pause,
+        made=lambda: {p.name for p in envs.iterdir() if p.is_dir() and not p.is_symlink()})
 
 
 def _old(host) -> Path:
@@ -128,6 +143,9 @@ def test_bootstrap_installs_it(host):
     assert venv.status().state == "matches"
     python = Path(venv.interpreter())
     assert python.is_file() and python.parents[2] == host.envs.resolve()
+    assert stat.S_IMODE(python.parents[1].stat().st_mode) == 0o755
+    # the judge's sandbox has only the final target of this link (see the test of it below)
+    assert os.readlink(python) == os.path.realpath(sys.executable) != sys.executable
     made = len(host.calls)
     assert venv.update(install=True) == "matches" and len(host.calls) == made
 
@@ -172,13 +190,14 @@ def test_a_failed_command_is_named_and_its_credentials_are_not_shown(tmp_path, m
     monkeypatch.setattr(venv, "ENVS_DIR", tmp_path)
     said = {"SAID": "cannot fetch https://user:FAKE-PASSWORD@mirror.example/simple"}
     with pytest.raises(RuntimeError, match="cannot fetch") as failed:
-        venv._run(["/bin/sh", "-c", 'echo "$SAID"; exit 1'], env=said)
+        venv._run(["/bin/sh", "-c", 'echo "$SAID"; exit 1'], env=said,
+                  until=time.monotonic() + 60)
     assert "FAKE-PASSWORD" not in str(failed.value)
 
 
 def test_without_uv_the_environment_in_use_stays(host, monkeypatch):
     _old(host)
-    monkeypatch.setattr(venv.shutil, "which", lambda name: None)
+    monkeypatch.setattr(venv.shutil, "which", lambda name, path=None: None)
     with pytest.raises(RuntimeError, match="uv"):
         venv.update()
     assert venv.interpreter() == str(host.legacy / "bin" / "python")
@@ -216,8 +235,11 @@ def test_a_running_job_keeps_its_environment(host):
 
 
 def test_what_an_interrupted_installation_left_is_not_used(host):
-    left = host.packages(host.envs / "left", venv.locked())
     _old(host)
+    venv.update()
+    left = host.packages(host.envs / "env-left", venv.locked())
+    (left / venv._OURS).touch()
+    host.set_lock(pillow="14.0.0", pyjwt="2.15.0")
     assert venv.update() == "updated"
     assert not left.exists()
 
@@ -253,6 +275,182 @@ def test_the_interpreter_is_linked_to_its_final_target(host, tmp_path):
     venv._resolve_interpreter_symlinks(tmp_path / "env")
     assert os.readlink(bin_dir / "python") == str(real)
     assert os.readlink(bin_dir / "python3") == "python"
+
+
+def test_two_updates_at_once_install_it_once(host):
+    _old(host)
+    host.pause["s"] = 0.05
+    said: list[str] = []
+    both = [threading.Thread(target=lambda: said.append(venv.update())) for _ in range(2)]
+    for one in both:
+        one.start()
+    for one in both:
+        one.join()
+    assert sorted(said) == ["matches", "updated"]
+    assert sum("--require-hashes" in command for command in host.calls) == 1
+    assert len(host.made()) == 1
+
+
+def test_it_is_on_the_disk_before_it_counts_as_working(host, monkeypatch):
+    _old(host)
+    seen: list[bool] = []
+
+    def sync():
+        (made,) = (host.envs / name for name in host.made())
+        seen.append(venv.installed(made) == venv.locked() and not (made / venv._WORKS).exists())
+
+    monkeypatch.setattr(venv.os, "sync", sync)
+    venv.update()
+    assert seen == [True]
+
+
+# ── what is not ours ───────────────────────────────────────────────────────
+
+
+def test_only_environments_it_made_are_deleted(host, tmp_path):
+    """Whatever else is in the directory stays, also what only looks like one of them."""
+    venv.update(install=True)
+    other = tmp_path / "other"
+    (other / "mine").mkdir(parents=True)
+    (other / venv._OURS).touch()
+    keep = [host.envs / "mine" / "x", host.envs / "env-mine" / "x", other / "mine"]
+    for path in keep[:2]:
+        path.mkdir(parents=True)
+    (host.envs / "env-link").symlink_to(other)
+    (host.envs / "env-marked-by-link").mkdir()
+    (host.envs / "env-marked-by-link" / venv._OURS).symlink_to(other / venv._OURS)
+    (host.envs / "backup").mkdir()
+    (host.envs / "backup" / venv._OURS).touch()
+    for major in (14, 15, 16):
+        host.set_lock(pillow=f"{major}.0.0", pyjwt="2.15.0")
+        venv.update()
+    assert all(path.is_dir() for path in keep)
+    assert (host.envs / "env-link").is_symlink() and (host.envs / "backup").is_dir()
+    assert (host.envs / "env-marked-by-link").is_dir()
+    assert len(host.made()) == 6  # two of its own, and four that are not
+
+
+def test_nothing_is_done_in_a_directory_behind_a_link(host, tmp_path):
+    _old(host)
+    elsewhere = tmp_path / "another disk"
+    (elsewhere / "mine" / "x").mkdir(parents=True)
+    (elsewhere / "file").write_text("kept")
+    host.envs.symlink_to(elsewhere)
+    with pytest.raises(RuntimeError, match="is a link"):
+        venv.update()
+    assert sorted(p.name for p in elsewhere.iterdir()) == ["file", "mine"]
+    assert (elsewhere / "mine" / "x").is_dir() and not host.calls
+    assert venv.interpreter() == str(host.legacy / "bin" / "python")
+
+
+# ── another user ───────────────────────────────────────────────────────────
+
+not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
+
+
+@pytest.fixture
+def locked_out(host):
+    """Takes the rights to a directory away, as if root had made it with a strict umask."""
+    taken: list[Path] = []
+
+    def take(path: Path) -> None:
+        taken.append(path)
+        path.chmod(0)
+
+    yield take
+    for path in [*taken, *host.envs.parent.glob("skill-lab-venvs*")]:
+        if path.exists():
+            path.chmod(0o755)
+
+
+@pytest.mark.parametrize("had_one", [True, False])
+def test_another_user_than_the_owner_of_the_data_is_refused(host, monkeypatch, capsys, had_one):
+    """What root installs, the backend may not be able to read."""
+    import pwd
+
+    from scripts import skill_lab_env
+
+    if had_one:
+        _old(host)
+    me = pwd.getpwuid(os.geteuid()).pw_name
+    monkeypatch.setattr(venv.os, "geteuid", lambda: 0 if os.getuid() else 1)
+    with pytest.raises(RuntimeError, match=f"as {re.escape(me)}, who owns") as refused:
+        venv.update(install=True)
+    assert f"sudo -u {me}" in str(refused.value)
+    assert not host.calls and not host.envs.exists()
+    assert skill_lab_env.main(["update"]) == (2 if had_one else 0)
+    if had_one:
+        assert me in capsys.readouterr().err
+
+
+@not_root
+@pytest.mark.parametrize("what", ["environment", "directory", "interpreter"])
+@pytest.mark.parametrize("had_one", [True, False])
+def test_an_unreadable_environment_is_not_used_and_the_next_update_repairs_it(
+    host, locked_out, client, monkeypatch, capsys, what, had_one
+):
+    from app.core.errors import AppError
+    from app.skill_lab import runner, tasksets
+    from scripts import skill_lab_env
+
+    if had_one:
+        _old(host)
+    venv.update(install=True)
+    used = Path(venv.interpreter())
+    if what == "interpreter":  # one of root's own uv, below /root
+        target = host.envs.parent / "root" / "python"
+        target.parent.mkdir()
+        target.symlink_to(sys.executable)
+        used.unlink()
+        used.symlink_to(target)
+        locked_out(target.parent)
+    else:
+        locked_out(host.envs if what == "directory" else used.parents[1])
+    old = str(host.legacy / "bin" / "python")
+    assert venv.interpreter() == old
+    found = venv.status()
+    assert found.state == "unusable"
+    assert bool(found.differences) is had_one
+    shown = client.get("/api/skill-lab/status")
+    assert shown.status_code == 200 and shown.json()["venv_ready"] is had_one
+    for module in (runner, tasksets):
+        monkeypatch.setattr(module, "get_settings", venv.get_settings)
+    if had_one:
+        assert tasksets._validator_python(None) == old
+    else:
+        with pytest.raises(AppError, match="make bootstrap"):
+            tasksets._validator_python(None)
+    assert skill_lab_env.main(["check"]) == 2
+    assert "cannot be used" in capsys.readouterr().out
+    assert skill_lab_env.main(["update"]) == 0, capsys.readouterr().err
+    assert venv.status().state == "matches" and venv.interpreter() not in (old, str(used))
+
+
+@not_root
+def test_an_unreadable_old_environment_does_not_break_the_page(host, locked_out, client):
+    _old(host)
+    locked_out(host.legacy)
+    shown = client.get("/api/skill-lab/status")
+    assert shown.status_code == 200 and shown.json()["venv_ready"] is False
+
+
+def test_a_failure_does_not_claim_an_environment_there_is_not(host, capsys):
+    from scripts import skill_lab_env
+
+    venv.update(install=True)
+    shutil.rmtree(Path(venv.interpreter()).parents[1])  # the link leads nowhere now
+    host.fail.add("install")
+    assert skill_lab_env.main(["update"]) == 2
+    said = capsys.readouterr().err
+    assert "still in use" not in said and "no environment that works" in said
+
+
+def test_a_command_is_stopped_at_the_end_of_the_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(venv, "ENVS_DIR", tmp_path)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="5 minutes"):
+        venv._run(["/bin/sleep", "30"], env={}, until=started + 0.3)
+    assert time.monotonic() - started < 10
 
 
 # ── who sees it ────────────────────────────────────────────────────────────
