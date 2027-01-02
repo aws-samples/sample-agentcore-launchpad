@@ -77,12 +77,12 @@ PDF 只提取文字的智能体（`delivery` 为 `pdf_text`）收到部分页没
 
 `pages` 是总页数，`unread_pages` 按原因列出页码（从 1 开始）：`image` 是至少一半面积为图片的页（扫描件或图片），`no_text` 是其他有内容但没有可读文字的页（例如矢量图）。空白页不列出。全部读到时没有这两个字段；`native` 方式把整份文件交给模型，也没有。
 
-同时检查的带 PDF 的消息数有上限。超出的立即拒绝，不排队：返回 `429`，带 `Retry-After` 响应头和 `detail.retry_after_seconds`；消息没有发给智能体，过几秒重新发送即可。
+同时检查的带 PDF 的消息数有上限。整个后端满了时，消息按先来后到排队，最多等 3 秒。轮不到的返回 `429`，带 `Retry-After` 响应头和 `detail.retry_after_seconds`；消息没有发给智能体，过几秒重新发送即可。
 
-- `chat.attachment_pdf_caller_busy`：这位登录用户或这个 API 密钥已达到单个调用方的上限。
-- `chat.attachment_pdf_busy`：整个后端已达到上限。
+- `chat.attachment_pdf_caller_busy`：这位登录用户或这个 API 密钥正在读取和排队的消息已达到单个调用方的上限。不排队，立即拒绝。
+- `chat.attachment_pdf_busy`：等待时间内没有轮到；或者排队的消息已达到名额数的 4 倍，此时立即拒绝。
 
-一条消息不论带几个 PDF 都只占一个名额，其他文件不占。对应的设置是 `attachment_pdf_max_concurrent`（环境变量 `LAUNCHPAD_ATTACHMENT_PDF_MAX_CONCURRENT`，最大 32）和 `attachment_pdf_max_per_caller`（`LAUNCHPAD_ATTACHMENT_PDF_MAX_PER_CALLER`）。两者默认为 `0`，即按机器核数计算：每核 2 个，最少 4 个、最多 16 个；单个调用方为其一半。
+一条消息不论带几个 PDF 都只占一个名额，其他文件不占。对应的设置是 `attachment_pdf_max_concurrent`（环境变量 `LAUNCHPAD_ATTACHMENT_PDF_MAX_CONCURRENT`，最大 32）和 `attachment_pdf_max_per_caller`（`LAUNCHPAD_ATTACHMENT_PDF_MAX_PER_CALLER`）。两者默认为 `0`，即按机器核数计算：每核 2 个，最少 4 个、最多 16 个；单个调用方为其一半。最长等待时间是 `attachment_pdf_wait_s`（`LAUNCHPAD_ATTACHMENT_PDF_WAIT_S`，0 到 10 秒，默认 3）；`0` 表示立即拒绝。
 
 `/v1` 流里的 `error` 事件只带同步接口错误信封里也有的内容：平台错误保留 `code` 和 `message`；`aws.*` 错误换成通用的 AWS 说明；意外故障一律为 `agent.stream_failed` 加通用说明。原始异常文本（角色 ARN、账号、操作名）只留在服务端。
 

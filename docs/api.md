@@ -1556,19 +1556,23 @@ any other page that shows something without readable text, such as a drawing. Bl
 are not listed. Both fields are absent when every page was read, and for `native`
 delivery, where the model gets the whole file.
 
-Only so many messages with a PDF are checked at once. Over the limit a message is refused
-immediately, never queued, with `429`, a `Retry-After` header and
+Only so many messages with a PDF are checked at once. When the whole backend is at its
+limit, a message waits for its turn, first come, first served, for up to 3 seconds. One
+that cannot be served is refused with `429`, a `Retry-After` header and
 `detail.retry_after_seconds`; nothing was sent to the agent, so send it again after that:
 
 - `chat.attachment_pdf_caller_busy`: this signed-in person or API key already has as many
-  as one caller may.
-- `chat.attachment_pdf_busy`: the whole backend has as many as it may.
+  being read or waiting as one caller may. Refused at once, without waiting.
+- `chat.attachment_pdf_busy`: no turn came within the wait, or four messages for every
+  place were waiting already (then at once).
 
 A message takes one place however many PDFs it carries; other files take none. The
 settings are `attachment_pdf_max_concurrent` (env
 `LAUNCHPAD_ATTACHMENT_PDF_MAX_CONCURRENT`, at most 32) and `attachment_pdf_max_per_caller`
 (`LAUNCHPAD_ATTACHMENT_PDF_MAX_PER_CALLER`). The default of both, `0`, follows the
 machine: two per CPU core between 4 and 16, and half of that per caller.
+`attachment_pdf_wait_s` (`LAUNCHPAD_ATTACHMENT_PDF_WAIT_S`, 0 to 10, default 3) is the
+longest wait; `0` refuses at once.
 Share links and IM channels take text only, so neither limit applies to them.
 Original file bytes are transient and are not stored in chat history. File
 validation returns localized `chat.attachment_*` errors before SSE starts;

@@ -3686,8 +3686,10 @@ them to the thread, its history and `/v1`.
 
 PDF parsing is isolated in a resource-bounded process that imports nothing of the web
 application. `services/pdf_slots.py` limits how many messages with a PDF are
-parsed at once, for the backend and per caller, and refuses the rest with 429 instead of
-letting them wait on the request threads every route shares. Generated
+parsed at once, for the backend and per caller. A message over the backend's limit waits
+its turn on the event loop, briefly and in a bounded line, so that a class sending files
+at the same moment is served; it never waits on the request threads every route shares,
+and leaves the line when its client does. The rest are refused with 429. Generated
 Strands/Claude/Studio/converted HTTP artifacts hydrate native file bytes and
 acknowledge them before model output; Strands A2A uses standard file parts.
 Mantle documents use `file_data` plus `filename`, because its `file_url` accepts

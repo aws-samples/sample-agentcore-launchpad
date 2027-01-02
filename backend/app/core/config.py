@@ -241,11 +241,14 @@ class Settings(BaseSettings):
     sync_invoke_deadline_s: int = Field(default=50, ge=0)
 
     # How many messages with a PDF attachment are parsed at once: in the whole backend,
-    # and for one signed-in person or API key. Over it a message is refused with 429
-    # (services/pdf_slots.py). 0 = by the machine's cores: two per core, 4 to 16, and
-    # half of that per caller. At most 32, so other routes always have threads left.
+    # and for one signed-in person or API key (services/pdf_slots.py). 0 = by the
+    # machine's cores: two per core, 4 to 16, and half of that per caller. At most 32,
+    # so other routes always have threads left.
     attachment_pdf_max_concurrent: int = Field(default=0, ge=0, le=32)
     attachment_pdf_max_per_caller: int = Field(default=0, ge=0, le=32)
+    # How long a message waits for its turn when the whole backend is at that limit,
+    # before it is refused with 429. 0 = refused at once.
+    attachment_pdf_wait_s: float = Field(default=3, ge=0, le=10)
 
     # How many experiment/canary replay prompts are posted through the A/B gateway
     # at once (optimization.service.send_gateway_traffic). Each prompt is an

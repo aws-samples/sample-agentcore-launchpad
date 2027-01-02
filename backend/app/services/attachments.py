@@ -195,18 +195,19 @@ def _unread_note(unread: dict[str, list[int]]) -> str:
 
 def prepare_attachments(
     agent: Agent, inputs: list[AttachmentInput], *, prompt: str = "",
-    session_id: str | None = None, caller: str | None = None,
+    session_id: str | None = None, place: pdf_slots.Place | None = None,
 ) -> PreparedAttachments | None:
     """Check a message's files before its turn starts.
 
-    ``caller`` names who sent it (``pdf_slots.person`` / ``pdf_slots.api_key``): one
-    caller may have only so many PDFs parsed at once."""
+    ``place`` is the one ``pdf_slots.in_turn`` got for a message with a PDF; it is free
+    again when this returns. Without it a PDF is checked only if a place is free now."""
     if not inputs:
         return None
     if len(inputs) > MAX_FILES:
         raise _error("too_many", f"At most {MAX_FILES} attachments are allowed.")
-    has_pdf = any(Path(item.name).suffix.lower() == ".pdf" for item in inputs)
-    with pdf_slots.hold(caller) if has_pdf else nullcontext():
+    if place is None and pdf_slots.has_pdf(inputs):
+        place = pdf_slots.take(None)
+    with place or nullcontext():
         return _prepare(agent, inputs, prompt=prompt, session_id=session_id)
 
 

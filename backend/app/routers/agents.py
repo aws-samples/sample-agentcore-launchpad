@@ -37,7 +37,7 @@ from app.deployer.runtime_config import (
     platform_version_gate,
 )
 from app.models.ledger import Agent, Deployment, IdentityProvider, Job
-from app.routers.auth import require_identity, require_permission
+from app.routers.auth import Identity, require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import (
     AgentSpec,
@@ -1862,7 +1862,7 @@ def convert_agent(
 
 
 @router.post("/agents/{agent_id}/invoke", response_model=InvokeResponse)
-def invoke_agent(
+async def invoke_agent(
     agent_id: str,
     req: InvokeRequest,
     request: Request,
@@ -1871,14 +1871,24 @@ def invoke_agent(
     viewer: Viewer = Depends(require_viewer),
     reader: Reader = Depends(require_reader),
 ) -> InvokeResponse:
+    identity = require_identity(request)
+    return await pdf_slots.in_turn(
+        request, pdf_slots.person(identity.username, identity.user_id), req.attachments,
+        lambda place: _invoke_agent(agent_id, req, identity, db, ws, viewer, reader, place),
+    )
+
+
+def _invoke_agent(
+    agent_id: str, req: InvokeRequest, identity: Identity, db: Session, ws: WorkspaceScope,
+    viewer: Viewer, reader: Reader, place: pdf_slots.Place | None,
+) -> InvokeResponse:
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
         raise NotFoundError("agent.not_found", "agent not found")
     require_invoke_capability(agent)
-    identity = require_identity(request)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
-        caller=pdf_slots.person(identity.username, identity.user_id),
+        place=place,
     )
     started = time.monotonic()
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
