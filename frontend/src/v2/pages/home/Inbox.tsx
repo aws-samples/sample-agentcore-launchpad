@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 
 import { api, type InboxEntry, type InboxItem } from "../../../lib/api";
 import { WorkspaceLink } from "../../../components/WorkspaceLink";
+import { entryReasonsShort } from "../../../lib/external-entry";
 import { useLoad } from "../../hooks";
 import { Card, Spin, Tag, type TagTone } from "../../ui";
 
@@ -36,7 +37,7 @@ function entryHref(entry: InboxEntry): string {
 
 /** An agent by its name; any other job by what it was doing. */
 function entryName(t: TFunction, entry: InboxEntry): string {
-  if (entry.name && (entry.type === "deploy_agent" || entry.type === "agent_eni_release")) return entry.name;
+  if (entry.name && ["deploy_agent", "agent_eni_release", "external_entry_paused"].includes(entry.type)) return entry.name;
   return t(`v2.inbox.job.${entry.type}`, { name: entry.name, target: entry.target?.name, defaultValue: t("v2.inbox.job.other") });
 }
 
@@ -82,7 +83,7 @@ export function Inbox({ isAdmin, tick }: { isAdmin: boolean; tick: number }) {
               {item.entries.slice(0, SHOWN).map((entry) => (
                 <li key={entry.id}>
                   <WorkspaceLink to={entryHref(entry)} workspace={entry.workspace} className="v2-link">{entryName(t, entry)}</WorkspaceLink>{" "}
-                  {[entry.workspace && t("v2.inbox.fromWorkspace", { name: entry.workspace.name }), entry.reason].filter(Boolean).join(" · ")}
+                  {[entry.workspace && t("v2.inbox.fromWorkspace", { name: entry.workspace.name }), entry.reason ?? (entry.reasons && entryReasonsShort(t, entry.reasons))].filter(Boolean).join(" · ")}
                 </li>
               ))}
               {item.entries.length > SHOWN && <li>{t("v2.inbox.more", { count: item.entries.length - SHOWN })}</li>}

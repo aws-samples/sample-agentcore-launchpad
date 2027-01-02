@@ -60,6 +60,7 @@ from app.routers.custom_tools import router as custom_tools_router
 from app.routers.departments import router as departments_router
 from app.routers.dlc import router as dlc_router
 from app.routers.environments import router as environments_router
+from app.routers.external_entry import router as external_entry_router
 from app.routers.feedback import router as feedback_router
 from app.routers.fleet import router as fleet_router
 from app.routers.gateway_lambda import router as gateway_lambda_router
@@ -327,6 +328,7 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
     app.include_router(channel_links_router)  # channel-link creation (T30)
     app.include_router(channels_router)  # IM webhooks; before /share/{token} routes (T30)
     app.include_router(share_router)  # account-free /share surface (T13)
+    app.include_router(external_entry_router)  # outside callers of agents that run commands
     app.include_router(review_router)  # account-free SME review (T34) — before /share/{token}
     app.include_router(review_links_router)  # review-link CRUD (T34)
     app.include_router(answer_rules_router)  # curated answers (T35)

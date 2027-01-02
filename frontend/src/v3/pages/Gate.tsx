@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { KeepExternalEntry } from "../../components/ExternalEntryFacts";
 import { useAuth } from "../../auth/auth-context";
 import { DetailsHiddenNote } from "../../components/DetailsHiddenNote";
 import { ErrorCallout } from "../../components/ErrorCallout";
@@ -197,6 +198,7 @@ export function V3Gate() {
   // block or rollback must say why, and the reason is recorded against the release
   const [deciding, setDeciding] = useState<"sign" | "block" | "rollback" | null>(null);
   const [note, setNote] = useState("");
+  const [keepExternal, setKeepExternal] = useState(false);
   // storage-mounts §8: the sign-off of read-write storage changes, and the
   // confirmation that a gate evaluation writes production shared-state storage
   const [storageAck, setStorageAck] = useState(false);
@@ -418,7 +420,7 @@ export function V3Gate() {
                   <span style={{ display: "flex", gap: 8 }}>
                     <Btn kind="primary" size="sm" busy={busy || underWay} disabled={report.verdict !== "PASS"}
                       disabledReason={t("v2.dlc.release.onlyPassSigns")}
-                      onClick={() => { setNote(""); setStorageAck(false); setDeciding("sign"); }}>
+                      onClick={() => { setNote(""); setStorageAck(false); setKeepExternal(false); setDeciding("sign"); }}>
                       <ShieldCheck size={13} /> {t("v3.gate.sign")}
                     </Btn>
                     <Btn kind="danger" size="sm" busy={busy || underWay}
@@ -472,7 +474,7 @@ export function V3Gate() {
             <Panel title={t("v3.gate.history")} flush
               end={can("release.sign") && state?.live_version ? (
                 <Btn size="sm" kind="ghost" busy={busy || underWay}
-                  onClick={() => { setNote(""); setDeciding("rollback"); }}>
+                  onClick={() => { setNote(""); setKeepExternal(false); setDeciding("rollback"); }}>
                   <RotateCcw size={13} /> {t("v3.gate.rollback")}
                 </Btn>
               ) : undefined}>
@@ -519,7 +521,9 @@ export function V3Gate() {
                       setDeciding(null);
                       if (action === "sign") {
                         move((requestId) => {
-                          const sent = { request_id: requestId, expect_version: pending?.candidate_version ?? null };
+                          const sent = {
+                            request_id: requestId, expect_version: pending?.candidate_version ?? null, keep_external_entry: keepExternal,
+                          };
                           return storage?.requires_ack ? storageDlcApi.signRelease(agent.id, note, storageAck, sent)
                             : dlcApi.signRelease(agent.id, note, sent);
                         }, "v3.gate.signed",
@@ -527,7 +531,8 @@ export function V3Gate() {
                       }
                       else if (action === "block") act(() => dlcApi.blockRelease(agent.id, note), "v3.gate.blocked");
                       else move((requestId) => dlcApi.rollback(agent.id, note, {
-                        request_id: requestId, expect_version: state?.live_version ?? null }), "v3.gate.rolledBack");
+                        request_id: requestId, expect_version: state?.live_version ?? null,
+                        keep_external_entry: keepExternal }), "v3.gate.rolledBack");
                     }}
                   >
                     {t(deciding === "sign" ? "v3.gate.sign" : deciding === "block" ? "v3.gate.block" : "v3.gate.rollback")}
@@ -555,6 +560,9 @@ export function V3Gate() {
                     })}
                   </span>
                 </label>
+              )}
+              {deciding !== "block" && (
+                <KeepExternalEntry agentId={agent.id} checked={keepExternal} onChange={setKeepExternal} />
               )}
               <label className="v3-field">
                 <span>{t("v2.dlc.release.note")}{deciding !== "sign" ? " *" : ""}</span>

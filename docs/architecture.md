@@ -6587,6 +6587,42 @@ route `/share/` to the backend beside `/api/` and `/v1/` (the Vite dev/preview p
 already does), and `/s/` is served by the SPA fallback. The token travels in the URL
 path, so it can appear in proxy access logs; treat those logs as sensitive or revoke.
 
+#### Outside callers of agents that can run commands
+
+Share links, IM channels and `/v1` let people without a console account talk to an agent. An
+agent that can run commands, or that can hand a question to one that can, does not answer
+them until an administrator allows it. `services/external_entry.py` is the one judgement:
+
+- **What counts** (`services/command_access.py`): a Harness's own `shell` and file tools, a
+  Claude Agent SDK agent without the current tool contract or with an MCP server started by
+  a command, custom Python tools that run in the runtime, and all code the platform has not
+  read (BYOC, canvas, conversions, imported resources). Sandboxed tools run apart from the
+  agent and do not count. What cannot be told counts.
+- **Of which version**: the one that is served — `live` behind a release gate, both versions
+  of a running canary — from the snapshot it was published from. An edit that was not
+  published changes nothing. For the Claude Agent SDK the packaged entrypoint is the
+  evidence: `Agent.tool_contracts` maps a version to the contract read from it
+  (`deployer/input_contract.py`).
+- **Handing on**: agent tools, a Delegation allow-list, or, without one, every registered
+  agent Delegation can find in its project boundary, over any number of hops. The call
+  between agents happens in AWS, past the backend, so the first agent is the place to ask.
+  An agent an administrator allowed ends the way.
+- **Asked every time**: creating a link or channel (`409 external_entry.paused`, with the
+  reasons), opening a link and each turn on it (`403 share.paused`), each `/v1` call
+  (`403 agent.external_entry_paused`; `GET /v1/agents` leaves the agent out), and each
+  channel message, which gets one fixed sentence per conversation and hour. Outside answers
+  never say why.
+- **Allowing** (`POST …/external-entry/allow`, administrators, not stewards) writes an
+  `external_entry_grants` row with fingerprints of what was accepted. A served version with
+  more, or with other code, ends it (`external_entry.end` in the audit log). A publish,
+  rollback or release sign-off takes `keep_external_entry` from an administrator for an
+  agent that is allowed at that moment (`external_entry.keep`).
+- **Shown**: the *Outside access* card of an agent, tags in the agent lists, and the inbox
+  item `external_entry_paused`. Another agent's name is shown only to who may see that
+  agent; the others are counted.
+
+Calls with AWS credentials or a JWT straight to AgentCore do not pass here.
+
 **Thumbs feedback → bad cases (T15).** `chat_feedback` is its own workspace-scoped
 table rather than columns on `chat_messages`: one answer can be rated by several
 actors, a verdict changes or is withdrawn (unique on message + actor, upserted), and it

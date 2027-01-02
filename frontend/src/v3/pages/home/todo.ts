@@ -43,6 +43,8 @@ export interface TodoRow {
   count: number;
   name?: string;
   detail?: string | null;
+  /** why an agent's outside access is paused, as codes */
+  reasons?: string[];
   params?: Record<string, number | string>;
   at?: string | null;
   to: string;
@@ -160,7 +162,10 @@ export function readHome(src: HomeSources): HomeState {
           key: `${item.key}:${e.id}`, kind: "job", of: e.type, signal: inboxSignal(item.severity),
           rank: item.key === "jobs_failed" ? RANK.job : item.severity === "action" ? RANK.action : RANK.warn,
           count: 1, name: e.name ?? undefined, params: e.target && { target: e.target.name },
-          detail: e.reason, at: e.at, to: v3Href(e.to, other?.id), project: foreign(e)?.name, workspace: e.workspace ?? undefined,
+          detail: e.reason, reasons: e.reasons, at: e.at, project: foreign(e)?.name, workspace: e.workspace ?? undefined,
+          // on its own tab of the V3 detail page
+          to: e.type === "external_entry_paused"
+            ? `${agentHref(e.id)}&tab=access${other ? `&project=${encodeURIComponent(other.id)}` : ""}` : v3Href(e.to, other?.id),
         });
       }
     } else {

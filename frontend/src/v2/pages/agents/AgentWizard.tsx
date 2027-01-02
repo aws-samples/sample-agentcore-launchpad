@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
+import { KeepExternalEntry } from "../../../components/ExternalEntryFacts";
 import { useAuth } from "../../../auth/auth-context";
 import { useProject } from "../../../workspace/project-context";
 import { useProdLock } from "../../../workspace/useProdLock";
@@ -557,6 +558,8 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
   // edit has no method step: its Steps show configure + review only
   const firstStep = edit ? 1 : 0;
 
+  // an administrator keeps the agent allowed for outside callers over this publish
+  const [keepExternal, setKeepExternal] = useState(false);
   const submit = async () => {
     if (submitting || !valid || kbBlock || kb.busy) return;
     setSubmitting(true);
@@ -564,7 +567,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
     try {
       const built = buildAgentSpec(form, specCatalogs);
       const res = edit
-        ? await api.redeployAgent(edit.id, republishSpec(built, edit.spec))
+        ? await api.redeployAgent(edit.id, republishSpec(built, edit.spec), keepExternal)
         : await api.createAgent({ ...built, project_id: projectId });
       toast("success", t(edit ? "v2.agents.wizard.redeployStarted" : "v2.agents.wizard.started", { name: res.agent.display_name || res.agent.name }));
       // in V3 the agent's V3 detail page, replacing the wizard so "back" from
@@ -981,6 +984,7 @@ export function AgentWizard({ edit }: { edit?: AgentInfo } = {}) {
         />
       )}
 
+      {step === 2 && edit && <KeepExternalEntry agentId={edit.id} checked={keepExternal} onChange={setKeepExternal} />}
       {step === 2 && (
         <WizardReview
           form={form}

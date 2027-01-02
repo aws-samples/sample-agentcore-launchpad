@@ -118,6 +118,10 @@ checkout that has them, the local-only Trellis specs under `.trellis/spec/launch
   deploy lands on `candidate` until the Agent-DLC gate is signed (`app/dlc/releases.py`).
   A new invoke path must go through `production_endpoint`, or it bypasses the gate. The
   criteria / golden-set / calibration / gate model is mapped in `docs/architecture.md`.
+- **Outside callers do not reach an agent that can run commands** until an administrator
+  allows it: share links, IM channels and `/v1` all ask `services/external_entry.py`, per
+  turn and about the version that is served. A new entrance without a console session asks
+  it too; a new way for an agent to run code is named in `services/command_access.py`.
 - **Console authorization is one default-deny table.** Every `/api` route must be
   classified (`ADMIN` / `MEMBER` / `PUBLIC` / `perm:<key>`) in
   `app/core/route_policy.py`; an unclassified route raises, and

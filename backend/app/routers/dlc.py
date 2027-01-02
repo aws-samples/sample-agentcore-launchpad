@@ -32,7 +32,7 @@ from app.models.dlc import CriteriaSet, Waiver
 from app.models.ledger import Agent, AuditEvent
 from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
-from app.services import access, agent_access, visibility
+from app.services import access, agent_access, external_entry, visibility
 from app.services.agentcore.client import control_client
 from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
@@ -1069,6 +1069,9 @@ class ReleaseDecisionIn(BaseModel):
     expect_version: str | None = Field(default=None, max_length=32)
     # chosen by the caller, to find this request again in `operation` when its answer is lost
     request_id: str | None = Field(default=None, max_length=64)
+    # sign and rollback, administrators: the agent stays allowed for outside callers with
+    # what this version can do (services/external_entry)
+    keep_external_entry: bool = False
 
 
 class ReleaseMigrateIn(BaseModel):
@@ -1203,13 +1206,16 @@ def sign_release(
     reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
+    keep = external_entry.confirmation(require_identity(request), req.keep_external_entry)
     with release_svc.moving(agent.id, "sign", req.request_id):
         record = release_svc.pending_for(db, ws.id, agent.id)
         if record is None:
             raise NotFoundError("release.nothing_pending", "no release is open for this agent")
+        before = external_entry.standing(db, agent, keep)
         release_svc.sign(db, record, agent, control_client(ws.context), actor=_actor(request),
                          note=req.note, storage_ack=req.storage_ack,
                          expect_version=req.expect_version)
+        external_entry.keep_version(db, agent, before, keep, record.candidate_version)
         db.commit()
     return _release_payload(db, ws, agent, reader)
 
@@ -1243,10 +1249,13 @@ def rollback_release(
     reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
+    keep = external_entry.confirmation(require_identity(request), req.keep_external_entry)
     with release_svc.moving(agent.id, "rollback", req.request_id):
+        before = external_entry.standing(db, agent, keep)
         out = release_svc.rollback(db, agent, control_client(ws.context),
                                    actor=_actor(request), note=req.note,
                                    expect_version=req.expect_version)
+        external_entry.keep_version(db, agent, before, keep, out["live_version"])
         db.commit()
     return {**out, **_release_payload(db, ws, agent, reader)}
 

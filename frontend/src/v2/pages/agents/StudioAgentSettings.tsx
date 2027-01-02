@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { KeepExternalEntry } from "../../../components/ExternalEntryFacts";
 import { useAgentPermissions } from "../../../lib/agent-admin";
 import { studioBlocked, studioKeyNames, studioRedeployBody, type StudioSpec } from "../../../lib/agent-admin/studio";
 import { type AgentForm, emptyAgentForm } from "../../../lib/agent-spec";
@@ -48,6 +49,7 @@ export function StudioAgentSettings({ agent }: { agent: AgentInfo }) {
   const storedModels = agent.studio?.allowed_models ?? [];
   const [models, setModels] = useState(storedModels.join(", "));
   const [busy, setBusy] = useState(false);
+  const [keepExternal, setKeepExternal] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const unpicked = networkTouched && !!form.networkVpc && !form.networkProfileId;
@@ -63,6 +65,7 @@ export function StudioAgentSettings({ agent }: { agent: AgentInfo }) {
       await api.redeployStudioAgent(
         agent.id,
         studioRedeployBody({ networkId: networkTouched ? form.networkProfileId : undefined, keys, models }, storedModels),
+        keepExternal,
       );
       toast("success", t("studioRetired.started", { name: agent.display_name || agent.name }));
       back();
@@ -148,6 +151,7 @@ export function StudioAgentSettings({ agent }: { agent: AgentInfo }) {
                 </Field>
               ))}
               {error && <Alert tone="error">{error}</Alert>}
+              <KeepExternalEntry agentId={agent.id} checked={keepExternal} onChange={setKeepExternal} />
               <div className="v2-row">
                 <Button
                   kind="primary"

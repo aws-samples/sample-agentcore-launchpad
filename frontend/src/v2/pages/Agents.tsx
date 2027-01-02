@@ -39,6 +39,7 @@ import { RuntimeLogsCard } from "./agents/RuntimeLogsCard";
 import { evaluateAgentPath } from "./tasks/urls";
 import { AgentWizard } from "./agents/AgentWizard";
 import { ProjectField } from "./agents/ProjectCard";
+import { ExternalEntryCard } from "./agents/ExternalEntryCard";
 import { IntegrationCard } from "./agents/IntegrationCard";
 import { MountsCard } from "./agents/MountsCard";
 import { ReleaseCard } from "./agents/ReleaseCard";
@@ -268,6 +269,10 @@ function AgentList() {
     return () => window.clearInterval(timer);
   }, [deploying, reload]);
 
+  // which of them had a link, a channel or a key and do not answer it; a failed read tags none
+  const paused = useLoad(() => api.pausedExternalEntries(), `external-entries:${agents.length}:${deploying}`);
+  const pausedEntries = new Set(paused.data?.paused ?? []);
+
   // a normal (pushed) navigation: browser Back returns to this filtered list
   const open = (a: AgentInfo) => setParams((prev) => withView(prev, "detail", a.id));
 
@@ -289,6 +294,9 @@ function AgentList() {
             )}
             {a.old_template && (
               <Tag tone="orange" title={t("externalEntry.oldTemplate.notice")}>{t("externalEntry.oldTemplate.tag")}</Tag>
+            )}
+            {pausedEntries.has(a.id) && (
+              <Tag tone="red" title={t("externalEntry.pausedTagHint")}>{t("externalEntry.pausedTag")}</Tag>
             )}
           </span>
           <span className="sub mono">{a.display_name ? `${a.name} · ${a.id}` : a.id}</span>
@@ -736,6 +744,13 @@ function AgentDetail({ id }: { id: string }) {
           canRollback={perms.canEdit(agent) && !perms.locked}
           lockTitle={perms.locked ? perms.lockTitle : undefined}
           onRolledBack={() => reload()}
+        />
+      )}
+      {agent.invoke_capability?.eligible && (
+        <ExternalEntryCard
+          agentId={agent.id}
+          agentName={agent.display_name || agent.name}
+          refreshKey={`${agent.status}:${agent.version}:${agent.deployments?.length ?? 0}`}
         />
       )}
       {agent.invoke_capability?.eligible && <IntegrationCard agentId={agent.id} />}

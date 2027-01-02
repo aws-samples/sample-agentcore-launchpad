@@ -152,6 +152,18 @@ describe("other work", () => {
     expect(out).toContain('href="/v3/storage"');
   });
 
+  it("outside access that is paused opens the agent's access tab, in its project", () => {
+    const box = inbox(item("external_entry_paused", "action", 1, {
+      entries: [{ id: "z", type: "external_entry_paused", name: "门店助手", to: "/v2/agents?view=detail&id=z&focus=external-entry", at: null,
+        reason: null, reasons: ["old_template"], project: { id: "shop", name: "门店" } }],
+    }));
+    const home = readHome(healthy({ inbox: read(box) }));
+    expect(home.todo[0].to).toBe("/v3/agents?id=z&tab=access&project=shop");
+    const out = html(<TodoPanel home={home} onRetry={() => undefined} />);
+    expect(out).toContain("门店助手 的对外入口已停用");
+    expect(out).toContain("它是用旧模板发布的，能运行命令。");
+  });
+
   const release = (over = {}) => ({
     id: "p1", type: "promotion_execute", name: "门店助手", to: "/v2/promotions?view=detail&id=p1", at: null, reason: "smoke test failed",
     project: { id: "shop", name: "门店" }, source: { id: "dev", name: "Dev" }, target: { id: "prod", name: "Prod" }, workspace: null, ...over,

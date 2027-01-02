@@ -122,7 +122,7 @@ with requests.post(
 ```
 
 错误使用平台统一信封 `{code, message, detail}`——例如
-`auth.missing_api_key`(401)、`auth.invalid_api_key`(401——未知、已停用或创建者已失效的密钥)、`agent.not_active`(409)、`agent.not_found`(404)。
+`auth.missing_api_key`(401)、`auth.invalid_api_key`(401——未知、已停用或创建者已失效的密钥)、`agent.not_active`(409)、`agent.not_found`(404)、`agent.external_entry_paused`（403——该智能体暂时不回答控制台以外的调用，请联系它的负责人；期间 `GET /v1/agents` 不列出它）。
 
 平台没有映射成自有服务错误码(`kb.not_found`、`memory.unavailable` 等)的 AWS 侧失败,
 同样以信封返回,而不是裸的 `500 Internal Server Error` 或 botocore 的
@@ -2044,6 +2044,26 @@ expires_at, revoked_at, last_used_at, use_count, created_at}`，渠道链接另�
 | `GET` | `/share/review/{token}` | public | hub | `{kind, label, agent{display_name}, expires_at, items[…]}`：待评审的回答 |
 | `POST` | `/share/review/{token}/rate` | public | hub | 请求体 `{message_id, verdict, comment?, correction?}` → `{message_id, verdict}`（来源 `review`） |
 | `POST` | `/share/channels/{platform}/{token}` | public | hub | IM 平台的入站 webhook。按平台校验签名；握手请求当场应答，消息立即确认（`{ok: true}`，重复投递的事件带 `duplicate: true`），回答异步发回 |
+
+#### 能运行命令的智能体的对外访问
+
+规则见 [upgrade.zh-CN.md](upgrade.zh-CN.md#控制台以外的人和能运行命令的智能体)。停用期间，`POST …/share-links` 与
+`…/channel-links` 返回 `409 external_entry.paused`，带 `{agent_id, reasons[]}`；`/share/{token}` 及其对话返回
+`403 share.paused`；渠道只回一句固定的话。
+
+| 方法 | 路径 | 角色 | 范围 | 结果 |
+|---|---|---|---|---|
+| `GET` | `/api/agents/{agent_id}/external-entry` | member | project | `{agent_id, state: open\|paused\|allowed, reasons[], specialists[{id, name, display_name}], specialists_hidden, entries{share_links, channels, api_keys}, secrets[], seen, can_allow, allowed{by, at, note}\|null, ended{reason: revoked\|changed, at, by}\|null}`。`specialists` 是会收到它的问题、又能运行命令的智能体，只列调用者有权查看的；其余计入 `specialists_hidden`。`secrets` 只列看起来像密钥的设置名，从不返回值 |
+| `POST` | `/api/agents/{agent_id}/external-entry/allow` | admin | project | 请求体 `{seen, note?}`，`seen` 取自页面显示的状态 → 状态。智能体此时能做的事已变化返回 `409 external_entry.changed`；另有 `external_entry.not_needed`、`external_entry.not_deployed` |
+| `POST` | `/api/agents/{agent_id}/external-entry/revoke` | admin | project | → 状态。`409 external_entry.not_allowed` |
+| `GET` | `/api/external-entries` | member | project | `{paused[智能体 id]}`：项目里有链接、渠道或密钥、但现在不回答的智能体 |
+
+`reasons` 取值：`shell`、`files`、`harness_tools_unknown`、`old_template`、`local_program`、`custom_tool`、
+`own_code`、`canvas_code`、`imported`、`version_unknown`、`not_deployed`、`specialist`。
+`POST /api/agents/{id}/redeploy`、`…/studio-redeploy`、`…/snapshots/{seq}/rollback` 接受
+`?keep_external_entry=true`，放行签署与放行回滚接受同名的请求体字段：管理员确认当前已放行的智能体换成这个版本后
+仍然放行（`403 external_entry.admin_required`、`409 external_entry.not_allowed`）。`GET /api/agents` 对需要重新发布的
+Claude Agent SDK 智能体返回 `old_template: true`。
 
 ### 业务自助：反馈、问题箱、意图、精选答案
 

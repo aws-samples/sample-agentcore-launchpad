@@ -58,6 +58,10 @@ English: [troubleshooting.md](troubleshooting.md)
   发起十几个新会话来判断。重新部署 Agent 会重新写入角色。
 - **容器镜像以非 root 用户运行。** 方式A 镜像以用户 `agent` 构建并运行——你自定义
   Dockerfile 时请保留这一点。
+- **分享链接、IM 渠道或 `/v1` 回答智能体暂时不能使用**（`403 share.paused`、
+  `403 agent.external_entry_paused`）。这个智能体能运行命令，或会把问题转给能运行命令的智能体，
+  而管理员还没有放行。原因见它详情页的“对外访问”。见
+  [upgrade.zh-CN.md](upgrade.zh-CN.md#控制台以外的人和能运行命令的智能体)。
 - **Claude Agent SDK 智能体不再运行技能的脚本。** 它能读技能的说明和文件，但没有命令行；部署日志会
   列出带脚本的技能。请改用勾选了 Shell 的 Harness，或 Strands 的沙箱工具。
 

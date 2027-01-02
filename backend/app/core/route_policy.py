@@ -2375,6 +2375,21 @@ ROUTE_POLICY.update(COST_TAG_BACKFILL_ROUTES)
 PROJECT_EXEMPT = PROJECT_EXEMPT | frozenset(COST_TAG_BACKFILL_ROUTES)
 ADMIN_SPLIT.update(dict.fromkeys(COST_TAG_BACKFILL_ROUTES, ADMIN_DATA))
 
+# ---- outside callers of an agent that can run commands (services/external_entry) ----
+# The state is the project's own picture. Allowing lets people without an account talk to an
+# agent that runs commands with its role: an administrator's decision, and about a project's
+# agent, so a steward has no part in it. Not in PROD_PROTECTED: it changes no deployed agent,
+# and only administrators write it.
+EXTERNAL_ENTRY_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/agents/{agent_id}/external-entry"): MEMBER,
+    ("POST", "/api/agents/{agent_id}/external-entry/allow"): ADMIN,
+    ("POST", "/api/agents/{agent_id}/external-entry/revoke"): ADMIN,
+    ("GET", "/api/external-entries"): MEMBER,
+}
+ROUTE_POLICY.update(EXTERNAL_ENTRY_ROUTES)
+ADMIN_SPLIT.update({key: ADMIN_DATA for key, role in EXTERNAL_ENTRY_ROUTES.items()
+                    if role == ADMIN})
+
 # ---- the rail modules an administrator hid (services/nav_settings) ----
 # Hub-global console configuration, a view filter only (no route closes): every
 # signed-in account reads the list (its rail drops those entries), only an

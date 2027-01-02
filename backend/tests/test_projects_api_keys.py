@@ -62,7 +62,8 @@ def _agent(name: str, pid: str) -> str:
             row = Agent(
                 workspace_id=WS, name=name, method="harness", status="active",
                 arn=f"arn:aws:bedrock-agentcore:us-west-2:111:harness/{name}",
-                spec={"name": name, "method": "harness", "system_prompt": "x"},
+                spec={"name": name, "method": "harness", "system_prompt": "x",
+                  "native_tools": []},
             )
             db.add(row)
             db.commit()

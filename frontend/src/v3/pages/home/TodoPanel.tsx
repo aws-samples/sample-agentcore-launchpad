@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { WorkspaceLink } from "../../../components/WorkspaceLink";
 import { ago } from "../../format";
 import { Lamp, Notice, Panel } from "../../ui";
+import { entryReasonsShort } from "../../../lib/external-entry";
 import { type HomeState, sourceNames, type TodoRow } from "./todo";
 
 const SHOWN = 5;
@@ -19,7 +20,8 @@ function rowTitle(t: TFunction, row: TodoRow): string {
 }
 
 function rowDetail(t: TFunction, row: TodoRow): string {
-  const own = row.kind === "error_rate" || row.kind === "quality_low" ? t(`v3.home.todo.${row.kind}Detail`, row.params) : row.detail;
+  const own = row.kind === "error_rate" || row.kind === "quality_low" ? t(`v3.home.todo.${row.kind}Detail`, row.params)
+    : row.reasons ? entryReasonsShort(t, row.reasons) : row.detail;
   return [row.workspace && t("v2.inbox.fromWorkspace", { name: row.workspace.name }), row.project, own].filter(Boolean).join(" · ");
 }
 

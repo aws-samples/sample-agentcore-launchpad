@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
+import { KeepExternalEntry } from "../../../components/ExternalEntryFacts";
 import { showValue as show, useSnapshotDiff, useSnapshots } from "../../../lib/agent-admin/snapshots";
 import { errorMessage, type SpecChange } from "../../../lib/api";
 import { fmtTime } from "../../format";
@@ -150,7 +151,12 @@ export function SnapshotsCard({
       <Confirm
         open={rollback !== null}
         title={t("v2.agents.snapshots.rollbackTitle", { seq: rollback?.seq ?? "" })}
-        body={t("v2.agents.snapshots.rollbackBody", { seq: rollback?.seq ?? "" })}
+        body={
+          <>
+            {t("v2.agents.snapshots.rollbackBody", { seq: rollback?.seq ?? "" })}
+            {rollback && <KeepExternalEntry agentId={agentId} checked={snaps.keepExternal} onChange={snaps.setKeepExternal} />}
+          </>
+        }
         confirmLabel={t("v2.agents.snapshots.rollback")}
         danger
         busy={busy}

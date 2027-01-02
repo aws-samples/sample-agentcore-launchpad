@@ -40,6 +40,7 @@ from app.models.assistant import AssistantConversation
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.models.projects import Project
 from app.schemas.agent import display_name_of
+from app.services import external_entry
 from app.services.project_purge import lifecycle
 from app.services.promotion import STATUS_PENDING
 from app.services.promotion_exec import (
@@ -109,6 +110,17 @@ def failed_deploys(db: Session, workspace_id: str) -> list[dict[str, Any]]:
         _entry(a.id, type="deploy_agent", name=_agent_name(a), to=_agent_page(a), at=a.updated_at,
                reason=short_reason(a.error, spec_addresses(a.spec)), project_id=a.project_id)
         for a in agents
+    ])
+
+
+def paused_external_entries(db: Session, workspace_id: str) -> list[dict[str, Any]]:
+    """The agents that have share links, channels or API keys and do not answer them until
+    an administrator allows it (``services/external_entry``). ``reasons`` are codes."""
+    return _named(db, [
+        _entry(agent.id, type="external_entry_paused", name=_agent_name(agent),
+               to=f"{_agent_page(agent)}&focus=external-entry", at=agent.updated_at, reason=None,
+               project_id=agent.project_id, reasons=found.reasons, entries=entries)
+        for agent, found, entries in external_entry.paused_agents(db, workspace_id)
     ])
 
 

@@ -103,6 +103,8 @@ WORKSPACE_SCOPED_TABLES = (
     # (models/skill_path.py, models/project_image.py)
     "skill_paths",
     "project_images",
+    # administrators' decisions about outside callers (models/external_entry.py)
+    "external_entry_grants",
 )
 
 # Project boundary (design §4). STRICT rows always belong to one project; SHARED rows
@@ -126,7 +128,7 @@ PROJECT_STRICT_TABLES = (
 PROJECT_SHARED_TABLES = (
     # a system preset's deployments and spec snapshots belong to no project, like it
     "agents", "jobs", "managed_memories", "deployments", "spec_snapshots",
-    "policy_decisions", "policy_changes",
+    "external_entry_grants", "policy_decisions", "policy_changes",
     "audit_events", "alert_rules", "resource_mappings", "identity_providers",
     "user_token_revocations",
 )
@@ -176,6 +178,7 @@ _PROJECT_BACKFILL_DERIVED = (
     ("skill_lab_jobs", "taskset_id", "skill_lab_tasksets"),
     ("mcp_tool_reviews", "agent_id", "agents"),
     ("mcp_servers", "agent_id", "agents"),
+    ("external_entry_grants", "agent_id", "agents"),
     ("greenlight_changes", "conversation_id", "greenlight_conversations"),
 )
 PROJECTS_MIGRATION_MARKER = "migration.projects_v1"
@@ -236,6 +239,7 @@ def init_db(bind=None) -> None:
     from app.models import announcement as _announcement_models  # noqa: F401
     from app.models import assistant as _assistant_models  # noqa: F401
     from app.models import dlc as _dlc_models  # noqa: F401 — Agent-DLC tables
+    from app.models import external_entry as _external_entry_models  # noqa: F401
     from app.models import greenlight as _greenlight_models  # noqa: F401 — Greenlight steward
     from app.models import lambda_tools as _lambda_tool_models  # noqa: F401 — projects §15.8
     from app.models import mcp_review as _mcp_review_models  # noqa: F401 — projects §15.6
@@ -1586,6 +1590,9 @@ def _migrate_workspace_columns(bind) -> None:
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN workspace_id VARCHAR(32)",
         "skill_paths": "ALTER TABLE skill_paths ADD COLUMN workspace_id VARCHAR(32)",
         "project_images": "ALTER TABLE project_images ADD COLUMN workspace_id VARCHAR(32)",
+        "external_entry_grants": (
+            "ALTER TABLE external_entry_grants ADD COLUMN workspace_id VARCHAR(32)"
+        ),
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN workspace_id VARCHAR(32)",
         "lambda_tool_targets": (
@@ -1862,6 +1869,9 @@ def _migrate_project_columns(bind) -> None:
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN project_id VARCHAR(32)",
         "skill_paths": "ALTER TABLE skill_paths ADD COLUMN project_id VARCHAR(32)",
         "project_images": "ALTER TABLE project_images ADD COLUMN project_id VARCHAR(32)",
+        "external_entry_grants": (
+            "ALTER TABLE external_entry_grants ADD COLUMN project_id VARCHAR(32)"
+        ),
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN project_id VARCHAR(32)",
         "lambda_tool_targets": "ALTER TABLE lambda_tool_targets ADD COLUMN project_id VARCHAR(32)",

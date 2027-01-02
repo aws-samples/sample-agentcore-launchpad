@@ -32,6 +32,7 @@ from app.routers.apikeys import hash_key
 from app.services import aws_clients, registry_console
 from app.services import users as users_service
 from app.system_agents.presets import ARCHITECT
+from tests.outside import allow_outside
 
 BASE = "/api/assistant/architect"
 _REAL_START_DEPLOY = pipeline.start_deploy_async  # before the autouse fixture stubs it
@@ -1902,6 +1903,7 @@ def test_generic_entrances_refuse_assistant_sessions(client, ready, harness, mon
         db.commit()
     finally:
         db.close()
+    allow_outside(ready)
     for path in ("invoke", "invoke-stream"):
         res = client.post(f"/v1/agents/{ready}/{path}",
                           json={"prompt": "hi", "session_id": session_id},

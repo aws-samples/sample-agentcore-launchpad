@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiErrorDetail } from "../../../components/ApiErrorDetail";
 import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
+import { KeepExternalEntry } from "../../../components/ExternalEntryFacts";
 import { showValue, useSnapshotDiff, useSnapshots } from "../../../lib/agent-admin/snapshots";
 import type { SpecChange } from "../../../lib/api";
 import { ago } from "../../format";
@@ -174,6 +175,7 @@ export function SnapshotsCard({
           onCancel={snaps.cancelRollback}
         >
           <p style={{ marginTop: 0 }}>{t("v3.agent.snapshots.rollbackBody", { seq: snaps.rollback.seq })}</p>
+          <KeepExternalEntry agentId={agentId} checked={snaps.keepExternal} onChange={snaps.setKeepExternal} />
           {snaps.actionError != null && (
             <Notice s="act"><ApiErrorDetail error={snaps.actionError} data-testid="v3-snapshot-rollback-error" /></Notice>
           )}
