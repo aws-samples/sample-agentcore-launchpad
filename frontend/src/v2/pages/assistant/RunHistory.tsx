@@ -44,7 +44,7 @@ import { CHIP_TAG, shortId } from "./common";
  * Step 2's run history: this agent's runs on the Dataset the evaluation assets created,
  * read as one scorecard benchmark — the latest composite against the previous version,
  * a row per run with its version and its change, and the evaluators per version. The
- * numbers come from the same rules as 评估任务 › 按 Agent (`v2/scorecard.ts`); the
+ * numbers come from the same rules as 评估任务 › 按智能体 (`v2/scorecard.ts`); the
  * ledger run list the panel already polls adds the queue position and the partial-run
  * coverage, and re-reads the scorecard whenever one of its runs changes.
  */

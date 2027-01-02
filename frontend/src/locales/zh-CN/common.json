@@ -4,12 +4,12 @@
     "batch": "批量评估快照",
     "online": "持续观察到的模式",
     "history": "历史报告",
-    "agent": "Agent 端点",
-    "pickAgent": "选择 Agent",
+    "agent": "智能体端点",
+    "pickAgent": "选择智能体",
     "run": "评估任务",
     "pickRun": "选择一次评估",
     "batchHint": "查看一次批量评估所选会话的失败模式。",
-    "liveHint": "模式来自该 Agent 生产端点的抽样会话。受影响会话数按模式出现以来的全部记录统计。",
+    "liveHint": "模式来自该智能体生产端点的抽样会话。受影响会话数按模式出现以来的全部记录统计。",
     "noBatch": "这个时间范围内没有运行过失败分析。",
     "noLive": "暂无活跃的在线失败模式。请确认在线评估已针对该端点抽样，并选用了失败分析。区域 Insight Store 刚启用后不久评估的会话可能不会生成失败模式，且需要足够多的相关失败才会形成。",
     "configTitle": "持续失败模式",
@@ -109,8 +109,8 @@
       "toast": "该操作需要管理员权限。"
     },
     "v2": {
-      "heroTitle": "在 Amazon Bedrock AgentCore 上构建、运行和评估 Agent",
-      "heroBody": "一个控制台覆盖 Agent 全生命周期：从需求到部署、观测和持续评估，全部运行在你自己的 AWS 账号中。",
+      "heroTitle": "在 Amazon Bedrock AgentCore 上构建、运行和评估智能体",
+      "heroBody": "一个控制台覆盖智能体全生命周期：从需求到部署、观测和持续评估，全部运行在你自己的 AWS 账号中。",
       "steps": {
         "create": {
           "title": "创建",
@@ -417,11 +417,11 @@
       "pending": "等待引导初始化",
       "notCreated": "尚未创建",
       "creates": {
-        "runtime": "部署首个 Agent 后点亮",
+        "runtime": "部署首个智能体后点亮",
         "policy": "在网关治理中挂载策略引擎后点亮",
         "evaluation": "运行首次评估后点亮"
       },
-      "activeCount": "运行中 · {{count}} 个 Agent",
+      "activeCount": "运行中 · {{count}} 个智能体",
       "runtime": "Runtime",
       "gateway": "Gateway",
       "memory": "Memory",
@@ -484,7 +484,7 @@
       "discovery": {
         "badge": "已有 AWS 资源",
         "title": "发现现有 Runtime 与 Harness",
-        "desc": "扫描当前区域的 AgentCore Runtime 与托管 Harness 资源，将 Agent 类型的资源纳入 Launchpad，不会重新部署。",
+        "desc": "扫描当前区域的 AgentCore Runtime 与托管 Harness 资源，将智能体类型的资源纳入 Launchpad，不会重新部署。",
         "spec2": "导入 HTTP + A2A + Harness 资源清单",
         "spec3": "外部所有 · 不修改 AWS 资源"
       },
@@ -553,15 +553,15 @@
     },
     "nativeTools": {
       "title": "Harness 原生工具",
-      "shell": "shell：在 Agent 运行环境中执行命令",
-      "file_operations": "file_operations：读写 Agent 运行环境中的文件",
+      "shell": "shell：在智能体运行环境中执行命令",
+      "file_operations": "file_operations：读写智能体运行环境中的文件",
       "none": "未选择",
       "unavailable": "未选择原生工具；按当前方案发布后，shell 和 file_operations 均不可用。",
       "selectedHint": "仅允许使用所选的挂载工具、技能和原生工具。新建 Managed Harness 时两个原生工具默认勾选；不需要执行命令时取消 shell，不需要读写文件时取消 file_operations。",
       "overrideTitle": "专家工具覆盖规则已生效",
       "overrideHint": "当前由这些 allowed_tools 规则决定工具权限，下方选择不控制权限。“*”允许所有工具，包括 shell 和 file_operations；空列表不开放原生工具，但已挂载的知识库支持工具仍会保留。切换为使用所选工具后，才能修改原生工具选项。",
       "overrideSummary": "当前由保存的 allowed_tools 规则决定工具权限，原生工具选择不控制权限。“*”允许所有工具，包括 shell 和 file_operations；空列表不开放原生工具，但已挂载的知识库支持工具仍会保留。",
-      "legacyHint": "此历史绑定早于原生工具显式选择功能。选择为空，并不代表其运行环境中的 shell 或 file_operations 已禁用。如需更改权限，请检查 Agent 的工具选择并重新发布。",
+      "legacyHint": "此历史绑定早于原生工具显式选择功能。选择为空，并不代表其运行环境中的 shell 或 file_operations 已禁用。如需更改权限，请检查智能体的工具选择并重新发布。",
       "useSelected": "使用所选工具"
     },
     "configure": {
@@ -803,7 +803,7 @@
         "bootstrap_not_ready": "Workspace 引导尚未完成",
         "missing_artifacts_bucket": "Workspace 缺少制品存储桶",
         "missing_execution_role": "Workspace 缺少执行角色",
-        "per_agent_roles_disabled": "按 Agent 的执行角色已禁用；预置绝不运行在共享角色上",
+        "per_agent_roles_disabled": "“每个智能体独立的执行角色”已禁用；预置绝不运行在共享角色上",
         "missing_oauth_provider": "Workspace 缺少知识库网关的 OAuth2 凭证提供者（挂载知识库所需）"
       },
       "presets": {
@@ -932,7 +932,7 @@
       "discoverableCount": "{{count}} 条可发现",
       "hiddenCount": "{{count}} 条不可发现",
       "notDiscoverable": "不可发现",
-      "notDiscoverableHint": "不在数据面列表中——记录在「已发布」之前，消费者与 Agent 无法发现它。",
+      "notDiscoverableHint": "不在数据面列表中——记录在「已发布」之前，消费者与智能体无法发现它。",
       "emptyExplained": "尚无已批准的记录可被发现——发布者列表有 {{count}} 条记录，但只有「已发布」的记录会对消费者可见。批准一条记录即可让它可被发现。",
       "emptyTab": "该类型暂无可发现的记录",
       "cols": {
@@ -985,7 +985,7 @@
       "reimportOk": "已从来源重新导入“{{name}}”。",
       "reimportFailed": "重新导入失败：{{msg}}",
       "edit": "编辑",
-      "useNeedsApproved": "仅已发布（APPROVED）的记录可挂载到 Agent——请先提交并批准",
+      "useNeedsApproved": "仅已发布（APPROVED）的记录可挂载到智能体——请先提交并批准",
       "agentCard": "AGENT 名片",
       "cardTransport": "传输方式",
       "cardUrl": "端点",
@@ -1016,7 +1016,7 @@
         "version": "版本",
         "path": "S3 版本路径",
         "noteAdmin": "平台持有：内容由预置管道发布（“系统预置”面板 → 修复/更新）并从那里重新注册；不提供编辑、重新导入和删除。你可以在此提交、批准、驳回或停用。",
-        "noteMember": "平台持有：成员可查看此 Skill，并在其为 APPROVED 后挂载到新 Agent；其内容与审批由管理员维护。",
+        "noteMember": "平台持有：成员可查看此 Skill，并在其为 APPROVED 后挂载到新智能体；其内容与审批由管理员维护。",
         "memberReadOnly": "成员只读 · 审批为管理员操作"
       },
       "useReady": "已发布：可以挂载到智能体，在智能体配置的「技能」里选择它。",
@@ -1057,7 +1057,7 @@
       "previewExpired": "预览已过期，请重新上传。",
       "importFailed": "导入失败：{{msg}}",
       "invalidBundle": "该 bundle 未通过校验，无法注册。",
-      "note": "新记录从 DRAFT 开始。提交 → 批准后发布；只有 APPROVED 的记录可挂载到 Agent。技能会上传到制品桶；MCP 记录指向远程服务器 URL。",
+      "note": "新记录从 DRAFT 开始。提交 → 批准后发布；只有 APPROVED 的记录可挂载到智能体。技能会上传到制品桶；MCP 记录指向远程服务器 URL。",
       "submit": "注册",
       "done": "“{{name}}”已注册——当前为 DRAFT。",
       "gitUrl": "GIT 仓库 URL · https",
@@ -1137,7 +1137,7 @@
     "deleted": "已删除“{{name}}”。",
     "confirmDelete": {
       "title": "删除记录",
-      "body": "这会把“{{name}}”从注册中心永久移除。已部署的 Agent 不受影响，只是该记录从目录中消失。"
+      "body": "这会把“{{name}}”从注册中心永久移除。已部署的智能体不受影响，只是该记录从目录中消失。"
     },
     "a2aDemo": {
       "kicker": "// 发现层 · 实时路由",
@@ -1187,12 +1187,12 @@
       "name": "名称",
       "status": "状态",
       "dataSources": "数据源",
-      "agents": "关联 Agent",
+      "agents": "关联智能体",
       "updated": "更新时间"
     },
     "empty": {
       "title": "还没有知识库。",
-      "body": "托管知识库是全托管 RAG——向量库、embedding、分块与重排都由 Bedrock 负责。上传文档（或指定一个 S3 位置），Agent 即可从中检索有依据的答案。创建一个开始吧。"
+      "body": "托管知识库是全托管 RAG——向量库、embedding、分块与重排都由 Bedrock 负责。上传文档（或指定一个 S3 位置），智能体即可从中检索有依据的答案。创建一个开始吧。"
     },
     "source": {
       "label": "数据源",
@@ -1223,7 +1223,7 @@
       "nameInvalid": "以字母或数字开头；仅允许字母、数字、空格、- 和 _。",
       "description": "描述",
       "descriptionPlaceholder": "例如：产品文档与常见问题——当用户询问某功能如何使用时查询此库。",
-      "descriptionHint": "Agent 会根据此描述判断何时查询该知识库——请写清它包含什么、何时应当查阅。",
+      "descriptionHint": "智能体会根据此描述判断何时查询该知识库——请写清它包含什么、何时应当查阅。",
       "creating": "创建中…",
       "submit": "创建",
       "done": "“{{name}}”已创建——正在预置数据源。",
@@ -1234,7 +1234,7 @@
         "s1": "创建——预置 KB 及其 S3 数据源（2–5 分钟）",
         "s2": "INGESTION——数据源可用后自动运行；在详情页监控进度",
         "s3": "验证——用检索 Playground 确认返回的 chunk 与 score 质量",
-        "s4": "挂载——在创建 Agent 向导中把 ACTIVE 的 KB 挂载到 harness Agent",
+        "s4": "挂载——在创建智能体向导中把 ACTIVE 的 KB 挂载到 Harness 智能体",
         "note": "托管 KB 为你处理向量库、embedding 与重排，无需配置基础设施。v1 仅支持 S3 数据源。"
       },
       "disabledName": "名称需 1–100 个字符：仅含字母、数字、连字符、下划线",
@@ -1254,13 +1254,13 @@
         "editDesc": "编辑",
         "saveDesc": "保存",
         "saving": "保存中…",
-        "noDescription": "暂无描述——Agent 依赖它判断何时查询该 KB。",
+        "noDescription": "暂无描述——智能体依赖它判断何时查询该 KB。",
         "delete": "删除"
       },
       "agents": {
-        "title": "关联 AGENT",
-        "sub": "挂载此 KB 的 Agent",
-        "empty": "还没有 Agent 使用此知识库。"
+        "title": "关联智能体",
+        "sub": "挂载此 KB 的智能体",
+        "empty": "还没有智能体使用此知识库。"
       },
       "sources": {
         "title": "数据源",
@@ -1301,7 +1301,7 @@
       },
       "playground": {
         "title": "检索 PLAYGROUND",
-        "sub": "测试 Agent 将检索到的内容",
+        "sub": "测试智能体将检索到的内容",
         "query": "查询",
         "queryPlaceholder": "输入一个能从文档中回答的问题…",
         "numResults": "结果数",
@@ -1316,7 +1316,7 @@
         "title": "删除知识库",
         "body": "将永久删除“{{name}}”及其数据源与网关 target。此操作不可撤销。",
         "conflictTitle": "知识库正在使用中",
-        "conflictBody": "此知识库已挂载到：{{agents}}。删除会中断这些 Agent 的检索。仍要删除吗？",
+        "conflictBody": "此知识库已挂载到：{{agents}}。删除会中断这些智能体的检索。仍要删除吗？",
         "force": "仍然删除"
       }
     },
@@ -1791,7 +1791,7 @@
   "skillLab": {
     "kicker": "// 技能优化",
     "title": "技能实验室",
-    "meta": "用自有任务集评估并优化 Agent Skill",
+    "meta": "用自有任务集评估并优化智能体技能",
     "nav": {
       "label": "技能实验室模块导航",
       "tasksets": "任务集",
@@ -1822,7 +1822,7 @@
       "judgeModeHint": {
         "auto": "纯文本任务用 chat；产物需要检查时自动用 agentic（主机侧沙箱解析器）。",
         "chat": "一次 Converse 调用对回复文本判分；二进制产物任务按 fail-closed 处理。",
-        "agentic": "判分 agent 通过主机上无网络的沙箱 MCP 服务器检查产物。"
+        "agentic": "判分智能体通过主机上无网络的沙箱 MCP 服务器检查产物。"
       },
       "judgeModeUnready": "主机未找到沙箱启动器（bwrap）——二进制产物任务将 fail-closed。",
       "judgeCodexUnready": "主机未找到 codex CLI——openai 系 judge 模型的 agentic 裁决需要它，二进制产物任务将 fail-closed。",
@@ -1832,7 +1832,7 @@
       "open": "AI 自动生成",
       "close": "返回任务集",
       "listTitle": "AI 任务生成",
-      "listSub": "由 exec 后端 agent 在 AgentCore worker 上撰写 skilleval 任务；结果先审阅、后保存。",
+      "listSub": "由 exec 后端智能体在 AgentCore worker 上撰写 skilleval 任务；结果先审阅、后保存。",
       "empty": "还没有生成作业——在下方发起一次。",
       "target": {
         "new": "新任务集"
@@ -1850,7 +1850,7 @@
       },
       "wizard": {
         "title": "生成任务",
-        "sub": "选择一个技能（或多选生成统一的多技能任务集），由 agent 撰写评估任务。",
+        "sub": "选择一个技能（或多选生成统一的多技能任务集），由智能体撰写评估任务。",
         "submit": "开始生成",
         "submitting": "启动中…"
       },
@@ -1868,7 +1868,7 @@
         "count": "{{min}}-{{max}}；多技能时下限为每技能至少一个任务。",
         "timeout": "每次生成尝试 {{min}}-{{max}} 秒。",
         "guidance": "例如：侧重边界场景；任务需要读取输入文件；难度递进",
-        "expand": "可选：生成的任务将追加到该任务集，而不是新建——已有任务会提供给 agent 以避免重复。"
+        "expand": "可选：生成的任务将追加到该任务集，而不是新建——已有任务会提供给智能体以避免重复。"
       },
       "expand": {
         "none": "— 新建任务集 —"
@@ -1921,7 +1921,7 @@
         "pick": "选择文件…",
         "uploading": "正在上传…",
         "remove": "移除",
-        "hint": "生成 agent 会阅读这些文档并据此出题；用到某个文档的任务会把它作为输入文件带上。"
+        "hint": "生成智能体会阅读这些文档并据此出题；用到某个文档的任务会把它作为输入文件带上。"
       }
     },
     "claudeOnlyOff": "本控制台已关闭技能实验室：它只能使用 Anthropic Claude 模型，本部署把 claude_only_features_enabled 设为了 false。",
@@ -2181,7 +2181,7 @@
         "action": "发布到 Registry",
         "confirmTitle": "发布优化后的技能",
         "confirmBody": "把 best_skill.md 写入“{{name}}”（当前 {{version}}），并递增次版本号。scripts/、references/ 等附属文件保持不变，发布前的 SKILL.md 仍保留在本作业的产物中。",
-        "confirmDraft": "任何记录更新都会让该记录回到 DRAFT 状态，在重新提交并审批之前无法挂载到 Agent。",
+        "confirmDraft": "任何记录更新都会让该记录回到 DRAFT 状态，在重新提交并审批之前无法挂载到智能体。",
         "reapprove": "发布后重新审批该记录",
         "reapproveNoop": "该记录当前为 {{status}}，没有需要重新审批的内容 —— 该选项将被忽略。",
         "done": "{{name}} 已发布为 {{version}}（状态 {{status}}）。",
@@ -2326,7 +2326,7 @@
           },
           "question": {
             "key": "question",
-            "text": "必填。交给被测 Agent 的提示词。"
+            "text": "必填。交给被测智能体的提示词。"
           },
           "rubric": {
             "key": "rubric",
@@ -3661,7 +3661,7 @@
     "send": "发送",
     "toolCalled": "已调用工具",
     "memorySaved": "memory.create_event — 本轮已存入短期记忆",
-    "agentSelectLabel": "Agent",
+    "agentSelectLabel": "智能体",
     "traceTitle": "链路追踪",
     "tracePlaceholder": "发送一条消息 — 链路追踪栏将加载本会话的 SPAN",
     "memoryTitle": "会话记忆",
@@ -3683,13 +3683,13 @@
     "openInObs": "在可观测中打开",
     "openInMemory": "在记忆中打开",
     "historyTitle": "历史会话",
-    "historyEmpty": "与该 Agent 还没有历史会话。",
+    "historyEmpty": "与该智能体还没有历史会话。",
     "historyTurns": "{{count}} 轮",
     "historyEnded": "已结束",
     "historyEnd": "结束",
     "endSession": "结束会话",
     "endDisabledNoSession": "请先发一条消息——还没有可结束的会话",
-    "endDisabledHarness": "Harness Agent 没有结束会话的操作——请直接开始新会话",
+    "endDisabledHarness": "Harness 智能体没有结束会话的操作——请直接开始新会话",
     "endDisabledEnded": "该会话已结束",
     "endDisabledBusy": "正在结束会话……",
     "ended": "Runtime 会话已结束——下一条提示词将开启新会话",
@@ -3800,14 +3800,14 @@
     "newRun": {
       "title": "新建运行",
       "sub": "所有已激活 Agent · zip / studio / container / harness",
-      "agent": "AGENT",
-      "noAgents": "暂无可评估的运行中 Agent",
+      "agent": "智能体",
+      "noAgents": "暂无可评估的运行中智能体",
       "dataset": "数据集",
       "evaluators": "评估器 — 内置 + 自定义",
       "mode": "模式",
       "modeEvaluators": "评估器 · 打分运行",
       "modeInsights": "历史洞察报告",
-      "insightsHint": "洞察模式会用数据集调用 Agent，然后把产生的会话聚类为失败类别与用户意图。聚类至少需要 3 个会话——请选择含 3 条以上的数据集。",
+      "insightsHint": "洞察模式会用数据集调用智能体，然后把产生的会话聚类为失败类别与用户意图。聚类至少需要 3 个会话——请选择含 3 条以上的数据集。",
       "submit": "启动运行",
       "submitted": "运行已提交——进度会实时出现在列表中。",
       "how": {
@@ -3999,7 +3999,7 @@
         "mode": "模式"
       },
       "owner": {
-        "agent": "AGENT",
+        "agent": "智能体",
         "experiment": "实验",
         "external": "外部"
       },
@@ -4039,7 +4039,7 @@
           "insights": "洞察——对被抽样的会话进行分析并聚类为周期性的失败 / 意图 / 执行摘要报告。一个配置只能是其中一种，不能兼有。"
         },
         "insights": "洞察类型 — 1 … {{max}}",
-        "insightsHint": "每个被抽样的会话都会按所选洞察类型分析并聚类成报告。洞察模式下 AWS 默认抽样率为 100%——每个会话都会消耗评审 token；流量大的 Agent 请调低。",
+        "insightsHint": "每个被抽样的会话都会按所选洞察类型分析并聚类成报告。洞察模式下 AWS 默认抽样率为 100%——每个会话都会消耗评审 token；流量大的智能体请调低。",
         "frequencies": "报告周期 — 可选",
         "frequenciesHint": "AWS 会按每个周期、对该周期内被抽样的会话生成一份定时报告。不选周期时只有按需报告（立即生成报告）。",
         "disabledAgent": "请选择一个 Agent",
@@ -4353,7 +4353,7 @@
       },
       "startNew": "启动新实验",
       "summary": {
-        "agent": "AGENT",
+        "agent": "智能体",
         "verdict": "判定",
         "created": "创建时间",
         "cleaned": "实验已结束，AWS 资源已清理——此记录仅供回顾。",
@@ -4386,7 +4386,7 @@
         "sub": "优化实验 · 最新在前",
         "new": "新建实验",
         "name": "实验",
-        "agent": "AGENT",
+        "agent": "智能体",
         "stage": "阶段",
         "verdict": "判定",
         "created": "创建时间",
@@ -4398,8 +4398,8 @@
   },
   "expPage": {
     "reason": {
-      "not-http-runtime": "只有 Launchpad 托管的 HTTP runtime Agent 支持 config-bundle 实验。",
-      "a2a": "A2A 协议 Agent 不消费路由的 config-bundle。",
+      "not-http-runtime": "只有 Launchpad 托管的 HTTP runtime 智能体支持 config-bundle 实验。",
+      "a2a": "A2A 协议智能体不消费路由的 config-bundle。",
       "missing-graft": "该转换 runtime 缺少 Launchpad config-bundle 嫁接（graft）。",
       "custom-source-unverified": "自定义 runtime 源码未验证能否消费 Launchpad config-bundle。"
     },
@@ -4429,7 +4429,7 @@
       "latestRun": "最近评估运行",
       "observedTools": "已观察到的工具",
       "missingTools": "尚未观察到的工具",
-      "missingHint": "当前时间范围内没有找到该 Agent 的 trace。请扩大时间范围，或先生成基线流量再创建实验。",
+      "missingHint": "当前时间范围内没有找到该智能体的 trace。请扩大时间范围，或先生成基线流量再创建实验。",
       "sparseAck": "我了解当前证据较少，推荐服务仍可能拒绝本次请求。",
       "unavailableAck": "在无法验证的情况下继续。CloudWatch 就绪查询暂不可用，后端会在写入前再次检查。",
       "baselineDataset": "本地基线数据集",
@@ -4458,12 +4458,12 @@
     "completePromotion": "完成生产推广",
     "confirmCompletePromotion": {
       "title": "完成生产推广",
-      "body": "将停止历史 A/B 测试，把已接受的 Treatment 应用到生产 Agent，并部署新的 runtime 版本。"
+      "body": "将停止历史 A/B 测试，把已接受的 Treatment 应用到生产智能体，并部署新的 runtime 版本。"
     },
     "canaryTitle": "目标金丝雀",
     "ramp": "放量",
     "cleanup": "清理",
-    "pickChallenger": "选择挑战者 Agent……",
+    "pickChallenger": "选择挑战者智能体……",
     "startCanary": "启动金丝雀 90/10",
     "confirmCleanup": {
       "title": "清理实验",
@@ -4478,7 +4478,7 @@
       "verdict": "监控与判定",
       "cleanup": "资源清理"
     },
-    "recommendHint": "推荐基于该 Agent 近期的 CloudWatch trace——请先在评估页对它跑一次评估。",
+    "recommendHint": "推荐基于该智能体近期的 CloudWatch trace——请先在评估页对它跑一次评估。",
     "generateRec": "生成 AI 推荐",
     "recTypePrompt": "系统提示词",
     "recTypeTools": "工具描述",
@@ -4501,10 +4501,10 @@
     "recProducedBy": "由 {{provider}} · {{model}} 生成 · {{count}} 个已评分会话",
     "recProviderTools": "修订了 {{count}} 条工具描述",
     "recProviderEdited": "接受前已编辑",
-    "toolsToAnalyze": "待分析工具 · Agent 自带工具（从其代码/配置自动发现）",
-    "noDiscoveredTools": "未发现该 Agent 的自带工具——工具描述推荐需要 Agent 拥有自己的工具。网关 / MCP 工具描述不在此处优化。",
+    "toolsToAnalyze": "待分析工具 · 智能体自带工具（从其代码/配置自动发现）",
+    "noDiscoveredTools": "未发现该智能体的自带工具——工具描述推荐需要智能体拥有自己的工具。网关 / MCP 工具描述不在此处优化。",
     "toolRecLabel": "工具描述推荐",
-    "toolRecNoTools": "没有可分析的工具——该 Agent 未暴露自带工具。",
+    "toolRecNoTools": "没有可分析的工具——该智能体未暴露自带工具。",
     "toolRecNoCalls": "未生成工具描述建议：{{msg}}",
     "toolRecFailed": "工具描述推荐失败：{{msg}}",
     "spRecFailed": "系统提示词推荐在 AWS 侧状态为 {{status}}，未产出任何推荐结果：{{msg}}",
@@ -4542,9 +4542,9 @@
     "running": "运行中…",
     "retry": "重试",
     "datasetTag": "数据集",
-    "noChallenger": "没有其他可用 Agent——请先发布一个 v2 候选。",
+    "noChallenger": "没有其他可用智能体——请先发布一个 v2 候选。",
     "harnessDisabled": "需先转换为 runtime",
-    "harnessHint": "托管 harness agent 无法直接实验（backing runtime 锁定直调、不消费 config bundle）。请在 Agent 管理中将其转换为 runtime agent（转换 ⇄ RT），再在此选择转换后的 agent。",
+    "harnessHint": "托管 harness 智能体无法直接实验（backing runtime 锁定直调、不消费 config bundle）。请在智能体管理中将其转换为 runtime 智能体（转换 ⇄ RT），再在此选择转换后的智能体。",
     "a2aDisabled": "A2A 协议——不消费 config-bundle",
     "unsupportedHint": "只有活跃的 Launchpad 生成 HTTP runtime 和已验证的 harness 转换 runtime 可运行配置 Bundle 实验。",
     "legacyCanary": {
@@ -4555,14 +4555,14 @@
   },
   "canaryPage": {
     "reason": {
-      "not-active": "金丝雀目标 Agent 必须处于 active 状态。",
-      "not-runtime": "基于目标的金丝雀需要 AgentCore Runtime Agent。",
-      "container-followup": "容器 Agent 的候选版本铸造需通过 CodeBuild，属于后续工作。",
-      "a2a": "A2A Agent 不兼容 HTTP target-canary 流量。",
-      "no-runtime-arn": "该 Agent 尚无已部署的 AgentCore Runtime ARN。",
-      "no-harness-arn": "该 Agent 没有已部署的 Harness ARN。",
-      "jwt-inbound": "使用 JWT 入站认证的 Agent 无法进行金丝雀发布：金丝雀网关以 SigV4 调用 Runtime，JWT 授权器会拒绝该请求。",
-      "gated": "该 Agent 已切换到 live / candidate 双端点，通过放行门发布；金丝雀会让生产流量绕过放行门。请改用放行门发布。"
+      "not-active": "金丝雀目标智能体必须处于“运行中”状态。",
+      "not-runtime": "基于目标的金丝雀需要 AgentCore Runtime 智能体。",
+      "container-followup": "容器智能体的候选版本铸造需通过 CodeBuild，属于后续工作。",
+      "a2a": "A2A 智能体不兼容 HTTP target-canary 流量。",
+      "no-runtime-arn": "该智能体尚无已部署的 AgentCore Runtime ARN。",
+      "no-harness-arn": "该智能体没有已部署的 Harness ARN。",
+      "jwt-inbound": "使用 JWT 入站认证的智能体无法进行金丝雀发布：金丝雀网关以 SigV4 调用 Runtime，JWT 授权器会拒绝该请求。",
+      "gated": "该智能体已切换到 live / candidate 双端点，通过放行门发布；金丝雀会让生产流量绕过放行门。请改用放行门发布。"
     },
     "meta": "真实生产流量 · 候选版本 A/B · 每金丝雀独立网关",
     "modeLabel": "实验流程",
@@ -4572,19 +4572,19 @@
     },
     "sub": "当前版本与候选版本 · 真实生产流量",
     "create": "创建目标金丝雀",
-    "createHint": "选择一个符合条件的 Agent，并编辑其候选版本；只有手动触发 Setup 后才会创建 AWS 资源。",
+    "createHint": "选择一个符合条件的智能体，并编辑其候选版本；只有手动触发 Setup 后才会创建 AWS 资源。",
     "handoff": "启动目标金丝雀",
-    "handoffSource": "Agent 已从配置推广实验 {{id}} 预填。",
-    "agent": "AGENT",
-    "pickAgent": "选择要做金丝雀的 Agent……",
+    "handoffSource": "智能体已从配置推广实验 {{id}} 预填。",
+    "agent": "智能体",
+    "pickAgent": "选择要做金丝雀的智能体……",
     "candidatePrompt": "候选版本系统提示词",
     "candidatePromptPlaceholder": "编辑候选版本的系统提示词……",
     "candidateCode": "候选版本代码（Studio 智能体）",
     "candidateCodePlaceholder": "编辑候选版本的 Studio 智能体代码……",
-    "candidateHint": "候选版本会基于该 Agent 当前的 spec 加上你下方的编辑铸造而成；在你执行推广之前，它只承接当前放量档位所分配的该 Agent 真实流量。",
+    "candidateHint": "候选版本会基于该智能体当前的 spec 加上你下方的编辑铸造而成；在你执行推广之前，它只承接当前放量档位所分配的该智能体真实流量。",
     "versionFraming": "当前版本 v{{current}} → 候选版本 v{{candidate}}",
-    "eligibilityHint": "只有活跃的 HTTP AgentCore Runtime Agent 可做金丝雀；禁用原因由后端能力合同统一提供。",
-    "experimentalOnly": "下方权重会通过一个专属金丝雀网关，把该 Agent 的真实生产流量按比例分流。推广与回滚都会真正改变生产所服务的版本。",
+    "eligibilityHint": "只有活跃的 HTTP AgentCore Runtime 智能体可做金丝雀；禁用原因由后端能力合同统一提供。",
+    "experimentalOnly": "下方权重会通过一个专属金丝雀网关，把该智能体的真实生产流量按比例分流。推广与回滚都会真正改变生产所服务的版本。",
     "setup": "设置 90/10",
     "setupAt": "设置 {{weights}}",
     "setupIncomplete": "Setup 未完成：专属网关与 stable 端点已创建，但候选版本的 A/B 测试尚未建立——生产仍服务当前版本。该金丝雀无法重试 Setup：请先回滚并清理，然后重新创建。",
@@ -4654,7 +4654,7 @@
       "title": "放量计划",
       "first": "先跑 90/10 流量与判定",
       "firstHint": "取消后直接从 50/50 开始：实验版本已是生产默认版本，90/10 并不限制影响范围，只会让实验组样本很少。",
-      "firstHintRuntime": "取消后直接从 50/50 开始：设置完成后，该 Agent 一半的真实平台流量会立即进入候选版本。测试流量在每一档都成对回放，因此先跑 90/10 只多一轮，不会减少样本。",
+      "firstHintRuntime": "取消后直接从 50/50 开始：设置完成后，该智能体一半的真实平台流量会立即进入候选版本。测试流量在每一档都成对回放，因此先跑 90/10 只多一轮，不会减少样本。",
       "half": "50/50 流量与判定（必经）",
       "last": "1/99：在 50/50 判定后再决定是否需要"
     },
@@ -4916,10 +4916,10 @@
       "colCreated": "创建时间",
       "empty": "未找到任何记忆资源。",
       "defaultBadge": "平台默认",
-      "sharedDefault": "所有未指定记忆的 Agent",
+      "sharedDefault": "所有未指定记忆的智能体",
       "agentCount": "{{count}} 个 Agent",
       "delete": "删除",
-      "inUseHint": "仍有 Agent 引用该记忆 —— 请先改绑或删除这些 Agent。",
+      "inUseHint": "仍有智能体引用该记忆 —— 请先改绑或删除这些智能体。",
       "createTitle": "创建记忆",
       "createSub": "新建资源 · 创建 Agent 时可选择",
       "name": "名称",
@@ -4929,7 +4929,7 @@
       "expiry": "短期事件过期时间（天）",
       "expiryHint": "3–365 天。原始会话事件超过该窗口后将被删除；已抽取的长期记录会持续保留。",
       "strategies": "长期记忆策略",
-      "strategiesHint": "语义事实与用户偏好和平台记忆保持一致，Agent 分区与控制台各标签均可直接使用；会话摘要按会话生成；情景记忆将完整交互记录为情景，并跨情景提炼洞察。",
+      "strategiesHint": "语义事实与用户偏好和平台记忆保持一致，智能体分区与控制台各标签均可直接使用；会话摘要按会话生成；情景记忆将完整交互记录为情景，并跨情景提炼洞察。",
       "strategy": {
         "semantic": "语义事实",
         "user_preference": "用户偏好",
@@ -4959,7 +4959,7 @@
       "edit": "编辑",
       "editTitle": "编辑 {{name}}",
       "editSub": "仅可修改描述与短期事件过期时间 —— 策略、命名空间变量与执行角色在创建时固定。",
-      "editExpiryHint": "7–365 天。缩短窗口会让所有使用该记忆的 Agent 丢弃更早的原始事件；已抽取的长期记录不受影响。",
+      "editExpiryHint": "7–365 天。缩短窗口会让所有使用该记忆的智能体丢弃更早的原始事件；已抽取的长期记录不受影响。",
       "editExpiryInvalid": "过期天数必须是 7 到 365 之间的整数。",
       "editDescriptionRequired": "描述只能替换、不能清空 —— 请输入内容。",
       "editNothingChanged": "尚未做任何修改。",
@@ -4969,12 +4969,12 @@
       "saving": "保存中…",
       "saveTitle": "保存对 {{name}} 的修改？",
       "saveBody": "更新 {{id}}。",
-      "saveBodyExpiry": "新的事件过期时间（{{days}} 天）作用于所有使用该记忆的 Agent —— 超过该窗口的原始事件会被丢弃。",
-      "saveBodyDefault": "这是平台默认记忆：所有未指定记忆的 Agent 都在使用它。",
-      "saveBodyAgents": "使用该记忆的 Agent（{{count}} 个）：{{names}}。",
+      "saveBodyExpiry": "新的事件过期时间（{{days}} 天）作用于所有使用该记忆的智能体 —— 超过该窗口的原始事件会被丢弃。",
+      "saveBodyDefault": "这是平台默认记忆：所有未指定记忆的智能体都在使用它。",
+      "saveBodyAgents": "使用该记忆的智能体（{{count}} 个）：{{names}}。",
       "updated": "记忆 {{id}} 已更新。",
       "updateFailed": "更新失败：{{msg}}",
-      "note": "平台默认记忆由引导脚本创建，无法在此删除。Agent 在创建/重新发布时选择记忆；已有 Agent 仍写入其当前记忆。",
+      "note": "平台默认记忆由引导脚本创建，无法在此删除。智能体在创建/重新发布时选择记忆；已有智能体仍写入其当前记忆。",
       "external": "未纳管",
       "externalHint": "在本账号中检测到，但不由本工作区管理：无法打开、编辑、删除，也不能被智能体选用。管理员可以将其纳管。",
       "adopt": "纳管",
@@ -5298,7 +5298,7 @@
         "default": "Hub 自身的工作区由 `make bootstrap` 管理",
         "bootstrapping": "bootstrap 正在运行",
         "ready": "它已是可用环境——请改用解除注册，并在目标账户中自行清理 AWS 资源",
-        "agents": "它仍持有 Agent，清除后这些 AgentCore Runtime 将失去任何指向它们的记录",
+        "agents": "它仍持有智能体，清除后这些 AgentCore Runtime 将失去任何指向它们的记录",
         "gone": "它已不存在——其他会话先一步移除了它"
       },
       "bootstrapRun": "运行 BOOTSTRAP",
@@ -5337,7 +5337,7 @@
       "how1": "bootstrap 是可恢复任务：每个阶段都幂等，重试会从第一个未完成的阶段继续。",
       "how2": "进度通过任务轮询获取，离开此页面不会中断运行。",
       "how3": "就绪之后才允许写请求——即在该环境中创建、部署、评估与治理。",
-      "how4": "只要还有账本记录（Agent、任务、会话历史、审计记录）引用该工作区，解除注册都会被拒绝。“彻底清除”会连同注册一起删除这些记录，且仅对从未真正可用的工作区开放。",
+      "how4": "只要还有账本记录（智能体、任务、会话历史、审计记录）引用该工作区，解除注册都会被拒绝。“彻底清除”会连同注册一起删除这些记录，且仅对从未真正可用的工作区开放。",
       "howNote": "阶段明细只针对本浏览器启动的运行渲染；无论如何，上方的工作区状态才是权威。",
       "roleArn": "ASSUME 的角色",
       "bootstrapDisabledHub": "Hub 工作区由 `make bootstrap`（CDK）配置，不在此处运行",
@@ -5364,7 +5364,7 @@
     "kicker": "创建 · 架构助手",
     "title": "架构助手",
     "meta": "{{label}} · Workspace {{workspace}} · {{region}}",
-    "description": "基于 ADLC（Agent Development Lifecycle，Agent 开发生命周期）方法论，从定义成功标准、配置资源到创建 Agent，再通过评估、质量门禁和生产反馈持续改进。",
+    "description": "基于 ADLC（Agent Development Lifecycle，智能体开发生命周期）方法论，从定义成功标准、配置资源到创建智能体，再通过评估、质量门禁和生产反馈持续改进。",
     "backToCreate": "◂ Agent 管理",
     "unavailableTitle": "助手不可用",
     "unavailableBody": "{{label}} 预置在本 Workspace 中未处于运行中（状态：{{status}}）。助手运行在该受保护预置之上，没有它无法启动。",
@@ -5381,21 +5381,21 @@
       "action": "清除该会话及其创建的全部资产",
       "title": "清除“{{title}}”及其资产？",
       "intro": "将删除对话记录（{{turns}} 轮）和 {{proposals}} 个提案修订。",
-      "agents": "已部署的 Agent 及其执行角色将从 AWS 删除：{{list}}。",
+      "agents": "已部署的智能体及其执行角色将从 AWS 删除：{{list}}。",
       "operations": "{{n}} 次评估资产创建将被清理，逐一核对身份后删除：{{list}}。",
       "datasets": "将删除本地 Dataset：{{list}}。",
       "datasetCloud": "其中有 Dataset 曾被手动同步到 AWS；该 AWS Dataset 会保留（如不需要，请在 评估 → Datasets 中删除）。",
-      "onlyTranscript": "该会话没有创建 Agent、云端资产或 Dataset。",
+      "onlyTranscript": "该会话没有创建智能体、云端资产或 Dataset。",
       "blockers": "暂时无法清除：{{list}}。请等待其完成（或停止）后重试。",
-      "noPermission": "该会话创建了云端资产或 Agent；连同这些资产一起清除需要 agents.deploy 权限（云端资产）和 agents.delete 权限（Agent）。",
+      "noPermission": "该会话创建了云端资产或智能体；连同这些资产一起清除需要 agents.deploy 权限（云端资产）和 agents.delete 权限（智能体）。",
       "irreversible": "此操作会删除真实的 AWS 资源且无法撤销。已记录的评估运行仍会保留在评估页列表中。",
       "irreversibleLocal": "此操作无法撤销；不会改动任何 AWS 资源。",
       "confirm": "清除会话与资产",
       "working": "清除中……",
       "blocked": "该会话仍有任务在进行 — 未删除任何内容。",
-      "doneToast": "已清除“{{title}}” — 移除了 {{agents}} 个 Agent、{{operations}} 次资产操作、{{datasets}} 个 Dataset。",
-      "canaries": "这些 Agent 上的金丝雀会先被停止并移除（A/B 测试、在线评估、专属网关及其目标与追踪投递、命名端点），确认 AWS 上已不存在后才删除 Agent：{{list}}。",
-      "experiments": "这些 Agent 上的实验会被清理（A/B 测试、在线评估、配置包、网关目标）：{{list}}。",
+      "doneToast": "已清除“{{title}}” — 移除了 {{agents}} 个智能体、{{operations}} 次资产操作、{{datasets}} 个 Dataset。",
+      "canaries": "这些智能体上的金丝雀会先被停止并移除（A/B 测试、在线评估、专属网关及其目标与追踪投递、命名端点），确认 AWS 上已不存在后才删除智能体：{{list}}。",
+      "experiments": "这些智能体上的实验会被清理（A/B 测试、在线评估、配置包、网关目标）：{{list}}。",
       "historyKept": "金丝雀与实验记录仍作为历史保留在各自列表中。",
       "inProgress": "该会话的清除任务正在进行（{{step}}）。确认后可查看进度。",
       "lastFailed": "上一次清除已停止：{{reason}} 再次清除会从已确认完成的步骤继续。",
@@ -5420,7 +5420,7 @@
         "experiments": "清理 A/B 实验",
         "operations": "删除评估资产（评估器、Lambda 等）",
         "datasets": "删除数据集",
-        "agents": "删除 Agent 及其执行角色，并等待 AWS 确认已删除",
+        "agents": "删除智能体及其执行角色，并等待 AWS 确认已删除",
         "canary_artifacts": "清理金丝雀的制品",
         "ledger": "删除会话记录"
       },
@@ -5442,7 +5442,7 @@
     "assistant": "架构师",
     "toolCalled": "已调用工具",
     "turnFailed": "本轮对话失败：{{msg}}",
-    "discussionNote": "讨论不会创建资源。你可以在创建准备面板中新建知识库，或前往注册中心创建 Skill；部署 Agent 仍需先审阅并批准。",
+    "discussionNote": "讨论不会创建资源。你可以在创建准备面板中新建知识库，或前往注册中心创建 Skill；部署智能体仍需先审阅并批准。",
     "catalogTitle": "本 Workspace 可用",
     "catalogRefresh": "刷新目录",
     "catalogTools": "工具",
@@ -5466,7 +5466,7 @@
     "rejectedNote": "本条回复中的提案块未通过校验，未被保存；下面的错误会在你下一条消息时自动回传给助手，直接说“请修正”即可。",
     "invalidNote": "该修订无法批准。请用“编辑”修正（或让助手更正）— 平台从不自行修改提案内容。",
     "staleNote": "已有更新的修订。只有最新修订可以批准。",
-    "field.name": "Agent 名称",
+    "field.name": "智能体名称",
     "field.model": "模型",
     "field.modelSource": "模型来源",
     "field.prompt": "系统提示词",
@@ -5494,7 +5494,7 @@
     "gt.forbidden": "禁止行为",
     "gt.evaluator": "评估器",
     "gt.source": "来源",
-    "supportedHere": "审阅一个新的托管 Harness，使用选定的工具、知识库和 Skill。准备资源不会部署 Agent，部署和评估资产创建均需分别审阅并批准。",
+    "supportedHere": "审阅一个新的托管 Harness，使用选定的工具、知识库和 Skill。准备资源不会部署智能体，部署和评估资产创建均需分别审阅并批准。",
     "billable": "批准后会在账号 {{account}}（{{region}}）中创建真实且计费的 AWS 资源：一个 Harness 及其执行角色。部署作为普通任务运行，可在智能体管理页跟踪。",
     "edit": "编辑",
     "cancelEdit": "放弃修改",
@@ -5503,7 +5503,7 @@
     "approve": "批准并部署",
     "approving": "批准中……",
     "approveTitle": "批准修订 {{n}} 并部署？",
-    "approveBody": "Launchpad 将按所示内容在 {{account}} / {{region}} 中把“{{name}}”创建为托管 Harness。此操作计费且无法在此撤销；之后的编辑会生成新的 Agent 提案，而不是就地修改。",
+    "approveBody": "Launchpad 将按所示内容在 {{account}} / {{region}} 中把“{{name}}”创建为托管 Harness。此操作计费且无法在此撤销；之后的编辑会生成新的智能体提案，而不是就地修改。",
     "approveConfirm": "批准并部署",
     "rejectTitle": "取消该提案？",
     "rejectBody": "修订 {{n}} 将不可执行。不会部署任何内容。你可以继续与助手讨论以获得新提案。",
@@ -5518,12 +5518,12 @@
     "editHint": "工具、技能与知识库只能从本 Workspace 已有的资源中选择。方案内容（基线、测试、评估器）原样保留。",
     "outcomeTitle": "部署",
     "outcomeApprovedBy": "由 {{who}} 批准 · {{at}}",
-    "outcomeAgent": "Agent",
+    "outcomeAgent": "智能体",
     "outcomeJob": "任务",
     "outcomeFailed": "部署失败。原始任务作为记录保留；助手不会自动重启它。请在智能体管理页排查原因，或与助手商定一个使用不同名称的新提案。",
-    "outcomeSucceeded": "已部署。Agent 处于运行中，可以调用。",
+    "outcomeSucceeded": "已部署。智能体处于运行中，可以调用。",
     "outcomeRunning": "部署中 — 正在运行常规管道。",
-    "openAgent": "打开 Agent",
+    "openAgent": "打开智能体",
     "openChat": "与它对话",
     "openJob": "任务日志",
     "stage.pending": "待执行",
@@ -5551,8 +5551,8 @@
   },
   "assistantEval": {
     "title": "评估资产",
-    "sub": "已评审的计划 · 独立于 Agent 批准",
-    "scopeNote": "在据此创建资产之前，该计划仅对你可见。创建资产会注册一个本地 Dataset、若干 AgentCore 评估器，以及为每个代码评估器分别创建一个带独立角色的 Lambda。它不会部署 Agent、不会运行评估、不会把 Dataset 同步到 AWS、不会启用在线评估，也不会调用模型。这里的每个评估器都是 AgentCore 评估器；AgentCore 无法打分的黄金测试会连同原因一起被阻止，并保留为手动任务。",
+    "sub": "已评审的计划 · 独立于智能体批准",
+    "scopeNote": "在据此创建资产之前，该计划仅对你可见。创建资产会注册一个本地 Dataset、若干 AgentCore 评估器，以及为每个代码评估器分别创建一个带独立角色的 Lambda。它不会部署智能体、不会运行评估、不会把 Dataset 同步到 AWS、不会启用在线评估，也不会调用模型。这里的每个评估器都是 AgentCore 评估器；AgentCore 无法打分的黄金测试会连同原因一起被阻止，并保留为手动任务。",
     "sourceRevision": "来源提案版本",
     "prepare": "准备计划",
     "prepareAgain": "重新准备（新版本）",
@@ -5561,7 +5561,7 @@
     "invalidNote": "该计划版本未通过校验，无法创建评估资产。点击“让助手修复”可请求修改提案，再准备新计划供你检查。也可以通过“以 JSON 编辑”手动修正，或从所选提案“重新准备”。重复准备同一提案可能仍会出现相同错误：",
     "repair": "让助手修复",
     "repairHint": "助手会根据保存的计划和校验错误生成新提案，再准备新计划。结果仍需检查，也可能需要继续修正。此操作不会创建评估资产。",
-    "repairPrompt": "请根据保存的评估计划及其校验错误修改提案。结合提供的计划、错误和提案上下文，保留无关需求，返回完整的新 launchpad-proposal 供审核。不要批准或部署 Agent，也不要创建评估资产。",
+    "repairPrompt": "请根据保存的评估计划及其校验错误修改提案。结合提供的计划、错误和提案上下文，保留无关需求，返回完整的新 launchpad-proposal 供审核。不要批准或部署智能体，也不要创建评估资产。",
     "repairJsonOpen": "请先保存或取消已打开的计划 JSON 草稿，再让助手修复。",
     "repairProposalEditorOpen": "请先保存或取消正在编辑的提案，再让助手修复计划。",
     "repairBusy": "请等待当前对话或操作完成后，再请求修复。",
@@ -5664,7 +5664,7 @@
       "evaluator": "评估器",
       "existing": "现有评估器"
     },
-    "registeredNote": "“已创建”仅表示已注册——不代表任何测试通过、Agent 安全或可用于生产。依赖参考答案的评估器需要 ground truth，不得用于实时流量评分。",
+    "registeredNote": "“已创建”仅表示已注册——不代表任何测试通过、智能体安全或可用于生产。依赖参考答案的评估器需要 ground truth，不得用于实时流量评分。",
     "retry": "重试（同一批资源）",
     "newPlanTitle": "需要准备替代计划",
     "newPlanNotice": "此任务使用旧版评估器包，或无法确认规则是否已隔离，重试无法修复。请准备替代计划，保留已有场景和修改，再审阅并批准创建独立评估器。原任务仍保留在历史记录中。",
@@ -5705,14 +5705,14 @@
     "reserved": "预留并发 {{n}}",
     "rawTitle": "原始计划内容（无效——请通过“以 JSON 编辑”修复）",
     "forEvaluator": "所属评估器：{{name}}",
-    "disclosure": "创建资产会把本计划中选中的黄金测试输入、期望回答、断言和评估器评分标准发布到工作空间的评估控制台（数据集／评估器），项目内的每位成员都能查看。对话记录本身仍然只有你能看到。此操作不部署、不运行评估、不同步到 AWS 数据集，也不调用 Agent；创建出的资产只是登记在册，并不代表已经通过。"
+    "disclosure": "创建资产会把本计划中选中的黄金测试输入、期望回答、断言和评估器评分标准发布到工作空间的评估控制台（数据集／评估器），项目内的每位成员都能查看。对话记录本身仍然只有你能看到。此操作不部署、不运行评估、不同步到 AWS 数据集，也不调用智能体；创建出的资产只是登记在册，并不代表已经通过。"
   },
   "assistantNext": {
     "title": "下一步",
-    "sub": "Agent 已部署、评估资产已创建 — 接下来该做什么",
+    "sub": "智能体已部署、评估资产已创建 — 接下来该做什么",
     "agents": "智能体管理",
     "chat": {
-      "title": "在对话演练场中试跑 Agent",
+      "title": "在对话演练场中试跑智能体",
       "body": "先手动把两三条黄金测试的输入发给“{{name}}”，检查语气、工具调用和拒答是否正常，再消耗评估预算。",
       "waiting": "“{{name}}”的部署尚未完成（{{status}}）。请在智能体管理页跟踪该任务，完成后再回来 — 下方链接始终有效。",
       "failed": "“{{name}}”的部署失败了。请先在智能体管理页修复（或与助手商定一个新提案），再运行评估。",
@@ -5727,7 +5727,7 @@
       "starting": "提交中……",
       "open": "打开新建运行",
       "noPermission": "你的账号缺少 eval.run 权限；可以打开“新建运行”查看，但无法启动运行。",
-      "agentNotReady": "Agent 尚未处于运行中 — 只有部署成功后才能启动运行。",
+      "agentNotReady": "智能体尚未处于运行中 — 只有部署成功后才能启动运行。",
       "assetsMissing": "本次创建结果中没有就绪的 Dataset 或评估器 — 没有可运行的对象。",
       "confirmTitle": "现在启动评估运行？",
       "confirmBody": "Launchpad 将对 Dataset“{{dataset}}”的每个场景（共 {{items}} 个）各调用一次“{{agent}}”，并在 {{account}} / {{region}} 中以批量评估的方式用 {{n}} 个评估器为这些会话打分。此操作会产生真实且计费的 AWS 工作，且无法在此撤销；你可以在评估页停止该运行。",
@@ -5738,13 +5738,13 @@
       "openRuns": "在评估页打开",
       "historyTitle": "该 Agent 在此 Dataset 上的运行（共 {{n}} 次，最新在前）",
       "meanScore": "{{n}} 个评估器归一化均分 {{mean}}",
-      "oneAtATime": "该 Agent 在此 Dataset 上仍有一次运行未结束——请等它完成（或在评估页停止），再启动新的运行。",
+      "oneAtATime": "该智能体在此 Dataset 上仍有一次运行未结束——请等它完成（或在评估页停止），再启动新的运行。",
       "tooManyEvaluators": "已就绪 {{n}} 个评估器，但一次批量评估最多应用 {{max}} 个——请打开「新建运行」取消勾选重叠的评估器（其余参数完全相同）。",
       "remove": "从历史中移除这条失败的运行",
       "removedToast": "已移除运行 {{id}}",
       "meanScoreCoverage": "{{n}} 个评估器归一化均分 {{mean}}（基于 {{scored}}/{{total}} 个会话）",
       "titleAgain": "离线评估",
-      "historyHead": "该 Agent 在此 Dataset 上的评估（共 {{n}} 次）",
+      "historyHead": "该智能体在此 Dataset 上的评估（共 {{n}} 次）",
       "latest": "最新综合分",
       "openScorecard": "在评分卡中打开",
       "colRun": "运行",
@@ -5760,9 +5760,9 @@
       "captionNoCore": "这些运行没有共同的评估器，算不出可比较的综合分。",
       "more": "此处只列最近 {{shown}} 次，共 {{n}} 次。",
       "moreLink": "在评分卡中查看全部",
-      "otherBenches": "该 Agent 在其他 Dataset 上另有 {{count}} 次评估。",
+      "otherBenches": "该智能体在其他 Dataset 上另有 {{count}} 次评估。",
       "breakdown": "评估器明细（{{count}} 个）",
-      "breakdownSub": "每列一个 Agent 版本，同一版本跑了多次时取平均；最新一列标出与上一版本的变化。",
+      "breakdownSub": "每列一个智能体版本，同一版本跑了多次时取平均；最新一列标出与上一版本的变化。",
       "breakdownMore": "更早的 {{count}} 个版本见评分卡。",
       "colEvaluator": "评估器",
       "scorecardError": "读取评估记录失败：{{message}}",
@@ -5817,7 +5817,7 @@
     "note": "本面板以指引为主，只有两个例外：“一键启动评估”会提交一次真实的运行（与“新建运行”相同的请求），“转换为 RUNTIME”会部署一个新的 Runtime Agent——两者都需要你确认。其余链接都只是打开已有的控制台页面并预选好资源 — 这里不会再有其他操作调用 Agent 或改动 AWS。",
     "recommend": {
       "title": "生成 AI 推荐的优化建议",
-      "body": "AI 推荐读取所选运行（默认最新一次可用的运行：无错误完成，或只因追踪数据不完整漏评了不到一半的会话；可以是这个 Agent 在任意数据集上的运行）的追踪，给出改写后的系统提示词（以及工具描述）：默认由 AgentCore Recommendations 围绕你选择的评估器生成，也可改用 GEPA-lite。先查看差异；接受时可以再修改，Launchpad 用最终的提示词重新发布 Harness，AWS 会生成一个新的 Harness 版本（DEFAULT 随之切换）。",
+      "body": "AI 推荐读取所选运行（默认最新一次可用的运行：无错误完成，或只因追踪数据不完整漏评了不到一半的会话；可以是这个智能体在任意数据集上的运行）的追踪，给出改写后的系统提示词（以及工具描述）：默认由 AgentCore Recommendations 围绕你选择的评估器生成，也可改用 GEPA-lite。先查看差异；接受时可以再修改，Launchpad 用最终的提示词重新发布 Harness，AWS 会生成一个新的 Harness 版本（DEFAULT 随之切换）。",
       "source": "追踪来源",
       "version": "Harness 当前为 v{{v}}",
       "publishing": "正在发布“{{name}}”的新 Harness 版本……部署完成后，第 4 步会列出该版本。",
@@ -5829,7 +5829,7 @@
       "sourceCoverage": "{{scored}}/{{total}} 会话",
       "blocked": {
         "evaluator_error": "已有运行部分失败，且包含评估器错误（不只是追踪数据缺失），不能作为建议来源。请查看错误后再启动一次运行。",
-        "telemetry_unparsed": "已有运行部分失败，原因是 AWS 无法解析部分会话的追踪数据，不能作为建议来源。请检查该 Agent 使用的追踪库，重新部署该 Agent，再评估新的会话。",
+        "telemetry_unparsed": "已有运行部分失败，原因是 AWS 无法解析部分会话的追踪数据，不能作为建议来源。请检查该智能体使用的追踪库，重新部署该智能体，再评估新的会话。",
         "low_coverage": "已有运行部分失败，评分的会话不到一半，不能作为建议来源。请再启动一次运行。",
         "legacy": "已有运行部分失败，且早于失败明细的记录。在第 2 步点击「读取失败明细」；如果只是追踪数据缺失，该运行就能作为建议来源。",
         "unknown": "已有运行部分失败，AWS 没有给出未评分会话的原因，不能作为建议来源。请再启动一次运行。"
@@ -5848,18 +5848,18 @@
       "current": "金丝雀",
       "open": "打开金丝雀",
       "noPermission": "你的账号缺少 eval.run 权限，无法开始金丝雀实验。",
-      "agentNotActive": "Agent 需处于运行中（新版本可能仍在发布）。",
+      "agentNotActive": "智能体需处于运行中（新版本可能仍在发布）。",
       "needsTwoVersions": "至少需要两个 Harness 版本——请先在第 3 步接受一条建议。",
-      "alreadyRunning": "该 Agent 已有一个金丝雀在运行——请先在其页面完成或回滚。",
+      "alreadyRunning": "该智能体已有一个金丝雀在运行——请先在其页面完成或回滚。",
       "startedToast": "金丝雀 {{name}} 已创建——正在执行 Setup。",
       "confirmTitle": "在两个 Harness 版本之间开始金丝雀实验？",
-      "confirmBody": "Launchpad 将在 {{account}} / {{region}} 中为“{{name}}”固定两个端点（对照 v{{control}}，实验 v{{treatment}}），并创建一个开启追踪投递的专属 Gateway、两个 passthrough 目标、两个在线评估配置和一个 {{weights}} 的目标路由 A/B 测试。这些都是真实、计费的 AWS 资源；金丝雀运行期间，平台对该 Agent 的调用会经由金丝雀 Gateway。结束后请在金丝雀页面清理。"
+      "confirmBody": "Launchpad 将在 {{account}} / {{region}} 中为“{{name}}”固定两个端点（对照 v{{control}}，实验 v{{treatment}}），并创建一个开启追踪投递的专属 Gateway、两个 passthrough 目标、两个在线评估配置和一个 {{weights}} 的目标路由 A/B 测试。这些都是真实、计费的 AWS 资源；金丝雀运行期间，平台对该智能体的调用会经由金丝雀 Gateway。结束后请在金丝雀页面清理。"
     },
     "noteHarness": "本面板以指引为主。会产生计费的操作——“一键启动评估”（与“新建运行”相同的请求）、生成与接受优化建议（接受会发布新的 Harness 版本）以及开始金丝雀实验——都需要你确认。其余链接都只是打开已有的控制台页面并预选好资源。"
   },
   "fishbone": {
     "title": "Agent-DLC 五维鱼骨图 · 上线障碍",
-    "head": "Agent 场景",
+    "head": "智能体场景",
     "footer": "便签是客户确认过的障碍（每个维度最多 3 条）——只记事实，不记方案。虚线便签是架构师建议、尚待客户确认的障碍；已探测且确认为空的维度会标注。",
     "dim": {
       "cognition": "认知 Cognition",
@@ -5982,7 +5982,7 @@
   },
   "assistantPreparation": {
     "title": "创建准备",
-    "subtitle": "在这里准备 Agent 所需的资料、技能和工具。",
+    "subtitle": "在这里准备智能体所需的资料、技能和工具。",
     "refresh": "↻ 刷新",
     "refreshing": "正在刷新……",
     "requirements": "根据当前对话建议准备",
@@ -6001,10 +6001,10 @@
     "newKb": "+ 新建知识库",
     "manageKbs": "管理知识库 ↗",
     "skillsTitle": "Skill",
-    "skillsHint": "选择已有 Skill，为 Agent 补充操作流程和业务规则。需要新的 Skill 时，请前往注册中心创建。",
+    "skillsHint": "选择已有 Skill，为智能体补充操作流程和业务规则。需要新的 Skill 时，请前往注册中心创建。",
     "noSkills": "暂时没有可用的 Skill。请在注册中心创建并完成审批，再回到这里刷新选择。",
     "toolsTitle": "MCP 工具",
-    "toolsHint": "从注册中心选择已审批的 MCP 服务和 Gateway，供 Agent 调用。",
+    "toolsHint": "从注册中心选择已审批的 MCP 服务和 Gateway，供智能体调用。",
     "noTools": "暂时没有 MCP 服务或 Gateway。请在注册中心注册 MCP 服务并完成审批，再回到这里刷新。",
     "toolMissing": "当前目录中找不到此项。可以移除，或刷新后重新检查。",
     "toolUnavailable": "此资源暂时无法挂载。请检查注册中心的审批状态和连接配置，然后刷新。",
@@ -6014,12 +6014,12 @@
     "toolsLimit": "已选择 {{count}} 个 MCP 资源，最多 {{max}} 个。",
     "createTool": "在注册中心注册 MCP ↗",
     "toolRegistryHint": "将在新标签页打开 MCP 注册表单。完成注册和审批后，回到这里刷新；当前对话和尚未保存的选择都会保留。",
-    "toolEvaluationHint": "增删 MCP 资源后，需要重新审阅方案和评估规则。工具规则应使用实际可调用名称；允许调用工具的 Agent 不应使用 NoToolCalls。业务白名单只保留所需函数，不应自动放行 MCP 的所有函数。选择 MCP 不会启用 shell。",
+    "toolEvaluationHint": "增删 MCP 资源后，需要重新审阅方案和评估规则。工具规则应使用实际可调用名称；允许调用工具的智能体不应使用 NoToolCalls。业务白名单只保留所需函数，不应自动放行 MCP 的所有函数。选择 MCP 不会启用 shell。",
     "selectionUnavailable": "请移除不可挂载的资源，并将 MCP 选择控制在 20 个以内，再保存。",
     "catalogWarning": "部分 Workspace 资源无法验证，解决以下问题后请刷新。",
     "saved": "资源选择已保存，助手将在后续对话中使用这些资源；更新后的方案仍需审阅。",
     "unsaved": "当前选择尚未加入方案。",
-    "savedHint": "已保存到当前会话，部署 Agent 仍需单独批准。",
+    "savedHint": "已保存到当前会话，部署智能体仍需单独批准。",
     "save": "加入当前方案",
     "saving": "正在保存……",
     "startConversation": "新建会话后，即可在这里选择知识库、上传资料、添加 Skill 和 MCP 工具。",
@@ -6095,7 +6095,7 @@
     "expand": "查看六阶段方法论",
     "description": "定义成功标准 → 构建 → 评估 → 质量门禁与发布 → 生产观测 → 挖掘失败案例，生产证据回流下一轮开发。",
     "feedback": "生产轨迹 → 失败案例 → 评估数据 → 优化／训练数据",
-    "principle": "评估贯穿成功标准、发布门禁与生产监控。将真实失败案例回流评估集，持续改进 Agent。",
+    "principle": "评估贯穿成功标准、发布门禁与生产监控。将真实失败案例回流评估集，持续改进智能体。",
     "stages": {
       "define": {
         "title": "定义“好”",
@@ -6131,7 +6131,7 @@
     "swipe": "左右滑动，查看完整六阶段 →"
   },
   "assistantProgress": {
-    "title": "创建 Agent 需完成 4 个必做步骤",
+    "title": "创建智能体需完成 4 个必做步骤",
     "count": "已完成 {{done}}／{{total}} 步",
     "steps": {
       "goals": "明确目标",
@@ -6153,7 +6153,7 @@
       "editing": "请先完成并保存方案修改，再审阅批准。",
       "invalid": "方案仍有校验问题。请先根据下方提示修正，再批准创建。",
       "rejected": "当前方案已拒绝。请继续讨论，生成新的可审阅方案。",
-      "deploying": "正在创建，请等待部署结果。已批准不代表 Agent 已就绪。",
+      "deploying": "正在创建，请等待部署结果。已批准不代表智能体已就绪。",
       "failed": "创建失败。请查看部署错误，并到智能体管理页处理后重试。",
       "ready": "Harness 已就绪，可以开始使用。评估、A/B 测试和生产反馈可后续完成。",
       "unavailable": "尚未确认已批准的智能体处于就绪状态，请到智能体管理页查看当前状态。"
@@ -7020,7 +7020,7 @@
     "data": {
       "title": "数据中心",
       "tab": {
-        "traces": "Agent 轨迹",
+        "traces": "智能体轨迹",
         "datasets": "数据集",
         "pipelines": "数据处理"
       }
@@ -7035,7 +7035,7 @@
       "ok": "成功",
       "error": "{{count}} 个错误",
       "errorShort": "失败",
-      "search": "搜索轨迹 ID / 会话 / Agent",
+      "search": "搜索轨迹 ID / 会话 / 智能体",
       "empty": "该时间范围内暂无轨迹",
       "selectPage": "选择本页",
       "noSession": "该轨迹未关联会话",
@@ -7064,12 +7064,12 @@
       "memory": "记忆",
       "gateway": "网关",
       "http": "HTTP",
-      "agent": "Agent",
+      "agent": "智能体",
       "other": "其他"
     },
     "addToDataset": {
       "title": "加入数据集",
-      "hint": "将把 {{count}} 个会话转换为数据集用例（用户输入 → Agent 回复作为预期输出）。",
+      "hint": "将把 {{count}} 个会话转换为数据集用例（用户输入 → 智能体回复作为预期输出）。",
       "target": "目标",
       "new": "新建数据集",
       "existing": "已有数据集",
@@ -7162,7 +7162,7 @@
       "modeImportHint": "数据集类型按导入的记录自动判定。",
       "kindDesc": {
         "predefined": "预设的多轮对话：每轮的用户输入与参考回答，可附断言和期望工具轨迹。",
-        "simulated": "由 LLM 扮演设定了背景与目标的用户，与 Agent 自由对话；断言即标准答案。"
+        "simulated": "由 LLM 扮演设定了背景与目标的用户，与智能体自由对话；断言即标准答案。"
       },
       "prefill": "填充样例",
       "recordsSubSim": "每个模拟用户需要背景、目标和首条消息；断言是模拟场景唯一的标准答案。",
@@ -7174,7 +7174,7 @@
       "addTurn": "添加轮次",
       "removeTurn": "删除此轮",
       "assertions": "断言",
-      "assertionsHint": "Agent 行为应满足的陈述（选填）。",
+      "assertionsHint": "智能体行为应满足的陈述（选填）。",
       "addAssertion": "添加断言",
       "removeAssertion": "删除断言",
       "trajectory": "期望工具轨迹",
@@ -7214,8 +7214,8 @@
       "colMode": "执行模式",
       "colStatus": "状态",
       "colLastRun": "最近运行",
-      "inputTraces": "Agent 轨迹",
-      "allAgents": "全部 Agent",
+      "inputTraces": "智能体轨迹",
+      "allAgents": "全部智能体",
       "status": {
         "all": "全部会话",
         "ok": "仅成功",
@@ -7240,7 +7240,7 @@
       "new": "创建 Pipeline",
       "search": "搜索 Pipeline 名称 / 描述",
       "empty": "暂无数据处理任务",
-      "intro": "Pipeline 读取已观测的会话或 CloudWatch 日志，提取问答对（或由 AgentCore 根据 Agent 的会话生成场景），经过滤、去重后写入数据集，需手动触发运行。",
+      "intro": "Pipeline 读取已观测的会话或 CloudWatch 日志，提取问答对（或由 AgentCore 根据智能体的会话生成场景），经过滤、去重后写入数据集，需手动触发运行。",
       "deleteTitle": "删除 Pipeline",
       "deleteBody": "确定删除 Pipeline「{{name}}」？其输出的数据集会保留。",
       "deleted": "Pipeline 已删除",
@@ -7256,11 +7256,11 @@
       "started": "已开始运行，完成后列表会自动刷新",
       "lastFailed": "上次运行失败：{{error}}",
       "sourceTitle": "数据源",
-      "srcTraces": "Agent 轨迹",
+      "srcTraces": "智能体轨迹",
       "srcTracesDesc": "通过 OpenTelemetry 观测到的会话",
       "srcLogs": "运行日志",
       "srcLogsDesc": "读取 CloudWatch 日志组中的记录，按格式转换规则还原为对话",
-      "agentHint": "仅读取该 Agent 的会话",
+      "agentHint": "仅读取该智能体的会话",
       "sessionStatus": "会话状态",
       "maxSessions": "单次最多会话数",
       "maxSessionsHint": "1–50，按时间倒序",
@@ -7283,17 +7283,17 @@
       "minChars": "最短输入长度",
       "minCharsHint": "短于该长度的输入会被丢弃（0 表示不过滤）",
       "dedupe": "跳过数据集中已存在的输入",
-      "logicNote": "Agent 的回复会作为预期输出保存，用作标准答案前请人工复核。",
+      "logicNote": "智能体的回复会作为预期输出保存，用作标准答案前请人工复核。",
       "outputTitle": "输出与保存",
       "description": "描述",
       "outputTarget": "输出数据集",
       "newDatasetName": "新数据集名称",
       "newDatasetHint": "首次运行时创建，之后的运行追加写入",
-      "keepReplies": "把 Agent 的回复保存为预期输出",
+      "keepReplies": "把智能体的回复保存为预期输出",
       "inputsOnlyNote": "只保存用户输入，数据集不带参考答案。",
       "logs": {
         "groups": "日志组",
-        "groupsHint": "1–10 个，可按名称搜索；平台 Agent 的运行日志组以 /aws/bedrock-agentcore/runtimes/<Agent 名称> 开头。",
+        "groupsHint": "1–10 个，可按名称搜索；平台智能体的运行日志组以 /aws/bedrock-agentcore/runtimes/<智能体名称> 开头。",
         "keyword": "关键字",
         "keywordHint": "只读取包含该关键字的记录（不区分大小写，选填）。",
         "stepFormat": "格式转换",
@@ -7306,7 +7306,7 @@
         },
         "presetDesc": {
           "genai": "OTel GenAI 内容记录（如 AgentCore Runtime 的 otel-rt-logs），无需映射字段。",
-          "message": "每条记录是一条用户或 Agent 消息，例如 {\"conversation_id\", \"role\", \"content\"}。",
+          "message": "每条记录是一条用户或智能体消息，例如 {\"conversation_id\", \"role\", \"content\"}。",
           "exchange": "每条记录包含一个问题及其回答，例如 {\"request_id\", \"query\", \"answer\"}。"
         },
         "sessionField": "会话字段",
@@ -7314,16 +7314,16 @@
         "sessionGenaiHint": "选填，默认为 attributes.session.id。",
         "sessionExchangeHint": "选填；留空则每条记录各成一个场景。",
         "roleField": "角色字段",
-        "roleHint": "其取值按下方列表映射为用户 / Agent。",
+        "roleHint": "其取值按下方列表映射为用户 / 智能体。",
         "textField": "文本字段",
         "textHint": "字符串，或由 {text} 组成的列表。",
         "userRoles": "用户角色取值",
-        "assistantRoles": "Agent 角色取值",
+        "assistantRoles": "智能体角色取值",
         "rolesHint": "逗号分隔，不区分大小写；其他角色的记录会被跳过。",
         "inputField": "输入字段",
         "inputHint": "用户的问题。",
         "outputField": "输出字段",
-        "outputHint": "Agent 的回答（选填）。",
+        "outputHint": "智能体的回答（选填）。",
         "previewTitle": "转换预览",
         "previewStats": "读取 {{events}} 条记录 · 转换 {{parsed}} 条 · {{sessions}} 个会话",
         "refresh": "刷新预览",
@@ -7334,7 +7334,7 @@
         "converted": "转换结果",
         "records": "{{count}} 条记录",
         "user": "用户",
-        "assistant": "Agent",
+        "assistant": "智能体",
         "noTurns": "没有对话轮次",
         "reason": {
           "not_json": "非 JSON",
@@ -7355,10 +7355,10 @@
         "errInput": "请填写输入字段"
       },
       "srcAgentcore": "AgentCore 生成",
-      "srcAgentcoreDesc": "由 AgentCore 根据单个 Agent 的会话生成场景：复制标准答案或生成模拟用户画像，可选 PII 脱敏",
+      "srcAgentcoreDesc": "由 AgentCore 根据单个智能体的会话生成场景：复制标准答案或生成模拟用户画像，可选 PII 脱敏",
       "ac": {
-        "agentHint": "仅限平台 Agent，选中的会话按 ID 发送给 AgentCore",
-        "agentsLoading": "正在加载 Agent…",
+        "agentHint": "仅限平台智能体，选中的会话按 ID 发送给 AgentCore",
+        "agentsLoading": "正在加载智能体…",
         "agentGone": "{{name}}（不可用）",
         "method": {
           "harness": "Harness",
@@ -7378,7 +7378,7 @@
         "previewOverflow": "另有 {{count}} 个较早的匹配会话超出单次上限。",
         "previewSingleTurn": "已排除 {{count}} 个单轮会话（动态场景需要多轮会话）。",
         "previewPresent": "目标数据集中已有的会话会在运行开始时跳过。",
-        "previewPickAgent": "选择 Agent 后预览其会话",
+        "previewPickAgent": "选择智能体后预览其会话",
         "colSend": "本次运行",
         "send": "纳入",
         "held": "暂缓（活动中）",
@@ -7388,9 +7388,9 @@
         "node3": "PII 脱敏（可选）",
         "node4": "保留有效样本",
         "groundTruth": "标准答案",
-        "expectedResponse": "把 Agent 的回复复制为 expected_response",
+        "expectedResponse": "把智能体的回复复制为 expected_response",
         "expectedTrajectory": "把工具调用复制为 expected_trajectory",
-        "groundTruthNote": "标准答案复制自 Agent 的实际行为，使用前请人工复核。",
+        "groundTruthNote": "标准答案复制自智能体的实际行为，使用前请人工复核。",
         "dynamicNoGroundTruth": "动态场景只带模拟用户画像，不带标准答案。",
         "redaction": "PII 脱敏",
         "redactionSub": "由 AgentCore 在写入样本前打码",
@@ -7417,7 +7417,7 @@
         "errCustomLookaround": "自定义识别符不支持前瞻或后顾",
         "errCustomDuplicate": "自定义识别符名称不能重复",
         "errCustomTooMany": "最多 10 个自定义识别符",
-        "errAgent": "请选择 Agent",
+        "errAgent": "请选择智能体",
         "errTargetKind": "该场景类型只能写入{{kind}}数据集，请重新选择",
         "kind": {
           "predefined": "固定场景",
@@ -7455,7 +7455,7 @@
         "errorDetails": "会话错误",
         "errorCount": "{{count}} 个会话",
         "errorHint": {
-          "SPANS_INCOMPLETE": "该会话的部分遥测数据缺失，请稍后重试，或检查 Agent 是否完整导出了 Span",
+          "SPANS_INCOMPLETE": "该会话的部分遥测数据缺失，请稍后重试，或检查智能体是否完整导出了 Span",
           "SESSION_NOT_FOUND": "日志时间窗口内已找不到该会话"
         },
         "redactionFindings": "脱敏（扫描 {{count}} 个场景）：",
@@ -7466,13 +7466,13 @@
         "sessionsFrom": "会话来源",
         "fromTraffic": "近期流量",
         "fromRun": "评估运行",
-        "fromTrafficHint": "该 Agent 在所选时间范围内的会话",
+        "fromTrafficHint": "该智能体在所选时间范围内的会话",
         "fromRunHint": "某次已完成评估运行评判过的会话，可只取其中的 Bad Case；AgentCore 通过该运行的批量评估读取",
         "run": "评估运行",
-        "runHint": "该 Agent 已完成的评估器运行，按时间倒序",
+        "runHint": "该智能体已完成的评估器运行，按时间倒序",
         "runsLoading": "正在加载运行…",
-        "runsNone": "该 Agent 还没有已完成的评估器运行",
-        "runPickAgent": "请先选择 Agent",
+        "runsNone": "该智能体还没有已完成的评估器运行",
+        "runPickAgent": "请先选择智能体",
         "runOption": "{{name}} · {{time}} · {{count}} 个会话",
         "runGone": "{{id}}（已不可选）",
         "maxScore": "Bad Case 阈值",
@@ -7510,7 +7510,7 @@
       "colName": "任务名称",
       "colNameId": "任务名称 / ID",
       "colEvaluators": "评估器",
-      "colAgent": "评测 Agent",
+      "colAgent": "智能体",
       "colSource": "数据来源",
       "colStatus": "状态",
       "colCreated": "创建时间",
@@ -7543,7 +7543,7 @@
       "copySuffix": " 副本",
       "createdRun": "评估任务已启动",
       "errName": "请输入任务名称",
-      "errAgent": "请选择评测 Agent",
+      "errAgent": "请选择要评测的智能体",
       "errSessions": "请至少选择一个会话",
       "errDataset": "请选择数据集",
       "errEvaluators": "请至少选择一个评估器",
@@ -7553,19 +7553,19 @@
       "stepEvaluators": "选择评估器",
       "submitRun": "创建并运行",
       "basic": "基础配置",
-      "noAgents": "当前工作区没有运行中的 Agent",
+      "noAgents": "当前工作区没有运行中的智能体",
       "description": "任务描述",
       "descPlaceholder": "描述评估目标",
       "dataConfig": "数据配置",
       "src": {
         "window": "链路",
-        "windowDesc": "指定时间窗口内的 Agent 会话",
-        "sessions": "Agent 轨迹",
+        "windowDesc": "指定时间窗口内的智能体会话",
+        "sessions": "智能体轨迹",
         "sessionsDesc": "手动挑选的会话",
         "logs": "日志",
-        "logsDesc": "按关键字筛选 Agent 运行日志流",
+        "logsDesc": "按关键字筛选智能体运行日志流",
         "dataset": "数据集",
-        "datasetDesc": "用数据集用例回放调用 Agent"
+        "datasetDesc": "用数据集用例回放调用智能体"
       },
       "strategy": "运行策略",
       "strategyHistoryDesc": "对选定数据执行一次评估",
@@ -7575,15 +7575,15 @@
       "samplingHint": "参与评估的新会话比例",
       "sessionTimeout": "会话空闲超时（分钟）",
       "lookback": "时间窗口",
-      "lookbackHint": "评估该窗口内的 Agent 会话",
+      "lookbackHint": "评估该窗口内的智能体会话",
       "hours": "近 {{count}} 小时",
       "dataset": "数据集",
       "noGroundTruth": "该数据集没有预期输出，依赖标准答案的评估器无法打分",
       "sessionsPicked": "已选择 {{count}} 个会话，请在下方预览中勾选",
       "sessions": {
         "title": "选择会话",
-        "sub": "近 7 天内观测到的该 Agent 会话，附首条输入与最后一条回复",
-        "hint": "近 7 天内观测到 {{count}} 个会话。「输入」为会话的首条用户消息，「输出」为 Agent 的最后一条回复；点击「查看」阅读完整对话。",
+        "sub": "近 7 天内观测到的该智能体会话，附首条输入与最后一条回复",
+        "hint": "近 7 天内观测到 {{count}} 个会话。「输入」为会话的首条用户消息，「输出」为智能体的最后一条回复；点击「查看」阅读完整对话。",
         "colInput": "输入",
         "colOutput": "输出",
         "traces": "{{count}} 条轨迹",
@@ -7603,10 +7603,10 @@
       },
       "preview": "数据预览",
       "previewSub": "来自所选数据源",
-      "previewPickAgent": "选择评测 Agent 后可预览数据",
+      "previewPickAgent": "选择要评测的智能体后可预览数据",
       "previewPickDataset": "选择数据集后可预览用例",
-      "previewWindow": "近 {{hours}} 小时内观测到该 Agent 的 {{count}} 个会话。",
-      "previewNoSessions": "近 7 天内未观测到该 Agent 的会话",
+      "previewWindow": "近 {{hours}} 小时内观测到该智能体的 {{count}} 个会话。",
+      "previewNoSessions": "近 7 天内未观测到该智能体的会话",
       "criteriaPreselected": "已按判据表「{{name}}」v{{version}} 预选它用到的 {{count}} 个评估器，这次运行会按这些判据逐条判定。",
       "criteriaUnpublished": "判据表「{{name}}」还没有已发布的版本，这次运行不会按判据判定。",
       "pickEvaluators": "选择评估器",
@@ -7629,7 +7629,7 @@
       "errLogs": "请至少选择一个日志流",
       "logs": {
         "title": "日志流",
-        "sub": "Agent 运行日志组中的日志流，每个会话对应一个",
+        "sub": "智能体运行日志组中的日志流，每个会话对应一个",
         "keyword": "关键字",
         "keywordPlaceholder": "日志流名称、会话 ID 或日志内容",
         "keywordHint": "名称匹配不区分大小写；日志内容按完整词匹配（区分大小写）。",
@@ -7653,37 +7653,37 @@
         "truncated": "扫描已达上限，仅列出部分日志流——请缩短时间窗口或使用更精确的关键字。",
         "empty": "该时间窗口内没有日志流",
         "emptyQ": "没有匹配该关键字的日志流",
-        "hintSelected": "每个选中的日志流对应一个运行时会话，直接评估其轨迹（不会重新调用 Agent）。",
+        "hintSelected": "每个选中的日志流对应一个运行时会话，直接评估其轨迹（不会重新调用智能体）。",
         "showShared": "显示非会话日志流（{{count}}）",
         "slice": "会话切片"
       },
       "colCreatedUpdated": "创建 / 更新时间",
       "cw": {
         "target": "评估对象",
-        "targetAgent": "平台 Agent",
-        "targetAgentDesc": "在本控制台管理的 Agent",
-        "targetCw": "遥测日志（无需 Agent）",
-        "targetCwDesc": "Agent 的 span 与日志已在 CloudWatch 中，例如未托管在 AgentCore Runtime 上的 Agent",
+        "targetAgent": "平台智能体",
+        "targetAgentDesc": "在本控制台管理的智能体",
+        "targetCw": "遥测日志（无需智能体）",
+        "targetCwDesc": "智能体的 span 与日志已在 CloudWatch 中，例如未托管在 AgentCore Runtime 上的智能体",
         "title": "遥测数据源",
         "sub": "span 中的服务名称，以及批量评估读取的日志组",
         "service": "服务名称",
-        "serviceHint": "Agent span 的 service.name，AgentCore Runtime 上通常为 {RuntimeName}.DEFAULT；可从下方发现的服务中选择。",
+        "serviceHint": "智能体 span 的 service.name，AgentCore Runtime 上通常为 {RuntimeName}.DEFAULT；可从下方发现的服务中选择。",
         "serviceInvalid": "只能包含字母、数字与 . _ : / @ # -，不能有空格或引号",
         "groups": "日志组（{{count}} / {{max}}）",
         "groupsLabel": "日志组",
-        "groupsHint": "需包含 span 所在的日志组（通常为 aws/spans）与 Agent 的内容日志组。",
+        "groupsHint": "需包含 span 所在的日志组（通常为 aws/spans）与智能体的内容日志组。",
         "groupSearch": "按名称搜索日志组，或输入完整名称后回车",
         "groupNone": "没有匹配的日志组",
-        "owned": "该服务属于平台 Agent「{{name}}」——按 Agent 评估还可使用数据集回放与持续评估。",
-        "useAgent": "改为按该 Agent 评估",
+        "owned": "该服务属于平台智能体「{{name}}」——按智能体评估还可使用数据集回放与持续评估。",
+        "useAgent": "改为按该智能体评估",
         "discovered": "span 中发现的服务（近 {{hours}} 小时）",
         "serviceSearch": "筛选服务名称",
-        "colAgent": "平台 Agent",
-        "noAgent": "无 Agent",
+        "colAgent": "平台智能体",
+        "noAgent": "无智能体",
         "picked": "已选择",
         "use": "使用",
         "noServices": "这些日志组的 span 中没有发现服务",
-        "needsAgent": "需 Agent",
+        "needsAgent": "需智能体",
         "errService": "请输入有效的服务名称",
         "errGroups": "请至少添加一个日志组",
         "previewPick": "填写服务名称与日志组后可预览数据",
@@ -7696,7 +7696,7 @@
         "colScope": "插桩",
         "scopeOk": "可评估",
         "scopeUnsupported": "不支持",
-        "notEvaluable": "该服务的 span 只来自 AgentCore Evaluation 不会作为 Agent span 读取的插桩 scope（{{scopes}}），每个会话都会以「No evaluable agent spans found」失败。请用受支持的框架插桩库为 Agent 埋点（例如 Strands，或 opentelemetry.instrumentation.* / openinference.instrumentation.* 的 GenAI 插桩库）。"
+        "notEvaluable": "该服务的 span 只来自 AgentCore Evaluation 不会作为智能体 span 读取的插桩 scope（{{scopes}}），每个会话都会以「No evaluable agent spans found」失败。请用受支持的框架插桩库为智能体埋点（例如 Strands，或 opentelemetry.instrumentation.* / openinference.instrumentation.* 的 GenAI 插桩库）。"
       },
       "passK": "每条用例重复运行（pass^k）",
       "passKSub": "默认关闭。同一条用例跑 k 次可以回答智能体是否稳定——同时成本会变成 k 倍。",
@@ -7704,10 +7704,10 @@
       "repeatsHint": "1 表示每条用例只跑一次。",
       "confirmCost": "我接受预估成本 ${{usd}}",
       "actorModel": "扮演用户的模型",
-      "actorModelHint": "模拟用户数据集：由该 Bedrock 模型扮演每位用户与 Agent 对话，直到达成目标或达到轮次上限。",
+      "actorModelHint": "模拟用户数据集：由该 Bedrock 模型扮演每位用户与智能体对话，直到达成目标或达到轮次上限。",
       "attention": {
         "title": "失败——需要查看",
-        "sub": "近 7 天失败的运行，同一 Agent 和数据集之后有运行成功即不再列出",
+        "sub": "近 7 天失败的运行，同一智能体和数据集之后有运行成功即不再列出",
         "empty": "没有失败的评估任务。"
       },
       "strategyContinuous": "基于新数据持续评估",
@@ -7725,8 +7725,8 @@
     "taskSource": {
       "window": "链路 · 近 {{detail}}",
       "windowShort": "链路",
-      "sessions": "Agent 轨迹 · {{detail}} 个会话",
-      "sessionsShort": "Agent 轨迹",
+      "sessions": "智能体轨迹 · {{detail}} 个会话",
+      "sessionsShort": "智能体轨迹",
       "dataset": "数据集 · {{detail}}",
       "datasetShort": "数据集",
       "cloud": "云端数据集 · {{detail}}",
@@ -7738,7 +7738,7 @@
     },
     "taskDetail": {
       "overview": "运行概要",
-      "budgetStops": "{{count}} 个场景耗尽了 Agent 的执行预算，按当时的轨迹计分：{{list}}",
+      "budgetStops": "{{count}} 个场景耗尽了智能体的执行预算，按当时的轨迹计分：{{list}}",
       "sessions": "会话数",
       "queue": "排队",
       "queuePos": "第 {{n}} 位",
@@ -7778,15 +7778,15 @@
       "prevHint": "与同一基准上一次完成的运行对比：{{name}}（{{time}}）",
       "version": {
         "stamped": "#{{seq}}",
-        "stampedHint": "提交运行时记录的 Agent 版本：快照 #{{seq}}",
+        "stampedHint": "提交运行时记录的智能体版本：快照 #{{seq}}",
         "inferred": "≈ #{{seq}} 推断",
         "inferredHint": "旧运行没有记录版本，按运行时间推断为快照 #{{seq}}",
         "observed": "#{{seq}} 观测",
         "observedHint": "评估的是已有会话，可能跨版本；#{{seq}} 是运行创建时在线的版本",
         "none": "无版本",
-        "noneHint": "日志源运行没有平台版本；Agent 没有部署成功的快照；或运行早于版本快照、之后 Agent 又部署过",
+        "noneHint": "日志源运行没有平台版本；智能体没有部署成功的快照；或运行早于版本快照、之后智能体又部署过",
         "unrecorded": "早于版本记录",
-        "unrecordedHint": "这次运行早于 Agent 的版本快照，且之后 Agent 又部署过，无法确定它评估的是哪个版本；比较时视为比所有已编号版本都早。"
+        "unrecordedHint": "这次运行早于智能体的版本快照，且之后智能体又部署过，无法确定它评估的是哪个版本；比较时视为比所有已编号版本都早。"
       },
       "notice": {
         "scenario": "可比：同一数据集 {{name}}，{{count}} 条用例按用例 ID 一一对齐。",
@@ -7797,7 +7797,7 @@
         "live": "历史会话的两次评估看的是不同的会话，只对比整体得分。要逐用例看，请用数据集回放。",
         "benchmark": "两次运行用的数据集不同（{{a}} / {{b}}），只能参考整体得分，不能逐用例对比。",
         "unaligned": "无法逐用例对齐：{{why}}。只对比整体得分。",
-        "agents": "两次运行评估的是不同的 Agent（{{a}} / {{b}}）。",
+        "agents": "两次运行评估的是不同的智能体（{{a}} / {{b}}）。",
         "evaluators": "{{list}} 只在一次运行里用到，不参与对比。"
       },
       "unaligned": {
@@ -7832,10 +7832,10 @@
       "config": {
         "title": "配置变化",
         "range": "#{{from}} → #{{to}}",
-        "same": "两次运行都是 #{{seq}}，配置没有变化：得分差异来自 Agent 输出和评委打分的随机性，可以当作噪声基线。",
-        "unknown": "至少一次运行的 Agent 版本未知（日志源运行，或 Agent 没有部署成功的快照），无法给出配置变化。",
-        "otherAgent": "两次运行评估的是不同的 Agent，没有可对比的配置变化。",
-        "hidden": "你看不到这个 Agent 的发布历史。",
+        "same": "两次运行都是 #{{seq}}，配置没有变化：得分差异来自智能体输出和评委打分的随机性，可以当作噪声基线。",
+        "unknown": "至少一次运行的智能体版本未知（日志源运行，或智能体没有部署成功的快照），无法给出配置变化。",
+        "otherAgent": "两次运行评估的是不同的智能体，没有可对比的配置变化。",
+        "hidden": "你看不到这个智能体的发布历史。",
         "backwards": "A 的版本比 B 新：下面是从 #{{from}} 回到 #{{to}} 的变化。",
         "publishes": "期间的发布",
         "changes": "配置差异"
@@ -7859,19 +7859,19 @@
     },
     "scorecard": {
       "tabs": {
-        "agents": "按 Agent",
+        "agents": "按智能体",
         "runs": "一次性评估",
         "online": "持续评估"
       },
-      "desc": "看每个 Agent 经过多次评估后的得分变化。同一数据集的运行连成趋势线。",
-      "listHint": "每个 Agent 一行：最新得分取它完成运行最多的基准",
-      "search": "搜索 Agent / 基准",
-      "agentCount": "共 {{count}} 个 Agent",
-      "empty": "还没有评估过的 Agent。新建一个评估任务后，这里会按 Agent 汇总。",
-      "emptyFiltered": "没有符合条件的 Agent",
+      "desc": "看每个智能体经过多次评估后的得分变化。同一数据集的运行连成趋势线。",
+      "listHint": "每个智能体一行：最新得分取它完成运行最多的基准",
+      "search": "搜索智能体 / 基准",
+      "agentCount": "共 {{count}} 个智能体",
+      "empty": "还没有评估过的智能体。新建一个评估任务后，这里会按智能体汇总。",
+      "emptyFiltered": "没有符合条件的智能体",
       "truncated": "只包含最近 1000 次运行，更早的运行未列出。",
       "col": {
-        "agent": "Agent",
+        "agent": "智能体",
         "main": "主基准",
         "latest": "最新综合分",
         "vsPrev": "较上一版本",
@@ -7933,7 +7933,7 @@
         "title": "需要关注",
         "sub": "新版本综合分降 0.05 以上，或单个评估器降 0.1 以上；以及近 7 天失败、同一基准之后尚无成功运行的评估",
         "empty": "没有退步或失败的评估运行。",
-        "emptyNone": "还没有评估过的 Agent。",
+        "emptyNone": "还没有评估过的智能体。",
         "regressionComposite": "{{agent}} #{{to}} 的综合分比 #{{from}} 低 {{by}}",
         "regressionEvaluator": "{{agent}} #{{to}} 的{{evaluator}}比 #{{from}} 低 {{by}}",
         "pending": "数据集已变化，待确认",
@@ -7942,13 +7942,13 @@
         "openCompare": "查看对比"
       },
       "agent": {
-        "title": "Agent 评估",
-        "notFound": "找不到这个 Agent 的评估记录。它可能已被删除，或你无权查看。",
-        "detail": "Agent 详情",
+        "title": "智能体评估",
+        "notFound": "找不到这个智能体的评估记录。它可能已被删除，或你无权查看。",
+        "detail": "智能体详情",
         "compareTwo": "对比两次",
         "compareTwoHint": "先在图上或运行记录里选两次运行",
-        "noRuns": "这个 Agent 还没有评估运行。",
-        "deletedNote": "这个 Agent 已删除：历史运行保留，不能再评。"
+        "noRuns": "这个智能体还没有评估运行。",
+        "deletedNote": "这个智能体已删除：历史运行保留，不能再评。"
       },
       "kpi": {
         "latest": "最新综合分 · {{bench}}",
@@ -7970,8 +7970,8 @@
         "sub": "选择基准：同一数据集的运行才连成线",
         "live": "历史会话每次评估的会话都不同，曲线只反映整体趋势，不能逐用例对比。版本按会话发生的时间观测，可能跨版本，标为“≈”。",
         "few": "这个基准只有 {{count}} 次完成的运行，还画不出趋势。点“再评一次”，用同样的数据和评估器评估当前版本。",
-        "caption": "综合分 = 这个基准每次运行都用到的评估器（{{list}}）的平均分，分数统一为越高越好。横轴按运行先后等距排列，不按时间比例；底色分段是 Agent 版本，竖虚线是数据集内容变化。",
-        "captionNoCore": "这个基准的各次运行没有共同的评估器，画不出综合分。横轴按运行先后等距排列；底色分段是 Agent 版本，竖虚线是数据集内容变化。",
+        "caption": "综合分 = 这个基准每次运行都用到的评估器（{{list}}）的平均分，分数统一为越高越好。横轴按运行先后等距排列，不按时间比例；底色分段是智能体版本，竖虚线是数据集内容变化。",
+        "captionNoCore": "这个基准的各次运行没有共同的评估器，画不出综合分。横轴按运行先后等距排列；底色分段是智能体版本，竖虚线是数据集内容变化。",
         "empty": "这个基准还没有可画的运行。",
         "pickHint": "在图上点两次运行，或在下方运行记录里勾选两条，就可以对比。",
         "pickB": "再选一次运行作为 B",
@@ -7994,7 +7994,7 @@
       "matrix": {
         "title": "版本 × 评估器",
         "sub": "同一版本跑了多次时取平均；变化都和下一行的上一版本比",
-        "version": "Agent 版本",
+        "version": "智能体版本",
         "runs": "运行",
         "composite": "综合",
         "compareWith": "对比 #{{seq}}",
@@ -8002,7 +8002,7 @@
       },
       "runs": {
         "title": "运行记录",
-        "sub": "这个 Agent 的评估运行",
+        "sub": "这个智能体的评估运行",
         "onlyBench": "只看当前基准",
         "pickLabel": "选择「{{name}}」进行对比",
         "pickDisabled": "只能对比已完成并有得分的运行",
@@ -8011,8 +8011,8 @@
       "rerun": {
         "action": "再评一次",
         "title": "再评一次",
-        "intro": "用上一次的数据和评估器评估 Agent 的当前版本。结果会成为趋势图上的下一个点。",
-        "agent": "Agent",
+        "intro": "用上一次的数据和评估器评估智能体的当前版本。结果会成为趋势图上的下一个点。",
+        "agent": "智能体",
         "agentValue": "{{name}} · 当前 #{{seq}}",
         "data": "数据",
         "evaluators": "评估器",
@@ -8026,7 +8026,7 @@
         "starting": "正在提交…",
         "started": "已提交评估任务：{{name}}",
         "block": {
-          "deleted": "Agent 已删除，不能再评",
+          "deleted": "智能体已删除，不能再评",
           "noRun": "这个基准还没有完成的运行可以照着再评",
           "unsupported": "只有数据集回放和时间窗运行可以再评一次：重新评同一批会话只会测出评委打分的噪声"
         }
@@ -8041,8 +8041,8 @@
           "minor": "小幅变化",
           "none": "无可比"
         },
-        "hiddenDeleted_one": "已隐藏 {{count}} 个已删除 Agent",
-        "hiddenDeleted_other": "已隐藏 {{count}} 个已删除 Agent"
+        "hiddenDeleted_one": "已隐藏 {{count}} 个已删除智能体",
+        "hiddenDeleted_other": "已隐藏 {{count}} 个已删除智能体"
       }
     },
     "outcome": {
@@ -8190,8 +8190,8 @@
       "outputFields": "结构化输出：score · label · explanation。",
       "ph": {
         "context": "对话上下文（用户输入与历史）",
-        "assistant_turn": "Agent 最终输出",
-        "available_tools": "Agent 可用的工具",
+        "assistant_turn": "智能体最终输出",
+        "available_tools": "智能体可用的工具",
         "tool_turn": "被评估的工具调用",
         "expected_response": "数据集中的预期输出",
         "assertions": "数据集中的断言",
@@ -8199,13 +8199,13 @@
         "actual_tool_trajectory": "实际的工具调用序列",
         "invoked_skill": "被调用的技能",
         "skill_content": "该技能的内容",
-        "available_skills": "Agent 可用的技能",
+        "available_skills": "智能体可用的技能",
         "user_message": "用户消息"
       },
       "customUnavailable": "自定义评估器加载失败：{{msg}}。列表仅显示内置评估器。"
     },
     "online": {
-      "desc": "持续评判或聚类 Agent 的线上会话：评分模式用评估器为抽样会话打分，洞察模式把会话归纳为失败、意图与执行摘要报告。",
+      "desc": "持续评判或聚类智能体的线上会话：评分模式用评估器为抽样会话打分，洞察模式把会话归纳为失败、意图与执行摘要报告。",
       "create": "创建",
       "editTitle": "编辑在线评估",
       "search": "搜索名称 / ID / 描述",
@@ -8216,7 +8216,7 @@
       "colJudges": "评估器 / 洞察",
       "colExec": "执行状态",
       "owner": {
-        "agent": "Agent",
+        "agent": "智能体",
         "experiment": "A/B 实验 / 金丝雀",
         "external": "外部"
       },
@@ -8234,7 +8234,7 @@
       },
       "insightsCount": "{{count}} 类洞察",
       "duplicate": "重复",
-      "duplicateWarn": "另一个已启用的配置在监听同一个 Agent，结果可能被重复统计。",
+      "duplicateWarn": "另一个已启用的配置在监听同一个智能体，结果可能被重复统计。",
       "deleted": "已删除。结果日志组 {{logGroup}} 会保留。",
       "created": "在线评估已创建",
       "saved": "修改已保存",
@@ -8285,7 +8285,7 @@
           "canary": "所属的金丝雀已清理或已不存在，但这条配置当时没有被删掉，是遗留下来的。"
         }
       },
-      "externalMatched": "在平台外创建；其链路匹配到 Agent {{name}}。",
+      "externalMatched": "在平台外创建；其链路匹配到智能体 {{name}}。",
       "externalReadonly": "在平台外创建：这里可以暂停、恢复或删除，但不能编辑。",
       "insightTypes": "洞察类型",
       "frequencies": "报告频率",
@@ -8338,8 +8338,8 @@
       "reportRunning": "报告仍在生成中。",
       "reportNoSessions": "该时间窗内没有结束的抽样会话。",
       "reportNoTrees": "报告没有产出聚类结果。",
-      "agentHint": "只能监听运行中、且由平台产生链路的 Agent。",
-      "agentFixed": "配置创建后不能更换 Agent。",
+      "agentHint": "只能监听运行中、且由平台产生链路的智能体。",
+      "agentFixed": "配置创建后不能更换智能体。",
       "descHint": "作为任务名称展示，最多 200 个字符。",
       "modeFixed": "模式在创建后不可修改。",
       "enableOnCreate": "创建后启用",
@@ -8362,9 +8362,9 @@
         "boolean": "布尔"
       },
       "addFilter": "添加条件",
-      "notEditable": "这里只能编辑归属于 Agent 的配置。",
+      "notEditable": "这里只能编辑归属于智能体的配置。",
       "err": {
-        "agent": "请选择 Agent",
+        "agent": "请选择智能体",
         "sampling": "采样率需在 0.01 到 100 之间",
         "timeout": "会话超时需为 1 到 1440 之间的整数",
         "insights": "请选择 1 到 {{max}} 类洞察",
@@ -8376,7 +8376,7 @@
       },
       "attention": {
         "title": "需要关注",
-        "empty": "没有失败、变更中或重复评判同一个 Agent 的在线评估。",
+        "empty": "没有失败、变更中或重复评判同一个智能体的在线评估。",
         "why": {
           "failed": "失败",
           "duplicate": "重复",
@@ -8388,7 +8388,7 @@
     },
     "experiments": {
       "title": "A/B实验",
-      "desc": "用 A/B 测试在贴近线上的流量上优化 Agent 的提示词和工具描述，再把胜出的版本发布上线。",
+      "desc": "用 A/B 测试在贴近线上的流量上优化智能体的提示词和工具描述，再把胜出的版本发布上线。",
       "mode": {
         "configuration": "配置实验",
         "canary": "运行时金丝雀"
@@ -8427,10 +8427,10 @@
       "pipeline": "实验流程",
       "summary": "实验总结",
       "started": "实验 {{name}} 已开始",
-      "pickAgent": "Agent 与轨迹窗口",
-      "pickAgentFirst": "请选择 Agent 以检查其轨迹。",
+      "pickAgent": "智能体与轨迹窗口",
+      "pickAgentFirst": "请选择智能体以检查其轨迹。",
       "baselineTitle": "基线评估",
-      "baselineSub": "该 Agent 在时间窗内没有轨迹，请先用数据集跑一次评估。",
+      "baselineSub": "该智能体在时间窗内没有轨迹，请先用数据集跑一次评估。",
       "fullTask": "完整评估任务",
       "fullTaskHint": "打开评估任务向导，获得更多选项",
       "recTypes": "优化内容",
@@ -9271,7 +9271,7 @@
         "cleanup": "清理"
       },
       "actionRunning": "{{action}}进行中",
-      "championTitle": "当前版本 Agent",
+      "championTitle": "当前版本智能体",
       "candidateTitle": "候选版本",
       "created": "金丝雀 {{name}} 已创建",
       "champion": "当前版本",
@@ -9327,10 +9327,10 @@
       "deployFirst": "还没有运行中的智能体，请先创建并部署",
       "memoryOn": "记忆已开启",
       "memoryOff": "记忆已关闭",
-      "memoryAgentDefined": "记忆由 Agent 代码决定",
-      "memorySessionOnlyNote": "此 Agent 没有挂载 AgentCore Memory：会话运行期间能接上前文，空闲约 15 分钟后会忘掉。这里的聊天记录仍会保留。",
-      "forgotten": "这段对话已空闲超过 15 分钟，Agent 不再记得上面的内容。请在下一条消息里带上它需要的信息。",
-      "memoryDisabledNote": "此 Agent 已关闭记忆，对话不会写入 AgentCore Memory；平台仍按规则保留会话记录与日志。",
+      "memoryAgentDefined": "记忆由智能体代码决定",
+      "memorySessionOnlyNote": "此智能体没有挂载 AgentCore Memory：会话运行期间能接上前文，空闲约 15 分钟后会忘掉。这里的聊天记录仍会保留。",
+      "forgotten": "这段对话已空闲超过 15 分钟，智能体不再记得上面的内容。请在下一条消息里带上它需要的信息。",
+      "memoryDisabledNote": "此智能体已关闭记忆，对话不会写入 AgentCore Memory；平台仍按规则保留会话记录与日志。",
       "history": "历史会话",
       "newSession": "新会话",
       "searchSessions": "搜索会话",
@@ -9441,7 +9441,7 @@
       "kpiTotal": "知识库总数",
       "kpiActive": "可用",
       "kpiTransient": "创建中 / 删除中",
-      "kpiAgents": "关联 Agent 数",
+      "kpiAgents": "关联智能体数",
       "kpiFailed": "{{count}} 个失败",
       "retrieveTest": "检索测试",
       "retrieveNotActive": "该知识库尚未 ACTIVE——在预置与 ingestion 完成前，检索可能失败或没有结果。",
@@ -9461,9 +9461,9 @@
       "jobStats": "统计",
       "jobFailures": "失败原因",
       "docsLoaded": "已加载 {{count}}{{more}} 个文档",
-      "attachCta": "去创建 Agent",
-      "attachHint": "挂载在创建 Agent 向导中完成：ACTIVE 状态的知识库可挂载到 Harness Agent。",
-      "attachedHidden": "另有 {{n}} 个你无权查看的 Agent",
+      "attachCta": "去创建智能体",
+      "attachHint": "挂载在创建智能体向导中完成：ACTIVE 状态的知识库可挂载到 Harness 智能体。",
+      "attachedHidden": "另有 {{n}} 个你无权查看的智能体",
       "comingSoonLabel": "即将支持：",
       "docsNotReady": "数据源尚未就绪（当前状态：{{status}}），变为 AVAILABLE 后才能列出文档。新建的知识库会自动就绪，本页会自动刷新。",
       "deleteWhileCreating": "知识库仍在创建中，变为“可用”后才能删除。",
@@ -9527,8 +9527,8 @@
         "default": "平台默认",
         "defaultProtected": "平台默认记忆由引导脚本创建，无法删除。",
         "deleting": "正在删除中。",
-        "unused": "无 Agent 使用",
-        "agentsUnknown": "无法确定哪些 Agent 在使用该记忆。",
+        "unused": "无智能体使用",
+        "agentsUnknown": "无法确定哪些智能体在使用该记忆。",
         "summary": "基本信息",
         "basic": "基本设置",
         "name": "名称",
@@ -9563,7 +9563,7 @@
         "traces": "链路数",
         "tracesSub": "成功 {{ok}} · 失败 {{error}}",
         "sessions": "会话数",
-        "agentsActive": "{{count}} 个活跃 Agent",
+        "agentsActive": "{{count}} 个活跃智能体",
         "errorRate": "错误率",
         "errorOf": "{{total}} 条链路中 {{errors}} 条失败",
         "latency": "延迟 P50 / P95",
@@ -9617,8 +9617,8 @@
       "searchTrace": "搜索链路 / 会话 ID",
       "scanned": "{{count}} 个会话 · 扫描范围 {{range}}",
       "scannedTraces": "{{count}} 条链路 · 扫描范围 {{range}}",
-      "sessionsEmpty": "该时间范围内没有会话，与 Agent 对话即可产生会话",
-      "tracesEmpty": "该时间范围内没有链路，调用 Agent 即可产生 Span",
+      "sessionsEmpty": "该时间范围内没有会话，与智能体对话即可产生会话",
+      "tracesEmpty": "该时间范围内没有链路，调用智能体即可产生 Span",
       "noMatch": "没有符合当前筛选条件的数据",
       "copyId": "复制完整 ID",
       "copied": "ID 已复制",
@@ -9696,7 +9696,7 @@
         "title": "需要关注",
         "quiet": "{{count}} 条链路中没有异常。",
         "quietSessions": "{{count}} 个会话中没有异常。",
-        "noTraffic": "调用 Agent 之后，链路会出现在这里。",
+        "noTraffic": "调用智能体之后，链路会出现在这里。",
         "errorRate": "{{rate}}% 的链路失败（{{total}} 条中 {{errors}} 条）",
         "errorRateHint": "高于控制台视为异常的 {{limit}}。",
         "errorSpike": "{{bucket}} 错误激增：{{traces}} 条链路中 {{errors}} 条失败",
@@ -9725,17 +9725,17 @@
       "resourceType": "资源类型"
     },
     "registry": {
-      "desc": "发布 A2A Agent、MCP 工具与 Agent 技能；审批通过的记录对消费者可发现，并可挂载到 Agent",
-      "consumerDesc": "拥有数据面访问权限的消费者或 Agent 实际能发现的记录（ListDiscoverableRegistryRecords）",
+      "desc": "发布 A2A 智能体、MCP 工具与智能体技能；审批通过的记录对消费者可发现，并可挂载到智能体",
+      "consumerDesc": "拥有数据面访问权限的消费者或智能体实际能发现的记录（ListDiscoverableRegistryRecords）",
       "tab": {
         "records": "记录管理",
         "discoverable": "消费者视图"
       },
       "unavailableTitle": "注册中心不可用",
       "type": {
-        "A2A": "A2A Agent",
+        "A2A": "A2A 智能体",
         "MCP": "MCP 工具",
-        "AGENT_SKILLS": "Agent 技能"
+        "AGENT_SKILLS": "智能体技能"
       },
       "status": {
         "DRAFT": "草稿",
@@ -9780,7 +9780,7 @@
         "tags": "标签"
       },
       "kpi": {
-        "a2aSub": "可通过 A2A 调用的 Agent",
+        "a2aSub": "可通过 A2A 调用的智能体",
         "mcpSub": "远程服务器与 Gateway 目标",
         "skillSub": "制品桶中的技能包",
         "pending": "待审批",
@@ -9823,11 +9823,11 @@
       "recordId": "记录 ID",
       "lifecycle": "审批流程",
       "lifecycleSub": "草稿 → 提交 → 批准",
-      "lifecycleNoteA2A": "A2A 记录由 Agent 部署创建并刷新；批准后即可被路由 Agent 发现。",
+      "lifecycleNoteA2A": "A2A 记录由智能体部署创建并刷新；批准后即可被路由智能体发现。",
       "flow": {
         "DRAFT": "已创建，对消费者不可见",
         "PENDING_APPROVAL": "已提交，等待审批",
-        "APPROVED": "可被发现，并可挂载到 Agent",
+        "APPROVED": "可被发现，并可挂载到智能体",
         "REJECTED": "已被审批人驳回；仍可直接批准发布",
         "DEPRECATED": "终态——需删除后重新创建"
       },
@@ -9839,7 +9839,7 @@
       },
       "actionDone": "“{{name}}”当前状态：{{status}}。",
       "deprecatedNote": "已停用是终态",
-      "useInAgent": "在新 Agent 中使用",
+      "useInAgent": "在新智能体中使用",
       "agentCard": "智能体名片",
       "cardTransport": "传输方式",
       "cardStreaming": "流式",
@@ -9862,7 +9862,7 @@
       "recordType": "记录类型",
       "regType": {
         "MCP": "MCP · 远程服务器",
-        "AGENT_SKILLS": "Agent 技能"
+        "AGENT_SKILLS": "智能体技能"
       },
       "regTypeDesc": {
         "MCP": "指向 streamable-http 的 MCP 服务器 URL",
@@ -9890,7 +9890,7 @@
         "s1": "注册——记录以草稿状态创建",
         "s2": "提交——进入待审批",
         "s3": "批准——发布后即可被发现",
-        "s4": "挂载——只有已发布的记录可挂载到 Agent"
+        "s4": "挂载——只有已发布的记录可挂载到智能体"
       },
       "zipTitle": "上传 ZIP",
       "zipSub": "先解析，确认后再注册",
@@ -9960,9 +9960,9 @@
         "empty": "当前工作区没有 Gateway。"
       },
       "editResets": {
-        "banner": "此记录当前为“{{status}}”。按 AWS Agent Registry 的生命周期规则，保存编辑后记录会回到“草稿”：在重新提交并获批之前，这次修改不会发布，Agent 和使用方看到的仍是上一次批准的版本（如有）。保存后可在记录页一键重新发布。",
+        "banner": "此记录当前为“{{status}}”。按 AWS Agent Registry 的生命周期规则，保存编辑后记录会回到“草稿”：在重新提交并获批之前，这次修改不会发布，智能体和使用方看到的仍是上一次批准的版本（如有）。保存后可在记录页一键重新发布。",
         "confirmTitle": "保存并回到草稿？",
-        "confirmBody": "“{{name}}”当前为“{{status}}”。保存后 AWS Agent Registry 会把它退回“草稿”：在重新提交并获批之前，这次修改不会发布，Agent 和使用方看到的仍是上一次批准的版本（如有）。",
+        "confirmBody": "“{{name}}”当前为“{{status}}”。保存后 AWS Agent Registry 会把它退回“草稿”：在重新提交并获批之前，这次修改不会发布，智能体和使用方看到的仍是上一次批准的版本（如有）。",
         "confirm": "保存",
         "afterSave": "已保存。这次编辑把记录从“{{status}}”退回了“草稿”：重新获批之前修改不会发布，使用方看到的仍是上一次批准的版本（如有）。",
         "republish": "一键重新发布",
@@ -10518,7 +10518,7 @@
       "extendHint": "1–{{max}} 天",
       "roleTitle": "角色",
       "roleSub": "管理员可管理账户、工作区及所有控制台模块",
-      "permTitle": "Agent 权限",
+      "permTitle": "智能体权限",
       "permSub": "点击授予或撤销；成员默认拥有全部能力",
       "budgetManageHint": "「管理预算」只管组织级预算：持有它的组织管理员可以设置部门预算和所有项目的预算。部门管理员不需要这项权限，默认就能设置自己所管部门下项目的预算；其他成员持有它不起作用。",
       "wsTitle": "工作区访问",
@@ -10583,7 +10583,7 @@
         "promoteTitle": "设为管理员",
         "promoteBody": "确定授予 {{username}} 管理员权限？管理员可在所有工作区管理账户、工作区及所有控制台模块。",
         "demoteTitle": "设为成员",
-        "demoteBody": "确定撤销 {{username}} 的管理员权限？成为成员后，账户仅保留其 Agent 权限和已授予的工作区。"
+        "demoteBody": "确定撤销 {{username}} 的管理员权限？成为成员后，账户仅保留其智能体权限和已授予的工作区。"
       },
       "perm": {
         "agents_deploy": "部署",
@@ -10726,13 +10726,13 @@
       },
       "tierChanged": "{{name}} 已切换为 {{tier}}",
       "tierConfirmTitle": "变更工作区环境级别",
-      "tierConfirmToProd": "将 {{name}} 标记为 {{tier}}？成员将无法在其中创建、编辑、删除或导入 Agent，变更须通过晋升流程进入；管理员的变更会记入审计日志。",
-      "tierConfirmFromProd": "将 {{name}} 移出生产环境、改为 {{tier}}？成员将重新可以直接修改其中的 Agent。",
+      "tierConfirmToProd": "将 {{name}} 标记为 {{tier}}？成员将无法在其中创建、编辑、删除或导入智能体，变更须通过晋升流程进入；管理员的变更会记入审计日志。",
+      "tierConfirmFromProd": "将 {{name}} 移出生产环境、改为 {{tier}}？成员将重新可以直接修改其中的智能体。",
       "tierConfirmOk": "变更级别",
       "mappings": {
         "title": "资源映射",
         "sub": "本工作区已映射 {{count}} 个逻辑名称",
-        "hint": "被晋升 Agent 所引用的知识库、记忆、网关和技能，会按逻辑名称（例如 kb:hr-policy）在此查找，而不是沿用源环境的 ID。未映射的引用会在晋升中显示为未通过的资源映射检查。",
+        "hint": "被晋升智能体所引用的知识库、记忆、网关和技能，会按逻辑名称（例如 kb:hr-policy）在此查找，而不是沿用源环境的 ID。未映射的引用会在晋升中显示为未通过的资源映射检查。",
         "empty": "尚无映射。引用了环境专属资源的晋升会将其报告为未映射。",
         "colKind": "类型",
         "colName": "逻辑名称",
@@ -10762,7 +10762,7 @@
         "shared": "共享",
         "isolated": "隔离",
         "sharedHint": "共享：每位成员都能看到此工作空间的全部资源（默认）。",
-        "isolatedHint": "隔离：成员只能看到自己创建的资源，以及管理员创建或创建者未知的资源；管理员始终可见全部。适用于知识库、记忆、评估数据集、数据处理、评估任务、在线评估与自定义评估器、A/B 实验、金丝雀发布、Skill Lab 和 Agent：成员无法与他人的 Agent 对话、调用（包括通过自己的 /v1 API 密钥）或查看其可观测性与记忆详情，且只能管理自己创建的 API 密钥。",
+        "isolatedHint": "隔离：成员只能看到自己创建的资源，以及管理员创建或创建者未知的资源；管理员始终可见全部。适用于知识库、记忆、评估数据集、数据处理、评估任务、在线评估与自定义评估器、A/B 实验、金丝雀发布、Skill Lab 和智能体：成员无法与他人的智能体对话、调用（包括通过自己的 /v1 API 密钥）或查看其可观测性与记忆详情，且只能管理自己创建的 API 密钥。",
         "saved": "成员可见性已保存，从下一次请求起生效。"
       },
       "attention": {
@@ -10822,23 +10822,23 @@
       "sub": "AgentCore Recommendations 读取本任务的 trace",
       "new": "新建优化建议",
       "kinds": "优化对象",
-      "sourceHarness": "Managed Harness Agent：以下系统提示词和工具描述直接读取自已部署的 Harness（GetHarness，含其 Gateway 工具 schema）。",
-      "sourceSpec": "已从 Launchpad Agent 配置预填。生成前请确认与实际部署一致。",
-      "sourceManual": "无法自动获取该 Agent 当前的系统提示词和工具描述，请在下方输入（必填）。",
+      "sourceHarness": "Managed Harness 智能体：以下系统提示词和工具描述直接读取自已部署的 Harness（GetHarness，含其 Gateway 工具 schema）。",
+      "sourceSpec": "已从 Launchpad 智能体配置预填。生成前请确认与实际部署一致。",
+      "sourceManual": "无法自动获取该智能体当前的系统提示词和工具描述，请在下方输入（必填）。",
       "note": {
         "remote_mcp_runtime_only": "远程 MCP 服务器 {{tool}} 的工具只在运行时列出。如需优化，请手动添加，名称为 {{tool}}_<tool>。",
         "gateway_unreadable": "无法读取 Gateway {{tool}} 的工具（{{detail}}）。如有需要请手动添加。",
         "harness_unreadable": "无法读取 Harness {{tool}}（{{detail}}），因此拿不到其已部署的提示词和工具。本任务的 trace 仍然完整，请在下方输入或核对。"
       },
       "currentPrompt": "当前系统提示词",
-      "promptPlaceholder": "粘贴 Agent 当前的系统提示词",
+      "promptPlaceholder": "粘贴智能体当前的系统提示词",
       "promptHintPrefilled": "仅当已部署的提示词不同时才需修改。",
-      "promptHintManual": "必填：Agent 实际运行时使用的系统提示词原文。",
+      "promptHintManual": "必填：智能体实际运行时使用的系统提示词原文。",
       "promptRequired": "请输入当前系统提示词",
       "evaluator": "优化目标评估器",
       "currentTools": "当前工具描述",
       "toolsHintPrefilled": "只能分析本任务会话中实际调用过的工具，其余会自动剔除。没有描述的预填工具默认不勾选。",
-      "toolsHintManual": "必填：与 Agent 调用时完全一致的工具名称，以及其当前描述。",
+      "toolsHintManual": "必填：与智能体调用时完全一致的工具名称，以及其当前描述。",
       "toolsRequired": "请至少输入一个工具",
       "toolDescRequired": "每个工具都需要填写当前描述",
       "addTool": "添加工具",
@@ -10875,15 +10875,15 @@
       "guide": {
         "title": "如何选择评估器",
         "direction": "所选评估器决定优化建议的方向：评估器打高分的方向，就是提示词被推向的方向。请选择与你想改进的方向一致的评估器。",
-        "task": "Agent 有明确要完成的任务（预订、检索、多步骤流程）：Builtin.GoalSuccessRate 是合适的信号。",
-        "openEnded": "Agent 更偏开放式，关注交互本身的质量：Builtin.Helpfulness 更合适。",
+        "task": "智能体有明确要完成的任务（预订、检索、多步骤流程）：Builtin.GoalSuccessRate 是合适的信号。",
+        "openEnded": "智能体更偏开放式，关注交互本身的质量：Builtin.Helpfulness 更合适。",
         "domain": "关注的质量是领域特定的、内置评估器无法衡量：使用最能代表该指标的自定义评估器。",
         "numeric": "评估器必须返回数值分数：自定义 LLM-as-judge 需使用数值评分（不能是分类评分），代码评估器必须返回 value 字段。每次优化建议只能选一个评估器。",
         "excluded": "已隐藏 {{count}} 个无法作为优化目标的评估器",
         "doc": "AWS 文档：Choosing an evaluator ↗"
       },
       "excludedReason": {
-        "lower_is_better": "分数越低越好（惩罚型），朝高分优化会让 Agent 变差",
+        "lower_is_better": "分数越低越好（惩罚型），朝高分优化会让智能体变差",
         "ground_truth": "需要数据集参考答案，而优化建议读取的 trace 不带参考答案",
         "categorical": "分类评分，没有可优化的数值信号",
         "unavailable": "本任务使用过，但当前账号/区域中已不存在"
@@ -11115,14 +11115,14 @@
     },
     "promotions": {
       "title": "发布",
-      "desc": "把验证过的 Agent 交给运行目标环境的人。",
+      "desc": "把验证过的智能体交给运行目标环境的人。",
       "listTitle": "发布申请",
       "empty": "还没有发布申请。",
       "allStatuses": "全部状态",
       "kpiPending": "待审批",
       "kpiApproved": "已批准",
       "kpiTotal": "申请总数",
-      "colAgent": "Agent",
+      "colAgent": "智能体",
       "colRoute": "路线",
       "colStatus": "状态",
       "colCreated": "申请时间",
@@ -11145,7 +11145,7 @@
       "gateOk": "通过",
       "gateFail": "需关注",
       "diff": "目标环境将发生的变化",
-      "diffSub": "发布包的配置与目标环境当前运行的 Agent 对比",
+      "diffSub": "发布包的配置与目标环境当前运行的智能体对比",
       "noDiff": "没有差异。",
       "detailTitle": "发布 {{agent}}",
       "detailDesc": "{{from}} → {{to}}",
@@ -11163,7 +11163,7 @@
       "planTitle": "执行计划预览",
       "planSub": "执行这次发布会在 {{target}} 中创建或变更什么。执行之前不会有任何改动。",
       "planItem": {
-        "agent": "Agent",
+        "agent": "智能体",
         "iam_role": "IAM 角色",
         "artifact_copy": "构件复制",
         "registry_record": "注册表记录",
@@ -11198,7 +11198,7 @@
       "rollbackBody": "这会把 {{target}} 在本次发布之前运行的发布包作为一次新发布重新部署，不会在 AWS 侧做任何还原。",
       "rollbackConfirm": "回滚",
       "rollbackStarted": "回滚已开始",
-      "noPrevious": "无可回滚的版本：目标环境此前没有发布过该 Agent。",
+      "noPrevious": "无可回滚的版本：目标环境此前没有发布过该智能体。",
       "stage": {
         "resolve": "解析映射",
         "copy": "复制构件",
@@ -11236,7 +11236,7 @@
         "artifact": "构件",
         "guardrail": "PII 防护",
         "target_ready": "目标环境就绪",
-        "target_agent": "目标 Agent",
+        "target_agent": "目标智能体",
         "resource_mapping": "资源映射",
         "eval_score": "评估分数",
         "policy_enforce": "策略引擎 ENFORCE",
@@ -11338,19 +11338,19 @@
         "30d": "最近 30 天"
       },
       "generatedAt": "计算于 {{time}}",
-      "note": "所有数字都是估算：span 的 Token 数 × 平台价格表。直接调用 /v1 API 的流量和评估运行没有控制台对话会话，因此显示为未归集。统计范围是本账号、本区域内所有运行时的 span，包括不在本控制台中的 Agent。",
+      "note": "所有数字都是估算：span 的 Token 数 × 平台价格表。直接调用 /v1 API 的流量和评估运行没有控制台对话会话，因此显示为未归集。统计范围是本账号、本区域内所有运行时的 span，包括不在本控制台中的智能体。",
       "kpiTotal": "预估花费",
       "kpiTokens": "Token 数",
       "kpiSessions": "会话数",
       "kpiSessionsSub": "该时间窗内有 span 的会话",
-      "kpiAgents": "有流量的 Agent",
+      "kpiAgents": "有流量的智能体",
       "estimate": "依据价格表估算",
       "window": "最近 {{range}}",
-      "byAgent": "按 Agent",
+      "byAgent": "按智能体",
       "byAgentSub": "依据每条 span 上的运行时服务名归集",
       "byActor": "按人",
       "byActorSub": "控制台会话与发起人关联后归集",
-      "colAgent": "Agent",
+      "colAgent": "智能体",
       "colActor": "成员",
       "colCost": "预估花费",
       "notInConsole": "不在本控制台中",
@@ -11661,7 +11661,7 @@
         "colSessions": "样本",
         "colUsed": "采用",
         "harness": "Harness",
-        "runtime": "Runtime Agent",
+        "runtime": "Runtime 智能体",
         "seed": "种子值 {{value}}",
         "sessionsValue": "{{sessions}} 个会话，{{hours}} 小时",
         "used": "实测值",
@@ -11695,16 +11695,16 @@
     },
     "contextLayer": {
       "title": "COA 上下文（旧版）",
-      "desc": "此工作区读取受治理上下文的 COA（Context Ontology Accelerator）部署。Agent 和本页面都以你的身份调用 COA，因此你能看到什么由 COA 的授权决定。",
+      "desc": "此工作区读取受治理上下文的 COA（Context Ontology Accelerator）部署。智能体和本页面都以你的身份调用 COA，因此你能看到什么由 COA 的授权决定。",
       "notConnected": "未连接",
       "askAdmin": "此工作区尚未连接 COA 部署。请联系管理员连接。",
       "deployment": "部署",
       "gateway": {
         "title": "托管 COA 网关",
         "sub": "经 Gateway 接入",
-        "intro": "默认情况下，Agent 直接访问 COA。启用此网关后，Agent 可以选择经由一个 AgentCore Gateway、以提问成员的身份访问 COA，其 COA 工具也会出现在 Agent 的已部署配置中。",
+        "intro": "默认情况下，智能体直接访问 COA。启用此网关后，智能体可以选择经由一个 AgentCore Gateway、以提问成员的身份访问 COA，其 COA 工具也会出现在智能体的已部署配置中。",
         "askAdmin": "管理员可以在此启用。",
-        "revokeNote": "经此网关完成的授权无法在平台上撤销：AgentCore 把它存放在网关自己的令牌库槽位中，Launchpad 既不能重新发起授权，也不能删除它。删除网关会重置所有经网关的授权。直连模式的 Agent 仍保留可撤销的授权。",
+        "revokeNote": "经此网关完成的授权无法在平台上撤销：AgentCore 把它存放在网关自己的令牌库槽位中，Launchpad 既不能重新发起授权，也不能删除它。删除网关会重置所有经网关的授权。直连模式的智能体仍保留可撤销的授权。",
         "state": {
           "ready": "就绪",
           "creating": "创建中",
@@ -11719,7 +11719,7 @@
         "versions": "MCP 版本",
         "tools": "COA 工具（{{n}}）",
         "returnUrl": "返回 URL 已加入白名单",
-        "agents": "使用它的 Agent",
+        "agents": "使用它的智能体",
         "noAgents": "暂无",
         "issuesTitle": "此网关需要修复：",
         "issue": {
@@ -11740,8 +11740,8 @@
         "refreshedDone": "COA 工具已刷新。",
         "deletedDone": "托管 COA 网关已删除。",
         "deleteTitle": "删除托管 COA 网关？",
-        "deleteBody": "将在 AWS 中删除网关 {{gateway}} 及其目标，所有成员经网关完成的授权也随之失效。直连模式的 Agent 不受影响。",
-        "refused": "仍有 Agent 使用经 Gateway 接入：{{agents}}。请先把它们切换为直连。"
+        "deleteBody": "将在 AWS 中删除网关 {{gateway}} 及其目标，所有成员经网关完成的授权也随之失效。直连模式的智能体不受影响。",
+        "refused": "仍有智能体经 Gateway 接入：{{agents}}。请先把它们切换为直连。"
       },
       "openConsole": "打开 COA 控制台",
       "region": "区域",
@@ -11749,12 +11749,12 @@
       "apiEndpoint": "REST 端点",
       "connectedBy": "连接人",
       "updatedAt": "更新时间",
-      "callbackMissing": "Launchpad 的 OAuth 回调地址尚未登记到 COA 的 Agent 客户端，授权无法完成。请把它加入 COA 部署的 agentOauthCallbackUrls 上下文。",
+      "callbackMissing": "Launchpad 的 OAuth 回调地址尚未登记到 COA 的 Agent OAuth 客户端，授权无法完成。请把它加入 COA 部署的 agentOauthCallbackUrls 上下文。",
       "agentOauthOff": "该 COA 部署已没有 Agent OAuth 客户端。",
       "myAuth": "我的授权",
       "myAuthSub": "你授权一次后，Launchpad 才会以你的身份访问 COA。",
-      "agents": "使用它的 Agent",
-      "hiddenAgent": "你无权查看的 Agent",
+      "agents": "使用它的智能体",
+      "hiddenAgent": "你无权查看的智能体",
       "health": {
         "mcp": "MCP 运行时",
         "serve": "Serve 运行时",
@@ -11770,7 +11770,7 @@
         "region": "COA 区域",
         "regionHint": "可以与此工作区的区域不同。",
         "connection": "已有出站凭证（可选）",
-        "connectionHint": "留空则创建 coa-<prefix>；也可以填写已持有 COA Agent 客户端的 OAuth2 出站凭证。",
+        "connectionHint": "留空则创建 coa-<prefix>；也可以填写已持有 COA 的 Agent OAuth 客户端的 OAuth2 出站凭证。",
         "submit": "连接",
         "reconnect": "重新连接",
         "busy": "连接中…",
@@ -11786,9 +11786,9 @@
       "disconnect": {
         "action": "断开连接",
         "title": "断开上下文层？",
-        "body": "断开后 Agent 无法再挂载它。出站凭证 {{connection}} 和控制台工作负载身份会保留，可在出站凭证页删除，或通过 teardown 删除。",
+        "body": "断开后智能体无法再挂载它。出站凭证 {{connection}} 和控制台工作负载身份会保留，可在出站凭证页删除，或通过 teardown 删除。",
         "done": "上下文层已断开。",
-        "refused": "仍有 Agent 挂载上下文层：{{agents}}。请先解除挂载。"
+        "refused": "仍有智能体挂载上下文层：{{agents}}。请先解除挂载。"
       },
       "auth": {
         "none": "未授权",
@@ -11882,7 +11882,7 @@
       },
       "metrics": {
         "title": "受治理指标",
-        "sub": "Agent 会优先使用这些定义，而不是自行计算",
+        "sub": "智能体会优先使用这些定义，而不是自行计算",
         "empty": "此命名空间还没有受治理指标。指标在 COA 控制台中定义。",
         "colName": "指标",
         "colUnit": "单位",
@@ -11934,20 +11934,20 @@
         "hint": "Enter 发送，Shift+Enter 换行。COA 以你的身份作答，追问会延续同一段对话。"
       },
       "attach": {
-        "action": "挂到 Agent",
-        "title": "把 {{name}} 挂到 Agent",
-        "noPermission": "你没有部署 Agent 的权限。",
-        "newTitle": "新建 Agent",
-        "newHint": "打开 Agent 创建向导，并已选好此命名空间。",
-        "newHarness": "新建 Harness Agent",
-        "newStrands": "新建 Strands Agent",
-        "existingTitle": "已有 Agent",
-        "existingHint": "你可以重新发布的 Harness 和 HTTP Strands Agent。保存后会发布新版本。",
-        "agent": "Agent",
-        "pick": "选择 Agent",
-        "none": "你没有可重新发布的 Harness 或 HTTP Strands Agent。",
-        "replaces": "此 Agent 当前挂载的是 {{name}}，保存后将替换为此命名空间。",
-        "already": "此 Agent 已挂载此命名空间。",
+        "action": "挂到智能体",
+        "title": "把 {{name}} 挂到智能体",
+        "noPermission": "你没有部署智能体的权限。",
+        "newTitle": "新建智能体",
+        "newHint": "打开智能体创建向导，并已选好此命名空间。",
+        "newHarness": "新建 Harness 智能体",
+        "newStrands": "新建 Strands 智能体",
+        "existingTitle": "已有智能体",
+        "existingHint": "你可以重新发布的 Harness 和 HTTP Strands 智能体。保存后会发布新版本。",
+        "agent": "智能体",
+        "pick": "选择智能体",
+        "none": "你没有可重新发布的 Harness 或 HTTP Strands 智能体。",
+        "replaces": "此智能体当前挂载的是 {{name}}，保存后将替换为此命名空间。",
+        "already": "此智能体已挂载此命名空间。",
         "openEditor": "打开编辑器"
       },
       "demo": {
@@ -11985,7 +11985,7 @@
     "awsContext": {
       "gateway": {
         "title": "AgentCore Gateway",
-        "sub": "多个 Agent 共用一个只读目标，由 Gateway 角色签名检索请求。",
+        "sub": "多个智能体共用一个只读目标，由 Gateway 角色签名检索请求。",
         "disabled": "访问已停用",
         "verified": "工具发现已验证",
         "pending": "待验证",
@@ -12002,7 +12002,7 @@
         "protected": "用户身份传递尚待验证。启用此设置会阻止共享检索和对话测试。",
         "setup": "目标配置",
         "linkHint": "请使用专用 IAM Gateway，其中应只有一个名为 ac 的静态 MCP 目标。工具定义必须限定当前 Context ID 和区域。",
-        "createHint": "将为此工作区创建专用 IAM 角色、Gateway 和目标。绑定 Agent 前请确认项目访问范围。可能产生 AWS 费用。",
+        "createHint": "将为此工作区创建专用 IAM 角色、Gateway 和目标。绑定智能体前请确认项目访问范围。可能产生 AWS 费用。",
         "create": "创建托管资源",
         "link": "验证并关联",
         "sync": "同步获批工具",
@@ -12011,7 +12011,7 @@
         "enable": "恢复并验证",
         "identity": "访问与身份",
         "visibility": "项目访问范围",
-        "impact": "工作区内有 {{count}} 个 Agent 依赖此上下文。收紧权限前，请先迁移受影响的 Agent。",
+        "impact": "工作区内有 {{count}} 个智能体依赖此上下文。收紧权限前，请先迁移受影响的智能体。",
         "admins": "仅管理员",
         "all": "全部项目",
         "selected": "指定项目",
@@ -12039,7 +12039,7 @@
         "confirmTarget": "输入 {{id}} 删除托管目标。保留外部 Gateway 和角色。"
       },
       "title": "AWS Context",
-      "desc": "浏览业务上下文并管理 Agent 的访问权限。",
+      "desc": "浏览业务上下文并管理智能体的访问权限。",
       "scope": "账号 {{account}}、区域 {{region}} 下的 Agent Context，使用本工作区的凭证读取。",
       "empty": "这个账号和区域下还没有 Agent Context。请先在 AWS Context 控制台中创建。",
       "manageHint": "在 AWS 中创建和维护 Agent Context。打开上下文详情后，可在此管理 Gateway 访问权限。",
@@ -12069,12 +12069,12 @@
         "scope": "范围",
         "ontologies": "本体",
         "unreadable": "无法读取",
-        "newAgent": "用它创建 Agent",
-        "newAgentNeedsAccess": "请先设置项目访问范围：为“仅管理员”时，没有任何项目能用这个 Context 创建 Agent，管理员也不例外。请在下方 Gateway 卡片的“访问与身份”中选择“全部项目”或“指定项目”。",
-        "agents": "已绑定的 Agent",
-        "agentsSub": "本工作区中读取这个 Agent Context 的 Agent",
-        "noAgents": "还没有 Agent 绑定这个 Agent Context。",
-        "hiddenAgent": "你无权查看的 Agent",
+        "newAgent": "用它创建智能体",
+        "newAgentNeedsAccess": "请先设置项目访问范围：为“仅管理员”时，没有任何项目能用这个 Context 创建智能体，管理员也不例外。请在下方 Gateway 卡片的“访问与身份”中选择“全部项目”或“指定项目”。",
+        "agents": "已绑定的智能体",
+        "agentsSub": "本工作区中读取这个 Agent Context 的智能体",
+        "noAgents": "还没有智能体绑定这个 Agent Context。",
+        "hiddenAgent": "你无权查看的智能体",
         "method": "创建方式"
       },
       "playground": {
@@ -12304,7 +12304,7 @@
     },
     "coding": {
       "title": "Agent IDE",
-      "desc": "在浏览器 IDE 中构建 Agent：codex 编码助手在 AgentCore microVM 中编写、运行并测试代码，Launchpad 再把结果部署为普通 Agent。",
+      "desc": "在浏览器 IDE 中构建智能体：codex 编码助手在 AgentCore microVM 中编写、运行并测试代码，Launchpad 再把结果部署为普通智能体。",
       "runtime": {
         "title": "Agent IDE 运行时",
         "status": {
@@ -12343,18 +12343,18 @@
         "allNote": "本工作区的全部仓库。你可以删除任意代码仓库以做清理，但只有创建者能打开仓库的 IDE。",
         "colName": "代码仓库",
         "colStatus": "状态",
-        "colAgent": "已部署的 Agent",
+        "colAgent": "已部署的智能体",
         "colUpdated": "更新时间",
         "open": "打开",
         "rename": "编辑",
         "empty": "还没有代码仓库",
-        "emptyBody": "新建一个代码仓库，描述你想要的 Agent，编码助手会把它构建出来。",
+        "emptyBody": "新建一个代码仓库，描述你想要的智能体，编码助手会把它构建出来。",
         "noMatch": "没有匹配的代码仓库。",
         "created": "已创建代码仓库 {{name}}",
         "saved": "代码仓库已保存",
         "deleted": "已删除代码仓库 {{name}}",
         "deleteTitle": "删除该代码仓库？",
-        "deleteBody": "确定删除 {{name}}？其文件、对话和快照都会被删除；它部署的 Agent 会保留。",
+        "deleteBody": "确定删除 {{name}}？其文件、对话和快照都会被删除；它部署的智能体会保留。",
         "runningNoDelete": "有回合正在运行，请先中断再删除代码仓库。"
       },
       "form": {
@@ -12366,7 +12366,7 @@
         "nameRequired": "请输入名称。",
         "nameTooLong": "最多 {{max}} 个字符。",
         "description": "描述",
-        "descriptionPlaceholder": "这个 Agent 要做什么？（可选）",
+        "descriptionPlaceholder": "这个智能体要做什么？（可选）",
         "descriptionHint": "{{count}} / {{max}}"
       },
       "status": {
@@ -12409,7 +12409,7 @@
         "noFiles": "还没有文件",
         "notFound": "代码仓库 {{id}} 不存在，或不属于你。",
         "backToList": "返回代码仓库列表",
-        "openAgent": "打开 Agent"
+        "openAgent": "打开智能体"
       },
       "layout": {
         "workbench": "编辑器与变更",
@@ -12460,7 +12460,7 @@
       },
       "conversation": {
         "title": "对话",
-        "empty": "描述你想构建的 Agent。编码助手会在本仓库的 microVM 中编写代码、运行并测试。",
+        "empty": "描述你想构建的智能体。编码助手会在本仓库的 microVM 中编写代码、运行并测试。",
         "you": "你",
         "working": "处理中…",
         "reasoning": "推理过程",
@@ -12521,12 +12521,12 @@
         "started": "正在下载 {{name}}"
       },
       "deploy": {
-        "button": "部署为 Agent",
+        "button": "部署为智能体",
         "redeploy": "重新部署",
-        "title": "部署为 Agent",
-        "redeployTitle": "重新部署 Agent",
+        "title": "部署为智能体",
+        "redeployTitle": "重新部署智能体",
         "body": "Launchpad 会为本仓库创建快照并导出，再通过自带代码流水线部署；校验、IAM、注册表与可观测性都与上传 zip 相同。",
-        "agentName": "Agent 名称",
+        "agentName": "智能体名称",
         "agentNameHint": "3–48 个字符：小写字母、数字和连字符，以字母开头。",
         "nameInvalid": "请使用 3–48 个小写字母、数字或连字符，并以字母开头。",
         "description": "描述",
@@ -12545,17 +12545,17 @@
         "python": "Python 版本",
         "submit": "部署",
         "deploying": "部署中…",
-        "created": "已创建 Agent {{id}}，部署正在进行。",
-        "updated": "Agent {{id}} 正在重新部署。",
-        "openAgent": "打开 Agent",
-        "redeployNote": "本仓库已部署过一个 Agent，再次部署会为它发布新版本：",
-        "noPermission": "你没有部署 Agent 的权限。",
+        "created": "已创建智能体 {{id}}，部署正在进行。",
+        "updated": "智能体 {{id}} 正在重新部署。",
+        "openAgent": "打开智能体",
+        "redeployNote": "本仓库已部署过一个智能体，再次部署会为它发布新版本：",
+        "noPermission": "你没有部署智能体的权限。",
         "whileRunning": "请等待正在运行的回合结束。",
         "failure": {
-          "entrypoint_missing": "仓库根目录下没有 {{entrypoint}}。请先创建它，或把入口文件设为 Agent 实际提供服务的文件。",
+          "entrypoint_missing": "仓库根目录下没有 {{entrypoint}}。请先创建它，或把入口文件设为智能体实际提供服务的文件。",
           "candidates": "仓库根目录下的 Python 文件：{{files}}。",
           "dockerfile_missing": "按 Dockerfile 上下文部署时，仓库根目录下必须有 Dockerfile。",
-          "invalid_spec": "部署设置不是有效的 Agent：{{errors}}"
+          "invalid_spec": "部署设置不是有效的智能体：{{errors}}"
         }
       }
     },
@@ -12633,25 +12633,25 @@
       },
       "kpiWorkspaces": "工作区",
       "kpiAttention": "需要关注",
-      "kpiAgents": "运行中的 Agent",
+      "kpiAgents": "运行中的智能体",
       "kpiAlerts": "触发中的告警",
       "tableTitle": "环境",
       "tableSub": "数据来自 ledger，因此单个账号不可达不会让整页空白",
       "colWorkspace": "工作区",
       "colTier": "环境等级",
       "colState": "状态",
-      "colAgents": "运行中的 Agent",
+      "colAgents": "运行中的智能体",
       "colProblems": "需关注",
       "ready": "就绪",
       "unreadable": "无法读取",
-      "agentsFailed": "{{count}} 个 Agent 失败",
+      "agentsFailed": "{{count}} 个智能体失败",
       "jobsFailed": "{{count}} 个任务失败",
       "alertsFiring": "{{count}} 条告警触发中",
       "promotionsPending": "{{count}} 个发布待审批",
       "empty": "尚未注册任何工作区。",
       "kpiScore": "健康分",
       "kpiFindings": "发现项",
-      "kpiConsidered": "纳入统计的 Agent",
+      "kpiConsidered": "纳入统计的智能体",
       "grade": {
         "good": "良好",
         "fair": "一般",
@@ -12662,14 +12662,14 @@
       "noFindings": "这个工作区没有需要处理的问题。",
       "fix": "去修复",
       "finding": {
-        "agents_without_guardrail": "个运行中的 Agent 未开启 PII 防护",
-        "agents_unevaluated": "个运行中的 Agent 从未评估过",
+        "agents_without_guardrail": "个运行中的智能体未开启 PII 防护",
+        "agents_unevaluated": "个运行中的智能体从未评估过",
         "alerts_firing": "条告警规则触发中",
         "no_alert_rules": "这个工作区没有任何监控",
-        "deployments_stale": "个 Agent 已数月未重新部署"
+        "deployments_stale": "个智能体已数月未重新部署"
       },
       "marketTitle": "共享模板",
-      "marketSub": "从真实 Agent 发布——只带走结构，不带走环境 ID 和任何密钥",
+      "marketSub": "从真实智能体发布——只带走结构，不带走环境 ID 和任何密钥",
       "marketEmpty": "还没有发布任何模板。",
       "ours": "本工作区发布",
       "use": "以此开始",
@@ -12682,11 +12682,11 @@
       "tagTelemetry": "已完成 · {{scored}}/{{total}} 会话",
       "telemetry_incomplete": "{{failed}} 个会话的追踪数据不完整，未参与评分。",
       "telemetry_unparsed": "AWS 无法解析 {{failed}} 个会话的追踪数据，这些会话未能完整评分。{{total}} 个会话中有 {{scored}} 个没有出错。",
-      "unparsedAll": "AWS 无法解析该 Agent 的追踪数据，全部 {{total}} 个会话都未能完整评分。",
+      "unparsedAll": "AWS 无法解析该智能体的追踪数据，全部 {{total}} 个会话都未能完整评分。",
       "unparsedMixed": "AWS 无法解析部分会话的追踪数据，这些会话未能完整评分；另有会话因其他原因失败。",
       "undetailed": "失败的 {{failed}} 个会话中，只有 {{detailed}} 个有明细。",
       "unparsedSome": "AWS 无法解析 {{failed}} 个会话的追踪数据，这些会话未能完整评分。",
-      "unparsedFix": "请检查该 Agent 使用的追踪库。如果是自有或导入的代码，请升级其 OpenInference 插桩库，或改用 Agent SDK 自带的追踪。然后重新部署该 Agent，并评估新的会话：现有会话的追踪数据不会改变。",
+      "unparsedFix": "请检查该智能体使用的追踪库。如果是自有或导入的代码，请升级其 OpenInference 插桩库，或改用 Agent SDK 自带的追踪。然后重新部署该智能体，并评估新的会话：现有会话的追踪数据不会改变。",
       "evaluator_error": "{{failed}} 个会话在评估器调用时出错，未参与评分；分数基于 {{total}} 个会话中的 {{scored}} 个。请查看错误后重新运行。",
       "mixed": "{{failed}} 个会话未能完整评分，原因不止一种，其中包括：{{reasons}}。{{total}} 个会话中有 {{scored}} 个没有出错。",
       "reason": {
@@ -12785,7 +12785,7 @@
         "launchTitle": "你的上线清单",
         "launchBody": "从空工作区到一个线上流量持续被打分的智能体，一共五步。每一步都会根据实际情况自动打勾；不再需要时可以把它隐藏。",
         "statsTitle": "工作区概况",
-        "statsBody": "运行中的智能体、近 24 小时的会话、注册资产、评估通过率和在线质量。显示“—”表示暂时还没有可统计的内容。",
+        "statsBody": "运行中的智能体、近 24 小时的会话、注册资产、平均评估得分和在线质量。显示“—”表示暂时还没有可统计的内容。",
         "agentsTitle": "最近部署",
         "agentsBody": "最新的智能体及其状态；仍在部署或卡住的会显示当前所处的阶段。打开一个即可查看详情、端点和版本。",
         "healthTitle": "服务状态",
@@ -12802,7 +12802,7 @@
       "roles": "模型角色",
       "noteGlobal": "修改会立即作用于本部署的所有工作区和成员；每个部署各自保存覆盖设置。优先级：控制台覆盖 > LAUNCHPAD_* 环境变量 > launchpad.yaml > 内置默认值。",
       "noteJudge": "更换评审模型后，评估分数与之前的运行不再可比。",
-      "noteStored": "已有的 Agent、评估器和已安装的预设保留创建时的模型 ID；只有新建的才会采用修改。",
+      "noteStored": "已有的智能体、评估器和已安装的预设保留创建时的模型 ID；只有新建的才会采用修改。",
       "forbiddenBody": "只有管理员可以查看和修改平台模型。",
       "col": {
         "role": "角色",
@@ -12841,8 +12841,8 @@
       "confirmProbeFailed": "该模型在默认工作区的最近一次探测失败。仍可保存。",
       "role": {
         "agent_default_model_id": {
-          "name": "Agent 默认模型",
-          "desc": "新建 Agent 在原生 Bedrock 下的预选模型；通过 API 创建且未指定模型的 Agent 也使用它。"
+          "name": "智能体默认模型",
+          "desc": "新建智能体在原生 Bedrock 下的预选模型；通过 API 创建且未指定模型的智能体也使用它。"
         },
         "greenlight_steward_model_id": {
           "name": "Greenlight 助手",
@@ -12850,7 +12850,7 @@
         },
         "claude_sdk_model_id": {
           "name": "Claude Agent SDK 默认模型",
-          "desc": "“其他 Agent SDK”入口（Claude Agent SDK）的默认模型，未指定模型的容器 Agent 也使用它。仅限 Claude。"
+          "desc": "“其他 Agent SDK”入口（Claude Agent SDK）的默认模型，未指定模型的容器智能体也使用它。仅限 Claude。"
         },
         "judge_model_id": {
           "name": "评估评审模型",
@@ -12862,7 +12862,7 @@
         },
         "assistant_model_id": {
           "name": "助手方案模型",
-          "desc": "架构助手为新 Agent 推荐的模型。"
+          "desc": "架构助手为新智能体推荐的模型。"
         },
         "architect_model_id": {
           "name": "架构师预设模型",
@@ -13311,7 +13311,7 @@
     "toDataset": "坏案例 → 数据集（{{count}}）",
     "toDatasetHint": "加入该时间范围内被点踩的会话。链路已不存在的会话会被跳过，结果中会显示跳过的数量。",
     "empty": "暂无点踩反馈。",
-    "colAgent": "Agent",
+    "colAgent": "智能体",
     "colVerdict": "评价",
     "colQuestion": "问题",
     "colAnswer": "回答",
@@ -13769,7 +13769,7 @@
         "presetAdminOnly": "只有管理员可以配置系统预置。",
         "deploying": "这个智能体正在部署中。"
       },
-      "convert": "转换为代码 Agent",
+      "convert": "转换为代码智能体",
       "rollback": "回滚到快照…",
       "delete": "删除",
       "remove": "移除",
@@ -13781,8 +13781,8 @@
         "release": "发布"
       },
       "action": {
-        "convertTitle": "转换为代码 Agent？",
-        "convertBody": "为 Harness Agent {{name}} 创建一个基于代码的 Runtime 副本。原 Harness Agent 会继续运行。",
+        "convertTitle": "转换为代码智能体？",
+        "convertBody": "为 Harness 智能体 {{name}} 创建一个基于代码的 Runtime 副本。原 Harness 智能体会继续运行。",
         "deleteTitle": "删除这个智能体？",
         "deleteBody": "删除 {{name}} 及其 AgentCore 资源。此操作不可撤销。",
         "removeTitle": "移除这个导入的 Runtime？",
@@ -13822,7 +13822,7 @@
         "models": "允许的模型"
       },
       "converted": {
-        "title": "由 Harness Agent 转换而来",
+        "title": "由 Harness 智能体转换而来",
         "from": "来源：{{name}}"
       },
       "kbs": "知识库",
@@ -13941,18 +13941,18 @@
         "inSync": "一致",
         "inSyncHint": "AWS 上 Harness 版本 {{version}} 的提示词与本页一致。",
         "drifted": "提示词在 Launchpad 之外被修改过：AWS 上最新的 Harness 版本是 {{version}}，它的提示词与本页显示的不同（本页记录的是版本 {{ledger}}）。Chat 已经按 AWS 上的提示词回答；如果在 Launchpad 里重新发布，会把本页的提示词改回去。",
-        "liveNote": "这个 Agent 启用了发布门禁：生产流量固定在 live 端点上，发布之前生产环境仍用已发布的提示词。",
+        "liveNote": "这个智能体启用了发布门禁：生产流量固定在 live 端点上，发布之前生产环境仍用已发布的提示词。",
         "ledger": "本页（Launchpad）",
         "aws": "AWS，版本 {{version}}",
         "others": "AWS 控制台还修改了：{{members}}。导回只会带回提示词，重新发布时这些设置会恢复为 Launchpad 里的值。",
         "adopt": "导回 AWS 上的提示词",
-        "blocked": "导回会重新发布 Agent，需要编辑权限，且当前没有正在进行的部署。",
+        "blocked": "导回会重新发布智能体，需要编辑权限，且当前没有正在进行的部署。",
         "confirmTitle": "导回 AWS 上的提示词？",
-        "confirmBody": "Launchpad 会把 AWS 版本 {{version}} 的提示词保存为这个 Agent 的提示词，并用它重新发布（生成一个新的 Harness 版本）。之后本页、快照和后续每次部署都使用这个提示词。",
+        "confirmBody": "Launchpad 会把 AWS 版本 {{version}} 的提示词保存为这个智能体的提示词，并用它重新发布（生成一个新的 Harness 版本）。之后本页、快照和后续每次部署都使用这个提示词。",
         "adopted": "正在导回版本 {{version}} 的提示词，重新发布进行中",
         "unsupported": {
-          "runtime": "Runtime 类 Agent 的提示词编译在代码里，无法从 AWS 回读。请在 Launchpad 里修改后重新发布。",
-          "imported": "这个 Agent 是从 AWS 导入的，提示词只保存在 AWS 上。"
+          "runtime": "Runtime 类智能体的提示词编译在代码里，无法从 AWS 回读。请在 Launchpad 里修改后重新发布。",
+          "imported": "这个智能体是从 AWS 导入的，提示词只保存在 AWS 上。"
         }
       }
     },
@@ -14025,10 +14025,10 @@
         "tabFiles": "文件"
       },
       "files": {
-        "placeholder": "请先发送一条消息，Agent 为本会话保存的文件会显示在这里。",
-        "disabled": "该 Agent 没有会话输出文件夹。",
-        "enable": "在 Agent 的存储设置中开启",
-        "empty": "还没有文件。可以让 Agent 把文件保存到 {{path}}。",
+        "placeholder": "请先发送一条消息，智能体为本会话保存的文件会显示在这里。",
+        "disabled": "该智能体没有会话输出文件夹。",
+        "enable": "在智能体的存储设置中开启",
+        "empty": "还没有文件。可以让智能体把文件保存到 {{path}}。",
         "retention": "文件写入后保留 {{days}} 天，之后自动删除。",
         "truncated": "仅显示最新的 {{count}} 个文件。",
         "download": "下载",
@@ -14658,8 +14658,8 @@
           "ro": "只读",
           "rw": "读写"
         },
-        "rwHint": "读写：Agent 会写入这块共享存储",
-        "rwNotice": "该 Agent 以读写方式挂载存储（{{storage}}）：部署后会写入可能与其他 Agent 或系统共享的存储。",
+        "rwHint": "读写：智能体会写入这块共享存储",
+        "rwNotice": "该智能体以读写方式挂载存储（{{storage}}）：部署后会写入可能与其他智能体或系统共享的存储。",
         "network": "网络 {{profile}}"
       }
     },
@@ -15617,8 +15617,8 @@
         "usernameHint": "3-32 个字母、数字、点、下划线或连字符，用于登录",
         "emailHint": "与自助注册规则相同（公司邮箱域名）",
         "roleHint": {
-          "member": "在被授予的工作区中构建、部署和评测 Agent",
-          "operator": "审批并执行发布，不编辑 Agent",
+          "member": "在被授予的工作区中构建、部署和评测智能体",
+          "operator": "审批并执行发布，不编辑智能体",
           "admin": "完全权限，包括用户和工作区管理——按角色可访问所有工作区",
           "steward": "组织管理员：管理账号、部门、项目和工作区，不访问项目数据，也不持有授权或成员资格"
         },
@@ -16062,7 +16062,7 @@
       "telemetry": {
         "noSpans": "{{name}} · 无链路",
         "hint": {
-          "range": "所选时间范围内没有这个 Agent 的 Span。先和它对话，再刷新——Span 要几分钟才会到达。",
+          "range": "所选时间范围内没有这个智能体的 Span。先和它对话，再刷新——Span 要几分钟才会到达。",
           "byocNoAdot": "这个 BYOC 代码 zip 部署时没有 ADOT 启动器，不会产生 Span，评估也无法打分。在 requirements.txt 里加 aws-opentelemetry-distro（并打开“安装依赖”），或改用 Dockerfile 构建，然后重新发布。"
         }
       }
@@ -16126,7 +16126,7 @@
         "department": "部门",
         "workspaces": "工作区",
         "members": "成员",
-        "agents": "Agent",
+        "agents": "智能体",
         "status": "状态"
       },
       "create": {
@@ -16169,7 +16169,7 @@
       },
       "overview": {
         "members": "成员",
-        "agents": "Agent",
+        "agents": "智能体",
         "workspaces": "工作区",
         "myKeys": "我在此的权限键",
         "about": "基本信息",
@@ -16192,13 +16192,13 @@
         "notice": "该项目已归档：全部只读。"
       },
       "transfer": {
-        "action": "移动 Agent",
-        "title": "把 Agent 移出 {{name}}",
-        "body": "把 Agent 连同它派生的全部记录（运行、会话、数据集…）移到同一工作区里绑定的另一个项目。只修改控制台账本。",
+        "action": "移动智能体",
+        "title": "把智能体移出 {{name}}",
+        "body": "把智能体连同它派生的全部记录（运行、会话、数据集…）移到同一工作区里绑定的另一个项目。只修改控制台账本。",
         "workspace": "工作区",
-        "agent": "Agent",
+        "agent": "智能体",
         "target": "目标项目",
-        "noAgents": "这里没有可移动的 Agent",
+        "noAgents": "这里没有可移动的智能体",
         "noTargets": "该工作区没有其他活跃项目",
         "submit": "移动",
         "done": "已把 {{agent}} 移到 {{project}}（{{rows}}）"
@@ -16240,7 +16240,7 @@
       },
       "keyGroup": {
         "project": "项目级权限键",
-        "agent": "Agent 与生命周期权限键"
+        "agent": "智能体与生命周期权限键"
       },
       "key": {
         "project_use": "参与（对话、反馈、标注）",
@@ -16249,10 +16249,10 @@
         "project_audit": "审计与成本",
         "project_share": "共享给其他项目",
         "mcp_approve": "审批 MCP 工具",
-        "agents_deploy": "部署 Agent",
-        "agents_import": "导入 Agent",
-        "agents_delete": "删除 Agent",
-        "agents_convert": "转换 Agent",
+        "agents_deploy": "部署智能体",
+        "agents_import": "导入智能体",
+        "agents_delete": "删除智能体",
+        "agents_convert": "转换智能体",
         "eval_run": "评估运行",
         "identity_manage": "管理身份",
         "memory_manage": "记忆资源",
@@ -16320,7 +16320,7 @@
         "visibility": "资源可见性",
         "visShared": "共享——成员互相可见资源",
         "visIsolated": "隔离——成员只看到自己的资源",
-        "visibilityHint": "作用于本项目在所有工作区的 Agent、会话与数据。",
+        "visibilityHint": "作用于本项目在所有工作区的智能体、会话与数据。",
         "sodStrict": "严格分离职责（sod_strict）",
         "sodStrictHint": "拒绝让一个人同时持有一对职责两端的成员资格和角色，而不只是提示。",
         "sodStrictAdmin": "仅平台管理员可以修改。",
@@ -16362,7 +16362,7 @@
       },
       "lifecycle": {
         "title": "生命周期",
-        "sub": "先归档项目、导出数据包，再申请删除：{{days}} 天冷静期结束后，清除会删除其 Agent 和数据行。审计日志保留。",
+        "sub": "先归档项目、导出数据包，再申请删除：{{days}} 天冷静期结束后，清除会删除其智能体和数据行。审计日志保留。",
         "defaultLocked": "默认项目不能归档或删除；仍可导出。",
         "archiveFirst": "申请删除前请先归档项目。",
         "requestDeletion": "申请删除",
@@ -16381,7 +16381,7 @@
         "requested": "已申请删除 {{name}}；{{days}} 天后可清除",
         "cancelled": "已撤销 {{name}} 的删除申请",
         "purgeStarted": "已开始清除 {{name}}（任务 {{job}}）",
-        "planAgents": "将删除的 Agent：{{count}} 个",
+        "planAgents": "将删除的智能体：{{count}} 个",
         "planRows": "将删除的数据行",
         "planRetained": "保留：{{list}}",
         "typeId": "输入项目 ID {{id}} 以确认",
@@ -16415,7 +16415,7 @@
           "purge": {
             "title": "清除 {{name}}",
             "action": "清除",
-            "body": "清除 {{name}} 会永久删除其 Agent 和数据，无法恢复。"
+            "body": "清除 {{name}} 会永久删除其智能体和数据，无法恢复。"
           }
         }
       },
@@ -16429,7 +16429,7 @@
           "project": "项目值"
         },
         "key": {
-          "max_agents": "Agent 数",
+          "max_agents": "智能体数",
           "max_api_keys": "启用的 API Key 数",
           "max_concurrent_eval_runs": "并发评估运行数",
           "monthly_budget_usd": "月度预算（USD）",
@@ -16471,9 +16471,9 @@
           "read": "只读",
           "use": "可用",
           "titleRead": "项目 {{name}} 共享：只读。只有 {{name}} 能修改。",
-          "titleUse": "项目 {{name}} 共享：可在 Agent 和评估中使用。只有 {{name}} 能修改。"
+          "titleUse": "项目 {{name}} 共享：可在智能体和评估中使用。只有 {{name}} 能修改。"
         },
-        "intro": "把本项目的资源借给同一工作区的其他项目——只读，或供其 Agent 与评估使用。共享永远不允许修改、不能转授，并会到期（默认 90 天）。",
+        "intro": "把本项目的资源借给同一工作区的其他项目——只读，或供其智能体与评估使用。共享永远不允许修改、不能转授，并会到期（默认 90 天）。",
         "grant": "共享资源",
         "request": "申请共享",
         "showClosed": "显示已结束的共享",
@@ -16500,7 +16500,7 @@
         },
         "accessHint": {
           "read": "可查看：元数据、条目、工具列表。不能在其上运行。",
-          "use": "其 Agent 可钉住、其评估可运行——仍然不能修改。"
+          "use": "其智能体可钉住、其评估可运行——仍然不能修改。"
         },
         "status": {
           "requested": "待审批",
@@ -16527,7 +16527,7 @@
         "revoked": "已撤销 {{name}} 的共享",
         "revokedPinned": "已撤销 {{name}} 的共享——{{agents}} 仍钉住它；移除钉住前它们无法再次发布",
         "revokeTitle": "撤销 {{name}} 的共享？",
-        "revokeBody": "{{project}} 在下一次请求时失去访问。钉住该资源的 Agent 在移除钉住前无法再次发布。",
+        "revokeBody": "{{project}} 在下一次请求时失去访问。钉住该资源的智能体在移除钉住前无法再次发布。",
         "grantTitle": "共享 {{name}} 的资源",
         "field": {
           "workspace": "工作区",
@@ -16555,7 +16555,7 @@
       },
       "isolation": {
         "title": "运行时隔离",
-        "sub": "共享：只隔离数据可见性。隔离：每个 Agent 的角色挂项目权限边界，使用项目自己的 memory、网关凭据和仓库。存量 Agent 迁移无停机——旧授权保留到你撤销为止。",
+        "sub": "共享：只隔离数据可见性。隔离：每个智能体的角色挂项目权限边界，使用项目自己的 memory、网关凭据和仓库。存量智能体迁移无停机——旧授权保留到你撤销为止。",
         "live": "更新中",
         "mode": "隔离模式",
         "modes": {
@@ -16588,15 +16588,15 @@
         },
         "provisionAgain": "重新创建资源",
         "retry": "重试",
-        "migrate": "迁移 Agent",
+        "migrate": "迁移智能体",
         "migrateAgain": "再次迁移",
         "skipped": "尚未创建：{{stages}}",
         "resources": "项目资源",
         "preflight": "配额预检",
         "quotaUnknown": "未知",
-        "noAgents": "此工作区没有 Agent——新 Agent 直接部署到项目资源上。",
-        "readyToMigrate": "资源已就绪：迁移存量 Agent，让它们进入项目边界。",
-        "agent": "Agent",
+        "noAgents": "此工作区没有智能体——新智能体直接部署到项目资源上。",
+        "readyToMigrate": "资源已就绪：迁移存量智能体，让它们进入项目边界。",
+        "agent": "智能体",
         "detail": "详情",
         "step": {
           "grant-new": "授权",
@@ -16615,16 +16615,16 @@
         },
         "awaiting": "live 端点：签署候选版本放行后，重试以完成切换",
         "retireHint": "旧的共享授权保留在每个角色上，直到你撤销；撤销后项目不能再回到共享。",
-        "retiredHint": "共享授权已撤销：Agent 只能访问本项目的资源。",
+        "retiredHint": "共享授权已撤销：智能体只能访问本项目的资源。",
         "revert": "回退为共享",
         "retire": "撤销旧授权",
         "readOnly": "只有管理员可以修改运行时隔离。",
         "enableTitle": "隔离此项目？",
-        "enableBody": "在每个已绑定工作区创建项目资源（边界、memory、M2M 客户端、Cedar 规则、仓库）。运行中的 Agent 在你迁移之前不受影响。",
+        "enableBody": "在每个已绑定工作区创建项目资源（边界、memory、M2M 客户端、Cedar 规则、仓库）。运行中的智能体在你迁移之前不受影响。",
         "enable": "隔离",
         "enabled": "{{name}} 已切换为隔离——开始创建资源",
         "revertTitle": "回退为共享？",
-        "revertBody": "每个 Agent 再发布到工作区的共享资源上，然后移除其边界。运行中的 Agent 全程持续服务。",
+        "revertBody": "每个智能体再发布到工作区的共享资源上，然后移除其边界。运行中的智能体全程持续服务。",
         "revertQueued": "已开始回退",
         "retireTitle": "撤销旧的共享授权？",
         "retireBody": "删除过渡策略，按不含共享 memory 与提供方的内容重写每个工作区的边界，并结束旧 memory 的 30 天双读。此操作不可撤回：项目将保持隔离。",
@@ -16641,7 +16641,7 @@
           "missing": "角色未挂边界",
           "migrating": "迁移中",
           "leftover": "隔离遗留",
-          "driftHint": "项目已隔离，但此角色未挂当前边界——请迁移项目的 Agent，或再发布此 Agent。"
+          "driftHint": "项目已隔离，但此角色未挂当前边界——请迁移项目的智能体，或再发布此智能体。"
         }
       }
     },
@@ -16806,14 +16806,14 @@
       "nav": "网络配置档",
       "eyebrow": "配置 · 网络",
       "title": "网络配置档",
-      "sub": "工作区 {{workspace}}（{{region}}）中 Agent 可以运行的 VPC 网络：子网、安全组、预检结果，以及各自允许哪些项目使用。",
+      "sub": "工作区 {{workspace}}（{{region}}）中智能体可以运行的 VPC 网络：子网、安全组、预检结果，以及各自允许哪些项目使用。",
       "create": "新建配置档",
       "empty": "还没有网络配置档",
-      "emptyBody": "新建一个配置档，Agent 就可以运行在你的 VPC 里，而不是 AgentCore 公网。",
+      "emptyBody": "新建一个配置档，智能体就可以运行在你的 VPC 里，而不是 AgentCore 公网。",
       "legacy": "迁移生成",
       "never": "从未预检",
       "counts": "{{block}} 项阻断 · {{warn}} 项警告",
-      "usage": "{{projects}} 个项目 · {{agents}} 个 Agent",
+      "usage": "{{projects}} 个项目 · {{agents}} 个智能体",
       "sharedChip": "多项目共用",
       "check": "预检",
       "probe": "探针",
@@ -16825,9 +16825,9 @@
       "created": "已创建网络配置档 {{name}}",
       "saved": "已保存网络配置档 {{name}}",
       "archived": "已归档网络配置档 {{name}}",
-      "inUse": "仍有 {{count}} 个 Agent 在使用，请先把它们换到其他网络",
+      "inUse": "仍有 {{count}} 个智能体在使用，请先把它们换到其他网络",
       "archiveTitle": "归档 {{name}}？",
-      "archiveBody": "各项目的允许集合会移除它，新建 Agent 不能再选择它。删除 VPC 的子网或安全组之前，请先删除使用过它的 Agent，并等待 AgentCore 释放其网络接口。",
+      "archiveBody": "各项目的允许集合会移除它，新建智能体不能再选择它。删除 VPC 的子网或安全组之前，请先删除使用过它的智能体，并等待 AgentCore 释放其网络接口。",
       "status": {
         "unchecked": "未预检",
         "ok": "通过",
@@ -16835,9 +16835,9 @@
         "blocked": "阻断"
       },
       "purpose": {
-        "agents": "Agent",
+        "agents": "智能体",
         "tools": "工具",
-        "both": "Agent + 工具"
+        "both": "智能体 + 工具"
       },
       "internet": {
         "none": "不访问互联网（仅端点）",
@@ -16883,7 +16883,7 @@
         "privateDnsOn": "私有 DNS 已开启",
         "privateDnsOff": "私有 DNS 未开启",
         "anyPrincipal": "端点策略允许任意主体",
-        "oauthNote": "端点策略只能限定 IAM 主体：OAuth 调用方在端点策略中表现为 Principal \"*\"，真正限制调用方的是 Agent 的入站 JWT 授权。",
+        "oauthNote": "端点策略只能限定 IAM 主体：OAuth 调用方在端点策略中表现为 Principal \"*\"，真正限制调用方的是智能体的入站 JWT 授权。",
         "probe": "探针",
         "target": "目标",
         "notVerified": "平台只检查路由与下一跳；对等连接是否接受、TGW 路由传播、对端安全组、NACL、防火墙与 DNS 均未验证。",
@@ -16896,11 +16896,11 @@
         },
         "projects": "允许的项目",
         "noProjects": "还没有项目可以使用该配置档，请在下方把它加入项目的允许集合。",
-        "shared": "被 {{count}} 个项目共用：它们的 Agent 位于同一组安全组之后。建议每个项目使用单独的安全组。"
+        "shared": "被 {{count}} 个项目共用：它们的智能体位于同一组安全组之后。建议每个项目使用单独的安全组。"
       },
       "access": {
         "title": "各项目允许的配置档",
-        "sub": "项目的 Agent 只能选择允许集合中的配置档；默认配置档会在向导中预选。",
+        "sub": "项目的智能体只能选择允许集合中的配置档；默认配置档会在向导中预选。",
         "project": "项目",
         "allowed": "允许",
         "default": "默认",
@@ -16910,8 +16910,8 @@
       },
       "enforce": {
         "title": "本工作区的网络规则",
-        "publicAllowed": "允许 Agent 使用公网（PUBLIC）",
-        "publicHint": "关闭后，每个 Agent 都必须选择网络配置档（生产环境推荐）。仅由平台检查。",
+        "publicAllowed": "允许智能体使用公网（PUBLIC）",
+        "publicHint": "关闭后，每个智能体都必须选择网络配置档（生产环境推荐）。仅由平台检查。",
         "enforce": "本工作区在 IAM 层强制使用已批准的子网与安全组",
         "enforceHint": "请把下面的已批准集合作为 spoke 栈参数或 SCP 落地；平台不会修改自己的角色。",
         "actions": "覆盖的操作",
@@ -16919,7 +16919,7 @@
         "saved": "网络规则已保存",
         "gap": {
           "harness_no_keys": "bedrock-agentcore:CreateHarness 和 UpdateHarness 不带网络条件键，托管 Harness 的网络无法在 IAM 层限制。",
-          "public_not_refusable": "没有条件键能表达 networkMode，所以 IAM 层拦不住 PUBLIC；要禁止公网，请关闭上面的「允许 Agent 使用公网（PUBLIC）」。"
+          "public_not_refusable": "没有条件键能表达 networkMode，所以 IAM 层拦不住 PUBLIC；要禁止公网，请关闭上面的「允许智能体使用公网（PUBLIC）」。"
         }
       },
       "card": {
@@ -16933,10 +16933,10 @@
         "preflight": "最近预检",
         "enis": "网络接口",
         "enisCount": "配置档子网中 {{count}} 个（使用中 {{inUse}} 个）",
-        "enisScope": "按配置档列出：同一组子网与安全组上的 Agent 共用这些网络接口",
+        "enisScope": "按配置档列出：同一组子网与安全组上的智能体共用这些网络接口",
         "enisUnavailable": "无法读取（{{code}}），请用最新的 spoke 模板更新工作区角色",
         "unavailable": "无法获取网络信息",
-        "telemetry": "该配置档无法访问 {{services}}：该 Agent 的链路与日志可能会静默丢失，请检查相应端点及安全组的 443 出站规则。",
+        "telemetry": "该配置档无法访问 {{services}}：该智能体的链路与日志可能会静默丢失，请检查相应端点及安全组的 443 出站规则。",
         "change": "更改网络…"
       }
     },
@@ -16944,22 +16944,22 @@
       "nav": "存储",
       "eyebrow": "配置",
       "title": "存储",
-      "sub": "{{workspace}}（{{region}}）中 Agent 可挂载的 S3 Files / EFS 访问点与 S3 存储桶前缀",
+      "sub": "{{workspace}}（{{region}}）中智能体可挂载的 S3 Files / EFS 访问点与 S3 存储桶前缀",
       "create": "登记存储",
       "empty": "尚未登记存储",
-      "emptyBody": "登记一个 S3 Files / EFS 访问点或 S3 存储桶前缀，Agent 即可按 ID 挂载。",
+      "emptyBody": "登记一个 S3 Files / EFS 访问点或 S3 存储桶前缀，智能体即可按 ID 挂载。",
       "created": "已登记 {{name}}",
       "saved": "已保存 {{name}}",
       "archived": "已归档 {{name}}",
       "checked": "已校验 {{name}}",
       "check": "校验",
-      "inUse": "{{count}} 个 Agent 正在挂载",
+      "inUse": "{{count}} 个智能体正在挂载",
       "never": "从未校验",
       "counts": "{{block}} 个阻断 · {{warn}} 个警告",
-      "usage": "{{projects}} 个项目 · {{agents}} 个 Agent",
+      "usage": "{{projects}} 个项目 · {{agents}} 个智能体",
       "multiWriterChip": "多写者",
       "archiveTitle": "归档 {{name}}？",
-      "archiveBody": "Agent 将无法再挂载 {{name}}，它也会从所有项目的允许集合中移除。文件系统与数据不受影响。",
+      "archiveBody": "智能体将无法再挂载 {{name}}，它也会从所有项目的允许集合中移除。文件系统与数据不受影响。",
       "col": {
         "name": "名称",
         "kind": "类型",
@@ -16994,7 +16994,7 @@
         "create": "登记",
         "save": "保存",
         "id": "ID",
-        "idHint": "Agent 按此 ID 引用；2–32 位小写字母、数字或“-”，登记后不可修改。",
+        "idHint": "智能体按此 ID 引用；2–32 位小写字母、数字或“-”，登记后不可修改。",
         "name": "名称",
         "arn": "访问点 ARN",
         "arnHint": "S3 Files 或 EFS 访问点。校验会读取其文件系统、POSIX 身份与挂载目标。",
@@ -17003,7 +17003,7 @@
         "profile": "默认网络配置档",
         "noProfile": "无",
         "profileHint": "校验时同时检查该网络能否到达挂载目标（同一 VPC、覆盖每个可用区、TCP 2049）。",
-        "rwHint": "Agent 可以读写方式挂载该存储。共享它的多个 Agent 需要自行加锁或分目录写入。",
+        "rwHint": "智能体可以读写方式挂载该存储。共享它的多个智能体需要自行加锁或分目录写入。",
         "errId": "2–32 位小写字母、数字或“-”",
         "errArn": "不是 S3 Files 或 EFS 访问点 ARN",
         "errName": "最多 64 个字符",
@@ -17015,12 +17015,12 @@
         "prefix": "前缀",
         "prefixHint": "存储桶内的可选文件夹，如 team/data。留空表示整个存储桶。不能含通配符或占位符。",
         "scope": "布局",
-        "scopePerSession": "按会话——只属于某个 Agent 的某一次会话",
-        "scopeShared": "共享——原样使用该前缀，所有会话和 Agent 共用",
-        "scopePerSessionHint": "每个 Agent 会话挂载 {{path}}。一次会话的文件对下一次会话不可见，适合放工作文件和产出文件。",
-        "scopeSharedHint": "所有挂载它的 Agent 看到的都是 {{path}}。适合共享数据集；多个写入方需要自行加锁或分文件夹。",
+        "scopePerSession": "按会话——只属于某个智能体的某一次会话",
+        "scopeShared": "共享——原样使用该前缀，所有会话和智能体共用",
+        "scopePerSessionHint": "每个智能体会话挂载 {{path}}。一次会话的文件对下一次会话不可见，适合放工作文件和产出文件。",
+        "scopeSharedHint": "所有挂载它的智能体看到的都是 {{path}}。适合共享数据集；多个写入方需要自行加锁或分文件夹。",
         "owner": "存储桶所属账户",
-        "ownerHint": "仅用于其他账户的存储桶（12 位数字）。该账户的存储桶策略必须允许本 Workspace 的 Agent 角色。",
+        "ownerHint": "仅用于其他账户的存储桶（12 位数字）。该账户的存储桶策略必须允许本 Workspace 的智能体角色。",
         "region": "存储桶 Region",
         "regionHint": "仅当存储桶不在本 Workspace 的 Region 时填写，否则 AgentCore 会拒绝该挂载。",
         "errBucket": "不是通用型 S3 存储桶名称",
@@ -17040,9 +17040,9 @@
         "noChecks": "尚未校验。",
         "shared": "共享视图",
         "projects": "允许的项目：{{projects}}",
-        "noAgents": "没有 Agent 挂载它。",
-        "multiWriter": "{{count}} 个 Agent 以读写方式挂载该存储。S3 Files 只在 NFS 客户端之间保证 close-to-open 一致，多个写者需要自行加锁或分目录。",
-        "agent": "Agent",
+        "noAgents": "没有智能体挂载它。",
+        "multiWriter": "{{count}} 个智能体以读写方式挂载该存储。S3 Files 只在 NFS 客户端之间保证 close-to-open 一致，多个写者需要自行加锁或分目录。",
+        "agent": "智能体",
         "project": "项目",
         "version": "版本",
         "endpoint": "端点",
@@ -17054,22 +17054,22 @@
         "encryption": "加密",
         "owner": "存储桶所属账户",
         "region": "存储桶 Region",
-        "iam": "Agent 获得的角色语句",
-        "iamHint": "写入每个挂载它的 Agent 自己的执行角色（<agent_id> 即该 Agent）。按会话的挂载通过 aws:AgentCoreRuntimeSourceSid 限制在本次会话自己的文件夹内。",
+        "iam": "智能体获得的角色语句",
+        "iamHint": "写入每个挂载它的智能体自己的执行角色（<agent_id> 即该智能体）。按会话的挂载通过 aws:AgentCoreRuntimeSourceSid 限制在本次会话自己的文件夹内。",
         "bucketPolicy": "推荐的存储桶策略",
-        "bucketPolicyHint": "平台不会修改你的存储桶，请自行应用这份策略——其他账户的存储桶必须应用；按会话的文件夹还会借此把每次会话限制在自己的文件夹内。这一限制会让工作区账户内所有 Launchpad Agent 角色在会话运行期间无法访问该存储桶的其他路径，因此不要把它应用到还有其他条目或 Agent 挂载的存储桶。",
+        "bucketPolicyHint": "平台不会修改你的存储桶，请自行应用这份策略——其他账户的存储桶必须应用；按会话的文件夹还会借此把每次会话限制在自己的文件夹内。这一限制会让工作区账户内所有 Launchpad 智能体角色在会话运行期间无法访问该存储桶的其他路径，因此不要把它应用到还有其他条目或智能体挂载的存储桶。",
         "copy": "复制",
         "copied": "已复制",
         "route": {
           "endpoint": "仅端点挂载",
-          "endpointHint": "文件系统没有挂载目标：只有 Runtime 平台 V2 上的公网（PUBLIC）Agent 能经区域端点挂载。VPC 内的 Agent 要挂载，需要先给文件系统补建挂载目标。",
+          "endpointHint": "文件系统没有挂载目标：只有 Runtime 平台 V2 上的公网（PUBLIC）智能体能经区域端点挂载。VPC 内的智能体要挂载，需要先给文件系统补建挂载目标。",
           "both": "VPC 挂载或端点挂载",
-          "bothHint": "VPC 内的 Agent 经挂载目标挂载；Runtime 平台 V2 上的公网（PUBLIC）Agent 经区域端点挂载。"
+          "bothHint": "VPC 内的智能体经挂载目标挂载；Runtime 平台 V2 上的公网（PUBLIC）智能体经区域端点挂载。"
         }
       },
       "access": {
         "title": "项目访问",
-        "sub": "各项目的 Agent 在本工作区可挂载哪些存储。其他项目的成员看不到它。",
+        "sub": "各项目的智能体在本工作区可挂载哪些存储。其他项目的成员看不到它。",
         "project": "项目",
         "allowed": "允许",
         "save": "保存访问设置",
@@ -17085,11 +17085,11 @@
         "inline": "内联",
         "inlineHint": "内联访问点为读写，且无法晋级。请在存储目录中登记后按 ID 挂载。",
         "external": "在 Launchpad 之外挂载",
-        "externalHint": "从 AWS 回读：这些挂载是在 Launchpad 之外添加的（在 AWS 控制台里，或在导入 Agent 之前）。在 Launchpad 里重新发布会保留它们；如果要在这里管理，请先在存储页登记它的访问点，再通过编辑向导挂载。",
+        "externalHint": "从 AWS 回读：这些挂载是在 Launchpad 之外添加的（在 AWS 控制台里，或在导入智能体之前）。在 Launchpad 里重新发布会保留它们；如果要在这里管理，请先在存储页登记它的访问点，再通过编辑向导挂载。",
         "externalBucketHint": "S3 存储桶挂载在 PUBLIC 网络和 VPC 中均可使用。在 Launchpad 里重新发布会保留它；存储桶及其权限请在 AWS 中管理。",
         "liveUnavailable": "读取 AWS 上的挂载失败（{{error}}），在 Launchpad 之外添加的挂载没有列出。",
         "outputs": "会话输出文件",
-        "outputsHint": "Agent 把要交给用户的文件保存在这里，可在对话中下载，保留 {{days}} 天。",
+        "outputsHint": "智能体把要交给用户的文件保存在这里，可在对话中下载，保留 {{days}} 天。",
         "session": "托管会话存储",
         "sessionHint": "同一会话在停止和恢复之间保留，不能在对话中下载。"
       },
@@ -17110,11 +17110,11 @@
         "intro": "控制台会新建一个开启版本控制的存储桶，在它上面建 S3 文件系统和访问点，最后登记到这里。选择 VPC 挂载时，还会在网络配置档的每个可用区建一个挂载目标，并建一个只放行配置档安全组 NFS（TCP 2049）入站流量、没有出站规则的安全组。大约需要 5 到 10 分钟。",
         "noProfiles": "请先新建网络配置档：挂载目标会建在它的子网里。",
         "pickProfile": "选择网络配置档",
-        "profileHint": "挂载这块存储的 Agent 必须运行在这个配置档的 VPC 里。它的安全组要允许 TCP 2049 出站，不允许时检查结果会提示。",
+        "profileHint": "挂载这块存储的智能体必须运行在这个配置档的 VPC 里。它的安全组要允许 TCP 2049 出站，不允许时检查结果会提示。",
         "uid": "POSIX 用户 ID",
         "gid": "POSIX 组 ID",
         "root": "根目录",
-        "rootHint": "Agent 看到的挂载点顶层。第一次使用时创建，属主是上面的用户和组，所以 Agent 能在里面写文件；文件系统本身的根目录属于 root，不能使用。",
+        "rootHint": "智能体看到的挂载点顶层。第一次使用时创建，属主是上面的用户和组，所以智能体能在里面写文件；文件系统本身的根目录属于 root，不能使用。",
         "cost": "S3 Files 存储、挂载目标和存储桶都在本工作区的账号里计费。以后删除这块存储时，存储桶和其中的对象会保留。",
         "submit": "新建",
         "queued": "正在新建 {{id}}，进度见下方",
@@ -17159,29 +17159,29 @@
           "outbound": "出站",
           "noOutbound": "无。AWS 给新安全组默认添加的全部放行规则会被删除：安全组是有状态的，NFS 的响应不需要出站规则。",
           "mountTargets": "挂载目标（每个可用区一个，都使用上面的安全组）：",
-          "agentGroups": "Agent 安全组（网络配置档里的，控制台不会修改）：",
+          "agentGroups": "智能体安全组（网络配置档里的，控制台不会修改）：",
           "group": "安全组",
-          "needs": "Agent 需要的规则",
+          "needs": "智能体需要的规则",
           "state": "当前状态",
           "groupState": {
             "ok": "已允许",
             "missing": "需要你添加",
             "not_found": "找不到安全组"
           },
-          "addOutbound": "请在 AWS 控制台给 {{groups}} 添加出站规则（EC2 → 安全组 → 选中该安全组 → 出站规则）：类型 NFS（TCP 2049），目标选安全组 {{group}}（创建完成后才能选）或 VPC 网段 {{cidr}}。不添加的话，挂载这块存储的 Agent 会被检查拦下。",
-          "s3GatewayOk": "VPC 已有 S3 网关终端节点（{{ids}}），并关联了 Agent 子网的路由表：1 MiB 及以上的读取由 Agent 经内网直接从存储桶读取，网关终端节点没有小时费，也不收数据处理费。",
-          "s3GatewayMissing": "建议添加 S3 网关终端节点，成本更低。S3 Files 会把 1 MiB 及以上的读取直接从存储桶传给 Agent，这条路径需要 VPC 里有 S3 网关终端节点。没有时，这部分读取改走文件系统，速度更慢、费用更高；Agent 的其他 S3 流量也会经过 NAT 网关，按处理的 GB 数收费。网关终端节点没有小时费，也不收数据处理费。自行配置方法：AWS 控制台 → VPC → 终端节点 → 创建终端节点，服务选 {{service}}（类型 Gateway），勾选配置档子网所在的路由表。",
+          "addOutbound": "请在 AWS 控制台给 {{groups}} 添加出站规则（EC2 → 安全组 → 选中该安全组 → 出站规则）：类型 NFS（TCP 2049），目标选安全组 {{group}}（创建完成后才能选）或 VPC 网段 {{cidr}}。不添加的话，挂载这块存储的智能体会被检查拦下。",
+          "s3GatewayOk": "VPC 已有 S3 网关终端节点（{{ids}}），并关联了智能体子网的路由表：1 MiB 及以上的读取由智能体经内网直接从存储桶读取，网关终端节点没有小时费，也不收数据处理费。",
+          "s3GatewayMissing": "建议添加 S3 网关终端节点，成本更低。S3 Files 会把 1 MiB 及以上的读取直接从存储桶传给智能体，这条路径需要 VPC 里有 S3 网关终端节点。没有时，这部分读取改走文件系统，速度更慢、费用更高；智能体的其他 S3 流量也会经过 NAT 网关，按处理的 GB 数收费。网关终端节点没有小时费，也不收数据处理费。自行配置方法：AWS 控制台 → VPC → 终端节点 → 创建终端节点，服务选 {{service}}（类型 Gateway），勾选配置档子网所在的路由表。",
           "s3GatewayUnrouted": "建议调整，成本更低：VPC 里有 S3 网关终端节点，但没有关联 {{subnets}} 的路由表，所以这些子网上的大文件读取会改走文件系统（更慢、更贵），其他 S3 流量走 NAT 网关。自行修改方法：AWS 控制台 → VPC → 终端节点 → 选中 {{service}} 终端节点 → 路由表 → 管理路由表，加上这些子网的路由表。",
           "s3GatewayDocs": "AWS 文档：Amazon S3 网关终端节点",
           "ack": "我已核对上面的安全组、规则和挂载目标，以及需要我自己在 AWS 控制台完成的配置。",
           "ackFirst": "请先确认上面的网络变更"
         },
-        "route": "Agent 的访问方式",
+        "route": "智能体的访问方式",
         "routeVpc": "VPC 挂载（经挂载目标）",
-        "routeVpcHint": "供运行在网络配置档 VPC 内的 Agent 使用。会在该 VPC 里建挂载目标和安全组。",
+        "routeVpcHint": "供运行在网络配置档 VPC 内的智能体使用。会在该 VPC 里建挂载目标和安全组。",
         "routeEndpoint": "仅端点挂载（无需 VPC）",
-        "routeEndpointHint": "供 Runtime 平台 V2 上的公网（PUBLIC）Agent 使用，经区域端点挂载。不建也不需要挂载目标、安全组和网络配置档。",
-        "endpointNote": "不会在任何 VPC 里新建资源。VPC 内的 Agent 要挂载这块存储，需要先给它的文件系统补建挂载目标。"
+        "routeEndpointHint": "供 Runtime 平台 V2 上的公网（PUBLIC）智能体使用，经区域端点挂载。不建也不需要挂载目标、安全组和网络配置档。",
+        "endpointNote": "不会在任何 VPC 里新建资源。VPC 内的智能体要挂载这块存储，需要先给它的文件系统补建挂载目标。"
       },
       "teardown": {
         "action": "删除存储及其 AWS 资源",
@@ -17855,7 +17855,7 @@
       "value": {
         "project": "项目 id",
         "workspace": "工作区 id",
-        "agent-id": "Agent id（Agent 级资源）",
+        "agent-id": "智能体 id（智能体级资源）",
         "managed-by": "launchpad",
         "department": "部门 id",
         "custom": "按项目设置"
@@ -18049,7 +18049,7 @@
       "sessionsRun_other": "{{count}} 个会话 · 约 {{minutes}} 分钟",
       "sessionsPerDay_one": "每天抽样 {{count}} 个会话",
       "sessionsPerDay_other": "每天抽样 {{count}} 个会话",
-      "sessionsFromHistory": "会话数按该 Agent 近 7 天估算",
+      "sessionsFromHistory": "会话数按该智能体近 7 天估算",
       "rangeAria": "区间 {{low}} 至 {{high}}",
       "low": "低",
       "high": "高",
@@ -18064,7 +18064,7 @@
       "unpriced": "未计价",
       "estimateUnavailable": "暂时无法预估；评估仍可提交。",
       "part": {
-        "agent": "被测 Agent",
+        "agent": "被测智能体",
         "runtime": "运行时计算",
         "judge": "LLM 裁判",
         "managed": "AgentCore Evaluations（编排 + 内置 Token）"
@@ -18095,7 +18095,7 @@
       "samples_one": "{{count}} 次实测运行的中位数",
       "samples_other": "{{count}} 次实测运行的中位数",
       "roughTokens": "默认提示长度（尚无实测）",
-      "agentSamples": "Agent 样本",
+      "agentSamples": "智能体样本",
       "durationSamples": "时长样本",
       "priceSource": "单价来源",
       "updated": "更新于 {{date}}",
@@ -18151,7 +18151,7 @@
       "rungSub": "阶梯上的每次运行：实测花费（未实测时为预估），以及相对上一次的变化。",
       "rungSpan": "首次 {{first}} → 最近 {{latest}}",
       "rungRun": "运行",
-      "rungVersion": "Agent 版本",
+      "rungVersion": "智能体版本",
       "rungChange": "相对上一次"
     },
     "greenlight": {
@@ -18278,7 +18278,7 @@
       "baseline": "基线",
       "rollback": "回滚"
     },
-    "withheld": "网关目标已暂扣：在持有 mcp.approve 的成员（不能是部署者）批准此清单之前，Agent 无法调用这些工具。",
+    "withheld": "网关目标已暂扣：在持有 mcp.approve 的成员（不能是部署者）批准此清单之前，智能体无法调用这些工具。",
     "rejectedNotice": "上一份工具清单已被拒绝。在新的部署获批之前，目标保持暂扣。",
     "none": "尚未审阅任何工具清单。首次部署会开启审阅。",
     "driftNotice": "网关列出的工具与已批准清单不一致。执行“检查漂移”以记录变化，并在审阅前暂扣目标。",
@@ -18416,7 +18416,7 @@
       "intro": "把一个 Lambda 函数作为 MCP 工具接入工作区网关。工具 schema 先经审阅：由持有 mcp.approve 的成员（不能是你）批准后，平台为网关角色授予调用该函数的权限并创建目标。部署在 VPC 中的 Lambda 可以访问私网后端。",
       "arn": "Lambda 函数 ARN（本工作区的账号与区域）",
       "targetName": "目标名",
-      "targetNameHint": "Agent 以 {{name}}___<工具> 调用这些工具。",
+      "targetNameHint": "智能体以 {{name}}___<工具> 调用这些工具。",
       "description": "描述（可选）",
       "schema": "工具 schema（JSON）",
       "schemaHint": "MCP 工具定义列表：name、description、inputSchema（type 为 \"object\"）。",
@@ -18436,7 +18436,7 @@
       "hideReview": "收起审阅",
       "delete": "删除",
       "deleteTitle": "删除 Lambda 目标 {{name}}？",
-      "deleteBody": "网关目标将被删除，网关角色也不再能调用该函数。使用这些工具的 Agent 将失去它们。审阅记录保留为历史。",
+      "deleteBody": "网关目标将被删除，网关角色也不再能调用该函数。使用这些工具的智能体将失去它们。审阅记录保留为历史。",
       "deleted": "已删除 {{name}}",
       "deleteFailed": "未能删除 Lambda 目标"
     },
@@ -18459,7 +18459,7 @@
       "adopt": "纳管",
       "adoptHint": "把当前工具列表记为已批准基线，像控制台创建的 Lambda 目标一样管理它",
       "adoptTitle": "纳管 {{name}}？",
-      "adoptBody": "它当前的 {{count}} 个工具会记为已批准，正在调用它们的 Agent 不受影响。该函数会加入控制台为网关角色维护的调用授权。此后目标由这里管理：在控制台删除它会同时删除网关目标。",
+      "adoptBody": "它当前的 {{count}} 个工具会记为已批准，正在调用它们的智能体不受影响。该函数会加入控制台为网关角色维护的调用授权。此后目标由这里管理：在控制台删除它会同时删除网关目标。",
       "adopted": "已纳管 {{name}}",
       "adoptFailed": "未能纳管该目标",
       "reason": {

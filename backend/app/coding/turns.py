@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 from app.services.workspace import WorkspaceContext
 
 from . import infra, install, runtime_client, snapshots
@@ -296,7 +297,7 @@ def settle(
             "settled_at": stamp,
             "status": status,
             "completed_at": completed_at or stamp,
-            "error": (error or None) and str(error)[:_ERROR_MAX],
+            "error": kept_reason(str(error or ""), _ERROR_MAX) or None,
         }
         if ledger is not None:
             values["usage"] = ledger

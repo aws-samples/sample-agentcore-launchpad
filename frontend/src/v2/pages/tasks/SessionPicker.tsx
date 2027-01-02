@@ -11,7 +11,7 @@ import { Button, type Column, FilterSelect, LinkButton, Pager, SearchInput, Tabl
 const PAGE_SIZE = 10;
 
 /**
- * Agent 轨迹 data source of the task wizard: the agent's observed sessions,
+ * 智能体轨迹 data source of the task wizard: the agent's observed sessions,
  * each row showing what was said — the first user input and the last agent
  * reply — so a session is picked by its content rather than its id. Previews
  * load one page per call (`/api/observability/session-previews`) and are kept

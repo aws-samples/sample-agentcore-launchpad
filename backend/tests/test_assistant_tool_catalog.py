@@ -285,6 +285,18 @@ def test_enrich_failure_marks_unknown_catalog_without_changing_attachability(
     assert "mcp:reports" in warnings[1] and "refresh the catalog" in warnings[1]
 
 
+def test_enrich_failure_hides_the_password_in_the_servers_own_address(monkeypatch, catalog):
+    """Also one with a "/" in it, which ends the host for who does not know this address."""
+    entry = catalog["tools"][0]
+    entry["url"] = "https://mcpuser:fake/pw77@reports.example.test/mcp"
+    warnings = []
+    monkeypatch.setattr(tool_catalog.mcp_client, "_rpc", Mock(
+        side_effect=httpx.ConnectError(f"cannot reach '{entry['url']}'")))
+    tool_catalog.enrich_tool(entry, warnings)
+    assert "https://***@reports.example.test/mcp" in warnings[0]
+    assert "mcpuser" not in warnings[0] and "pw77" not in warnings[0]
+
+
 def test_enrich_does_not_publish_partial_remote_discovery(monkeypatch, catalog):
     _rpc_pages(
         monkeypatch,

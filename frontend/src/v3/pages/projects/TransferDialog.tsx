@@ -5,6 +5,7 @@ import { ApiErrorDetail } from "../../../components/ApiErrorDetail";
 import { movableAgents, projectAgents } from "../../../lib/api/project-transfer";
 import { type ProjectDetail, projectsApi } from "../../../lib/api/projects";
 import { formatRowCounts } from "../../../lib/workspaces";
+import { agentStatusLabel } from "../../../v2/pages/agents/statusLabel";
 import { useProject } from "../../../workspace/project-context";
 import { useLoad, useToast } from "../../hooks";
 import { Reasoned } from "../../reason";
@@ -97,7 +98,7 @@ export function TransferDialog({
           <Reasoned disabledReason={agents.loading ? null : t("v3.projects.transfer.noAgents")}>
             <Select className="v3-input" value={agentId} onChange={(e) => setAgentId(e.target.value)} disabled={movable.length === 0}>
               <option value="">{agents.loading ? "…" : movable.length === 0 ? t("v3.projects.transfer.noAgents") : "—"}</option>
-              {movable.map((a) => <option key={a.id} value={a.id}>{a.display_name || a.name} · {a.status}</option>)}
+              {movable.map((a) => <option key={a.id} value={a.id}>{a.display_name || a.name} · {agentStatusLabel(a.status, t)}</option>)}
             </Select>
           </Reasoned>
         </label>

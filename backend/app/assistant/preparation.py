@@ -208,11 +208,12 @@ def live_catalog(
             snapshot = service.skill_content_snapshot(workspace, source["path"])
         except Exception as exc:
             catalog["warnings"].append(
-                f"imported skill '{source['name']}' content unreadable: {service._short(exc)}"
+                f"imported skill '{source['name']}' content unreadable: {service._reason(exc)}"
             )
         entry.update(snapshot or {})
         if not snapshot:
-            catalog["warnings"].append(f"imported skill '{source['name']}' has no readable bundle")
+            catalog["warnings"].append(
+                f"imported skill '{source['name']}' content unreadable: it has no readable bundle")
         catalog["skills"].append(entry)
     return catalog
 

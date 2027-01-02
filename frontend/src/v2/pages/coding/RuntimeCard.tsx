@@ -5,6 +5,7 @@ import { useAuth } from "../../../auth/auth-context";
 import { codingApi, type CodingRuntimeState, type CodingRuntimeStatus, errorMessage } from "../../../lib/api";
 import { useV2Toast } from "../../hooks";
 import { Alert, Button, Card, Confirm, Descriptions, LinkButton, Spin, Tag, type TagTone } from "../../ui";
+import { jobStatusLabel } from "../agents/statusLabel";
 
 const TRANSIENT: CodingRuntimeState[] = ["installing", "uninstalling"];
 
@@ -133,7 +134,7 @@ export function RuntimeCard({
       {isAdmin && job && logTail.length > 0 && (
         <details className="v2-coding-runtime-log" open={transient || status === "failed"}>
           <summary>
-            {t("v2.coding.runtime.log")} · <span className="mono">{job.id}</span> · {job.status}
+            {t("v2.coding.runtime.log")} · <span className="mono">{job.id}</span> · {jobStatusLabel(job.status, t)}
           </summary>
           <pre className="v2-pre" data-testid="v2-coding-runtime-log">
             {logTail.join("\n")}

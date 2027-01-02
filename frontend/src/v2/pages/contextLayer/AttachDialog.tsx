@@ -11,7 +11,7 @@ import { Alert, Button, Field, Modal, Select, Spin } from "../../ui";
 import { attachedNamespace, attachTargets, editAgentLink, newAgentLink } from "./attach";
 
 /**
- * "挂到 Agent / Attach to agent": a new agent opens the wizard with this namespace
+ * "挂到智能体 / Attach to agent": a new agent opens the wizard with this namespace
  * prefilled (Harness by default, or Strands); an existing Harness or HTTP Strands
  * agent the member may redeploy opens its editor with the namespace prefilled.
  * Nothing is saved here — the wizard's create / re-publish does that.

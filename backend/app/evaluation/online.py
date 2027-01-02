@@ -36,10 +36,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
-from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import service as eval_service
+from app.evaluation.failures import Failures, nobody, run_error
 from app.evaluation.models import EvalRun, OnlineEvalConfig
 from app.evaluation.online_evaluators import (
     normalize_online_evaluators,
@@ -56,6 +56,7 @@ from app.services.agent_access import agent_clause
 from app.services.agentcore.client import control_client, data_client
 from app.services.creators import Creator
 from app.services.observability import BIN_BY_RANGE, RANGE_HOURS, run_insights_queries
+from app.services.spec_view import Shown
 from app.services.visibility import Viewer
 from app.services.withheld import Withheld
 from app.services.workspace import WorkspaceContext
@@ -1121,8 +1122,9 @@ def _sessions(res: dict[str, Any]) -> dict[str, Any]:
 
 def _report_row(summary: dict[str, Any], *, origin: str, run: EvalRun | None = None,
                 insights: Sequence[str] | None = None,
-                detail: dict[str, Any] | None = None) -> dict[str, Any]:
+                detail: dict[str, Any] | None = None, shown: Shown) -> dict[str, Any]:
     res = summary.get("evaluationResults") or (detail or {}).get("evaluationResults") or {}
+    details = [d for d in summary.get("errorDetails") or [] if d]
     return {
         "batch_id": summary.get("batchEvaluationId") or (run.batch_eval_id if run else None),
         "name": summary.get("batchEvaluationName"),
@@ -1134,8 +1136,7 @@ def _report_row(summary: dict[str, Any], *, origin: str, run: EvalRun | None = N
         "sessions": _sessions(res),
         "origin": origin,
         "run_id": run.id if run else None,
-        "error": whole_reason(
-            (summary.get("errorDetails") or [None])[0] or (run.error if run else None)),
+        "error": run_error(str(details[0]) if details else run.error if run else None, shown),
         # console-started reports only; AWS-scheduled batches have no creator
         **creators.fields(run),
     }
@@ -1151,7 +1152,7 @@ def _console_runs(db: Session, ws: WorkspaceScope, config_id: str) -> list[EvalR
 
 def reports(
     db: Session, ws: WorkspaceScope, config_id: str, *, data: Any = None, control: Any = None,
-    viewer: Viewer = Viewer.ALL,
+    viewer: Viewer = Viewer.ALL, failures: Failures = nobody,
 ) -> dict[str, Any]:
     """Every report of one config: console-started runs (ledger) merged with
     AWS-scheduled batches attributed by their source ARN, newest first. A console
@@ -1182,7 +1183,7 @@ def reports(
         if run.batch_eval_id and summary and not summary.get("evaluationResults"):
             detail = _source_info(data, run.batch_eval_id)[1]
         rows.append(_report_row(summary, origin="console", run=run, insights=run.evaluators,
-                                detail=detail))
+                                detail=detail, shown=failures(run.agent_id)))
         if run.batch_eval_id:
             seen.add(run.batch_eval_id)
     for batch_id, summary in summaries.items():
@@ -1194,7 +1195,7 @@ def reports(
         if arn != config["arn"]:
             continue
         rows.append(_report_row(summary, origin="aws_scheduled", insights=config["insights"],
-                                detail=detail))
+                                detail=detail, shown=failures(config["agent_id"])))
     rows.sort(key=lambda r: r["created_at"] or "", reverse=True)
     return {"config_id": config_id, "mode": config["mode"], "reports": rows,
             "aws_unavailable": aws_unavailable}
@@ -1203,6 +1204,7 @@ def reports(
 def report_detail(
     db: Session, ws: WorkspaceScope, config_id: str, batch_id: str, *,
     data: Any = None, control: Any = None, viewer: Viewer = Viewer.ALL,
+    failures: Failures = nobody,
 ) -> dict[str, Any]:
     config = get_config(db, ws, config_id, control, viewer=viewer)
     if any(
@@ -1235,7 +1237,8 @@ def report_detail(
         },
         "sessions": _sessions(res),
         "insights": ac.parse_insights(batch),
-        "error_details": list(batch.get("errorDetails") or []),
+        "error_details": [run_error(str(d), failures(config["agent_id"]))
+                          for d in batch.get("errorDetails") or [] if d],
     }
 
 

@@ -4,7 +4,7 @@ global permission key with the account page's label (v2.users.perm.*).
 Regression: the V3 member dialog called criteria.manage 「管理判据」, golden.admit
 「准入黄金样本」, judge.calibrate 「认定裁判校准」 and release.sign 「签发放行」 while the
 account page and the workshop say 编辑判据 / 准入黄金集 / 判定校准 / 签署放行 for the same keys.
-The picker may add a noun ("部署 Agent" for 部署), so the account label must be contained
+The picker may add a noun ("部署智能体" for 部署), so the account label must be contained
 in the picker label, case-insensitively.
 """
 

@@ -77,7 +77,7 @@ export function SessionList({
         </span>
       ),
     },
-    { key: "agent", title: "Agent", render: (row) => row.agent || "—" },
+    { key: "agent", title: t("v2.tasks.colAgent"), render: (row) => row.agent || "—" },
     { key: "traces", title: t("v2.observability.col.traces"), className: "num", render: (row) => row.traces },
     { key: "llm", title: t("v2.observability.col.llmCalls"), className: "num", render: (row) => row.llm_calls },
     {
@@ -124,7 +124,7 @@ export function SessionList({
     <Card>
       <div className="v2-toolbar">
         <FilterSelect
-          label="Agent"
+          label={t("v2.tasks.colAgent")}
           value={agent}
           allLabel={t("v2.common.all")}
           onChange={setAgent}

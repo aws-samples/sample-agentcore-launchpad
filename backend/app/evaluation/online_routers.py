@@ -13,12 +13,14 @@ from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import current_project
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import online
+from app.evaluation.failures import failures_for
 from app.evaluation.online_evaluators import ONLINE_EVAL_MAX, refuse_hidden_evaluators
 from app.evaluation.service import reject_preview_submission, several_projects
 from app.models.ledger import Agent
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import agent_access
 from app.services.creators import Creator
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 
 router = APIRouter(prefix="/api/eval/online", tags=["evaluation-online"])
@@ -202,8 +204,9 @@ def list_reports(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return online.reports(db, ws, config_id, viewer=viewer)
+    return online.reports(db, ws, config_id, viewer=viewer, failures=failures_for(db, reader))
 
 
 @router.post("/{config_id}/reports", status_code=202)
@@ -227,8 +230,10 @@ def report_detail(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return online.report_detail(db, ws, config_id, batch_id, viewer=viewer)
+    return online.report_detail(db, ws, config_id, batch_id, viewer=viewer,
+                                failures=failures_for(db, reader))
 
 
 @router.post("/{config_id}/pause")

@@ -282,7 +282,7 @@ shots:
     clip: 'table:has(th:has-text("VPC"))'
     margin: 24
     highlights:
-      - {n: 1, box: 'table:has(th:has-text("VPC")) td:has(span):has-text("Agent"):has-text("2")', badge: top}
+      - {n: 1, box: {zh: 'table:has(th:has-text("VPC")) td:has(span):has-text("智能体"):has-text("2")', en: 'table:has(th:has-text("VPC")) td:has(span):has-text("Agent"):has-text("2")'}, badge: top}
 
   - name: 50-platform-config-network-access
     chapter: 10-prepare/50-platform-config
@@ -606,7 +606,7 @@ shots:
     actions: [{sleep: 2000}]
     highlights:
       - {n: 1, box: {zh: 'section.v3-panel:has(.v3-panel-head:text-is("生命周期"))', en: 'section.v3-panel:has(.v3-panel-head:text-is("Lifecycle"))'}}
-      - {n: 2, box: {zh: 'main.v3-main button:has-text("在新 Agent 中使用")', en: 'main.v3-main button:has-text("Use in new agent")'}, badge: left}
+      - {n: 2, box: {zh: 'main.v3-main button:has-text("在新智能体中使用")', en: 'main.v3-main button:has-text("Use in new agent")'}, badge: left}
 
   - name: 30-build-attach-skill-kb
     chapter: 20-flywheel/20-build

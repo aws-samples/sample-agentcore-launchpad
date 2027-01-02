@@ -84,7 +84,7 @@ export function SessionDrawer({
           ) : (
             turns.map((turn, i) => (
               <div key={i} className={turn.role.toLowerCase() === "user" ? "v2-turn user" : "v2-turn"}>
-                <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : "Agent"}</span>
+                <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : t("v2.tasks.colAgent")}</span>
                 <div className="msg">{turn.text}</div>
               </div>
             ))

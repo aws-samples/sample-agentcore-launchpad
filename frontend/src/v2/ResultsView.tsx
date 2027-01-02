@@ -152,7 +152,7 @@ function ResultDrawer({ row, range, onClose }: { row: ResultRow; range: V2Range;
             { label: t("v2.insights.colNormalized"), value: <Score value={row.normalized} /> },
             { label: t("v2.insights.colLabel"), value: row.label ?? "—" },
             { label: t("v2.insights.colTask"), value: row.taskName },
-            { label: "Agent", value: row.agent },
+            { label: t("v2.tasks.colAgent"), value: row.agent },
             { label: t("v2.traces.colSession"), value: row.sessionId ? <span className="mono">{row.sessionId}</span> : "—" },
             { label: t("v2.insights.colTime"), value: fmtTime(row.time) },
           ]}
@@ -176,7 +176,7 @@ function ResultDrawer({ row, range, onClose }: { row: ResultRow; range: V2Range;
           ) : (
             turns.map((turn, i) => (
               <div key={i} className={turn.role.toLowerCase() === "user" ? "v2-turn user" : "v2-turn"}>
-                <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : "Agent"}</span>
+                <span className="who">{turn.role.toLowerCase() === "user" ? t("v2.traces.user") : t("v2.tasks.colAgent")}</span>
                 <div className="msg">{turn.text}</div>
               </div>
             ))
@@ -262,7 +262,7 @@ export function ResultsTable({
         t("v2.insights.colLabel"),
         t("v2.insights.colEvaluator"),
         t("v2.insights.colTask"),
-        "Agent",
+        t("v2.tasks.colAgent"),
         t("v2.traces.colSession"),
         t("v2.insights.explanation"),
       ],
@@ -291,7 +291,7 @@ export function ResultsTable({
     ...(showTask
       ? [
           { key: "task", title: t("v2.insights.colTask"), render: (r: ResultRow) => r.taskName },
-          { key: "agent", title: "Agent", render: (r: ResultRow) => r.agent },
+          { key: "agent", title: t("v2.tasks.colAgent"), render: (r: ResultRow) => r.agent },
           { key: "source", title: t("v2.tasks.colSource"), render: (r: ResultRow) => t(`v2.taskSource.${r.source}Short`) },
         ]
       : []),

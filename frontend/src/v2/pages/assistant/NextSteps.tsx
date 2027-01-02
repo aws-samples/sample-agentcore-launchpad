@@ -24,7 +24,7 @@ import {
 import { fmtTime } from "../../format";
 import { useV2Toast } from "../../hooks";
 import { Alert, Button, Card, Confirm, Select, Tag } from "../../ui";
-import { agentStatusLabel } from "../agents/statusLabel";
+import { agentStatusLabel, jobStatusLabel } from "../agents/statusLabel";
 import { RunRecommendations } from "../tasks/RunRecommendations";
 import { shortId, useReadOnly } from "./common";
 import { HarnessCanary } from "./HarnessCanary";
@@ -266,7 +266,7 @@ export function NextStepsCard({
               ? t("assistantNext.chat.failed", { name: agentName })
               : t("assistantNext.chat.waiting", {
                 name: agentName,
-                status: agentStatus ? agentStatusLabel(agentStatus, t) : deployed?.jobStatus ?? "—",
+                status: agentStatus ? agentStatusLabel(agentStatus, t) : deployed?.jobStatus ? jobStatusLabel(deployed.jobStatus, t) : "—",
               })}
         </Step>
 

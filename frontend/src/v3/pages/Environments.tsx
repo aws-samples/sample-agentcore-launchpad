@@ -17,6 +17,7 @@ import {
   errorMessage,
 } from "../../lib/api";
 import { ApiErrorDetail } from "../../components/ApiErrorDetail";
+import { agentStatusLabel, jobStatusLabel } from "../../v2/pages/agents/statusLabel";
 import { useWorkspace } from "../../workspace/workspace-context";
 import { useFailure } from "../failure";
 import { ago } from "../format";
@@ -377,15 +378,15 @@ export function V3Environments() {
                           </div>
                         </div>
                       </td>
-                      <td style={{ color: "var(--v3-text-2)" }}>
+                      <td style={{ color: "var(--v3-text-2)", whiteSpace: "nowrap" }}>
                         {row.agent ? (
-                          row.agent.id && row.current ? <Link to={`/v3/agents?id=${encodeURIComponent(row.agent.id)}`} style={{ textDecoration: "underline" }}>{row.agent.status}</Link> : row.agent.status
+                          row.agent.id && row.current ? <Link to={`/v3/agents?id=${encodeURIComponent(row.agent.id)}`} style={{ textDecoration: "underline" }}>{agentStatusLabel(row.agent.status, t)}</Link> : agentStatusLabel(row.agent.status, t)
                         ) : "—"}
                       </td>
                       <td className="mono">{row.agent?.version ? `v${row.agent.version}` : "—"}</td>
                       <td className="mono" style={{ color: "var(--v3-text-2)" }}>{row.agent ? row.agent.spec_digest.slice(0, 12) : "—"}</td>
                       <td style={{ color: "var(--v3-text-3)" }}>
-                        {row.agent?.last_deploy ? `${row.agent.last_deploy.status} · ${ago(row.agent.last_deploy.started_at)}` : t("v2.environments.notDeployed")}
+                        {row.agent?.last_deploy ? `${jobStatusLabel(row.agent.last_deploy.status, t)} · ${ago(row.agent.last_deploy.started_at)}` : t("v2.environments.notDeployed")}
                       </td>
                       <td><Chip s={VS_SIGNAL[row.vs_reference] === "off" ? undefined : VS_SIGNAL[row.vs_reference]}>{t(`v2.environments.vs.${row.vs_reference}`)}</Chip></td>
                     </tr>

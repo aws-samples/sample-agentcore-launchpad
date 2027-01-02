@@ -1,4 +1,4 @@
-// 数据处理 · Agent 轨迹 source: the preview of the matching sessions, each row showing
+// 数据处理 · 智能体轨迹 source: the preview of the matching sessions, each row showing
 // what was said (first user input, last agent reply) rather than only its id.
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -55,7 +55,7 @@ export function TracesPreviewCard({
               );
             },
           },
-          { key: "agent", title: "Agent", render: (s: ObsSessionRow) => s.agent },
+          { key: "agent", title: t("v2.tasks.colAgent"), render: (s: ObsSessionRow) => s.agent },
           { key: "input", title: t("v2.tasks.sessions.colInput"), render: (s: ObsSessionRow) => <PreviewText preview={previews[s.session_id]} side="input" /> },
           { key: "output", title: t("v2.tasks.sessions.colOutput"), render: (s: ObsSessionRow) => <PreviewText preview={previews[s.session_id]} side="output" /> },
           { key: "errors", title: t("v2.traces.colStatus"), render: (s: ObsSessionRow) => <SessionStatus session={s} /> },
