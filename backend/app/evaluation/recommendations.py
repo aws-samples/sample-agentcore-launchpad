@@ -46,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.evaluation import agentcore_eval as ac
 from app.evaluation.models import EvalDataset, EvalRecommendation, EvalRun
 from app.models.ledger import Agent
@@ -994,7 +995,7 @@ def out(row: EvalRecommendation) -> dict[str, Any]:
         "tools": row.tools or {},
         "skipped_tools": row.skipped_tools or [],
         "result": row.result or {},
-        "error": row.error,
+        "error": whole_reason(row.error),
         "accepted": row.accepted,
         "edit": row.edit,
         "created_at": row.created_at.isoformat() if row.created_at else None,

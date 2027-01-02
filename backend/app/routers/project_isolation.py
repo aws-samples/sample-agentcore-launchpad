@@ -24,6 +24,7 @@ from app.services import access
 from app.services import project_isolation as svc
 from app.services import project_migration as migration
 from app.services import projects as projects_svc
+from app.services.spec_view import Shown
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -70,11 +71,17 @@ def _visible(db: Session, identity: Any, project_id: str):
     return row, set(membership.workspaces) if membership else set()
 
 
+def _out(view: dict[str, Any], visible: set[str] | None) -> dict[str, Any]:
+    """A view with its failures as the caller reads them: provisioning and migrating deploy
+    agents and are an administrator's, so anybody else gets one sentence of an error."""
+    return Shown(values=visible is None, whole=visible is None).document(view)
+
+
 @router.get("/{project_id}/isolation")
 def get_isolation(project_id: str, request: Request,
                   db: Session = Depends(get_db)) -> dict[str, Any]:
     row, visible = _visible(db, require_identity(request), project_id)
-    return svc.isolation_view(db, row, visible)
+    return _out(svc.isolation_view(db, row, visible), visible)
 
 
 @router.put("/{project_id}/isolation")
@@ -85,7 +92,7 @@ def put_isolation(project_id: str, body: IsolationPut, request: Request,
     queued = svc.set_isolation(db, identity, row, mode=body.resolved_mode(),
                                gateway=body.gateway)
     svc.start_jobs(queued)
-    return {**svc.isolation_view(db, row, None), "queued": queued}
+    return _out({**svc.isolation_view(db, row, None), "queued": queued}, None)
 
 
 @router.get("/{project_id}/resources")
@@ -97,7 +104,7 @@ def get_resources(
     row, visible = _visible(db, require_identity(request), project_id)
     if workspace is not None:
         svc.require_bound(db, row.id, workspace, visible)
-    return {"resources": svc.resources_list(db, row.id, workspace, visible)}
+    return _out({"resources": svc.resources_list(db, row.id, workspace, visible)}, visible)
 
 
 @router.get("/{project_id}/provisioning")
@@ -108,7 +115,7 @@ def get_provisioning(
 ) -> dict[str, Any]:
     row, visible = _visible(db, require_identity(request), project_id)
     svc.require_bound(db, row.id, workspace, visible)
-    return svc.provisioning_view(db, row.id, workspace)
+    return _out(svc.provisioning_view(db, row.id, workspace), visible)
 
 
 @router.post("/{project_id}/provision", status_code=202)
@@ -119,7 +126,7 @@ def post_provision(project_id: str, body: ProvisionPost, request: Request,
     job, created = svc.retry_provision(db, identity, row, body.workspace)
     if created:
         svc.start_provision_async(job.id)
-    return {**svc.provisioning_view(db, row.id, body.workspace), "created": created}
+    return _out({**svc.provisioning_view(db, row.id, body.workspace), "created": created}, None)
 
 
 # ── §10.11 migration of existing agents (R10-migrate) ─────────────────────────
@@ -134,7 +141,7 @@ def post_migrate(project_id: str, body: MigratePost, request: Request,
                                workspace_id=body.workspace)
     migration.start_jobs(queued)
     db.refresh(row)
-    return {**migration.migration_view(db, row, None), "queued": queued}
+    return _out({**migration.migration_view(db, row, None), "queued": queued}, None)
 
 
 @router.get("/{project_id}/isolation/migration")
@@ -146,7 +153,7 @@ def get_migration(
     row, visible = _visible(db, require_identity(request), project_id)
     if workspace is not None:
         svc.require_bound(db, row.id, workspace, visible)
-    return migration.migration_view(db, row, visible, workspace)
+    return _out(migration.migration_view(db, row, visible, workspace), visible)
 
 
 @router.post("/{project_id}/isolation/migration/{run_id}/retry", status_code=202)
@@ -156,7 +163,7 @@ def post_migration_retry(project_id: str, run_id: str, request: Request,
     row = projects_svc.get_project(db, project_id)
     job = migration.retry(db, identity, row, run_id)
     migration.start_migration_async(job.id)
-    return {"run": migration.run_view(job)}
+    return _out({"run": migration.run_view(job)}, None)
 
 
 @router.post("/{project_id}/isolation/retire", status_code=202)
@@ -167,7 +174,7 @@ def post_retire(project_id: str, request: Request,
     queued = migration.retire(db, identity, row)
     migration.start_jobs(queued)
     db.refresh(row)
-    return {**migration.migration_view(db, row, None), "queued": queued}
+    return _out({**migration.migration_view(db, row, None), "queued": queued}, None)
 
 
 @router.get("/{project_id}/isolation/agents/{agent_id}")
@@ -181,4 +188,4 @@ def get_agent_boundary(project_id: str, agent_id: str, request: Request,
     if (agent is None or agent.status == "deleted" or agent.project_id != row.id
             or (visible is not None and agent.workspace_id not in visible)):
         raise NotFoundError("agent.not_found", "agent not found")
-    return migration.agent_boundary_view(db, row, agent)
+    return _out(migration.agent_boundary_view(db, row, agent), visible)

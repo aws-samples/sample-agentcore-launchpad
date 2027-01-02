@@ -107,6 +107,7 @@ from app.services.creators import Creator
 from app.services.kb_gateway import gateway_identity
 from app.services.memory import scoped_actor
 from app.services.skill_ingest import SKILL_BUNDLE_MAX_BYTES
+from app.services.spec_view import Reader
 from app.services.visibility import Viewer
 from app.services.workspace import WorkspaceContext
 from app.system_agents import service as system_agents
@@ -1233,8 +1234,10 @@ def conversation_summary(
 
 
 def conversation_detail(
-    db: Session, row: AssistantConversation, viewer: str | None = None
+    db: Session, row: AssistantConversation, viewer: str | None = None,
+    reader: Reader = Reader.NOBODY,
 ) -> dict[str, Any]:
+    """``reader``: how much of a failed deploy the caller reads (``services/spec_view``)."""
     return {
         **conversation_summary(db, row, viewer),
         "catalog": owner_catalog(db, row),
@@ -1253,13 +1256,15 @@ def conversation_detail(
             for m in _messages(db, row.id)
             if m.role != SESSION_ROLE
         ],
-        "proposals": [proposal_out(db, p) for p in _proposals(db, row.id)],
+        "proposals": [proposal_out(db, p, reader) for p in _proposals(db, row.id)],
         "context": context_window(db, row),
         "context_digest": digest.view(row),
     }
 
 
-def proposal_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
+def proposal_out(
+    db: Session, p: AssistantProposal, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": p.id,
         "conversation_id": p.conversation_id,
@@ -1277,12 +1282,15 @@ def proposal_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
         "rejected_at": p.rejected_at.isoformat() if p.rejected_at else None,
     }
     if p.status == "approved":
-        out["approval"] = _approval_out(db, p)
+        out["approval"] = _approval_out(db, p, reader)
     return out
 
 
-def _approval_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
+def _approval_out(
+    db: Session, p: AssistantProposal, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
     agent = db.get(Agent, p.agent_id) if p.agent_id else None
+    shown = reader.of(agent)
     job = db.get(Job, p.job_id) if p.job_id else None
     return {
         "approved_by": p.approved_by,
@@ -1290,9 +1298,8 @@ def _approval_out(db: Session, p: AssistantProposal) -> dict[str, Any]:
         "agent_id": p.agent_id,
         "agent_name": agent.name if agent else None,
         "agent_status": agent.status if agent else None,
-        "agent_error": (url_credentials.mask_text(
-            agent.error or "", url_credentials.spec_addresses(agent.spec)) or None)
-        if agent else None,
+        "agent_error": shown.failure(agent.error) if agent else None,
+        "details_hidden": shown.details_hidden,
         "deployment_id": p.deployment_id,
         "job_id": p.job_id,
         "job_status": job.status if job else None,

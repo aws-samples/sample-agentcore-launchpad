@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { DiffPanes } from "../../../components/DiffPanes";
 import { api, errorMessage, type RecommendProviderInfo } from "../../../lib/api";
 import { evaluationRunPresentation, type EvaluationRunInfo } from "../../../lib/evaluation";
@@ -218,7 +219,7 @@ export function ExperimentDetail({ id, hasRunning }: { id: string; hasRunning: b
           </Button>
         </div>
         {isRunning && <span className="v2-muted" data-testid="v2-exp-progress">{exp.progress ?? "…"}</span>}
-        {failed && <Alert tone="error">{exp.error}</Alert>}
+        {failed && <Alert tone="error">{exp.error}<DetailsHiddenNote of={exp} /></Alert>}
       </div>
     );
   };
@@ -508,7 +509,7 @@ export function ExperimentDetail({ id, hasRunning }: { id: string; hasRunning: b
                   )}
                 </div>
                 {exp.running_action === "recommend" && <span className="v2-muted">{exp.progress ?? "…"}</span>}
-                {exp.running_action !== "recommend" && exp.error?.startsWith("recommend: ") && <Alert tone="error">{exp.error}</Alert>}
+                {exp.running_action !== "recommend" && exp.error?.startsWith("recommend: ") && <Alert tone="error">{exp.error}<DetailsHiddenNote of={exp} /></Alert>}
               </div>
             </Card>
           )}
@@ -797,7 +798,7 @@ export function ExperimentDetail({ id, hasRunning }: { id: string; hasRunning: b
             />
           )}
           {legacyPromotion && <Alert tone="warn">{t("expPage.legacyShiftHint")}</Alert>}
-          {promotionFailed && (legacyPromotion || weak) && <Alert tone="error">{exp.error}</Alert>}
+          {promotionFailed && (legacyPromotion || weak) && <Alert tone="error">{exp.error}<DetailsHiddenNote of={exp} /></Alert>}
           {weak && promotionComplete && (
             <Alert tone="warn">
               {insufficient ? t("evalPage.experiment.insufficient.promotedContext") : t("evalPage.experiment.nonsig.promotedContext")}
@@ -942,7 +943,7 @@ export function ExperimentDetail({ id, hasRunning }: { id: string; hasRunning: b
       {terminal ? (
         <Card title={t("v2.experiments.summary")} testId="v2-exp-summary">
           <div className="v2-form">
-            {exp.error && <Alert tone="error">{exp.error}</Alert>}
+            {exp.error && <Alert tone="error">{exp.error}<DetailsHiddenNote of={exp} /></Alert>}
             <Alert>{exp.status === "cleaned" ? t("evalPage.experiment.summary.cleaned") : t("evalPage.experiment.summary.failed")}</Alert>
             {weak && promotionComplete && (
               <Alert tone="warn">

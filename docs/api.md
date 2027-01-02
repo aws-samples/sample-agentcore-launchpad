@@ -238,8 +238,9 @@ permission; creating another kind of agent with one is `422 agent.skill_path_inv
 names only what changes, and `{}` changes nothing:
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`.
 A replaced key is also removed from the stored flow. No response shows a Studio agent's provider
-keys: they read as `******`. Every agent carries `error` (the last deploy failure, whole) and
-`error_summary`, the same in one sentence without credentials or addresses, for a list. `GET /api/agents/{id}` carries
+keys: they read as `******`. Every agent carries `error` (the last deploy failure) and
+`error_summary`, the same in one sentence without credentials or addresses, for a list; see
+[who reads what](#values-and-whole-errors-who-reads-them). `GET /api/agents/{id}` carries
 `studio: {has_code, models, mantle, unresolved, allowed_models}`: what the role will grant,
 which models could not be read from the code, and the ids stored for them. `allowed_models`
 replaces the stored list; `null` or `[]` clears it. Refusals, on every route that re-publishes a Studio
@@ -260,6 +261,32 @@ agent:
 included. Snapshots, their differences, release and project exports and canaries show a
 Studio agent's provider keys as `******`. The former `/api/execute*`,
 `/api/conversations*`, `/api/fix-code/stream` and `/api/generate-code/status` answer `404`.
+
+### Values and whole errors: who reads them
+
+A caller who may not deploy an agent (`POST /api/agents/{id}/redeploy` would refuse them, by
+`agents.deploy` or because the workspace is `prod`; for a system preset anybody but an
+administrator) gets `details_hidden: true` and, in that answer:
+
+- `******` for every value that is set in `spec.env`, in a tool's `config.headers`, in the query
+  string of a tool's URL, in a field or start argument whose name says it is a secret. An empty value
+  stays `""`.
+- one sentence in place of `error`, of each stage's `detail` and of each job event's `msg`; `debug`
+  events (stack traces) are left out.
+
+Everybody else gets `details_hidden: false`, the values, and the whole text with credentials shown
+as `[redacted]`. This applies to `GET /api/agents`, `/api/agents/{id}`, `…/conversions`,
+`…/snapshots/{seq}`, `…/snapshots/diff`, `…/versions` (`failure_reason`), `…/mcp`, `…/source`,
+`…/runtime-logs`, `/api/jobs/{id}`, `/api/release-bundles/{id}/export` and `…/resolution`,
+`/api/promotions…`, `/api/runtime-canaries…`, `/api/experiments…`, `/api/system-agents`, the
+assistant's `approval.agent_error`, `/api/projects/{id}/isolation…`, and the answers of the routes
+that change an agent. `promotion.approve` also reads the whole error of a promotion.
+
+| Code | Status | When |
+|---|---|---|
+| `agent.hidden_values` | 422 | `POST /api/agents` or `…/redeploy` with `******` where the stored spec has something else; `detail.fields`. Read the agent again, or send the value. The stored spec is unchanged |
+
+See [architecture.md](architecture.md#who-reads-the-values-in-a-spec-and-a-whole-error).
 
 ## Console Agents API — BYOC uploads
 

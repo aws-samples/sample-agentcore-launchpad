@@ -939,7 +939,7 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`。
-被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。每个 Agent 都带 `error`（最近一次部署失败的完整报错）和 `error_summary`（同一报错缩成一句话，不含凭证和地址，供列表使用）。`GET /api/agents/{id}` 带有
+被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。每个 Agent 都带 `error`（最近一次部署失败的报错）和 `error_summary`（同一报错缩成一句话，不含凭证和地址，供列表使用），见[谁能读到值和完整报错](#谁能读到值和完整报错)。`GET /api/agents/{id}` 带有
 `studio: {has_code, models, mantle, unresolved, allowed_models}`：角色将授权哪些模型、哪些模型无法从代码中
 读出，以及为它们保存的 ID。`allowed_models` 会替换已保存的列表，`null` 或 `[]` 表示清空。以下错误适用于所有会重新发布 Studio Agent 的路由：
 
@@ -957,6 +957,26 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 `POST /api/agents/{id}/redeploy` 仍接受 Studio Agent 的完整 spec，包括修改过的 `code`。快照、快照差异、发布与
 项目导出、金丝雀中，Studio Agent 的模型服务密钥显示为 `******`。原来的
 `/api/execute*`、`/api/conversations*`、`/api/fix-code/stream` 与 `/api/generate-code/status` 返回 `404`。
+
+### 谁能读到值和完整报错
+
+调用者不能部署某个 Agent 时（`POST /api/agents/{id}/redeploy` 会因为缺少 `agents.deploy` 或工作区是 `prod` 而拒绝；系统预置则是
+管理员以外的所有人），响应带 `details_hidden: true`，并且：
+
+- `spec.env`、工具的 `config.headers`、工具 URL 的查询串，以及名称表明是密钥的字段或启动参数，有值时显示 `******`；空值仍是 `""`。
+- `error`、各阶段的 `detail`、任务每条事件的 `msg` 都只有一句话原因；`debug` 事件（堆栈）不返回。
+
+其他人得到 `details_hidden: false`、原值和完整报错，其中的凭证显示为 `[redacted]`。适用于 `GET /api/agents`、
+`/api/agents/{id}`、`…/conversions`、`…/snapshots/{seq}`、`…/snapshots/diff`、`…/versions`（`failure_reason`）、`…/mcp`、
+`…/source`、`…/runtime-logs`、`/api/jobs/{id}`、`/api/release-bundles/{id}/export` 和 `…/resolution`、`/api/promotions…`、
+`/api/runtime-canaries…`、`/api/experiments…`、`/api/system-agents`、架构助手的 `approval.agent_error`、
+`/api/projects/{id}/isolation…`，以及修改 Agent 的接口的响应。有 `promotion.approve` 的人也能看到晋升的完整报错。
+
+| 错误码 | 状态 | 条件 |
+|---|---|---|
+| `agent.hidden_values` | 422 | `POST /api/agents` 或 `…/redeploy` 带着 `******`，而已保存的内容不是它；附 `detail.fields`。请重新读取 Agent，或填写真实的值。已保存的 spec 不变 |
+
+见 [architecture.zh-CN.md](architecture.zh-CN.md#谁能读到-spec-里的值和完整报错)。
 
 ## 控制台 Agent API——BYOC 上传 / Console Agents API: BYOC uploads
 

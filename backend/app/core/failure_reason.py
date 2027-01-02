@@ -1,9 +1,10 @@
-"""One sentence out of a stored failure, for a list that says what broke and where.
+"""A stored failure as it is shown: one sentence of it, or all of it without its secrets.
 
 The ledger keeps a failure as it was raised: the exception class, AWS's "An error occurred
 (…) when calling …", lists, paths, ARNs. :func:`short_reason` keeps the sentence a person
 acts on and hides what a landing page must not repeat: credentials, and the addresses of
-machines, accounts and files. The page that owns the resource still shows the whole error.
+machines, accounts and files. Whoever may deploy the agent reads :func:`whole_reason`: every
+sentence, account and address of it, with the credentials hidden.
 
 No pattern knows every way to write a secret, so what an error only *quotes* goes whole: the
 value AWS echoes (``Value '…' at 'x'``), a JSON object, a list, and a quoted word that is not
@@ -11,10 +12,11 @@ plainly a name from code. Bare text is then searched for the known shapes, after
 ``url_credentials.mask_text`` and ``redaction.redact`` hid what they hide everywhere.
 """
 
+import json
 import re
 from collections.abc import Callable, Iterable
 
-from app.core.redaction import redact
+from app.core.redaction import MASK, redact
 from app.core.url_credentials import mask_text
 
 MAX_CHARS = 140
@@ -49,7 +51,7 @@ _SECRET_WORD = (r"(?:secret|token(?!s)|passw(?:or)?d|passphrase|pwd|api[ _-]?key
 _ORDINARY = (
     r"(?:about|access|after|already|and|are|argument|arn|as|at|audience|authentication|"
     r"authorization|because|been|before|being|bucket|budget|but|by|can|cannot|client|configured|"
-    r"corrupt|could|count|counts|denied|did|disabled|do|does|doesn|empty|endpoint|error|exceeded|"
+    r"connection|connections|corrupt|could|count|counts|denied|did|disabled|do|does|doesn|empty|endpoint|error|exceeded|"
     r"exchange|expired|expires|expiry|failed|failure|field|fields|for|format|found|from|given|had|"
     r"has|have|header|headers|id|ids|if|in|included|incorrect|invalid|is|isn|issuer|it|its|key|"
     r"keys|length|lifetime|limit|limits|malformed|manager|may|mismatch|missing|must|name|names|"
@@ -67,8 +69,8 @@ _SECRETS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
          r"""\\*"[^"]*"|\\*'[^']*'|(?:(?:bearer|basic|digest|token|aws4-hmac-sha256)\s+)?"""
          r"""[^\s,;)}\]]+(?:;\s*[\w.-]+=[^\s;,]*)*)""", HIDDEN),
         # "password hunter2", "API key provided: …", "secret key is '…'"
-        (rf"""(?<![\w-])({_SECRET_WORD}(?: key)?)\s+(?:(?:is|was|provided|supplied|given|value)"""
-         rf"""\s*[:=]?\s*)?(?:\\*(["'])(?:(?!\2).)*\2|(?!{_ORDINARY}|{HIDDEN})"""
+        (rf"""(?<![\w-])((?:--[\w-]{{0,40}})?{_SECRET_WORD}(?: key)?)\s+"""
+         rf"""(?:(?:is|was|provided|supplied|given|value)\s*[:=]?\s*)?(?:\\*(["'])(?:(?!\2).)*\2|(?!{_ORDINARY}|{HIDDEN})"""
          r"""[\w.+/=~!@#$%^&*-]{3,})""", rf"\1 {HIDDEN}"),
         (rf"\b(?:bearer|basic)\s+(?!{_ORDINARY})[\w.~+/=-]+", HIDDEN),
         # issued with a prefix that says what they are
@@ -77,6 +79,70 @@ _SECRETS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
          r"ya29\.[\w-]+|SG\.[\w-]{10,}|ABSK[\w+/=]{10,}|bedrock-api-key-[\w+/=-]+|"
          r"(?:AKIA|ASIA)[0-9A-Z]{12,}|eyJ[\w-]{10,}(?:\.[\w-]*){0,2})", HIDDEN),
     ))
+_SECRET_NAME = re.compile(_SECRET_WORD, re.IGNORECASE)
+# The same secrets in a text that is shown whole: what is before a secret stays, and so do an
+# exception's name ("InvalidTokenException: …") and a sentence after one ("ExpiredToken: The …").
+_IN_ARN = re.compile(r"\barn:[^\s\"']*\Z")
+_IN_WHOLE: tuple[re.Pattern[str], ...] = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*", re.DOTALL),
+    re.compile(
+        # read from where a name begins, so that a long word is looked at once
+        r"(?P<kept>(?<![\w-])(?![\w-]{0,120}(?:Exception|Error|Failed|Failure|Fault|Timeout|"
+        r"secretsmanager)\s*:)"
+        rf"""[\w-]{{0,80}}{_SECRET_WORD}[\w-]{{0,40}}(?:\\*["'])?\s*(?:=|:(?!\s+{_ORDINARY}))\s*"""
+        # what was hidden when the row was written is left as it is
+        r"""(?!(?:\\*["'])?(?:\w+\s+)?(?:\[redacted\]|\*{3}))"""
+        r"""(?:\\*["'])?(?:(?:bearer|basic|digest|token|aws4-hmac-sha256)\s+)?)"""
+        r"""(?!["']|[\w.]+\()(?:(?<=")[^"]*?(?=\\*")|(?<=')[^']*?(?=\\*')|"""
+        r"""[^\s,;)}\]"']+(?:;\s*[\w.-]+=[^\s;,]*)*)""", re.IGNORECASE),
+    re.compile(
+        rf"""(?P<kept>(?<![\w-])(?:--[\w-]{{0,40}})?{_SECRET_WORD}(?: key)?\s+"""
+        r"""(?:(?:is|was|provided|supplied|given|value)\s*[:=]?\s*)?)(?:\\*(["'])(?:(?!\2).)*\2|"""
+        rf"""(?!{_ORDINARY}|[\w-]*[:=])[\w.+/=~!@#$%^&*-]{{3,}})""", re.IGNORECASE),
+    re.compile(rf"(?P<kept>\b(?:bearer|basic)\s+)(?!{_ORDINARY})[\w.~+/=-]+", re.IGNORECASE),
+    _SECRETS[-1][0],
+)
+
+
+def is_secret_name(name: str) -> bool:
+    """Whether a variable, header or flag says by its name that its value is a credential."""
+    return bool(_SECRET_NAME.search(name))
+
+
+def mask_secrets(text: str, mask: str = MASK) -> str:
+    """``text`` with every known shape of a credential hidden and nothing else."""
+    def hidden(match: re.Match[str]) -> str:
+        if _IN_ARN.search(match.string, max(0, match.start() - 200), match.start()):
+            return match[0]  # "arn:aws:secretsmanager:…:secret:name" names it, and is needed
+        return f"{match.groupdict().get('kept') or ''}{mask}"
+
+    text = redact(text, mask)
+    for pattern in _IN_WHOLE:
+        text = pattern.sub(hidden, text)
+    return text
+
+
+def without_values(text: str, values: Iterable[str], mask: str = MASK) -> str:
+    """``text`` without these values, as they are and as Python and JSON write them."""
+    forms = {form for value in values if value in text or not value.isprintable() or any(
+        c in value for c in "\"'\\") or not value.isascii()
+        for form in (value, repr(value)[1:-1], json.dumps(value)[1:-1])}
+    if not forms:
+        return text
+    found = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{found})(?!\w)", lambda m: mask, text)
+
+
+def whole_reason(
+    error: str | None, known: Iterable[str] = (), values: Iterable[str] = ()
+) -> str | None:
+    """``error`` with its credentials hidden, for whoever may act on it; None without one.
+    ``known`` as for :func:`short_reason`; ``values``: texts of the agent's settings that must
+    not be shown (``spec_values.texts_of``)."""
+    if not error:
+        return None
+    return mask_secrets(mask_text(without_values(error, values), known))
+
 
 # ── addresses ────────────────────────────────────────────────────────────────
 
@@ -144,12 +210,16 @@ def _hide(text: str) -> str:
     return re.sub(rf"{HIDDEN}(?:[\s:/@]*{HIDDEN})+", HIDDEN, text)
 
 
-def short_reason(error: str | None, known: Iterable[str] = ()) -> str | None:
+def short_reason(
+    error: str | None, known: Iterable[str] = (), values: Iterable[str] = ()
+) -> str | None:
     """``error`` as one short sentence without anything private; None without one.
     ``known``: addresses it may quote (``url_credentials.spec_addresses``), so that a
-    password which ends a URL in a text is found too."""
+    password which ends a URL in a text is found too. ``values`` as for
+    :func:`whole_reason`."""
     # hidden before anything is cut: half a URL has no "@" to find a password by
-    text = " ".join(redact(mask_text(error or "", known), HIDDEN).split())
+    text = without_values(error or "", values, HIDDEN)
+    text = " ".join(redact(mask_text(text, known), HIDDEN).split())
     if len(text) > _SCAN_CHARS:  # the cut may leave half a word, which no pattern knows
         text = text[:_SCAN_CHARS].rpartition(" ")[0] or HIDDEN
     if not text:

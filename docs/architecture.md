@@ -3312,6 +3312,49 @@ agent runs: who may deploy it can send the user name and password to another pat
 server, or change its code or a command so that it reads its own configuration. The REST tools of a running agent name only the host in their log, in their default
 description and in an error.
 
+### Who reads the values in a spec, and a whole error
+
+Everybody who sees an agent sees what it is made of. Two things are for who may **deploy** it: the
+values somebody typed into its settings, and the whole text of a failed deploy.
+
+`services/spec_view.Reader` decides, once per request, from the checks of
+`POST /api/agents/{id}/redeploy` itself (`route_policy.may_call`): `agents.deploy` in the
+request's project, and in a `prod` workspace an administrator only, since members do not deploy
+there. A system preset's are an administrator's. The creator does not matter: whoever may re-publish
+an agent they see could read its values by publishing other code. Without sign-in everybody is an
+administrator, so nothing changes. A caller that was not handed on (`Reader.NOBODY`) shows less.
+
+| | May deploy the agent | Anybody else who sees it |
+|---|---|---|
+| `env` | as stored | the names; `******` for a value, `""` stays `""` |
+| `tools[].config` | as stored | `headers` values, a URL's query string and every field whose name says it is a secret are `******` |
+| `mcp.stdio_wrapper.args` | as stored | the value of a flag that names a secret is `******` |
+| `error`, `stages[].detail`, job `error` and `events` | whole, credentials as `[redacted]` | one sentence (`error_summary`'s rule); no stack trace |
+| **Code** page, runtime output | as before | the values above, where the platform's code or the agent's output repeats them, are `[redacted]` |
+
+- **Hiding** is `core/spec_values.py` for a spec and `core/failure_reason.py` for a text:
+  `short_reason` is the sentence, `whole_reason` keeps every sentence, account, ARN and address and
+  hides what is a credential by its shape or by the name in front of it, and the values of the
+  agent's own variables and headers that are named like one. It is done when a row is read, so it
+  applies to rows that were stored before; nothing in the ledger changes.
+- **Every place** that shows a spec or such a failure asks the reader: the agent list and detail,
+  conversions, snapshots and their differences, jobs, endpoints, MCP server status, release bundle
+  exports and resolutions, promotions, canaries, experiments, system presets, the assistant's
+  `agent_error` and project isolation. `tests/test_spec_values_access.py` asks every `GET` route as
+  people of different roles.
+- **Promotions:** who holds `promotion.approve` runs releases, so also reads the whole error of one,
+  without the values. A promotion's difference shows nobody a value.
+- **The placeholder is never stored.** A create or a redeploy that carries `******` where the stored
+  spec has something else is `422 agent.hidden_values`. It is not replaced by the stored value: who
+  may save reads the values, so a page opened before the permission was granted is opened again.
+  Rollback, conversion, inbound-auth switches, canaries and release bundles start from the stored
+  spec on the server, so they keep every value whoever asks for them.
+- `details_hidden: true` in an answer says that it was cut short; the console then says whom to ask.
+
+Source code, the system prompt and the files of a member's own upload are shown to everybody who
+sees the agent: a credential does not belong there. Keep one in a Connection
+([identity.md](identity.md)).
+
 ### Spec snapshots and rollback
 
 `Agent.spec` is overwritten on every publish, so on its own the ledger cannot say what an

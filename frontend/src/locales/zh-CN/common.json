@@ -2412,6 +2412,7 @@
     "agent.not_studio": "只有用 Strands Studio 画布创建的智能体才能这样重新部署。",
     "agent.stored_spec_invalid": "这个智能体保存的设置不符合现在的校验规则。管理员可以用 scripts/migrate_pin_requirements.py 锁定它的依赖版本。",
     "agent.studio_no_code": "这个 Studio 智能体没有保存代码，不能再次发布。",
+    "agent.hidden_values": "收到的是 ******，它只是代替你看不到的值显示的，不能保存。请重新打开页面再编辑，或填入真实的值。",
     "agent.studio_key_masked": "收到的是 ****** 这样的占位符，不是密钥。请填写真实的密钥；留空则保留已保存的密钥。",
     "agent.studio_model_invalid": "请填写准确的 Bedrock 模型 ID 或 ARN，用逗号分隔。不接受模型名称和通配符。",
     "agent.studio_models_unresolved": "无法从代码中读出这个 Studio 智能体调用的全部模型。请在它的设置页填写后重新部署。",
@@ -18818,6 +18819,10 @@
     "models.open": "去模型设置",
     "network.open": "去网络配置档",
     "storage.open": "去存储目录"
+  },
+  "detailsHidden": {
+    "error": "这里只显示简短原因。完整报错请联系有部署权限的人查看。",
+    "values": "环境变量和请求头的值不显示。需要时请联系有部署权限的人查看。"
   },
   "delegation": {
     "label": "委派给其他 Agent",

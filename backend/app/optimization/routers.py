@@ -5,10 +5,10 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.assistant import purge as assistant_purge
-from app.core import billing_policy, url_credentials
+from app.core import billing_policy
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import current_project, project_context
@@ -22,13 +22,20 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import agent_access, creators, visibility
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.system_agents import service as system_agents
 
 router = APIRouter(prefix="/api/experiments", tags=["experiments"])
 
 
-def _out(exp: Experiment) -> dict[str, Any]:
+def _out(
+    exp: Experiment, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
+    # its promotion deploys the agent, so an error may quote what is set in the spec
+    db = object_session(exp)
+    agent = db.get(Agent, exp.agent_id) if db is not None and exp.agent_id else None
+    shown = reader.of_spec(agent.spec if agent is not None else None)
     status = service.experiment_status(exp)
     return {
         "id": exp.id,
@@ -38,10 +45,11 @@ def _out(exp: Experiment) -> dict[str, Any]:
         "status": status,
         "stage": exp.stage,
         "stages": STAGES,
-        "artifacts": url_credentials.mask_value(url_credentials.mask_specs(exp.artifacts)),
+        "artifacts": shown.document(exp.artifacts),
+        "details_hidden": shown.details_hidden,
         "running_action": exp.running_action,
         "progress": exp.progress,
-        "error": url_credentials.mask_text(exp.error or "") or None,
+        "error": shown.step_failure(exp.error),
         "created_at": exp.created_at.isoformat() if exp.created_at else None,
         **creators.fields(exp),
     }
@@ -52,6 +60,7 @@ def list_experiments(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     rows = (
         db.query(Experiment)
@@ -61,7 +70,7 @@ def list_experiments(
         .limit(20)
         .all()
     )
-    return {"experiments": [_out(e) for e in rows]}
+    return {"experiments": [_out(e, reader) for e in rows]}
 
 
 def _experiment_in(
@@ -139,8 +148,9 @@ def get_experiment(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _out(_experiment_in(db, ws, exp_id, viewer=viewer))
+    return _out(_experiment_in(db, ws, exp_id, viewer=viewer), reader)
 
 
 class ExperimentCreate(BaseModel):
@@ -159,6 +169,7 @@ def create_experiment(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     # experiments share one gateway (EXP_GATEWAY_NAME) and the AB service
     # allows a single active test per gateway — a concurrent loop would fail
@@ -200,7 +211,7 @@ def create_experiment(
             status_code=409,
         )
     exp = service.start_experiment(agent, ws.context, creator=Creator.of_request(request))
-    return _out(exp)
+    return _out(exp, reader)
 
 
 class ActionRequest(BaseModel):
@@ -282,6 +293,7 @@ def experiment_action(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     exp = _experiment_in(db, ws, exp_id, viewer=viewer)
     if req.action not in AGENT_FREE_ACTIONS:
@@ -424,4 +436,4 @@ def experiment_action(
         response.status_code = 202
     db.expire_all()  # the action thread/service wrote via its own session
     exp = db.get(Experiment, exp_id)
-    return {"experiment": _out(exp)}
+    return {"experiment": _out(exp, reader)}

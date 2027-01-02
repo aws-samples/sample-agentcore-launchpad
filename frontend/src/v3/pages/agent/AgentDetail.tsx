@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { isImported, useAgentActions } from "../../../lib/agent-admin/actions";
 import { useAgentDetail } from "../../../lib/agent-admin/deploy";
 import { useAgentPermissions } from "../../../lib/agent-admin/permissions";
@@ -130,6 +131,7 @@ export function AgentDetail({ id }: { id: string }) {
         </Notice>
       )}
       {perms.locked && <Notice s="wait">{perms.lockTitle}</Notice>}
+      {a.status === "failed" && a.error && a.details_hidden && tab !== "deploy" && <Notice><DetailsHiddenNote of={a} /></Notice>}
       <div className="v3-agent-status">
         <Chip s={agentSignal(a)}>{t(`v3.agents.filter.${agentSignal(a)}`)}</Chip>
         <span className="v3-hint">{t("v3.ux.runtimeStatus")}</span>

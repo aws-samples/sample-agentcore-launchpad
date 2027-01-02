@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiErrorDetail } from "../../../components/ApiErrorDetail";
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { showValue, useSnapshotDiff, useSnapshots } from "../../../lib/agent-admin/snapshots";
 import type { SpecChange } from "../../../lib/api";
 import { ago } from "../../format";
@@ -51,7 +52,10 @@ function DiffDialog({ agentId, pair, onClose }: { agentId: string; pair: [number
         ) : data && data.changes.length === 0 ? (
           <span className="v3-hint">{t("v3.agent.snapshots.noChanges")}</span>
         ) : (
-          data?.changes.map((c) => <ChangeRow key={c.field} change={c} />)
+          <>
+            {data?.changes.map((c) => <ChangeRow key={c.field} change={c} />)}
+            <DetailsHiddenNote of={data} about="values" />
+          </>
         )}
       </div>
     </Dialog>

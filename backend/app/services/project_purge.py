@@ -53,12 +53,14 @@ from app.core import url_credentials
 from app.core.config import DATA_DIR
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import project_context
 from app.models.ledger import Agent, AuditEvent, Job, ReleaseBundle
 from app.models.platform_settings import PlatformSetting
 from app.models.projects import Project, ProjectMember, ProjectRole, ProjectWorkspace
 from app.services import access, release_export, studio_agents
 from app.services.audit import record_audit_event, record_structure_event
+from app.services.spec_view import Reader
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +175,7 @@ def _row_dict(table: Any, row: Any) -> dict[str, Any]:
         c: studio_agents.hide_keys_deep(
             url_credentials.mask_value(url_credentials.mask_specs(getattr(row, c))))
         for c in table.c.keys() if not _SECRET_COLUMN.search(c)
-    }
+    } | ({"error": whole_reason(row.error)} if "error" in table.c else {})
 
 
 def _jsonl(rows: list[dict[str, Any]]) -> str:
@@ -260,7 +262,8 @@ def build_export(db: Session, identity: Any, row: Project) -> dict[str, Any]:
             ReleaseBundle.project_id == row.id,
         ).order_by(ReleaseBundle.created_at, ReleaseBundle.id)):
             name = _file_name(bundle.agent_name, (bundle.digest or "")[:12], bundle.id)
-            files[f"release-bundles/{name}.release.yaml"] = release_export.export_yaml(bundle)
+            files[f"release-bundles/{name}.release.yaml"] = release_export.export_yaml(
+                bundle, Reader(deploys=True, is_admin=True))  # an administrator's export
     audit = audit_rows(db, row.id)
     counts["audit_events"] = len(audit)
     files["audit.csv"] = _audit_csv(audit)

@@ -2,6 +2,7 @@ import { Cpu, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { api, errorMessage, type SystemPresetInfo, type SystemPresetInstallInput } from "../../../lib/api";
 import { architectReplayBudget, budgetCapped, type ReplayBudget } from "../../../lib/api/assistant-budget";
 import { useModelCatalog } from "../../../lib/model-catalog";
@@ -181,7 +182,7 @@ export function ArchitectModelPanel({ workspaceId }: { workspaceId: string }) {
         <Stat
           label={t("v3.assistant.model.status")}
           value={<Chip s={deploying ? "wait" : preset.status === "active" ? "ok" : preset.status === "failed" ? "act" : undefined}>{t(`create.system.status.${preset.status}`)}</Chip>}
-          foot={preset.status === "failed" ? preset.error ?? undefined : undefined}
+          foot={preset.status === "failed" && preset.error ? <>{preset.error}<DetailsHiddenNote of={preset} /></> : undefined}
         />
         <BudgetStat budget={budget.data} />
       </div>

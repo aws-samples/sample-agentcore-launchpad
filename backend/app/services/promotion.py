@@ -29,7 +29,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core import url_credentials
+from app.core import spec_values, url_credentials
 from app.core.actor import same_actor, user_id_for
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import project_context
@@ -41,6 +41,7 @@ from app.models.ledger import (
     SpecSnapshot,
     Workspace,
 )
+from app.services.spec_view import Shown
 
 # A promotion's lifecycle. Only `pending` is mutable by review; execution states are
 # written by the executor (P3).
@@ -563,7 +564,9 @@ def spec_diff(before: dict[str, Any] | None, after: dict[str, Any]) -> list[dict
     def shown(key: str, value: Any) -> str:
         if key in REDACTED_DIFF_FIELDS and value not in (None, {}, [], ""):
             return REDACTED
-        return show(url_credentials.mask_change(key, value))
+        # a request header is where a credential ends up too: the target's reader and
+        # the source's are not the same, so nobody reads one here
+        return show(spec_values.hide_change(key, url_credentials.mask_change(key, value)))
 
     keys = sorted(set(before or {}) | set(after or {}))
     rows = []
@@ -586,9 +589,10 @@ def spec_diff(before: dict[str, Any] | None, after: dict[str, Any]) -> list[dict
 
 
 def promotion_out(
-    promotion: Promotion, bundle: ReleaseBundle | None = None
+    promotion: Promotion, bundle: ReleaseBundle | None, shown: Shown
 ) -> dict[str, Any]:
-    known = url_credentials.spec_addresses(bundle.spec if bundle is not None else None)
+    """``shown``: how much of a failed release the caller reads, made from the bundle's
+    spec (``routers/promotions._shown``)."""
     return {
         "id": promotion.id,
         "bundle_id": promotion.bundle_id,
@@ -604,10 +608,11 @@ def promotion_out(
         "reviewed_at": promotion.reviewed_at.isoformat() if promotion.reviewed_at else None,
         "gates": promotion.gates or {},
         "job_id": promotion.job_id,
-        "error": url_credentials.mask_text(promotion.error or "", known) or None,
+        "error": shown.failure(promotion.error),
+        "details_hidden": not shown.whole,
         # T27: execution progress (one entry per stage), what a rollback would restore,
         # and which stage a failed run stopped at
-        "stages": url_credentials.mask_value(promotion.stages or [], known),
+        "stages": shown.stages(promotion.stages),
         "previous_bundle_id": promotion.previous_bundle_id,
         "started_at": promotion.started_at.isoformat() if promotion.started_at else None,
         "finished_at": promotion.finished_at.isoformat() if promotion.finished_at else None,

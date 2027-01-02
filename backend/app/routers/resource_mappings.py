@@ -15,17 +15,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core import url_credentials
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import current_project, project_context
 from app.models.ledger import ManagedMemory, ReleaseBundle
 from app.routers.auth import Identity, current_identity
 from app.routers.workspaces import WorkspaceScope, authorized_workspace, require_workspace
-from app.services import access, agent_access, skill_paths, studio_agents
+from app.services import access, agent_access, skill_paths
 from app.services import promotion as promotion_service
 from app.services import resource_mapping as mapping_service
 from app.services.audit import record_audit_event
+from app.services.spec_view import Reader, require_reader
 from app.services.workspace import context_for_workspace
 
 router = APIRouter(prefix="/api", tags=["resource-mappings"])
@@ -165,6 +165,7 @@ def bundle_resolution(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """What promoting this bundle into `target_workspace_id` would rewrite, and what is
     still unmapped. Read-only; the rewritten spec is returned for review, never applied."""
@@ -184,10 +185,12 @@ def bundle_resolution(
         source_resources=ws.row.resources,
         target_resources=target.resources,
     )
+    shown = reader.of_spec(resolution.spec)
     return {
         "target_workspace_id": target.id,
         "complete": resolution.complete,
         "resolved": resolution.resolved,
         "unmapped": resolution.unmapped,
-        "spec": studio_agents.hide_keys(url_credentials.mask_spec(resolution.spec)),
+        "spec": shown.spec_out(),
+        "details_hidden": shown.details_hidden,
     }

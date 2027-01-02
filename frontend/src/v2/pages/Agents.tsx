@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../../auth/auth-context";
 import { useWorkspace } from "../../workspace/workspace-context";
+import { DetailsHiddenNote } from "../../components/DetailsHiddenNote";
 import { methodLabel } from "../../components/methodChipMeta";
 import {
   type AgentInfo,
@@ -466,7 +467,7 @@ function DeployProgress({
             </div>
           ))}
         </div>
-        {job?.error && <Alert tone="error">{job.error}</Alert>}
+        {job?.error && <Alert tone="error">{job.error}<DetailsHiddenNote of={job} /></Alert>}
         <h3 className="v2-sub-title">{t("v2.agents.logTitle")}</h3>
         <pre className="v2-pre" data-testid="v2-agent-log">
           {job?.events.length
@@ -645,7 +646,7 @@ function AgentDetail({ id }: { id: string }) {
           </>
         }
       />
-      {agent.status === "failed" && agent.error && <Alert tone="error">{agent.error}</Alert>}
+      {agent.status === "failed" && agent.error && <Alert tone="error">{agent.error}<DetailsHiddenNote of={agent} /></Alert>}
       {agent.system && (
         <Alert>
           {t("v2.agents.systemNote", { label: agent.system.label, version: agent.system.skill_version ?? "—" })}

@@ -37,6 +37,7 @@ from app.routers.auth import Identity, require_identity, require_permission, res
 from app.routers.auth import enabled as auth_enabled
 from app.routers.workspaces import WorkspaceScope, _authorize, require_workspace
 from app.services.chat import sse_encode
+from app.services.spec_view import Reader, require_reader
 
 router = APIRouter(prefix="/api/assistant/architect", tags=["assistant"])
 
@@ -241,12 +242,14 @@ def create_conversation(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Opens a conversation and snapshots the workspace catalog (registry, gateway,
     S3 skill content and KB reads). Refused (409 ``assistant.unavailable``) while
     the preset is not active."""
     row = service.create_conversation(db, ws.row, ws.context, _caller(request), req.title)
-    return service.conversation_detail(db, row)
+    return service.conversation_detail(
+        db, row, reader=reader)
 
 
 @router.get("/conversations/{conversation_id}")
@@ -255,10 +258,12 @@ def get_conversation(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     identity = _caller(request)
     row = service.viewable_conversation(db, ws.id, identity, conversation_id)
-    return service.conversation_detail(db, row, viewer=principal_of(identity))
+    return service.conversation_detail(
+        db, row, viewer=principal_of(identity), reader=reader)
 
 
 class ShareRequest(BaseModel):
@@ -287,12 +292,14 @@ def refresh_catalog(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     principal = principal_of(_caller(request))
     row = service.accessible_conversation(db, ws.id, principal, conversation_id)
     catalog = service.refresh_catalog(db, row, ws.context)
     return {"catalog": service.shown_catalog(catalog),
-            "conversation": service.conversation_detail(db, row, viewer=principal)}
+            "conversation": service.conversation_detail(
+        db, row, viewer=principal, reader=reader)}
 
 
 @router.post("/conversations/{conversation_id}/turns")
@@ -373,24 +380,28 @@ def regenerate_digest(
 def update_preparation(
     conversation_id: str, req: preparation.SelectionRequest, request: Request,
     db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     identity = _caller(request)
     row = service.accessible_conversation(db, ws.id, principal_of(identity), conversation_id)
     row = preparation.save_selection(db, row, ws.context, identity, req)
-    return service.conversation_detail(db, row, viewer=principal_of(identity))
+    return service.conversation_detail(
+        db, row, viewer=principal_of(identity), reader=reader)
 
 
 @router.post("/conversations/{conversation_id}/preparation/skills")
 def import_preparation_skills(
     conversation_id: str, req: preparation.ImportRequest, request: Request,
     db: Session = Depends(get_db), ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     identity = _caller(request)
     row = service.accessible_conversation(db, ws.id, principal_of(identity), conversation_id)
     row, results = preparation.import_skills(
         db, row, ws.context, identity, req, recheck=_recheck_factory(request, ws),
     )
-    return {"conversation": service.conversation_detail(db, row, viewer=principal_of(identity)),
+    return {"conversation": service.conversation_detail(
+        db, row, viewer=principal_of(identity), reader=reader),
             "results": results}
 
 
@@ -401,6 +412,7 @@ def edit_proposal(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """A member edit creates a NEW revision (draft or invalid) that needs its own
     approval; an approved revision is never mutated. 413 above the byte cap."""
@@ -413,7 +425,7 @@ def edit_proposal(
         )
     row = service.accessible_conversation(db, ws.id, principal_of(identity), conversation_id)
     revision = service.edit_proposal(db, row, req.content, identity)
-    return {"proposal": service.proposal_out(db, revision)}
+    return {"proposal": service.proposal_out(db, revision, reader)}
 
 
 @router.post("/conversations/{conversation_id}/proposal/reject")
@@ -423,11 +435,12 @@ def reject_proposal(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     identity = _caller(request)
     row = service.accessible_conversation(db, ws.id, principal_of(identity), conversation_id)
     revision = service.reject_proposal(db, row, req.revision, identity)
-    return {"proposal": service.proposal_out(db, revision)}
+    return {"proposal": service.proposal_out(db, revision, reader)}
 
 
 @router.post("/conversations/{conversation_id}/proposal/approve")
@@ -437,6 +450,7 @@ def approve_proposal(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> Any:
     """The ONLY executor. Names an exact revision + content hash; on success one
     regular agent/deployment/job exists and the normal pipeline runs. Repeated and
@@ -471,8 +485,8 @@ def approve_proposal(
     return JSONResponse(
         status_code=202 if outcome.started else 200,
         content={
-            "proposal": service.proposal_out(db, outcome.proposal),
-            "agent": _agent_out(outcome.agent),
+            "proposal": service.proposal_out(db, outcome.proposal, reader),
+            "agent": _agent_out(outcome.agent, reader=reader),
             "job_id": outcome.job_id,
             "deployment_id": outcome.deployment_id,
             "started": outcome.started,

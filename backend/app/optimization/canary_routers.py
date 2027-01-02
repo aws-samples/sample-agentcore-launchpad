@@ -33,13 +33,18 @@ from app.services import (
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
 from app.services.harness_convert import graft_config_bundle
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.system_agents import service as system_agents
 
 router = APIRouter(prefix="/api/runtime-canaries", tags=["runtime-canaries"])
 
 
-def _out(row: RuntimeCanary) -> dict[str, Any]:
+def _out(
+    row: RuntimeCanary, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
+    # a canary's artifacts hold the candidate's whole spec
+    shown = reader.of_spec((row.artifacts or {}).get("edited_spec"))
     return {
         "id": row.id,
         "name": row.name,
@@ -51,12 +56,11 @@ def _out(row: RuntimeCanary) -> dict[str, Any]:
         "status": row.status,
         "stage": row.stage,
         "stages": RUNTIME_CANARY_STAGES,
-        # a canary's holds the candidate's whole spec
-        "artifacts": studio_agents.hide_keys_deep(
-            url_credentials.mask_value(url_credentials.mask_specs(row.artifacts))),
+        "artifacts": shown.document(row.artifacts),
+        "details_hidden": shown.details_hidden,
         "running_action": row.running_action,
         "progress": row.progress,
-        "error": url_credentials.mask_text(row.error or "") or None,
+        "error": shown.step_failure(row.error),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         # may `complete` run from the current 50/50 stage? (derived, ledger-only)
         "early_complete_allowed": canary_service.early_complete_allowed(row),
@@ -69,6 +73,7 @@ def list_runtime_canaries(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     rows = (
         db.query(RuntimeCanary)
@@ -78,7 +83,7 @@ def list_runtime_canaries(
         .limit(20)
         .all()
     )
-    return {"canaries": [_out(row) for row in rows]}
+    return {"canaries": [_out(row, reader) for row in rows]}
 
 
 def _canary_in(
@@ -101,8 +106,9 @@ def get_runtime_canary(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _out(_canary_in(db, ws, canary_id, viewer=viewer))
+    return _out(_canary_in(db, ws, canary_id, viewer=viewer), reader)
 
 
 class CandidateEdit(BaseModel):
@@ -305,6 +311,7 @@ def create_runtime_canary(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     creator = Creator.of_request(request)
     agent = _eligible_agent(db, ws, req.agent_id, viewer)
@@ -329,7 +336,7 @@ def create_runtime_canary(
             primary_evaluator=primary,
             creator=creator,
         )
-        return _out(row)
+        return _out(row, reader)
     candidate = req.candidate
     if candidate is None:
         raise AppError(
@@ -383,7 +390,7 @@ def create_runtime_canary(
         start_stage=req.start_stage, online_evaluators=evaluators, primary_evaluator=primary,
         creator=creator,
     )
-    return _out(row)
+    return _out(row, reader)
 
 
 class RuntimeCanaryAction(BaseModel):
@@ -407,6 +414,7 @@ def runtime_canary_action(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     row = _canary_in(db, ws, canary_id, viewer=viewer)
     if req.action not in AGENT_FREE_ACTIONS:
@@ -500,4 +508,4 @@ def runtime_canary_action(
     response.status_code = 202
     db.expire_all()
     row = db.get(RuntimeCanary, canary_id)
-    return {"canary": _out(row)}
+    return {"canary": _out(row, reader)}

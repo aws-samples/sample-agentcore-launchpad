@@ -5,6 +5,7 @@ import json
 import logging
 import tempfile
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
@@ -18,11 +19,11 @@ from starlette.datastructures import UploadFile
 from app.assistant import purge as assistant_purge
 from app.assistant.principal import principal_of
 from app.assistant.sessions import PrivateSessions
-from app.core import url_credentials
+from app.core import spec_values, url_credentials
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
-from app.core.failure_reason import short_reason
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context, visible_in_current_project
 from app.deployer import byoc as byoc_method
 from app.deployer import container as container_method
@@ -99,6 +100,7 @@ from app.services.runtime_discovery import (
     scan_harnesses,
     scan_runtimes,
 )
+from app.services.spec_view import Reader, Shown, require_reader
 from app.services.suggestions import suggested_questions
 from app.services.sync_deadline import call_within, ensure_session_id
 from app.services.visibility import Viewer, require_viewer
@@ -120,9 +122,12 @@ STUDIO_ALTERNATIVES = ("zip_runtime", "byoc", "harness")
 BYOC_PYTHON_VERSIONS = set(get_args(ByocPythonVersion))
 
 
-def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, Any]:
+def _agent_out(
+    agent: Agent, deployment: Deployment | None = None, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
     from app.optimization.service import canary_capability, experiment_capability
 
+    shown = reader.of(agent)
     out = {
         "id": agent.id,
         "name": agent.name,
@@ -137,12 +142,13 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         "owner": agent.owner,
         # the creating principal (NULL for discovered / preset / legacy rows)
         **creators.fields(agent),
-        # an error stored before errors were masked may quote an address
-        "error": url_credentials.mask_text(
-            agent.error or "", url_credentials.spec_addresses(agent.spec)) or None,
-        # the same in one sentence, for a list (core/failure_reason)
-        "error_summary": short_reason(agent.error, url_credentials.spec_addresses(agent.spec)),
-        "spec": studio_agents.hide_keys(url_credentials.mask_spec(agent.spec)),
+        # whole for who may deploy the agent, one sentence for anybody else
+        "error": shown.failure(agent.error),
+        # one sentence for everybody, for a list (core/failure_reason)
+        "error_summary": shown.summary(agent.error),
+        "spec": shown.spec_out(),
+        # the caller reads neither the values in `spec` nor whole errors (services/spec_view)
+        "details_hidden": shown.details_hidden,
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.
         "system": system_agents.system_projection(agent),
@@ -162,7 +168,7 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
     }
     if deployment is not None:
-        out["deployment"] = _deployment_out(deployment)
+        out["deployment"] = _deployment_out(deployment, shown)
     return out
 
 
@@ -180,13 +186,13 @@ def _serving_memory(agent: Agent) -> dict[str, bool] | None:
             "long_term": bool(memory.get("long_term"))}
 
 
-def _deployment_out(dep: Deployment) -> dict[str, Any]:
+def _deployment_out(dep: Deployment, shown: Shown) -> dict[str, Any]:
     return {
         "id": dep.id,
         "agent_id": dep.agent_id,
         "job_id": dep.job_id,
         "status": dep.status,
-        "stages": url_credentials.mask_value(dep.stages),
+        "stages": shown.stages(dep.stages),
         "started_at": dep.started_at.isoformat() if dep.started_at else None,
         "ended_at": dep.ended_at.isoformat() if dep.ended_at else None,
     }
@@ -495,9 +501,11 @@ def create_agent(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     return start_create(
         db, ws, spec, request=request, creator=Creator.of_request(request), viewer=viewer,
+        reader=reader,
     )
 
 
@@ -517,7 +525,7 @@ def _refuse_studio_create(spec: AgentSpec) -> None:
 
 def start_create(
     db: Session, ws: WorkspaceScope, spec: AgentSpec, *, request: Request,
-    creator: Creator | None, viewer: Viewer = Viewer.ALL,
+    creator: Creator | None, viewer: Viewer = Viewer.ALL, reader: Reader = Reader.NOBODY,
 ) -> dict[str, Any]:
     """The create guards + a deploy job for a new agent stamped with ``creator`` —
     shared by ``POST /api/agents`` and the coding agent's deploy handoff
@@ -527,6 +535,7 @@ def start_create(
     or X-Project) and the caller's identity. ``viewer`` decides which KB / memory
     pins the caller may use and whether a name holder's id is disclosed."""
     _refuse_studio_create(spec)
+    spec_values.refuse_hidden(spec.model_dump())
     # the business project the agent is filed under (body project_id or X-Project),
     # validated before anything else — it becomes the request's project from here on
     project_id = agent_project.resolve_agent_project(
@@ -614,7 +623,8 @@ def start_create(
     agent_names.claim_agent_name(db, ws.id, spec.name, agent.id, viewer=viewer)
     deployment, job = create_deployment(db, agent)
     start_deploy_async(job.id)
-    return {"agent": _agent_out(agent), "job_id": job.id, "deployment_id": deployment.id}
+    return {"agent": _agent_out(agent, reader=reader), "job_id": job.id,
+            "deployment_id": deployment.id}
 
 
 @router.get("/agents")
@@ -622,6 +632,7 @@ def list_agents(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agents = (
         db.query(Agent)
@@ -635,7 +646,7 @@ def list_agents(
     )
     out = []
     for a in agents:
-        row = _agent_out(a, _latest_deployment(db, a.id))
+        row = _agent_out(a, _latest_deployment(db, a.id), reader)
         # each (re)publish is one Deployment row — the count is the revision no.
         row["revision"] = (
             db.query(Deployment).filter(Deployment.agent_id == a.id).count()
@@ -910,6 +921,7 @@ def get_agent(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
@@ -923,10 +935,13 @@ def get_agent(
         .order_by(Deployment.started_at.desc())
         .all()
     )
-    out = _agent_out(agent)
-    out["deployments"] = [_deployment_out(d) for d in deployments]
+    out = _agent_out(agent, reader=reader)
+    shown = reader.of(agent)
+    out["deployments"] = [_deployment_out(d, shown) for d in deployments]
     if agent.method == studio_agents.METHOD:
-        out["studio"] = studio_agents.publish_view(agent.spec or {})
+        # a model the code reads from a variable is quoted in it
+        out["studio"] = studio_agents.publish_view(
+            (agent.spec if shown.values else spec_values.hide_values(agent.spec)) or {})
     return out
 
 
@@ -953,6 +968,7 @@ def list_agent_conversions(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """The runtime twins converted from this agent, newest first.
 
@@ -985,7 +1001,7 @@ def list_agent_conversions(
             "method": source.method,
             "status": source.status,
         },
-        "conversions": [_agent_out(a, _latest_deployment(db, a.id)) for a in twins],
+        "conversions": [_agent_out(a, _latest_deployment(db, a.id), reader) for a in twins],
     }
 
 
@@ -995,6 +1011,7 @@ def get_agent_versions(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Read-only AWS versions + endpoints of the agent's Runtime or Harness.
 
@@ -1005,7 +1022,10 @@ def get_agent_versions(
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
         raise NotFoundError("agent.not_found", "agent not found")
-    return list_agent_versions(control_client(ws.context), agent)
+    found = list_agent_versions(control_client(ws.context), agent)
+    shown = reader.of(agent)
+    return {**found, "endpoints": [
+        {**e, "failure_reason": shown.failure(e["failure_reason"])} for e in found["endpoints"]]}
 
 
 @router.get("/agents/{agent_id}/prompt-drift")
@@ -1040,6 +1060,7 @@ def adopt_agent_prompt(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Adopt the prompt changed in the AWS console: write it into the ledger spec and
     re-publish (the redeploy path, its guards and gate), so the page, the snapshots
@@ -1054,6 +1075,7 @@ def adopt_agent_prompt(
     result = republish_agent(
         db, agent, spec, ws, actor=require_identity(request).username,
         note=f"prompt adopted from AWS version {current['aws_version']}", viewer=viewer,
+        reader=reader,
     )
     return {**result, "adopted_from_version": current["aws_version"]}
 
@@ -1064,6 +1086,7 @@ def get_agent_mcp(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """An MCP server's Gateway wiring read back live: target status and the tools
     agents see through the Gateway (``<target>___<tool>``)."""
@@ -1074,7 +1097,7 @@ def get_agent_mcp(
         raise AppError(
             "agent.not_mcp_server", "this agent is not an MCP server", status_code=409
         )
-    return mcp_servers.server_status(ws.context, agent)
+    return reader.of(agent).document(mcp_servers.server_status(ws.context, agent))
 
 
 @router.get("/agents/{agent_id}/source")
@@ -1084,6 +1107,7 @@ def get_agent_source(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Read-only CODE view: the code AWS runs (or a Harness's configuration).
 
@@ -1101,6 +1125,7 @@ def get_agent_source(
         agent,
         path=path,
         deployment_status=latest.status if latest else None,
+        shown=reader.of(agent),
     )
 
 
@@ -1154,6 +1179,7 @@ def get_agent_runtime_logs(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Read-only stdout/stderr of the agent's Runtime (FilterLogEvents on the log
     group derived from the row, oldest first). Another principal's private
@@ -1171,6 +1197,7 @@ def get_agent_runtime_logs(
         include_otel=include_otel, next_token=next_token, limit=limit,
         visible=private.visible,
         hide_unattributed=runtime_logs.may_host_private_sessions(db, agent),
+        shown=reader.of(agent),
     )
 
 
@@ -1182,6 +1209,7 @@ def redeploy_agent(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Re-publish an agent in place with an edited spec.
 
@@ -1201,8 +1229,11 @@ def redeploy_agent(
     # before any step that re-validates the spec: only the raw request body can say
     # whether `env` was stated
     spec = _keep_converted_env(spec, agent.spec or {})
+    system_agents.refuse_system_mutation(agent, "redeploy")
+    if agent.method != studio_agents.METHOD:  # its provider keys have their own answer
+        spec_values.refuse_hidden(spec.model_dump(), agent.spec or {})
     spec = _with_hidden_credentials(ws, viewer, spec, agent.spec)
-    return _redeploy_spec(db, ws, request, viewer, agent, spec)
+    return _redeploy_spec(db, ws, request, viewer, agent, spec, reader)
 
 
 ProviderKey = Annotated[
@@ -1240,6 +1271,7 @@ def redeploy_studio_agent(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Re-publish a Studio agent's stored code, unchanged.
 
@@ -1281,12 +1313,12 @@ def redeploy_studio_agent(
             ))},
             status_code=422,
         ) from exc
-    return _redeploy_spec(db, ws, request, viewer, agent, spec)
+    return _redeploy_spec(db, ws, request, viewer, agent, spec, reader)
 
 
 def _redeploy_spec(
     db: Session, ws: WorkspaceScope, request: Request, viewer: Viewer, agent: Agent,
-    spec: AgentSpec,
+    spec: AgentSpec, reader: Reader,
 ) -> dict[str, Any]:
     """The checks a request's spec passes on its way to `republish_agent`."""
     spec = _stored_network(db, ws, request, spec)
@@ -1297,7 +1329,8 @@ def _redeploy_spec(
     spec = _stored_storage(db, ws, request, spec, previous_spec=agent.spec or {},
                            agent=agent)
     return republish_agent(
-        db, agent, spec, ws, actor=require_identity(request).username, viewer=viewer
+        db, agent, spec, ws, actor=require_identity(request).username, viewer=viewer,
+        reader=reader,
     )
 
 
@@ -1337,6 +1370,7 @@ def republish_agent(
     note: str | None = None,
     viewer: Viewer = Viewer.ALL,
     allow_extraction: bool = False,
+    reader: Reader = Reader.NOBODY,
 ) -> dict[str, Any]:
     """The one in-place re-publish: every guard, then an "update"-mode deploy job.
 
@@ -1346,7 +1380,8 @@ def republish_agent(
     snapshot the publish writes. ``viewer`` only decides which *newly added* KB /
     memory pins the caller may use; the caller has already checked the agent itself
     is visible. ``allow_extraction`` (a rollback) keeps a pinned memory that extracts
-    long-term records although the spec has them off."""
+    long-term records although the spec has them off. ``reader``: what the answer shows of
+    the agent."""
     _refuse_redeploy(agent)
     if spec.name != agent.name or spec.method != agent.method:
         raise AppError(
@@ -1384,7 +1419,7 @@ def republish_agent(
             )
 
     return _start_redeploy(db, ws, agent, spec, actor=actor, note=note, viewer=viewer,
-                           allow_extraction=allow_extraction)
+                           allow_extraction=allow_extraction, reader=reader)
 
 
 def _server_owned_mcp(spec: AgentSpec, stored: dict[str, Any] | None) -> AgentSpec:
@@ -1438,6 +1473,7 @@ def _start_redeploy(
     note: str | None = None,
     viewer: Viewer = Viewer.ALL,
     allow_extraction: bool = False,
+    reader: Reader = Reader.NOBODY,
 ) -> dict[str, Any]:
     if (
         "long_term" not in spec.memory.model_fields_set and spec.memory.short_term
@@ -1452,6 +1488,7 @@ def _start_redeploy(
     studio_agents.require_publishable(spec)
     spec = studio_agents.drop_replaced_node_keys(spec, agent.spec or {})
     studio_agents.refuse_masked_keys(spec)
+    spec_values.refuse_hidden(spec.model_dump(), agent.spec or {})
     spec = AgentSpec.model_validate(carry_runtime_config(spec.model_dump(), agent.spec or {}))
     # the CPU architecture is fixed at create (AWS cannot change it; never recreated)
     cpu_architecture_gate(context_for_workspace(agent.workspace_id), spec,
@@ -1504,7 +1541,8 @@ def _start_redeploy(
         payload_extra=network_extras or None, keep_memory=allow_extraction,
     )
     start_deploy_async(job.id)
-    return {"agent": _agent_out(agent), "job_id": job.id, "deployment_id": deployment.id}
+    return {"agent": _agent_out(agent, reader=reader), "job_id": job.id,
+            "deployment_id": deployment.id}
 
 
 @router.get("/agents/{agent_id}/snapshots")
@@ -1520,7 +1558,7 @@ def list_agent_snapshots(
         raise NotFoundError("agent.not_found", "agent not found")
     return {
         "snapshots": [
-            snapshots.snapshot_out(snap, with_spec=False)
+            snapshots.snapshot_out(snap)
             for snap in snapshots.list_snapshots(db, agent.id)
         ]
     }
@@ -1534,6 +1572,7 @@ def diff_agent_snapshots(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Field-level, human-readable difference between two snapshots' specs."""
     agent = _agent_in(db, ws, agent_id, viewer)
@@ -1541,11 +1580,13 @@ def diff_agent_snapshots(
         raise NotFoundError("agent.not_found", "agent not found")
     before = snapshots.get_snapshot(db, agent.id, from_seq)
     after = snapshots.get_snapshot(db, agent.id, to_seq)
+    shown = reader.of(agent)
     return {
-        "from": snapshots.snapshot_out(before, with_spec=False),
-        "to": snapshots.snapshot_out(after, with_spec=False),
-        "changes": studio_agents.hide_changes(
-            snapshots.shown_changes(before.spec or {}, after.spec or {}), agent.spec or {}),
+        "from": snapshots.snapshot_out(before),
+        "to": snapshots.snapshot_out(after),
+        "changes": shown.changes(studio_agents.hide_changes(
+            snapshots.shown_changes(before.spec or {}, after.spec or {}), agent.spec or {})),
+        "details_hidden": shown.details_hidden,
     }
 
 
@@ -1556,11 +1597,13 @@ def get_agent_snapshot(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
         raise NotFoundError("agent.not_found", "agent not found")
-    return snapshots.snapshot_out(snapshots.get_snapshot(db, agent.id, seq), with_spec=True)
+    snap = snapshots.get_snapshot(db, agent.id, seq)
+    return snapshots.snapshot_out(snap, shown=replace(reader.of(agent), spec=snap.spec))
 
 
 @router.post("/agents/{agent_id}/snapshots/{seq}/rollback", status_code=202)
@@ -1571,6 +1614,7 @@ def rollback_agent_snapshot(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Re-deploy a stored spec as a NEW publish (never an AWS-side version revert).
 
@@ -1604,6 +1648,7 @@ def rollback_agent_snapshot(
         viewer=viewer,
         # the old spec runs as it ran then; the deploy log says what it extracts
         allow_extraction=True,
+        reader=reader,
     )
 
 
@@ -1628,6 +1673,7 @@ def switch_inbound_auth(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Switch the agent's inbound auth IN PLACE: pin (or unpin) ``inbound_auth``
     on the stored spec and re-publish it — UpdateAgentRuntime on the same
@@ -1667,7 +1713,7 @@ def switch_inbound_auth(
         ) from exc
     return _start_redeploy(
         db, ws, agent, spec, actor=require_identity(request).username,
-        note="inbound auth switched", viewer=viewer,
+        note="inbound auth switched", viewer=viewer, reader=reader,
     )
 
 
@@ -1679,6 +1725,7 @@ def convert_agent(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Convert a managed-harness agent into a NEW runtime-backed agent.
 
@@ -1781,7 +1828,8 @@ def convert_agent(
             source, files, platform, new_name, ws.context, harness=harness
         )
     except hc.ConversionError as exc:
-        raise AppError("agent.convert_failed", str(exc), status_code=502) from exc
+        raise AppError("agent.convert_failed", whole_reason(str(exc)) or "",
+                       status_code=502) from exc
     # the twin inherits the source's KB / memory pins: the converter must see them
     agent_access.check_pins(db, viewer, ws.context, spec.model_dump())
     # the source's Skills, and those the exported code reads
@@ -1803,7 +1851,8 @@ def convert_agent(
     agent_names.claim_agent_name(db, ws.id, spec.name, agent.id, viewer=viewer)
     deployment, job = create_deployment(db, agent)
     start_deploy_async(job.id)
-    return {"agent": _agent_out(agent), "job_id": job.id, "deployment_id": deployment.id}
+    return {"agent": _agent_out(agent, reader=reader), "job_id": job.id,
+            "deployment_id": deployment.id}
 
 
 @router.post("/agents/{agent_id}/invoke", response_model=InvokeResponse)
@@ -1950,6 +1999,7 @@ def get_job(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     job = db.get(Job, job_id)
     if job is None or job.workspace_id != ws.id:
@@ -1968,13 +2018,16 @@ def get_job(
     events = [json.loads(line) for line in job.log.splitlines() if line.strip()]
     agent = db.get(Agent, job_agent_id) if job_agent_id else None
     known = url_credentials.spec_addresses(agent.spec) if agent is not None else []
+    shown = reader.of(agent)
+    payload_out = url_credentials.mask_value(job.payload, known)
     return {
         "id": job.id,
         "type": job.type,
         "status": job.status,
-        "payload": url_credentials.mask_value(job.payload, known),
-        "error": url_credentials.mask_text(job.error or "", known) or None,
-        "events": url_credentials.mask_value(events, known),
+        "payload": payload_out if shown.values else spec_values.hide_values_deep(payload_out),
+        "error": shown.failure(job.error),
+        "events": shown.events(url_credentials.mask_value(events, known)),
+        "details_hidden": shown.details_hidden,
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "updated_at": job.updated_at.isoformat() if job.updated_at else None,
     }

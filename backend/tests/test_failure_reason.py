@@ -1,10 +1,12 @@
-"""One sentence out of a stored failure, with nothing private left in it."""
+"""A stored failure as it is shown: one sentence with nothing private left in it, or all of it
+without its credentials."""
 
+import json
 import time
 
 import pytest
 
-from app.core.failure_reason import MAX_CHARS, short_reason
+from app.core.failure_reason import MAX_CHARS, short_reason, whole_reason
 
 
 def test_aws_boilerplate_is_dropped_and_one_sentence_kept():
@@ -125,7 +127,7 @@ def test_a_value_aws_echoes_is_hidden_whole():
                         "[{'input': {'prompt': 'my own words'}}]}") == "runtime returned error: {…}"
 
 
-@pytest.mark.parametrize(("error", "reason"), [
+EVERYDAY = [
     ("ConflictException: An error occurred (ConflictException) when calling the CreateHarness "
      "operation: An agent with the specified name already exists. Use a different name.",
      "An agent with the specified name already exists"),
@@ -159,7 +161,10 @@ def test_a_value_aws_echoes_is_hidden_whole():
      "Builtin evaluator Builtin.ContextRelevance does not exist"),
     ("AccessDeniedException: The role is not authorized to perform: bedrock:InvokeModel",
      "The role is not authorized to perform: bedrock:InvokeModel"),
-])
+]
+
+
+@pytest.mark.parametrize(("error", "reason"), EVERYDAY)
 def test_everyday_failures_stay_readable(error, reason):
     assert short_reason(error) == reason
 
@@ -179,3 +184,78 @@ def test_it_is_short_and_empty_stays_none():
     assert len(long) <= MAX_CHARS and long.endswith("…")
     # nothing but the class name is still worth saying
     assert short_reason("TimeoutError: ") == "TimeoutError"
+
+
+# ── the whole error, for who may act on it ───────────────────────────────────
+
+
+@pytest.mark.parametrize("error", [error for error, _ in EVERYDAY])
+def test_an_everyday_failure_is_shown_whole(error):
+    assert whole_reason(error) == error
+
+
+@pytest.mark.parametrize("error", [
+    "ClientError: An error occurred (AccessDeniedException) when calling the CreateAgentRuntime "
+    "operation: User: arn:aws:sts::111122223333:assumed-role/x/y is not authorized to perform: "
+    "secretsmanager:GetSecretValue on resource: arn:aws:secretsmanager:us-west-2:111122223333:"
+    "secret:launchpad/idp-AbC123",
+    "cannot get bedrock-agentcore:GetResourceApiKey on arn:aws:bedrock-agentcore:us-west-2:"
+    "111122223333:token-vault/default",
+    "InvalidClientTokenId: The security token included in the request is invalid.",
+    "InvalidTokenException: token expired\n  File \"/srv/app/token_vault.py\", line 5, in get\n"
+    "    token = get_token(name)",
+    "max_tokens: 4096 is above the limit; input tokens: 5",
+    "build failed: s3://bucket/agents/a/context.zip at ip-10-0-1-5.ec2.internal:8443",
+    "api key Connection 'openai' not found; credential provider launchpad-idp was not found",
+])
+def test_what_is_needed_to_find_the_cause_stays(error):
+    assert whole_reason(error) == error
+
+
+@pytest.mark.parametrize(("text", "secret"), [
+    (r'sent {\\"x-api-key\\": \\"abc123secret\\"}', "abc123secret"),
+    ("refused with x-auth: abcd1234", "abcd1234"),
+    ("Cookie: a=b1; session=abcd1234; path=x1 refused", "abcd1234"),
+    ("Authorization: Basic dXNlcjpwYXNz was refused", "dXNlcjpwYXNz"),
+    ("Incorrect API key provided: sk-proj-AbCd1234EfGh5678", "AbCd1234EfGh5678"),
+    ("bad token ghp_16C7e42F292c6912E7710c838347Ae178B4a", "16C7e42F"),
+    ("secret key is 'correct horse'", "correct"),
+    ("aws_secret_access_key=wJalrXUtnFEMI/K7MDENG", "wJalr"),
+    ("key AKIAIOSFODNN7EXAMPLE was used", "AKIAIOSFODNN7EXAMPLE"),
+    ("pip --extra-index-url https://ci:hunter2@pypi.example.com/simple", "hunter2"),
+    ("npx server --api-key hunter2 --port 1", "hunter2"),
+    ("{'OPENAI_API_KEY': 'hunter2', 'REGION': 'x'}", "hunter2"),
+    ("-----BEGIN RSA PRIVATE KEY----- MIIEow cut\nMIIEox", "MIIEo"),
+    ("the JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc was rejected", "eyJ"),
+])
+def test_a_credential_in_the_whole_error_is_hidden(text, secret):
+    shown = whole_reason(f"RuntimeError: {text}")
+    assert secret not in shown and shown.startswith("RuntimeError: ")
+    assert whole_reason(shown) == shown  # a row that was masked when it was written
+    assert secret not in short_reason(f"RuntimeError: {text}")
+
+
+def test_the_text_around_a_credential_stays():
+    assert whole_reason(
+        "AccessDenied for arn:aws:iam::111122223333:role/x: API_TOKEN=abc123 was refused.\n"
+        "Retry with another key"
+    ) == ("AccessDenied for arn:aws:iam::111122223333:role/x: API_TOKEN=[redacted] was refused.\n"
+          "Retry with another key")
+
+
+def test_a_named_value_is_hidden_however_it_is_written():
+    value = "it's \"odd\" \\ é"
+    for text in (value, repr(value), json.dumps(value)):
+        for shown in (whole_reason(f"E: {text} x", values=[value]),
+                      short_reason(f"E: {text} x", values=[value])):
+            assert "odd" not in shown and shown.endswith("x")
+    assert whole_reason("prod-db and prod", values=["prod"]) == "[redacted]-db and [redacted]"
+    assert whole_reason("production", values=["prod"]) == "production"
+
+
+@pytest.mark.parametrize("unit", ["a.", "a-", "'a", "{'", "x=", "token", "sk-", "--", "token=a:",
+                                  '"token":"', "password ", "arn:token=", "\\", "\n", "://a:"])
+def test_a_long_odd_error_is_shown_whole_in_no_time(unit):
+    started = time.perf_counter()
+    whole_reason(f"RuntimeError: {unit * (100_000 // len(unit))}")
+    assert time.perf_counter() - started < 0.5
