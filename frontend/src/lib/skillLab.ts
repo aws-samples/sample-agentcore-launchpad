@@ -125,6 +125,13 @@ export function judgeReadiness(status: SkillLabStatus | null, judgeModel: string
 export const canSubmitJobs = (status: SkillLabStatus | null) =>
   status === null || (status.provisioned && status.venv_ready);
 
+/** The packages of this host that differ from the lock file, in one line ("" when none do, or
+ *  when the reader is not an administrator). */
+export const outdatedPackages = (status: SkillLabStatus | null) =>
+  (status?.venv?.differences ?? [])
+    .map(({ package: name, installed, locked }) => `${name} ${installed ?? "—"} → ${locked ?? "—"}`)
+    .join(", ");
+
 export const LIST_POLL_MS = 8000;
 export const JOB_POLL_MS = 2500;
 

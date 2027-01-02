@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SkillLabJobInfo, SkillLabStatus } from "../../../lib/api";
+import { outdatedPackages } from "../../../lib/skillLab";
 import { Alert, Button, Tag, type TagTone } from "../../ui";
 
 
@@ -30,14 +31,17 @@ export function JobStatusTag({ job }: { job: SkillLabJobInfo }) {
 
 
 /**
- * Worker provisioning gaps. The second one (no local interpreter) blocks
+ * Worker provisioning gaps, and packages that differ from the lock file (for administrators). The second one (no local interpreter) blocks
  * task-set authoring too — the validator runs on that interpreter — so it
  * cannot stay silent.
  */
 export function ProvisionAlert({ status }: { status: SkillLabStatus | null }) {
   const { t } = useTranslation();
   const [dismissed, setDismissed] = useState(false);
-  if (status === null || dismissed || (status.provisioned && status.venv_ready)) return null;
+  const packages = outdatedPackages(status);
+  const programs = (status?.unreachable_programs ?? []).join(", ");
+  const quiet = status?.provisioned && status.venv_ready && !packages && !programs;
+  if (status === null || dismissed || quiet) return null;
   return (
     <div data-testid="v2-skilllab-unprovisioned">
       <Alert
@@ -51,6 +55,8 @@ export function ProvisionAlert({ status }: { status: SkillLabStatus | null }) {
         {!status.provisioned && <div>{t("skillLab.unprovisioned.body")}</div>}
         {status.missing.length > 0 && <div className="mono v2-muted">{status.missing.join(" · ")}</div>}
         {!status.venv_ready && <div>{t("skillLab.unprovisioned.venv")}</div>}
+        {packages && <div>{t("skillLab.venvDiffers", { packages })}</div>}
+        {programs && <div>{t("skillLab.programsUnreachable", { programs })}</div>}
       </Alert>
     </div>
   );

@@ -7574,8 +7574,11 @@ in `vendor/skillopt/LAUNCHPAD_DEVIATIONS.md`; notable patches: a `bedrock_chat`
 judge/optimizer backend on the Converse API so the LLM judge runs zero-key off
 the instance role, and a worker Dockerfile with a pinned claude CLI). The
 backend process **never imports** the vendored tree — `evaluate_skill.py` /
-`train.py` run as subprocesses in a dedicated venv (`data/skill-lab-venv/`,
-provisioned by bootstrap) with an allowlisted environment. A guard test
+`train.py` run as subprocesses in an environment of their own
+(`data/skill-lab-venvs/`, installed from `backend/app/skill_lab/requirements-lock.txt` by
+`skill_lab/venv.py`) with an allowlisted environment. A changed lock file makes a new
+environment next to the one in use, which replaces it for new jobs once it has been tried out
+([upgrade.md](upgrade.md#skill-lab-the-packages-on-the-host)). A guard test
 enforces the boundary; task-set validation shells out to the same `load_tasks`
 the CLIs use, so API acceptance can never drift from CLI acceptance.
 
@@ -7622,6 +7625,16 @@ Its output is not kept; the agent's reply, transcript and token usage are. A tas
 job fails with the same message and keeps the transcript. A training job resumes only if its
 `out/` has nothing but plain files and directories (`400 skill_lab.job_not_resumable` names
 the entries; nothing is deleted).
+
+**Opening what comes back.** Images, PDFs and Office files of a task are decoded only in the
+judge's sandbox on the backend host (`skill_lab_judge_sandbox`, `bwrap`): no network, no
+credentials, no files but the task's output. Both the tools of the agentic judge and the
+checks that need no model (`image_dimensions`, `opens`, `xlsx_cell`, …) run there; the launcher
+moves the latter, which the vendored judge runs in its own process. The sandbox is started with
+an empty environment, and its answer is used only as a pass or fail of each of the task's own
+checks. A file that exploits a decoder can therefore falsify its own score and nothing else. Outside
+the sandbox the file's type is still determined, with `file` and a look at the list of files of
+an Office archive, and text files are read for the judge.
 
 **Limits on what comes back** (`skill_lab_max_*`, see [setup.md](setup.md#skill-lab)): the
 archive, the total size of its files (a sparse file counts with its full size), the number

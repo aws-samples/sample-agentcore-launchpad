@@ -6,7 +6,6 @@ tool's result comes back as the answer. No AWS, no network."""
 import base64
 import binascii
 import json
-import re
 import struct
 import threading
 from contextlib import contextmanager
@@ -49,9 +48,20 @@ def _trailing_blocks(body: dict[str, Any]) -> list[dict[str, Any]]:
     return blocks
 
 
+def _calls(text: str) -> list[tuple[str, str]]:
+    """``(name, json input)`` of each line that asks for a tool call."""
+    found = []
+    for line in text.split("\n"):
+        name, colon, arguments = line.partition("TOOL:")[2].partition(":")
+        end = arguments.rfind("}") + 1
+        if colon and name and arguments.startswith("{") and end:
+            found.append((name, arguments[:end]))
+    return found
+
+
 def _decide(body: dict[str, Any]) -> dict[str, Any]:
     blocks = _trailing_blocks(body)
-    asked = re.findall(r"TOOL:(\w+):(\{.*\})", "\n".join(
+    asked = _calls("\n".join(
         _text_of(m["content"]) for m in body["messages"] if m["role"] == "user"))
     done = sum(m["role"] == "assistant" for m in body["messages"])
     if done < len(asked):  # the next of the calls the user listed, one per line

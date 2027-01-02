@@ -3424,8 +3424,10 @@ aggregate → select → update → gate）优化，改进后的 SKILL.md 再作
 与每一处本地补丁都记录在 `vendor/skillopt/LAUNCHPAD_DEVIATIONS.md` 中;值得一提的补丁:一个
 基于 Converse API 的 `bedrock_chat` 评审/优化器后端，让 LLM 评审零密钥地跑在实例角色上;以及
 一个 pin 了 claude CLI 的 worker Dockerfile）。后端进程**从不 import** 这棵内置的树——
-`evaluate_skill.py` / `train.py` 以子进程形式跑在一个专用 venv（`data/skill-lab-venv/`，由
-bootstrap 开通）里，环境变量走白名单。一条守卫测试强制这条边界;任务集校验会 shell 出去调用
+`evaluate_skill.py` / `train.py` 以子进程形式跑在单独的环境（`data/skill-lab-venvs/`，由
+`skill_lab/venv.py` 按 `backend/app/skill_lab/requirements-lock.txt` 安装）里，环境变量走白名单。锁文件变化后，
+会在使用中的环境旁边装一个新的，验证通过后新作业才改用它
+（[upgrade.zh-CN.md](upgrade.zh-CN.md#skill-lab主机上的软件包)）。一条守卫测试强制这条边界;任务集校验会 shell 出去调用
 CLI 用的同一个 `load_tasks`，因此 API 的接受标准永远不会与 CLI 的接受标准漂移。
 
 **执行拓扑。** 编排子进程留在后端主机上（评审与优化器调用直接打到 Bedrock）;每个任务的
@@ -3456,6 +3458,13 @@ workspace 只会把 Skill Lab 显示为未开通——worker 的 resource key �
 记 0 分，结果行会写明被拒收的条目。该任务的产物不保留，智能体的回复、执行记录和 token 用量会保留；任务生成作业则以
 同样的信息失败，并保留执行记录。训练作业只有在 `out/` 里全是普通文件和目录时才能续跑
 （否则返回 `400 skill_lab.job_not_resumable` 并列出这些条目，不删除任何内容）。
+
+**打开传回的文件。** 任务产出的图片、PDF 和 Office 文件只在后端主机上的评审沙箱里解码
+（`skill_lab_judge_sandbox`，即 `bwrap`）：没有网络，没有凭证，除该任务的产物外看不到其他文件。agentic
+评审的工具，以及不需要模型的检查（`image_dimensions`、`opens`、`xlsx_cell` 等）都在里面运行；后一类在内置
+评审里原本由它自己的进程执行，由启动器移进沙箱。沙箱以空的环境变量启动，它的回答只用作该任务各项检查的
+通过或不通过。所以，利用解码器漏洞的文件只能伪造自己的得分。沙箱外仍会判断文件类型（用 `file`，以及查看
+Office 压缩包里的文件列表），并读取文本文件交给评审。
 
 **传回内容的上限**（`skill_lab_max_*`，见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)）：压缩包大小、文件总大小
 （稀疏文件按完整大小计算）、文件和目录数量，以及带有回复和执行记录的 `result.json`。压缩包分块写入磁盘，从不整个装进内存；
