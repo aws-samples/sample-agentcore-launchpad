@@ -340,6 +340,7 @@ def ensure_skill_lab(
     Returns the `skill_lab_worker_*` resource keys plus `python` (the venv
     interpreter — host state, not a resource key)."""
     from app.skill_lab import infra as skill_lab_infra
+    from app.skill_lab import venv
 
     def log(msg: str) -> None:
         print(f"  [skill-lab] {msg}", flush=True)
@@ -350,8 +351,8 @@ def ensure_skill_lab(
     skill_lab_resources = skill_lab_infra.ensure_skill_lab_worker(
         workspace, workspace.id, log=log
     )
-    python = skill_lab_infra.ensure_skill_lab_venv(log=log)
-    return {**skill_lab_resources, "python": python}
+    venv.update(install=True, log=log)
+    return {**skill_lab_resources, "python": venv.interpreter()}
 
 
 def run_bootstrap(region: str | None = None) -> dict[str, Any]:

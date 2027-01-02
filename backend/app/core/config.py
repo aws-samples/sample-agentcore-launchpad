@@ -349,7 +349,7 @@ class Settings(BaseSettings):
 
     # Skill Lab (vendored SkillOpt integration). Evaluation/training CLIs from
     # vendor/skillopt run as subprocesses in the dedicated interpreter below
-    # (provisioned by bootstrap from vendor/skillopt/requirements-launchpad.txt);
+    # (skill_lab/venv.py; this default stands for the one it manages);
     # the backend process itself never imports the vendored tree. Rollout
     # execution goes to the launchpad_skill_lab_worker AgentCore runtime; the
     # judge/optimizer role calls Bedrock directly (bedrock_chat backend).

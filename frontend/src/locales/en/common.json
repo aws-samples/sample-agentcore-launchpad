@@ -1929,6 +1929,8 @@
       "body": "The Skill Lab exec worker is not provisioned in this workspace — run `make bootstrap` to create it. Evaluation and optimization runs need it; task sets can be authored now.",
       "venv": "The Skill Lab interpreter is missing on this host, so task sets cannot be saved either — `make bootstrap` creates it."
     },
+    "venvDiffers": "The Skill Lab packages on this host are not the versions this release of Launchpad expects, so security fixes can be missing ({{packages}}). Jobs keep working. To update them, run `uv run python scripts/skill_lab_env.py update` in `backend/`, as the user the backend runs as.",
+    "programsUnreachable": "Checks of PDF or older Office files are not scored on this host: the sandbox they run in has only the programs below /usr, and {{programs}} is not one of them. Install the package of the operating system (poppler-utils, libreoffice).",
     "eval": {
       "title": "Evaluate a skill",
       "sub": "one-shot scoring of a skill against a task set",

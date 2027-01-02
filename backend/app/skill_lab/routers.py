@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import logging
 import os
-from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.routers import registry
+from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import claude_features
 from app.services.agentcore.registry import is_bare_record_id
@@ -24,9 +25,11 @@ from app.services.skill_edits import Editor, require_editor
 from app.services.visibility import Viewer, require_viewer
 from app.skill_lab import artifacts as artifacts_svc
 from app.skill_lab import jobs as jobs_svc
-from app.skill_lab import runner
+from app.skill_lab import runner, vendored_cli, venv
 from app.skill_lab import task_assets as asset_svc
 from app.skill_lab import tasksets as svc
+
+logger = logging.getLogger(__name__)
 
 # Skill Lab is a Claude-only feature: every route answers 409 while
 # claude_only_features_enabled is off (app/services/claude_features.py).
@@ -56,16 +59,22 @@ class TasksetUpdate(BaseModel):
 
 
 @router.get("/status")
-def skill_lab_status(ws: WorkspaceScope = Depends(require_workspace)) -> dict[str, Any]:
+def skill_lab_status(
+    request: Request, ws: WorkspaceScope = Depends(require_workspace)
+) -> dict[str, Any]:
     """Provisioning state for the page banner: the worker keys are deliberately
     optional resources (a workspace bootstrapped before this feature has none)."""
     resources = ws.context.resources
     settings = get_settings()
+    admin = require_identity(request).is_admin
     missing = [key for key in WORKER_RESOURCE_KEYS if not resources.get(key)]
     return {
         "provisioned": not missing,
         "missing": missing,
-        "venv_ready": Path(settings.skill_lab_python).exists(),
+        "venv_ready": venv.usable(venv.interpreter()),
+        "venv": _venv_status() if admin else None,
+        # programs of this host that the checks of a task's files cannot run
+        "unreachable_programs": vendored_cli.unreachable_programs() if admin else [],
         # What a job runs with when its params omit the models — the wizard
         # prefills these so it can't drift from an operator's config override.
         "default_target_model": settings.skill_lab_target_model_id,
@@ -93,6 +102,16 @@ def skill_lab_status(ws: WorkspaceScope = Depends(require_workspace)) -> dict[st
             runner.judge_cli_binary(settings.skill_lab_judge_model_id)
         ),
     }
+
+
+def _venv_status() -> dict[str, Any] | None:
+    """Whether the packages on this host are those of the lock file, for administrators."""
+    try:
+        found = venv.status()
+    except (OSError, ValueError):
+        logger.warning("cannot compare the Skill Lab environment", exc_info=True)
+        return None
+    return {"state": found.state, "differences": found.differences}
 
 
 def _which(binary: str) -> bool:
