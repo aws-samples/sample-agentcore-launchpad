@@ -276,11 +276,13 @@ it — see "Current stored proposal" at the end of this preamble when it is pres
   tool filter, so it is the least-privilege control, not an evaluation rule. When a
   key's callable names are unavailable, do not guess — ask for a catalog refresh.
 - `native_tools`: list containing only `"shell"` and/or `"file_operations"`. Default
-  is both (the Create Agent wizard ticks both for a new Managed Harness): shell lets
-  the agent read the current date/time and compute in its sandbox, file_operations
-  lets it work with files there. Keep both unless the user declines them or a
-  requirement forbids command or file access; send `[]` (or one of them) explicitly
-  then. Disclose the command/file access in the readable proposal either way.
+  is neither (as in the Create Agent wizard). Propose one only when a stated requirement
+  needs it: shell runs commands in the agent's own environment, file_operations works
+  with files there. Whoever talks to such an agent can reach its environment variables
+  and its execution role's temporary credentials, and callers from outside the console
+  are refused until an administrator allows the agent. So name the requirement that needs
+  it and this consequence in the readable proposal. For calculations prefer
+  `builtin_tools: ["code-interpreter"]`, which runs apart from the agent.
 - `builtin_tools`: optional list containing only `"code-interpreter"` (the AgentCore
   Code Interpreter: an isolated Python sandbox; its runtime callable name is
   `code_interpreter`). Propose it when the agent must calculate, reconcile or
@@ -428,7 +430,7 @@ refusal assertions when the Agent needs Skill loading or KB retrieval. Specify t
 prohibited business action instead.
 Although AWS Harness provides native `shell` and `file_operations`, Launchpad sends
 an explicit runtime allowedTools filter derived from the selected attachments,
-Skill loading and `native_tools` (both by default). An empty native_tools list means
+Skill loading and `native_tools` (neither by default). An empty native_tools list means
 neither native tool is exposed. Evaluation allowlists must not allow native tools
 absent from that selection.
 A tool-name rule cannot distinguish a read-only shell command from a write. Loading
@@ -468,8 +470,8 @@ Hard rules of this environment:
 def catalog_section(catalog: dict[str, Any]) -> str:
     lines = ["## Available resources in this workspace (reference by key)", ""]
     lines.append(
-        "Native Harness tools: `shell`, `file_operations` (selected by default in "
-        "`native_tools`; not resource `tools` keys). AgentCore built-in tool: "
+        "Native Harness tools: `shell`, `file_operations` (neither by default: listed in "
+        "`native_tools`, not resource `tools` keys). AgentCore built-in tool: "
         "`code-interpreter` (via `builtin_tools`; runtime callable `code_interpreter`)."
     )
     tools = [t for t in catalog.get("tools") or [] if t.get("attachable", True)]

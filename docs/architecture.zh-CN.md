@@ -1127,7 +1127,8 @@ release_digest, path, protected_actions, admin_actions} | null`），控制台�
 **受约束的工具面。** Harness 默认向每个会话暴露 `shell` 与 `file_operations`，除非
 `allowedTools` 加以限制，因此新增 harness 专用的 `AgentSpec.allowed_tools`（`None` = 既有
 Agent 保持 API 默认；每项 1–64 字符，匹配服务模型的 `*|@?name(/tool)?`），映射到请求的
-`allowedTools`；预置发送 `["shell", "file_*", "@aws_knowledge"]`：Harness 沙箱 shell、技能所需的文件工具、
+`allowedTools`。新建的托管 Harness（创建向导和架构助手方案）默认不勾选这两个原生工具；勾选后，它在管理员放行之前
+不回答控制台以外的人（见[控制台以外的人和能运行命令的智能体](upgrade.zh-CN.md#控制台以外的人和能运行命令的智能体)）。预置发送 `["shell", "file_*", "@aws_knowledge"]`：Harness 沙箱 shell、技能所需的文件工具、
 公共 AWS Knowledge MCP 服务器（`https://knowledge-mcp.global.api.aws`，`remote_mcp` 工具，无凭证）。挂载知识库时，部署器追加 `@<知识库网关工具名>`（`@launchpad_kb_gw`）——仅在此时，
 且绝不使用 `*`——使提示词点名的检索工具可被调用。`allowedTools` 只约束 LLM 的工具选择；真正的
 边界是按 Agent 的执行角色：模型调用、仅限该版本技能前缀的 `s3:GetObject`、遥测——仅文档型预置

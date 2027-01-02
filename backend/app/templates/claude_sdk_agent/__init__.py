@@ -39,8 +39,32 @@ DELEGATION_TURN_EVENTS = "__LAUNCHPAD_DELEGATION_TURN_EVENTS__"
 AGENT_CONTEXT_SOURCE = "__LAUNCHPAD_AGENT_CONTEXT_SOURCE__"
 AGENT_CONTEXT_SERVERS = "__LAUNCHPAD_AGENT_CONTEXT_SERVERS__"
 
-# Claude Code tool names the platform allows agents to request.
-DEFAULT_ALLOWED_TOOLS = ["Task"]  # Task = subagent dispatch; Bash/Edit stay off by default
+# Claude Code's own tools an agent gets: the complete list (``ClaudeAgentOptions.tools``).
+# ``allowed_tools`` only approves calls, it takes no tool away. No agent gets a command
+# line: ``Task`` dispatches subagents, which have the same tools.
+DEFAULT_BUILTIN_TOOLS = ["Task"]
+SKILL_TOOLS = ["Skill", "Read"]  # the Skill, and the files it refers to
+MOUNT_TOOLS = ["Read", "Glob"]
+MOUNT_WRITE_TOOLS = ["Write", "Edit"]
+# What the packaged entrypoint promises about its tools, read back from the source that
+# was packaged (``deployer/input_contract.py``). A change that gives an agent more than
+# the list above needs a new name.
+TOOL_CONTRACT = "no-commands-v1"
+
+
+def file_mounts(spec: AgentSpec) -> dict[str, str]:
+    """The directories the creator mounted, path → "ro" | "rw". Managed session storage is
+    not one of them. A mount that covers the code or the Skills, or lies in them, gives
+    no file access."""
+    from app.deployer.mounts import mount_manifest
+
+    app_dir = "/app"
+    return {
+        entry["path"]: entry["mode"]
+        for entry in mount_manifest(spec)
+        if not f"{entry['path']}/".startswith(f"{app_dir}/")
+        and not f"{app_dir}/".startswith(f"{entry['path'].rstrip('/')}/")
+    }
 
 
 def skill_name_from_path(path: str) -> str:
@@ -96,12 +120,26 @@ def _apply_delegation(source: str, spec: AgentSpec) -> str:
     )
 
 
+def tool_contract(source: str) -> str | None:
+    """The ``TOOL_CONTRACT`` a packaged entrypoint carries; None for one from before it."""
+    line = f'LAUNCHPAD_TOOL_CONTRACT = "{TOOL_CONTRACT}"'
+    return TOOL_CONTRACT if line in source.splitlines() else None
+
+
 def render_main_py(spec: AgentSpec) -> str:
     mcp_config = _mcp_servers(spec)
     kbs = mounted_kbs(spec)
-    allowed = list(DEFAULT_ALLOWED_TOOLS)
+    mounts = file_mounts(spec)
+    builtin = list(DEFAULT_BUILTIN_TOOLS)
     if spec.skills:
-        allowed.append("Skill")  # the tool Claude Code invokes agent skills through
+        builtin += SKILL_TOOLS
+    if mounts:
+        builtin += MOUNT_TOOLS
+    if "rw" in mounts.values():
+        builtin += MOUNT_WRITE_TOOLS
+    builtin = list(dict.fromkeys(builtin))
+    # the file tools are approved per directory (``_file_rules`` in the template)
+    allowed = ["Task", *(["Skill"] if spec.skills else [])]
     allowed += [f"mcp__{name}" for name in mcp_config]
     if kbs:
         # server-level allow, same convention as the registry MCP chips above —
@@ -151,7 +189,10 @@ def render_main_py(spec: AgentSpec) -> str:
             "__LAUNCHPAD_KB_DEEP_ITERATIONS_MULTI__", repr(KB_DEEP_ITERATIONS_MULTI)
         )
         .replace("__LAUNCHPAD_MAX_TURNS__", str(spec.max_iterations))
+        .replace("__LAUNCHPAD_BUILTIN_TOOLS__", repr(builtin))
         .replace("__LAUNCHPAD_ALLOWED_TOOLS__", repr(allowed))
+        .replace("__LAUNCHPAD_TOOL_CONTRACT__", TOOL_CONTRACT)
+        .replace("__LAUNCHPAD_FILE_MOUNTS__", repr(mounts))
         .replace("__LAUNCHPAD_MCP_SERVERS__", repr(mcp_config))
         .replace("__LAUNCHPAD_MEMORY_SHORT_TERM__", repr(spec.memory.short_term))
         .replace("__LAUNCHPAD_MEMORY_LONG_TERM__", repr(spec.memory.long_term))

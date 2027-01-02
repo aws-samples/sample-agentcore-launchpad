@@ -407,6 +407,9 @@ def _migrate(bind) -> None:
         if "attachment_version" not in existing:
             with bind.begin() as conn:
                 conn.execute(text("ALTER TABLE agents ADD COLUMN attachment_version VARCHAR(16)"))
+        if "tool_contracts" not in existing:
+            with bind.begin() as conn:
+                conn.execute(text("ALTER TABLE agents ADD COLUMN tool_contracts JSON"))
         if "endpoint_mode" not in existing:
             with bind.begin() as conn:
                 conn.execute(

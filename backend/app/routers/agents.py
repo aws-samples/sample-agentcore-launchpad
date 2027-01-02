@@ -166,12 +166,27 @@ def _agent_out(
         # a gated agent: the memory flags of the version `live` serves, which the spec
         # runs ahead of until the release is signed; None when the spec is what serves
         "serving_memory": _serving_memory(agent),
+        # a Claude Agent SDK agent whose serving version was built before the template limited
+        # its tools: publishing it again gives it the current one
+        "old_template": _old_template(agent),
         "created_at": agent.created_at.isoformat() if agent.created_at else None,
         "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
     }
     if deployment is not None:
         out["deployment"] = _deployment_out(deployment, shown)
     return out
+
+
+def _old_template(agent: Agent) -> bool:
+    db = object_session(agent)
+    if agent.method != "container" or not agent.version or db is None:
+        return False
+    version = agent.version
+    if agent.endpoint_mode == "live":
+        from app.dlc.releases import live_version
+
+        version = live_version(db, agent) or version
+    return not (agent.tool_contracts or {}).get(str(version))
 
 
 def _serving_memory(agent: Agent) -> dict[str, bool] | None:

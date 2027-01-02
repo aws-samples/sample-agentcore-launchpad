@@ -136,6 +136,10 @@ class Agent(ProjectShared, Base):
     # Server-owned: the runtime version whose packaged entrypoint acknowledges
     # native attachments. Never copied from AgentSpec or an import descriptor.
     attachment_version: Mapped[str | None] = mapped_column(String(16), default=None)
+    # Server-owned, Claude Agent SDK agents: runtime version -> the tool contract of the
+    # entrypoint packaged for it (`claude_sdk_agent.TOOL_CONTRACT`). A version without one
+    # was built before the template limited the tools.
+    tool_contracts: Mapped[dict[str, str] | None] = mapped_column(JSON, default=None)
     # Provenance label only ("river" default, "system", "aws-discovery", the
     # architect approver's username) — not a principal. Ownership is `created_by`.
     owner: Mapped[str] = mapped_column(String(64), default="river")

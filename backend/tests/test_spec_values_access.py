@@ -884,7 +884,7 @@ ANSWERS = {
             "id name display_name method status arn resource_id registry_record_id version owner "
             "created_by created_by_name system experiment_capability canary_capability "
             "invoke_capability attachment_capability inbound_auth_mode inbound_auth_config "
-            "serving_memory created_at updated_at revision studio")},
+            "serving_memory old_template created_at updated_at revision studio")},
     "deployment": {READER: "stages", "ids and times":
                    "id agent_id job_id status started_at ended_at"},
     "stage": {READER: "detail", "names and times": "name status started_at ended_at"},

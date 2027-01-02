@@ -184,7 +184,7 @@ ARCHITECT = SystemPreset(
         "the public AWS Knowledge MCP server; loads its methodology from a versioned S3 "
         "skill bundle."
     ),
-    skill_version="1.5.8",
+    skill_version="1.5.9",
     system_prompt=ARCHITECT_SYSTEM_PROMPT,
     allowed_tools=("shell", "file_*", f"@{AWS_KNOWLEDGE_TOOL_NAME}"),
 )
@@ -447,6 +447,8 @@ def build_spec(
 PROMPT_DEFAULTS: dict[str, dict[str, str]] = {
     "aws-agent-solution-architect": {
         "1.5.8": "045a32470006d26165178a7b8d751fdade5fc0c2cadafd8dfd1868aac65e4d37",
+        # 1.5.9: Harness proposals start without the native tools; the prompt is unchanged
+        "1.5.9": "045a32470006d26165178a7b8d751fdade5fc0c2cadafd8dfd1868aac65e4d37",
     },
     "greenlight-steward": {
         "0.2.0": "f38222ba09eedfa6e4c0ed1fdc50f2f060bc568dac893e706703a09ba00a2b7a",

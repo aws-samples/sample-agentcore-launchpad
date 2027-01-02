@@ -98,6 +98,8 @@ export interface StudioRedeployInput {
 }
 
 export interface AgentInfo {
+  /** a Claude Agent SDK agent whose serving version still has a command line */
+  old_template?: boolean;
   /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
   details_hidden?: boolean;
   id: string;

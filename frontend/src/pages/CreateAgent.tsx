@@ -2502,6 +2502,10 @@ const deployLock = !canDeploy
                   <span className="i">[i]</span>
                   <span>{t("create.configure.agentSdkNote")}</span>
                 </div>
+                <div className="note" style={{ margin: "8px 0 0" }}>
+                  <span className="i">[!]</span>
+                  <span>{t("externalEntry.form.sdkNoCommands")}</span>
+                </div>
               </div>
             )}
             {method !== "container" && !isA2a && (

@@ -168,6 +168,7 @@ function AgentList() {
                     <div className="v3-name">
                       <div>
                         <Link className="v3-inline-link" to={detailHref(a)}><b>{a.display_name || a.name}</b></Link>
+                        {a.old_template && <>{" "}<Chip s="wait" title={t("externalEntry.oldTemplate.notice")}>{t("externalEntry.oldTemplate.tag")}</Chip></>}
                         <small>{a.status === "failed" ? a.error_summary ?? "" : a.name}</small>
                       </div>
                     </div>

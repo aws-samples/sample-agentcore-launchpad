@@ -557,7 +557,7 @@
       "file_operations": "file_operations — read and write files in the agent runtime",
       "none": "None selected",
       "unavailable": "None selected — publishing this configuration leaves shell and file_operations unavailable.",
-      "selectedHint": "Only selected attachments, Skills and native tools are allowed. A new Managed Harness starts with both native tools ticked. Untick shell when command execution is not needed, and file_operations when file access is not needed.",
+      "selectedHint": "Only the mounted tools, skills and native tools you select are allowed. Neither native tool is selected by default. With one selected, whoever talks to the agent can have it run commands or read and write files, and so read its environment variables and the temporary AWS credentials of its execution role; people outside the console can use it only after an administrator allows it.",
       "overrideTitle": "Expert tool override is active",
       "overrideHint": "These allowed_tools patterns control access instead of the selections below. \"*\" allows all tools, including shell and file_operations; an empty list exposes no native tools, while mounted knowledge-base support is retained. Native checkboxes are disabled until you switch to selected tools.",
       "overrideSummary": "These saved allowed_tools patterns control access instead of native selections. \"*\" allows all tools, including shell and file_operations; an empty list exposes no native tools, while mounted knowledge-base support is retained.",
@@ -6590,7 +6590,7 @@
         "remoteMcp": "Remote MCP servers",
         "noMcp": "No approved remote MCP servers",
         "nativeTools": "Native execution",
-        "nativeToolsHint": "On by default: lets the agent run shell commands (for example, to read the current date) or read and write files in its session; untick what it does not need.",
+        "nativeToolsHint": "None is selected by default. Select one only when the agent must run commands (Shell) or work with files in its environment.",
         "native": {
           "shell": "Shell",
           "file_operations": "File operations"
@@ -19261,5 +19261,18 @@
     "modelsHint": "Not every model could be read from the code ({{places}}). Enter the exact Bedrock model ids, separated by commas; without them the calls would be refused after the deploy.",
     "modelsExtraHint": "Models added by hand on an earlier redeploy. Correct them here, or clear the field to allow only what the code shows.",
     "blockedNoCode": "This agent has no stored code, so it cannot be redeployed: a deploy would replace it with a generic template. It keeps running as it is; to change it, create a new agent."
+  },
+  "externalEntry": {
+    "nameSep": ", ",
+    "oldTemplate": {
+      "tag": "Publish again",
+      "notice": "It was published from an older template and can still run commands. Once published again it uses only the tools you chose: a skill's instructions and reference files stay readable, and scripts that come with a skill no longer run."
+    },
+    "form": {
+      "nativeChosen": "Whoever talks to it can have it run commands or read and write files, and so read its environment variables and the temporary AWS credentials of its execution role. Once published, people outside the console can use it only after an administrator allows it.",
+      "sdkNoCommands": "This kind of agent cannot run commands. It reads a skill's instructions and reference files; scripts that come with a skill do not run. To run scripts, use a Harness with Shell selected, or Strands with the code interpreter sandbox tools.",
+      "localProgram": "{{names}} starts as a local program. It can read the environment variables and the temporary AWS credentials, and the platform cannot tell what it does. Once published, people outside the console can use this agent only after an administrator allows it. MCP servers reached by URL have no such limit.",
+      "secrets": "These look like secrets: {{names}}. Code and programs this agent runs can read them. Keep secrets in a Connection used by a Gateway or a tool instead."
+    }
   }
 }

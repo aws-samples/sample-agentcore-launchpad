@@ -18,10 +18,12 @@ import asyncio
 import json
 import logging
 import os
+import stat
 import time
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -64,7 +66,17 @@ def _model_hint(result) -> str:
     return ""
 SYSTEM_PROMPT = 'You are a container agent.\n## Knowledge bases\nTwo retrieval tools are mounted for you. Never answer from memory when a question touches the content below.\n- `kb_deep_search` — plans sub-queries, searches across every mounted knowledge base over several rounds, and returns a cited answer with its sources. Prefer it for comparisons, exhaustive lists, summaries, and anything whose evidence is spread across documents. Slower, costs more.\n- `kb_search` — one similarity search. Prefer it for a single fact you can name.\nMounted knowledge bases:\n- fund-docs (kb_id `KB111`) — fund product PDFs\n- hr-docs (kb_id `KB222`) — HR policies\nGround answers on the retrieved passages and cite their sources; say so explicitly when retrieval returns nothing relevant.'
 MAX_TURNS = 100
+# What this agent may use. BUILTIN_TOOLS is the complete list of Claude Code's own tools
+# offered to the model; ALLOWED_TOOLS approves calls (the MCP servers' tools too). With
+# permission_mode "dontAsk" a call that neither approves is denied.
+BUILTIN_TOOLS: list[str] = ['Task']
 ALLOWED_TOOLS: list[str] = ['Task', 'mcp__launchpad_kb']
+LAUNCHPAD_TOOL_CONTRACT = "no-commands-v1"
+APP_DIR = Path(__file__).resolve().parent
+WORK_DIR = APP_DIR / "workspace"
+SKILLS_DIR = APP_DIR / ".claude" / "skills"
+# The directories mounted for this agent: path -> "ro" | "rw"
+FILE_MOUNTS: dict[str, str] = {}
 MCP_SERVERS: dict[str, Any] = {}
 # Managed knowledge bases mounted on this agent ([] when none). The claude CLI
 # runs as a subprocess and can't see Python functions, so retrieval is exposed as
@@ -446,6 +458,92 @@ def _kb_mcp_servers() -> dict[str, Any]:
     }
 
 
+# The file tools' path argument, and whether the tool writes
+_FILE_TOOLS = {
+    "Read": ("file_path", False), "Glob": ("path", False),
+    "Write": ("file_path", True), "Edit": ("file_path", True),
+}
+
+
+def _file_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
+    """Why a file tool call is refused, or None. The file tools work in the Skills'
+    directory (read only) and in the mounted directories, by the real path: no link in
+    any part of it, and a file that has one name only."""
+    if tool_name not in _FILE_TOOLS:
+        return None if tool_name not in {"Grep", "NotebookEdit", "LS"} else "not available"
+    key, writes = _FILE_TOOLS[tool_name]
+    raw = tool_input.get(key)
+    if not isinstance(raw, str) or not raw.startswith("/"):
+        return f"{key} must be an absolute path"
+    if not raw.isprintable() or any(part != part.strip() for part in raw.split("/")):
+        return "the path has characters this agent does not accept"
+    pattern = tool_input.get("pattern")
+    if tool_name == "Glob" and (
+        not isinstance(pattern, str) or pattern.startswith(("/", "~"))
+        or ".." in pattern.replace("\\", "/").split("/")
+    ):
+        return "pattern must stay below path"
+    path = os.path.normpath(raw)
+    if ".." in raw.split("/") or path.startswith("//"):
+        return "the path must not contain '..'"
+    areas = {os.path.normpath(p): mode == "rw" for p, mode in FILE_MOUNTS.items()}
+    areas[str(SKILLS_DIR)] = False
+    area = next((a for a in areas if path == a or path.startswith(a + "/")), None)
+    if area is None:
+        return "outside the directories this agent may use"
+    if writes and not areas[area]:
+        return "this directory is read-only"
+    # the area itself is the platform's; below it nothing may be a link
+    if os.path.realpath(path) != os.path.join(
+        os.path.realpath(area), os.path.relpath(path, area)
+    ).removesuffix("/."):
+        return "the path goes through a link"
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return None if tool_name == "Write" else "no such file or directory"
+    except OSError as exc:
+        return f"the path cannot be checked ({type(exc).__name__})"
+    if stat.S_ISDIR(found.st_mode):
+        return None
+    if not stat.S_ISREG(found.st_mode):
+        return "not a regular file"
+    return "the file has another name" if found.st_nlink > 1 else None
+
+
+async def _file_guard(
+    input_data: dict[str, Any], _tool_use_id: str | None, _context: dict[str, Any]
+) -> dict[str, Any]:
+    """Runs before every tool call, also when a Skill approves the tool by itself."""
+    try:
+        reason = _file_refusal(
+            str(input_data.get("tool_name") or ""), dict(input_data.get("tool_input") or {})
+        )
+    except Exception as exc:  # a check that fails refuses: a raised hook would not
+        reason = f"the path cannot be checked ({type(exc).__name__})"
+    if reason is None:
+        return {}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": f"Refused: {reason}.",
+        }
+    }
+
+
+def _file_rules() -> list[str]:
+    """Claude Code's own rules for the same directories ("//" = an absolute path)."""
+    rules: list[str] = []
+    if "Read" in BUILTIN_TOOLS:
+        rules.append(f"Read(/{SKILLS_DIR}/**)")
+    for path, mode in FILE_MOUNTS.items():
+        rules.append(f"Read(/{path}/**)")
+        if mode == "rw":
+            rules.append(f"Edit(/{path}/**)")  # governs Write as well
+    return rules
+
+
 def build_options(
     memory: AgentCoreMemory | None = None, text_prompt: str | None = None
 ) -> ClaudeAgentOptions:
@@ -453,22 +551,23 @@ def build_options(
         "system_prompt": SYSTEM_PROMPT,
         "model": MODEL_ID,
         "max_turns": MAX_TURNS,
-        "cwd": "/app/workspace",
-        "permission_mode": "bypassPermissions",
+        "cwd": str(WORK_DIR),
+        "tools": BUILTIN_TOOLS,
+        "allowed_tools": [*ALLOWED_TOOLS, *_file_rules()],
+        "permission_mode": "dontAsk",
         "setting_sources": ["project"],  # pick up /app/.claude (subagents, skills)
+        "settings": json.dumps({"disableSkillShellExecution": True}),
+        "strict_mcp_config": True,
         "include_partial_messages": True,
+        "hooks": {"PreToolUse": [HookMatcher(matcher=None, hooks=[_file_guard])]},
     }
-    if ALLOWED_TOOLS:
-        kwargs["allowed_tools"] = ALLOWED_TOOLS
     mcp_servers = {**MCP_SERVERS, **_kb_mcp_servers()}
     if mcp_servers:
         kwargs["mcp_servers"] = mcp_servers
     if memory:
-        kwargs["hooks"] = {
-            "UserPromptSubmit": [
-                HookMatcher(matcher=None, hooks=[_memory_hook(memory, text_prompt)]),
-            ]
-        }
+        kwargs["hooks"]["UserPromptSubmit"] = [
+            HookMatcher(matcher=None, hooks=[_memory_hook(memory, text_prompt)]),
+        ]
     return ClaudeAgentOptions(**kwargs)
 
 

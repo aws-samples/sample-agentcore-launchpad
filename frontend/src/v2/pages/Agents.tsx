@@ -287,6 +287,9 @@ function AgentList() {
                 {t("v2.agents.system")}
               </Tag>
             )}
+            {a.old_template && (
+              <Tag tone="orange" title={t("externalEntry.oldTemplate.notice")}>{t("externalEntry.oldTemplate.tag")}</Tag>
+            )}
           </span>
           <span className="sub mono">{a.display_name ? `${a.name} · ${a.id}` : a.id}</span>
         </>
@@ -660,6 +663,7 @@ function AgentDetail({ id }: { id: string }) {
         }
       />
       {agent.status === "failed" && agent.error && <Alert tone="error">{agent.error}<DetailsHiddenNote of={agent} /></Alert>}
+      {agent.old_template && agent.status !== "deleted" && <Alert tone="warn">{t("externalEntry.oldTemplate.notice")}</Alert>}
       {agent.system && (
         <Alert>
           {t("v2.agents.systemNote", { label: agent.system.label, version: agent.system.skill_version ?? "—" })}
