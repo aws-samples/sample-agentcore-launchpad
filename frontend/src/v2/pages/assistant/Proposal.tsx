@@ -19,6 +19,7 @@ import { useModelCatalog } from "../../../lib/model-catalog";
 import { modelOptionsFor, type ModelSource } from "../../../lib/models";
 import { fmtTime } from "../../format";
 import { Alert, Descriptions, Field, Select, Table, Tag } from "../../ui";
+import { agentStatusLabel } from "../agents/statusLabel";
 import { AGENT_TONE, JOB_TONE, shortId, STAGE_TONE } from "./common";
 import { V2Fishbone } from "./Fishbone";
 
@@ -483,7 +484,7 @@ export function Outcome({
                 {approval.agent_name ?? agent?.name ?? ""}
                 {agentStatus && (
                   <Tag tone={failed ? "red" : AGENT_TONE[agentStatus] ?? "gray"} dot>
-                    {t(`status.${agentStatus}`, { defaultValue: agentStatus })}
+                    {agentStatusLabel(agentStatus, t)}
                   </Tag>
                 )}
               </span>
