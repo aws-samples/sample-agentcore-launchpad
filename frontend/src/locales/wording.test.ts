@@ -8,10 +8,15 @@ import i18n from "../i18n";
 import { V2_NAV } from "../v2/nav";
 import zh from "./zh-CN/common.json";
 
-/** "Agent" for an agent — not in a product or proper name, a path, a package, an identifier or a permission key. */
+/** Names that keep the English word. A new one goes here: what follows "Agent ", or what comes before " Agents". */
+const AGENT_NAMES = "SDK|IDE|Context|Insights|Registry|OAuth|Development Lifecycle";
+const NAMES_AGENTS = "Strands|Greenlight for";
+const HOW_TO_NAME = "An agent is 智能体 in Chinese. A product name is added to AGENT_NAMES or NAMES_AGENTS in this file, one string to KEPT with its reason.";
+
+/** "Agent" for an agent — not in such a name, a path, a package, an identifier or a permission key. */
 const WORD = new RegExp(
-  "(?<![\\w./@-])(?!(?<=Strands |Greenlight for )Agents\\b)(?:[Aa]gents?|AGENTS?)" +
-  "(?!\\w|\\.[a-z]| (?:SDK|IDE|Context|Insights|Registry|OAuth|Development Lifecycle)|-(?:to-|DLC))",
+  `(?<![\\w.@-])(?:(?<!/)|(?<=[\\u4e00-\\u9fff]/)|(?=A))(?!(?<=(?:${NAMES_AGENTS}) )Agents\\b)(?:[Aa]gents?|AGENTS?)` +
+  `(?!\\w|\\.[a-z]| (?:${AGENT_NAMES})|-(?:to-|DLC))`,
 );
 const GAP = /智能体 [\u4e00-\u9fff]|[\u4e00-\u9fff] 智能体/;
 
@@ -93,7 +98,7 @@ describe("the Chinese copy of V2 and V3", () => {
   it("calls an agent 智能体", () => {
     expect(copy.size).toBeGreaterThan(15000);
     expect(copy.get("glossary.name.agent")).toBe("智能体（Agent）");
-    expect(says(WORD, [...Object.keys(KEPT), ...classic])).toEqual([]);
+    expect(says(WORD, [...Object.keys(KEPT), ...classic]), HOW_TO_NAME).toEqual([]);
   });
 
   it("puts no space between 智能体 and Chinese", () => {
@@ -102,7 +107,7 @@ describe("the Chinese copy of V2 and V3", () => {
 
   it("is where the pages take the word from, not the source", () => {
     const own = shown().flatMap((file) => SOURCES[file].split("\n").flatMap((line, i) =>
-      (/["'>]\s*Agents?\s*["'<]/.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line) ? [`${file}:${i + 1}: ${line.trim()}`] : [])));
+      (/["'`>}]\s*Agents?\s*(?:["'`<]|\$?\{)/.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line) ? [`${file}:${i + 1}: ${line.trim()}`] : [])));
     expect(own).toEqual([]);
   });
 
@@ -145,10 +150,10 @@ describe("the Chinese copy of V2 and V3", () => {
   });
 
   it("tells an agent from a product name", () => {
-    for (const bad of ["新建 Agent", "AGENT 名片", "子 Agent（内置）", "Claude Agent SDK Agent", "Strands Agent", "3 个 agents"]) expect(bad).toMatch(WORD);
+    for (const bad of ["新建 Agent", "AGENT 名片", "子 Agent（内置）", "Claude Agent SDK Agent", "Strands Agent", "3 个 agents", "工具/Agent", "工具/agent", "MCP/Agent"]) expect(bad).toMatch(WORD);
     for (const good of [
       "Claude Agent SDK", "AgentCore Runtime", "AGENTCORE MEMORY", "Agent IDE", "Agent Context", "Agent-to-Agent 协议", "Agent-DLC", "Agent OAuth 客户端",
-      "AWS Greenlight for Agents", "Strands Agents", ".claude/agents", "strands-agents-tools", "agentic", "AGENT_SKILLS", "agents.deploy 权限",
+      "AWS Greenlight for Agents", "Strands Agents", ".claude/agents", "/v1/agents", "strands-agents-tools", "agentic", "AGENT_SKILLS", "agents.deploy 权限",
       "Agent Development Lifecycle",
     ]) expect(good).not.toMatch(WORD);
   });
