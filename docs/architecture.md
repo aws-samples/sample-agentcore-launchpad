@@ -3407,6 +3407,16 @@ administrator, so nothing changes. A caller that was not handed on (`Reader.NOBO
 - **Turns:** the error of a chat, assistant or coding turn is not a deploy's, so whoever sees the
   turn reads all of it, without credentials and without the values they do not read. That holds for
   the stream, resuming it, the stored thread and the synchronous call.
+- **Evaluations, the A2A demo and the assistant's catalog** follow the table: why a run, its
+  scenarios or its sessions failed (`error`, `scenario_failures`, `session_failures`, a judge's
+  `error_message`, a continuous report's `error` and `error_details`; `evaluation/failures.py`), why a
+  demo turn failed, and why a resource of the workspace could not be read (`catalog.warnings`) is one
+  sentence for who may not deploy. A run's sentence keeps "N of M sessions failed", which the console
+  reads. The assistant's model reads the sentence too, since it repeats it to whoever asks.
+- **Masked, then cut.** Half a credential has no shape to be known by, so an error that is stored or
+  sent shorter goes through `failure_reason.kept_reason`, which masks at most the first 4,000
+  characters and cuts at a word. `tests/test_reason_cut_guard.py` reads the source and fails on
+  another cut; its `NOT_YET` list of older places may only become shorter.
 - **The mark is never stored.** `‹launchpad:hidden›` stands for everything that was hidden in something a
   reader may edit and send back; nobody types it, so a member's own `******` or `[redacted]` stays
   theirs. `core/hidden_values.refuse_hidden_body` is an app-level dependency: a JSON body with the mark in

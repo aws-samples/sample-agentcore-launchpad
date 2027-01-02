@@ -12796,7 +12796,7 @@
         "launchTitle": "Your launch checklist",
         "launchBody": "Five steps from an empty workspace to an agent whose live traffic is scored. Each step ticks itself off from what actually exists; hide it once you no longer need it.",
         "statsTitle": "The workspace at a glance",
-        "statsBody": "Live agents, sessions in the last 24 hours, registry assets, the evaluation pass rate and online quality. A dash means there is nothing to count yet.",
+        "statsBody": "Live agents, sessions in the last 24 hours, registry assets, the average evaluation score and online quality. A dash means there is nothing to count yet.",
         "agentsTitle": "Recent deployments",
         "agentsBody": "The newest agents with their status; a deploy that is still moving or stuck shows the stage it is on. Open one for its details, endpoint and versions.",
         "healthTitle": "Service status",

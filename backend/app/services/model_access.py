@@ -18,6 +18,7 @@ import re
 from typing import Any
 
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 
 MODEL_ACCESS_DENIED = "agent.model_access_denied"
 
@@ -55,7 +56,7 @@ def model_access_denied(exc: BaseException, *, public: bool = False) -> AppError
         return None
     detail: dict[str, Any] = {"model": model, "action": action, "retryable": False}
     if not public:
-        detail["upstream_message"] = text[:800]
+        detail["upstream_message"] = kept_reason(text, 800)
     return AppError(
         MODEL_ACCESS_DENIED,
         f"the agent may not call its model{f' {model}' if model else ''}: the "

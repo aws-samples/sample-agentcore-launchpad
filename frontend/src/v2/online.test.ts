@@ -128,7 +128,7 @@ describe("experiment-owned configs (parent)", () => {
     expect(ownerLabel(tZh, owned(parent({ kind: "canary" })))).toBe("金丝雀");
     expect(ownerLabel(tEn, owned(parent({ kind: "canary" })))).toBe("Canary");
     expect(ownerLabel(tZh, owned(null))).toBe("A/B 实验 / 金丝雀");
-    expect(ownerLabel(tZh, row())).toBe("Agent");
+    expect(ownerLabel(tZh, row())).toBe("智能体");
     expect(ownerLabel(tZh, row({ owner: "external" }))).toBe("外部");
   });
 

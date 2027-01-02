@@ -134,6 +134,8 @@ checkout that has them, the local-only Trellis specs under `.trellis/spec/launch
   `services/spec_view` (`reader: Reader = Depends(require_reader)`); the default reader shows
   less. A new `AgentSpec` field is hidden until it is listed in `core/spec_values.SPEC_FIELDS`, and
   a test fails until it is.
+  An error that is stored or sent shorter goes through `core/failure_reason.kept_reason`, which
+  masks and then cuts; `tests/test_reason_cut_guard.py` fails on any other cut.
 
 - **The files of a Skill are changed through one check.** `skills/<name>/` is read by every deploy and by
   a Harness at session start, so writing there goes inside `services/skill_edits.editing`: it takes the

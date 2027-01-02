@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from app.core import url_credentials
 from app.core.errors import AppError
+from app.core.failure_reason import kept_reason
 from app.harness_tool_access import selected_builtin_tool_names, selected_native_tools
 from app.services import kb_gateway, mcp_client
 
@@ -72,10 +72,10 @@ def enrich_tool(entry: dict[str, Any], warnings: list[str]) -> None:
             raise ValueError("the approved Gateway record has no complete tool catalog")
     except (AppError, httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         entry["runtime_tools"] = None
-        # hidden before it is cut: httpx quotes the URL
-        reason = url_credentials.mask_text(str(exc), [str(entry.get("url") or "")])
+        # httpx quotes the URL; cut where it is shown (`service.shown_catalog`)
+        reason = kept_reason(str(exc) or type(exc).__name__, 2_000, [str(entry.get("url") or "")])
         warnings.append(
-            f"runtime tools for {entry['key']} unavailable: {reason[:180]}; "
+            f"runtime tools for {entry['key']} unavailable: {reason}; "
             "refresh the catalog before preparing a literal tool allowlist"
         )
 

@@ -182,6 +182,19 @@ def test_a_disconnect_keeps_the_partial_answer_and_says_so():
     ]
 
 
+def test_an_interruption_is_stored_without_part_of_a_credential():
+    """It is cut at 2,000 characters, in the middle of the key."""
+    def turn():
+        yield {"event": "meta", "data": {"session_id": "s-cs1-key"}}
+        raise RuntimeError(f"socket reset {'x ' * 977}sk-fakeshaped1234567890 and on")
+
+    with pytest.raises(RuntimeError, match="socket reset"):
+        list(_persist(turn()))
+    role, text = _thread("s-cs1-key")[-1]
+    assert role == "error" and text.startswith("interrupted: RuntimeError: socket reset")
+    assert len(text) > 1900 and "sk-" not in text
+
+
 def test_a_broken_stream_keeps_the_partial_answer_and_reraises():
     def turn():
         yield {"event": "meta", "data": {"session_id": "s-cs1-broken"}}

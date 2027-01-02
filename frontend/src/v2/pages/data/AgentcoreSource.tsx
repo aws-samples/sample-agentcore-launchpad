@@ -70,7 +70,7 @@ export function AgentcoreSourceFields({
   const allSessions = source.max_score === null;
   return (
     <div className="v2-form cols-2">
-      <Field label="Agent" required hint={t("v2.pipelines.ac.agentHint")}>
+      <Field label={t("v2.tasks.colAgent")} required hint={t("v2.pipelines.ac.agentHint")}>
         <Select
           value={source.agent_id ?? ""}
           placeholder={agentsLoading ? t("v2.pipelines.ac.agentsLoading") : t("v2.common.choose")}

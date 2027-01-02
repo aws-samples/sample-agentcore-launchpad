@@ -47,7 +47,7 @@ const PAGE_SIZE = 12;
 const when = (value: string | null | undefined) => `${shortDate(value)} ${shortTime(value)}`.trim();
 
 /**
- * 按 Agent (the 评估任务 default tab): one row per evaluated agent — its main benchmark,
+ * 按智能体 (the 评估任务 default tab): one row per evaluated agent — its main benchmark,
  * latest composite, the change against the previous version (or why there is none), a
  * sparkline, counts, and 再评一次 — under a "needs a look" panel of regressions and
  * failed runs. Everything comes from one ledger-only scorecard read.

@@ -167,7 +167,7 @@ export function V2Insights() {
             onChange={setBand}
             options={(["low", "mid", "high"] as const).map((b) => ({ value: b, label: t(`v2.insights.band.${b}`) }))}
           />
-          <FilterSelect label="Agent" value={agent} allLabel={t("v2.common.all")} onChange={setAgent} options={options.agents.map((a) => ({ value: a, label: a }))} />
+          <FilterSelect label={t("v2.tasks.colAgent")} value={agent} allLabel={t("v2.common.all")} onChange={setAgent} options={options.agents.map((a) => ({ value: a, label: a }))} />
           <FilterSelect
             label={t("v2.tasks.colSource")}
             value={source}

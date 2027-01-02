@@ -254,7 +254,7 @@ function ResultDialog({
                     <span className="who">
                       {turn.role.toLowerCase() === "user"
                         ? t("v2.traces.user")
-                        : "Agent"}
+                        : t("v2.tasks.colAgent")}
                     </span>
                     <div className="msg">{turn.text}</div>
                   </div>
@@ -334,7 +334,7 @@ function Results({
         t("v2.insights.colLabel"),
         t("v2.insights.colEvaluator"),
         t("v2.insights.colTask"),
-        "Agent",
+        t("v2.tasks.colAgent"),
         t("v2.traces.colSession"),
         t("v2.insights.explanation"),
       ],

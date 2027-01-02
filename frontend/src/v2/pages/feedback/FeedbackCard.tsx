@@ -56,7 +56,7 @@ export function FeedbackCard({ range }: { range: V2Range }) {
             render: (r) => (r.verdict === "down" ? <ThumbsDown size={14} /> : <ThumbsUp size={14} />),
           },
           { key: "time", title: t("v2.insights.colTime"), className: "nowrap", render: (r) => fmtTime(r.updated_at) },
-          { key: "agent", title: "Agent", render: (r) => r.agent_name },
+          { key: "agent", title: t("v2.tasks.colAgent"), render: (r) => r.agent_name },
           { key: "q", title: t("feedbackCard.colQuestion"), render: (r) => <span className="clip" title={r.question}>{r.question || "—"}</span> },
           { key: "a", title: t("feedbackCard.colAnswer"), render: (r) => <span className="clip" title={r.answer}>{r.answer || "—"}</span> },
           { key: "c", title: t("feedbackCard.colComment"), render: (r) => r.comment ?? "—" },

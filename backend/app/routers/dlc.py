@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError, next_step
+from app.core.failure_reason import cut_reason
 from app.core.project_scope import owned_get
 from app.dlc import admission as admission_svc
 from app.dlc import calibration as cal_svc
@@ -1103,9 +1104,9 @@ def _release_payload(
             control = control_client(ws.context)
         except Exception:  # noqa: BLE001 - the state view degrades, it never 500s
             control = None
-    state = release_svc.live_state(control, agent)
+    live = release_svc.live_state(control, agent)
     if control is not None and (release_svc.unsettled(agent) or (
-            state.get("live_version") and state["live_version"] != agent.live_confirmed)):
+            live.get("live_version") and live["live_version"] != agent.live_confirmed)):
         release_svc.settle(agent.id, control)
     pending = release_svc.pending_for(db, ws.id, agent.id)
     waivers = db.scalars(
@@ -1116,12 +1117,19 @@ def _release_payload(
     for w in waivers:
         counts[w.criterion_key] = counts.get(w.criterion_key, 0) + 1
     cset = criteria_svc.agent_set(db, ws.id, agent.id)
+    # hidden before it is cut: half a value is not recognised
+    state = shown.document(live)
+    if state.get("error"):
+        state["error"] = cut_reason(state["error"], 200)
+    operation = shown.document(release_svc.move_state(agent.id), failed=True)
+    if operation and (error := operation["error"]) and error["message"]:
+        error["message"] = cut_reason(error["message"], 500)
     return {
         "agent_id": agent.id,
         "release_mode": release_svc.release_mode(ws.row),
-        "state": shown.document(state),
+        "state": state,
         # the running or last move of `live`: a request can outlast the proxy in front of it
-        "operation": shown.document(release_svc.move_state(agent.id), failed=True),
+        "operation": operation,
         "details_hidden": not shown.whole,
         "criteria_set": criteria_svc.set_out(cset) if cset else None,
         "pending": release_svc.record_out(pending) if pending else None,

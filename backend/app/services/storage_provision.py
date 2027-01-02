@@ -59,6 +59,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import kept_reason
 from app.core.project_scope import project_context
 from app.models.ledger import Job
 from app.services.workspace_iam import S3FILES_BUCKET_PREFIX
@@ -950,8 +951,8 @@ def _failure_text(exc: Exception) -> str:
         return str(getattr(exc, "message", None) or exc)
     if isinstance(exc, ClientError):
         error = exc.response.get("Error", {})
-        return f"{error.get('Code', 'ClientError')}: {error.get('Message', '')}"[:500]
-    return f"{type(exc).__name__}: {exc}"[:500]
+        return kept_reason(f"{error.get('Code', 'ClientError')}: {error.get('Message', '')}", 500)
+    return kept_reason(f"{type(exc).__name__}: {exc}", 500)
 
 
 def execute(job_id: str, workspace_factory: Callable[[str | None], Any] | None = None) -> None:
@@ -1000,7 +1001,8 @@ def execute(job_id: str, workspace_factory: Callable[[str | None], Any] | None =
         with project_context(None):
             row = db.get(Job, job_id)
             if row is not None:
-                row.status, row.error = "failed", f"{type(exc).__name__}: {exc}"[:500]
+                row.status = "failed"
+                row.error = kept_reason(f"{type(exc).__name__}: {exc}", 500)
                 db.commit()
     finally:
         db.close()

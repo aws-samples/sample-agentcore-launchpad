@@ -254,7 +254,7 @@ export function TraceDetail({ traceId, range }: { traceId: string; range: V2Rang
                     </span>
                   ),
                 },
-                { label: "Agent", value: meta.agent || "—" },
+                { label: t("v2.tasks.colAgent"), value: meta.agent || "—" },
                 {
                   label: t("v2.observability.col.session"),
                   value: meta.session_id ? (

@@ -655,8 +655,10 @@ export function clearOperationsText(t: ClearT, operations: AssistantConversation
 
 /** The confirm's Agents line: each Agent with its creation method and status (a
  *  conversation may deploy a Harness or a Runtime). */
-export function clearAgentList(fp: AssistantConversationFootprint, label: (method: string) => string): string {
-  return fp.agents.map((a) => `${a.name} (${label(a.method)} · ${a.status})`).join(", ");
+export function clearAgentList(
+  fp: AssistantConversationFootprint, label: (method: string) => string, statusLabel = (status: string) => status,
+): string {
+  return fp.agents.map((a) => `${a.name} (${label(a.method)} · ${statusLabel(a.status)})`).join(", ");
 }
 
 export function clearExperimentList(fp: AssistantConversationFootprint): string {

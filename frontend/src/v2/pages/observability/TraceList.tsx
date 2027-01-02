@@ -76,7 +76,7 @@ export function TraceList({
         </>
       ),
     },
-    { key: "agent", title: "Agent", render: (row) => row.agent || "—" },
+    { key: "agent", title: t("v2.tasks.colAgent"), render: (row) => row.agent || "—" },
     {
       key: "session",
       title: t("v2.observability.col.session"),
@@ -133,7 +133,7 @@ export function TraceList({
     <Card>
       <div className="v2-toolbar">
         <FilterSelect
-          label="Agent"
+          label={t("v2.tasks.colAgent")}
           value={agent}
           allLabel={t("v2.common.all")}
           onChange={setAgent}

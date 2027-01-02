@@ -126,7 +126,7 @@ export function V3Insights() {
           options={(["passed", "failed", "error"] as const).map((o) => ({ value: o, label: t(`v2.outcome.${o}`) }))} />
         <Select label={t("v2.insights.scoreBand")} value={band} onChange={setBand}
           options={(["low", "mid", "high"] as const).map((b) => ({ value: b, label: t(`v2.insights.band.${b}`) }))} />
-        <Select label="Agent" value={agent} onChange={setAgent} options={options.agents.map((a) => ({ value: a, label: a }))} />
+        <Select label={t("v2.tasks.colAgent")} value={agent} onChange={setAgent} options={options.agents.map((a) => ({ value: a, label: a }))} />
         <Select label={t("v2.tasks.colSource")} value={source} onChange={setSource}
           options={TASK_SOURCES.map((s) => ({ value: s, label: t(`v2.taskSource.${s}Short`) }))} />
         <div className="v3-ins-search">

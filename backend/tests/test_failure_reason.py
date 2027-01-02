@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from app.core import failure_reason
 from app.core.failure_reason import MAX_CHARS, short_reason, whole_reason
 
 
@@ -268,3 +269,68 @@ def test_a_long_odd_error_is_shown_whole_in_no_time(unit):
     started = time.perf_counter()
     whole_reason(f"RuntimeError: {unit * (100_000 // len(unit))}")
     assert time.perf_counter() - started < 0.5
+
+
+# ── masked, then cut ─────────────────────────────────────────────────────────
+
+CUT = {
+    "shape": ("sk-fakeshaped1234567890", "sk-fakesha"),
+    "name": ("aws_secret_access_key=fakeawssecret6value", "fakeaws"),
+    "quoted": ('"password": "correct horse battery staple"', "correct"),
+    "escaped": (r'\"client_secret\": \"fake value of it\"', "fake value"),
+    "url": ("https://user:fake-pw-12@db.example.test/x", "fake-pw"),
+    "bearer": ("Authorization: Bearer fakebearer.token.value", "fakebearer"),
+    "header": ('{"name": "X-Api-Key", "value": "fake header value"}', "fake header"),
+    "key": ("-----BEGIN PRIVATE KEY-----\nZmFrZWtleQ==\nZmFrZQ==\n-----END PRIVATE KEY-----",
+            "ZmFr"),
+}
+
+
+def _words(kind):
+    """What must not be left of it, the later words of a value with spaces too."""
+    return {"quoted": ["correct", "horse", "battery", "staple"],
+            "escaped": ["fake", "value", "of it"],
+            "header": ["fake", "header value"]}.get(kind) or [CUT[kind][1][:6]]
+
+
+@pytest.mark.parametrize("kind", CUT)
+@pytest.mark.parametrize("limit", [200, failure_reason._SCAN_CHARS])
+def test_no_part_of_a_credential_is_left_where_an_error_is_cut(kind, limit):
+    """Wherever the cut falls in it, also where only the first part of a long text is read."""
+    secret = CUT[kind][0]
+    for offset in range(len(secret) + 2):
+        error = f"{'x ' * ((limit - offset) // 2)}{secret} and on {'y ' * limit}"
+        kept = failure_reason.kept_reason(error, limit)
+        assert len(kept) <= limit and kept.startswith("x x")
+        assert not [w for w in _words(kind) if w in kept], (offset, kept[-60:])
+
+
+@pytest.mark.parametrize("kind", CUT)
+def test_what_is_masked_does_not_pull_half_a_credential_into_view(kind):
+    """A long value gets shorter when it is masked, and the end of the scanned part moves up."""
+    secret = CUT[kind][0]
+    scan = failure_reason._SCAN_CHARS
+    for offset in range(len(secret) + 2):
+        head = f"token={'z' * (scan - offset - 7)} "
+        for shown in (failure_reason.kept_reason(f"{head}{secret} {'y ' * 99}", 500),
+                      short_reason(f"{head}{secret} {'y ' * 99}") or ""):
+            assert not [w for w in _words(kind) if w in shown], (offset, shown)
+
+
+def test_a_kept_error_is_cut_at_a_word():
+    kept = failure_reason.kept_reason
+    assert kept("RuntimeError: no such fake-plain-value", 30) == "RuntimeError: no such"
+    assert kept("RuntimeError: no such file", 26) == "RuntimeError: no such file"
+    assert kept("one two three", 7) == "one two"
+    assert kept("部署失败" * 10, 6) == "部署失败部署"  # a language without spaces
+    assert kept("x" * 50, 10) == failure_reason.HIDDEN
+    assert kept(None, 10) == kept("", 10) == ""
+    assert kept("cannot reach https://u:a/b@h.test/x", 200, ["https://u:a/b@h.test/x"]) == (
+        "cannot reach https://***@h.test/x")
+
+
+def test_keeping_a_huge_error_is_quick():
+    started = time.perf_counter()
+    for unit in ("password=abc ", "token ", "\"'", "\\", "a", '{"token": "abc"}, ', "auth:"):
+        failure_reason.kept_reason(unit * 400_000, 500)
+    assert time.perf_counter() - started < 2

@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.db import SessionLocal
+from app.core.failure_reason import kept_reason
 from app.models.ledger import ChatMessage, ChatSession
 
 log = logging.getLogger(__name__)
@@ -325,6 +326,6 @@ def _record_interruption(
             return
         flush_answer()
         save_message(workspace_id, agent_id, session_id, "error",
-                     f"{INTERRUPTED_PREFIX}{reason}"[:2000])
+                     kept_reason(f"{INTERRUPTED_PREFIX}{reason}", 2000))
     except Exception:
         log.exception("chat: could not save the interrupted turn of %s", session_id)

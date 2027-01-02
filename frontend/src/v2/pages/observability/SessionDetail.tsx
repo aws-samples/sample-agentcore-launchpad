@@ -325,7 +325,7 @@ export function SessionDetail({ sessionId, range }: { sessionId: string; range: 
   const canChat = !!transcript?.available && transcript.agent_id != null && transcript.source === "chat";
   const onlineScores = detail?.online_scores;
   const showOnline = onlineScores != null && (onlineScores.total > 0 || onlineScores.configs_exist);
-  const agentName = transcript?.agent_name ?? detail?.summary.agent ?? "Agent";
+  const agentName = transcript?.agent_name ?? detail?.summary.agent ?? t("v2.tasks.colAgent");
 
   return (
     <>
@@ -389,7 +389,7 @@ export function SessionDetail({ sessionId, range }: { sessionId: string; range: 
                     </span>
                   ),
                 },
-                { label: "Agent", value: detail.summary.agent ?? "—" },
+                { label: t("v2.tasks.colAgent"), value: detail.summary.agent ?? "—" },
                 { label: t("v2.observability.col.traces"), value: detail.summary.traces },
                 { label: t("v2.observability.col.llmCalls"), value: detail.summary.llm_calls },
                 {
