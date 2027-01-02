@@ -32,7 +32,7 @@ from app.routers.apikeys import hash_key
 from app.schemas.agent import display_name_of
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.strands_builder import PROMPT_VARIABLE_RE
-from app.services import agent_access, project_quotas, visibility
+from app.services import agent_access, pdf_slots, project_quotas, visibility
 from app.services import api_keys as api_keys_service
 from app.services.attachments import attachment_capability, prepare_attachments
 from app.services.chat import chat_stream, sse_encode
@@ -204,6 +204,7 @@ def v1_invoke(
     agent = _active_agent(db, key, agent_id)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        caller=pdf_slots.api_key(key.id),
     )
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
     if req.context:
@@ -238,6 +239,8 @@ def v1_invoke(
         # T35: "rule" when a curated answer replied without a model call
         "answered_by": result.get("answered_by", "model"),
     }
+    if prepared:
+        body["attachments"] = prepared.metadata  # names the PDF pages that were not read
     # strands-builder SB-1 (D-4): an agent with an output_schema also answers the
     # parsed object; `text` stays the readable answer
     if result.get("structured") is not None:
@@ -259,6 +262,7 @@ def v1_invoke_stream(
     project_quotas.assert_agent_budget(agent)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        caller=pdf_slots.api_key(key.id),
     )
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
     if req.context:

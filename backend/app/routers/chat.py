@@ -27,6 +27,7 @@ from app.services import (
     context_layer_gateway,
     memory_ownership,
     oauth_sessions,
+    pdf_slots,
     policy_identity,
 )
 from app.services import feedback as feedback_service
@@ -368,10 +369,11 @@ def chat(
     refuse_assistant_session(agent, req.session_id)
     _refuse_foreign_session(db, ws.id, agent.id, req.session_id)
     retry_of = _retry_turn(db, ws.id, agent.id, req.session_id, req.retry_of)
+    identity = require_identity(request)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        caller=pdf_slots.person(identity.username, identity.user_id),
     )
-    identity = require_identity(request)
     human_actor = identity.username if auth_enabled() else "river"
 
     # Memory partitions per agent: the runtime writes short-term events and the

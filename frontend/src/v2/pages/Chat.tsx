@@ -36,6 +36,7 @@ import {
   asUserField,
   AUTO_RETRIES,
   chatEligible,
+  ChatHttpError,
   type ChatTurnRequest,
   connectionFailure,
   errorEventFailure,
@@ -461,6 +462,8 @@ export function V2Chat() {
           fail(connectionFailure(produced, t("v3.chat.status.lost", { s: seconds(STALL_ABORT_MS) })));
         } else if (!failed) {
           fail(requestFailure(err, produced));
+          // refused before anything was sent: the files are still here, and so is the text
+          if (files.length && err instanceof ChatHttpError) setInput((text) => text || prompt);
         }
       } finally {
         // a call the stream never ended stopped with the turn

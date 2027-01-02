@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import warnings
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -26,6 +27,8 @@ from app.schemas.attachments import (
     MAX_TOTAL_BYTES,
     AttachmentInput,
 )
+from app.services import pdf_slots
+from app.services.attachment_pdf import UNREAD_REASONS, page_ranges
 from app.services.runtime_discovery import is_discovered_harness
 
 IMAGE_TYPES = {
@@ -142,7 +145,7 @@ def _inspect_pdf(data: bytes, *, extract: bool, name: str) -> dict:
         } else "pdf_unreadable"
         messages = {
             "pdf_text_unavailable":
-                "This PDF has pages without readable text. Use an agent with native PDF input.",
+                "This PDF has no readable text. Use an agent with native PDF input.",
             "pdf_too_long": f"PDF attachments must have at most {MAX_PDF_PAGES} pages.",
             "text_too_large": "Extracted attachment text exceeds the input limit.",
             "pdf_unreadable":
@@ -176,14 +179,40 @@ def _validate_image(data: bytes, extension: str, name: str) -> None:
         raise _error("invalid", "Invalid image format or dimensions.", name=name) from exc
 
 
+def _unread_note(unread: dict[str, list[int]]) -> str:
+    """What the agent is told about the pages it did not get."""
+    if not unread:
+        return ""
+    found = ", ".join(
+        f"{'page' if len(pages) == 1 else 'pages'} {page_ranges(pages)} ({UNREAD_REASONS[kind]})"
+        for kind, pages in unread.items()
+    )
+    return (
+        f"Not read: {found}. You have not seen these pages: do not guess what they say. "
+        "When an answer may depend on them, say which pages could not be read.\n"
+    )
+
+
 def prepare_attachments(
     agent: Agent, inputs: list[AttachmentInput], *, prompt: str = "",
-    session_id: str | None = None,
+    session_id: str | None = None, caller: str | None = None,
 ) -> PreparedAttachments | None:
+    """Check a message's files before its turn starts.
+
+    ``caller`` names who sent it (``pdf_slots.person`` / ``pdf_slots.api_key``): one
+    caller may have only so many PDFs parsed at once."""
     if not inputs:
         return None
     if len(inputs) > MAX_FILES:
         raise _error("too_many", f"At most {MAX_FILES} attachments are allowed.")
+    has_pdf = any(Path(item.name).suffix.lower() == ".pdf" for item in inputs)
+    with pdf_slots.hold(caller) if has_pdf else nullcontext():
+        return _prepare(agent, inputs, prompt=prompt, session_id=session_id)
+
+
+def _prepare(
+    agent: Agent, inputs: list[AttachmentInput], *, prompt: str, session_id: str | None,
+) -> PreparedAttachments:
     capability = attachment_capability(agent)
     prepared = PreparedAttachments()
     total = 0
@@ -202,6 +231,8 @@ def prepare_attachments(
         delivery = "text"
         media_type = "text/plain"
         text = ""
+        unread: dict[str, list[int]] = {}
+        pages = 0
         if extension in IMAGE_TYPES:
             if not capability["images"]:
                 raise _error(
@@ -216,7 +247,8 @@ def prepare_attachments(
                 raise _error("pdf_unreadable", "Invalid PDF file.", name=name)
             native = capability["pdf"] == "native"
             info = _inspect_pdf(data, extract=not native, name=name)
-            text = info.get("text", "")
+            text, pages = info.get("text", ""), info["pages"]
+            unread = info.get("unread", {})
             media_type, delivery = "application/pdf", "native" if native else "pdf_text"
         elif extension in TEXT_EXTENSIONS:
             try:
@@ -251,10 +283,12 @@ def prepare_attachments(
                 " (PDF text only; images and layout are excluded)" if delivery == "pdf_text" else ""
             )
             prepared.text.append(
-                f"--- Begin attached file {label}{note} ---\n{text}\n--- End attached file ---"
+                f"--- Begin attached file {label}{note} ---\n"
+                f"{_unread_note(unread)}{text}\n--- End attached file ---"
             )
         prepared.metadata.append({
             "name": name, "media_type": media_type, "size": len(data), "delivery": delivery,
+            **({"pages": pages, "unread_pages": unread} if unread else {}),
         })
         if len(prepared.prompt(prompt)) > MAX_TEXT_CHARS:
             raise _error("text_too_large", "Message and attachment text exceed the input limit.")

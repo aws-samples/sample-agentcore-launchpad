@@ -10,7 +10,7 @@ import {
   errorMessage,
   getJson,
   localizedMessage,
-  responseMessage,
+  responseFailure,
   sendJson,
 } from "./api";
 import { parseTimestamp } from "./timestamps";
@@ -501,9 +501,15 @@ export class ChatHttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code: string | null = null,
   ) {
     super(message);
   }
+}
+
+async function chatHttpError(res: Response): Promise<ChatHttpError> {
+  const { message, code } = await responseFailure(res);
+  return new ChatHttpError(res.status, message, code);
 }
 
 /**
@@ -518,7 +524,7 @@ export async function streamChat(agentId: string, body: ChatTurnRequest, signal?
     body: JSON.stringify(body),
     signal,
   });
-  if (!res.ok) throw new ChatHttpError(res.status, await responseMessage(res));
+  if (!res.ok) throw await chatHttpError(res);
   return res;
 }
 
@@ -540,6 +546,10 @@ export function requestFailure(err: unknown, produced: boolean): TurnFailure {
   const detail = errorMessage(err);
   if (err instanceof TypeError) return connectionFailure(produced, detail);
   if (err instanceof ChatHttpError) {
+    // other PDFs are being read: the message says so and the user sends it again
+    if (err.status === 429 && err.code?.startsWith("chat.attachment_")) {
+      return { category: "other", manual: true, auto: false, detail };
+    }
     const transient = err.status === 429 || err.status >= 500;
     return transient
       ? { category: "busy", manual: true, auto: !produced, detail }
@@ -664,7 +674,7 @@ export function chatHistory(agentId: string, sessionId: string): Promise<ChatHis
  */
 export async function resumeChat(agentId: string, turnId: string, after: number, signal?: AbortSignal): Promise<Response> {
   const res = await fetch(`/api/chat/${enc(agentId)}/turns/${enc(turnId)}/events?after=${after}`, { signal });
-  if (!res.ok) throw new ChatHttpError(res.status, await responseMessage(res));
+  if (!res.ok) throw await chatHttpError(res);
   return res;
 }
 

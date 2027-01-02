@@ -240,6 +240,13 @@ class Settings(BaseSettings):
     # deployment with no proxy timeout in front of it.
     sync_invoke_deadline_s: int = Field(default=50, ge=0)
 
+    # How many messages with a PDF attachment are parsed at once: in the whole backend,
+    # and for one signed-in person or API key. Over it a message is refused with 429
+    # (services/pdf_slots.py). 0 = by the machine's cores: two per core, 4 to 16, and
+    # half of that per caller. At most 32, so other routes always have threads left.
+    attachment_pdf_max_concurrent: int = Field(default=0, ge=0, le=32)
+    attachment_pdf_max_per_caller: int = Field(default=0, ge=0, le=32)
+
     # How many experiment/canary replay prompts are posted through the A/B gateway
     # at once (optimization.service.send_gateway_traffic). Each prompt is an
     # independent session, so this only trades wall clock against how hard the

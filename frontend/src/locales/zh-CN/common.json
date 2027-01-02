@@ -2576,7 +2576,9 @@
     "chat.attachment_unsupported": "此智能体不支持该附件格式，请选择上方列出的格式。",
     "chat.attachment_image_unsupported": "此智能体无法接收图片，请使用支持原生图片的智能体。",
     "chat.attachment_pdf_unreadable": "无法读取此 PDF，请选择未加密且未损坏的 PDF。",
-    "chat.attachment_pdf_text_unavailable": "此 PDF 包含无法提取文本的页面。扫描件或纯图片页面请使用支持原生 PDF 的智能体。",
+    "chat.attachment_pdf_text_unavailable": "没能从这份 PDF 里读到文字，可能全是扫描件或图片。请使用支持原生 PDF 的智能体。",
+    "chat.attachment_pdf_busy": "现在正在读取的 PDF 较多，请过几秒再发送。",
+    "chat.attachment_pdf_caller_busy": "你的其他 PDF 还在读取，请过几秒再发送。",
     "chat.attachment_pdf_too_long": "此 PDF 超过文本提取限制，请拆分为较小的 PDF。",
     "chat.attachment_text_too_large": "附件提取出的文本过长，请缩短内容或拆分为较小的文件。",
     "chat.attachment_republish_required": "当前部署尚不支持原生附件。请重新发布并新建会话，或使用文本文件及可提取文本的 PDF。",
@@ -3711,7 +3713,7 @@
       "text": "UTF-8 文本文件",
       "pdfNative": "PDF",
       "pdfText": "PDF 文本提取",
-      "extractionHint": "仅发送 PDF 中可提取的文本。图片和扫描件需要使用支持原生附件的智能体。",
+      "extractionHint": "PDF 只发送能提取的文字。扫描件和图片页会跳过，并在发出的消息上标明页码；要读这些页或发送图片，请用支持原生附件的智能体。",
       "limits": "最多 {{count}} 个文件 · 每个 {{fileSize}} · 合计 {{totalSize}}",
       "dropHint": "选择文件、拖放到此处，或粘贴图片。",
       "unavailable": "此智能体暂不支持附件，请选择支持附件的智能体。",
@@ -3733,6 +3735,16 @@
         "custom": "此自定义或导入智能体的原生附件契约尚不明确。目前可使用文本文件和 PDF 文本提取；图片及扫描件需要已确认支持原生附件的智能体。",
         "model": "此智能体的当前模型尚未启用原生文件支持，可使用文本文件和 PDF 文本提取。如需原生文件，请选择支持的模型、重新发布，再新建会话。",
         "not_active": "此智能体尚未处于活动状态，请完成部署后再发送附件。"
+      },
+      "unread": {
+        "label": "智能体没读到：{{pages}}",
+        "image": "{{pages}}（扫描件或图片）",
+        "no_text": "{{pages}}（没有可读文字）",
+        "page": "第 {{list}} 页",
+        "pages": "第 {{list}} 页",
+        "some": "第 {{list}} 页等 {{total}} 页",
+        "comma": "、",
+        "semicolon": "；"
       }
     }
   },
