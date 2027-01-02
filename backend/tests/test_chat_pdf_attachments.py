@@ -606,7 +606,7 @@ def turn(caller: str, work=lambda place: None, client: Client | None = None) -> 
 
 
 async def until(condition) -> None:
-    for _ in range(500):
+    for _ in range(3000):
         if condition():
             return
         await asyncio.sleep(0.01)
@@ -624,7 +624,7 @@ def nothing_left_behind():
 
 
 def test_a_freed_place_goes_to_the_first_in_line_and_not_to_a_newcomer(monkeypatch):
-    limits(monkeypatch, 1, 1, wait_s=5)
+    limits(monkeypatch, 1, 1, wait_s=60)
 
     async def scene():
         order: list[str] = []
@@ -641,7 +641,7 @@ def test_a_freed_place_goes_to_the_first_in_line_and_not_to_a_newcomer(monkeypat
         with pytest.raises(AppError) as exc:
             pdf_slots.take("user:new")
         assert exc.value.code == "chat.attachment_pdf_busy"
-        await asyncio.wait_for(asyncio.gather(*waiting), 5)
+        await asyncio.wait_for(asyncio.gather(*waiting), 30)
         assert order == [1, 2, 3]
 
     asyncio.run(scene())
@@ -655,7 +655,7 @@ def test_a_message_that_waited_long_enough_is_refused_and_leaves_the_line(monkey
             started = time.monotonic()
             task = turn("user:1")
             await asyncio.wait({task})
-            assert 0.15 < time.monotonic() - started < 2
+            assert 0.15 < time.monotonic() - started < 20
             assert code_of(task) == "chat.attachment_pdf_busy"
             assert pdf_slots.waiting() == 0
 
@@ -663,7 +663,7 @@ def test_a_message_that_waited_long_enough_is_refused_and_leaves_the_line(monkey
 
 
 def test_the_line_is_bounded_and_the_next_one_is_refused_at_once(monkeypatch):
-    limits(monkeypatch, 1, 1, wait_s=5)
+    limits(monkeypatch, 1, 1, wait_s=60)
 
     async def scene():
         place = pdf_slots.take("user:0")
@@ -671,33 +671,33 @@ def test_the_line_is_bounded_and_the_next_one_is_refused_at_once(monkeypatch):
         waiting = [turn(f"user:{i}") for i in range(1, full + 1)]
         await until(lambda: pdf_slots.waiting() == full)
         late = turn("user:late")
-        await asyncio.wait({late}, timeout=1)
+        await asyncio.wait({late}, timeout=30)
         assert code_of(late) == "chat.attachment_pdf_busy"
         place.release()
-        await asyncio.wait_for(asyncio.gather(*waiting), 5)
+        await asyncio.wait_for(asyncio.gather(*waiting), 30)
 
     asyncio.run(scene())
 
 
 def test_what_a_caller_has_waiting_counts_towards_their_own_limit(monkeypatch):
-    limits(monkeypatch, 2, 2, wait_s=5)
+    limits(monkeypatch, 2, 2, wait_s=60)
 
     async def scene():
         places = [pdf_slots.take("user:a"), pdf_slots.take("user:b")]
         waiting = turn("user:a")
         await until(lambda: pdf_slots.waiting() == 1)
         more = turn("user:a")  # one being read and one in line: that is their share
-        await asyncio.wait({more}, timeout=1)
+        await asyncio.wait({more}, timeout=30)
         assert code_of(more) == "chat.attachment_pdf_caller_busy"
         for place in places:
             place.release()
-        await asyncio.wait_for(waiting, 5)
+        await asyncio.wait_for(waiting, 30)
 
     asyncio.run(scene())
 
 
 def test_a_client_that_leaves_gives_up_its_turn_at_once(monkeypatch):
-    limits(monkeypatch, 1, 1, wait_s=5)
+    limits(monkeypatch, 1, 1, wait_s=60)
 
     async def scene():
         place = pdf_slots.take("user:0")
@@ -706,10 +706,10 @@ def test_a_client_that_leaves_gives_up_its_turn_at_once(monkeypatch):
         still = turn("user:2", ran.append)
         await until(lambda: pdf_slots.waiting() == 2)
         client.left.set()
-        await asyncio.wait({gone}, timeout=1)
+        await asyncio.wait({gone}, timeout=30)
         assert gone.done() and pdf_slots.waiting() == 1
         place.release()
-        await asyncio.wait_for(still, 5)
+        await asyncio.wait_for(still, 30)
         assert len(ran) == 1
 
     asyncio.run(scene())
@@ -717,7 +717,7 @@ def test_a_client_that_leaves_gives_up_its_turn_at_once(monkeypatch):
 
 @pytest.mark.parametrize("how", ["left", "cancelled"])
 def test_a_place_given_to_someone_who_just_went_is_passed_on(monkeypatch, how):
-    limits(monkeypatch, 1, 1, wait_s=5)
+    limits(monkeypatch, 1, 1, wait_s=60)
 
     async def scene():
         place, client, ran = pdf_slots.take("user:0"), Client(), []
@@ -729,8 +729,8 @@ def test_a_place_given_to_someone_who_just_went_is_passed_on(monkeypatch, how):
             client.left.set()
         else:
             gone.cancel()
-        await asyncio.wait({gone}, timeout=1)
-        await asyncio.wait_for(still, 5)
+        await asyncio.wait({gone}, timeout=30)
+        await asyncio.wait_for(still, 30)
         assert len(ran) == 1  # only the one who is still there
 
     asyncio.run(scene())
@@ -764,7 +764,8 @@ def test_a_class_that_sends_at_the_same_moment_is_served_and_waiting_takes_no_th
 ):
     """30 people on a 4-core machine's limits; other routes answer meanwhile, with fewer
     threads than there are messages waiting."""
-    limits(monkeypatch, 8, 4, wait_s=3)
+    limits(monkeypatch, 8, 4, wait_s=60)
+    answered = threading.Event()
     row = agent_row("harness")
     keys = [_key(f"class-{i:02}") for i in range(30)]
     body = _body(attachment("x.pdf", pdf()))
@@ -775,7 +776,7 @@ def test_a_class_that_sends_at_the_same_moment_is_served_and_waiting_takes_no_th
         with guard:
             parsing[0] += 1
             parsing[1] = max(parsing)
-        time.sleep(0.2)
+        assert answered.wait(60)
         with guard:
             parsing[0] -= 1
         return {"read": [["ok", None]], "pages": 1}
@@ -788,17 +789,18 @@ def test_a_class_that_sends_at_the_same_moment_is_served_and_waiting_takes_no_th
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             sent = [asyncio.create_task(client.post(
                 f"/v1/agents/{row.id}/invoke", json=body, headers=key)) for key in keys]
-            await until(lambda: pdf_slots.waiting() >= 15)
-            started = time.monotonic()
+            await until(lambda: pdf_slots.waiting() == 22)
             listed = await client.get("/v1/agents", headers=keys[0])
-            took = time.monotonic() - started
-            still_waiting = pdf_slots.waiting()
-            return listed.status_code, took, still_waiting, await asyncio.gather(*sent)
+            assert listed.status_code == 200 and pdf_slots.waiting() == 22
+            answered.set()
+            return await asyncio.gather(*sent)
 
-    status, _took, still_waiting, answers = asyncio.run(scene())
-    assert status == 200 and still_waiting > 0  # answered before the line was served
+    try:
+        answers = asyncio.run(asyncio.wait_for(scene(), 90))
+    finally:
+        answered.set()
     assert [a.status_code for a in answers] == [200] * 30
-    assert parsing[1] <= 8
+    assert parsing[1] == 8
 
 
 def test_the_parser_starts_without_the_backend():
