@@ -7,7 +7,7 @@ import { sseEvents } from "../lib/chat";
 import { type ShareInfo, shareApi } from "../lib/share";
 import { V2Lang } from "../v2/Lang";
 import { Alert } from "../v2/ui";
-import { draggedFiles, pastedFiles } from "./files";
+import { watchFiles } from "./files";
 import { type ChatMessage, Thread } from "../v2/pages/chat/Thread";
 import "../v2/v2.css";
 import "../v2/pages/chat/chat.css";
@@ -40,7 +40,7 @@ export function SharePage({ token }: { token: string }) {
   // the answer a thumbs-down comment box is open for
   const [commenting, setCommenting] = useState<number | null>(null);
   const [comment, setComment] = useState("");
-  // a file was dragged here or pasted; said until the next message is sent
+  // a file was dropped here or pasted; said until the next message is sent
   const [fileSeen, setFileSeen] = useState(false);
 
   useEffect(() => {
@@ -70,26 +70,7 @@ export function SharePage({ token }: { token: string }) {
   // On the window: a file dropped beside the page's column would open all the same.
   const chatting = info != null && !gone && !paused;
   useEffect(() => {
-    if (!chatting) return;
-    const onDrag = (e: DragEvent) => {
-      if (!draggedFiles(e.dataTransfer)) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
-      setFileSeen(true);
-    };
-    const onPaste = (e: ClipboardEvent) => {
-      if (!pastedFiles(e.clipboardData)) return;
-      e.preventDefault();
-      setFileSeen(true);
-    };
-    window.addEventListener("dragover", onDrag);
-    window.addEventListener("drop", onDrag);
-    window.addEventListener("paste", onPaste);
-    return () => {
-      window.removeEventListener("dragover", onDrag);
-      window.removeEventListener("drop", onDrag);
-      window.removeEventListener("paste", onPaste);
-    };
+    if (chatting) return watchFiles(window, () => setFileSeen(true));
   }, [chatting]);
 
   const send = async () => {

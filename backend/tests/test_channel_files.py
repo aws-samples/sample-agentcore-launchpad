@@ -304,7 +304,8 @@ def test_feishu_rich_text_with_an_image_is_answered_and_says_so(client, turns, n
     feishu_send(client, made, feishu_event("post", content, chat_type="group",
                                           mentions=[mention(), mention(
                                               "user", "@_user_2", "Tom", "ou_tom")]))
-    asked = "我是一个标题\n第一行:超链接\n@Tom\nreturn 0"
+    # a link reads as it does in a Feishu text message
+    asked = "我是一个标题\n第一行:[超链接](http://www.feishu.cn)\n@Tom\nreturn 0"
     assert [t["prompt"] for t in turns.invoked] == [asked]
     assert notes == [channels.UNREAD_NOTE]
     assert feishu_texts(turns) == [f"{NOTICE}\n\necho: {asked}"]
@@ -314,6 +315,26 @@ def test_feishu_rich_text_without_a_file_is_a_plain_question(client, turns, note
     made = feishu_link(client, make_agent())
     feishu_send(client, made, feishu_event("post", post([TEXT])))
     assert feishu_texts(turns) == ["echo: 第一行:"] and notes == [None]
+
+
+@pytest.mark.parametrize("part,read", [
+    ({"href": "https://a.example/r?x=1", "text": "这份报告"}, "[这份报告](https://a.example/r?x=1)"),
+    ({"href": "https://a.example/r", "text": "https://a.example/r"}, "https://a.example/r"),
+    ({"href": "https://a.example/r", "text": ""}, "https://a.example/r"),
+    ({"text": "这份报告"}, "这份报告"),
+])
+def test_feishu_a_link_keeps_its_address(client, turns, part, read):  # noqa: F811
+    made = feishu_link(client, make_agent())
+    words = {"tag": "text", "text": "总结"}
+    feishu_send(client, made, feishu_event("post", post([words, {"tag": "a", **part}])))
+    assert [t["prompt"] for t in turns.invoked] == [f"总结{read}"]
+
+
+def test_slack_a_text_with_a_link_preview_is_not_a_file(client, turns, notes):  # noqa: F811
+    made = slack_link(client, make_agent())
+    preview = [{"title": "Report", "title_link": "https://a.example/r", "text": "A preview"}]
+    slack_post(client, made, slack_event(text="see https://a.example/r", attachments=preview))
+    assert slack_texts(turns) == ["echo: see https://a.example/r"] and notes == [None]
 
 
 def test_a_text_alone_is_not_told_about_files(client, turns, notes):  # noqa: F811
@@ -401,6 +422,30 @@ def test_a_redelivered_event_is_answered_once(client, turns, monkeypatch):  # no
     assert feishu_texts(turns) == [NOTICE]
 
 
+@pytest.mark.parametrize("paused", [False, True])
+def test_an_answer_that_could_not_be_sent_does_not_count(  # noqa: F811
+    client, turns, monkeypatch, paused  # noqa: F811
+):
+    made = slack_link(client, make_agent())
+    monkeypatch.setattr(external_entry, "paused", lambda db, agent: paused)
+    with monkeypatch.context() as limited:
+        limited.setattr(transport, "post_json", lambda *a, **k: {"ok": False,
+                                                                 "error": "ratelimited"})
+        assert slack_post(client, made, slack_dm(1)).status_code == 200
+    assert turns.posted == []
+    for n in (2, 3):
+        slack_post(client, made, slack_dm(n))
+    assert slack_texts(turns) == [channels.PAUSED_TEXT if paused else NOTICE]
+
+
+def test_who_was_told_is_kept_for_a_limited_number():
+    channels.reset_seen()
+    for n in range(channels._SEEN_MAX + 50):
+        assert channels._owed("link", "unread", f"C|U{n}", 300)
+    assert len(channels._told) == channels._SEEN_MAX
+    assert not channels._owed("link", "unread", f"C|U{n}", 300)  # the latest ones are kept
+
+
 # ── one fixed answer, never two ───────────────────────────────────────────
 
 
@@ -423,6 +468,13 @@ def test_a_failed_turn_says_only_that(client, turns, monkeypatch):  # noqa: F811
     assert slack_texts(turns) == [channels.GENERIC_ERROR]
 
 
+def test_an_empty_answer_says_only_that(client, turns, monkeypatch):  # noqa: F811
+    made = slack_link(client, make_agent())
+    monkeypatch.setattr(channels, "invoke_agent_text", lambda *a, **k: {"text": "  "})
+    slack_post(client, made, slack_dm(text="hi"))
+    assert slack_texts(turns) == [channels.GENERIC_ERROR]
+
+
 def test_a_forged_or_revoked_request_gets_nothing(client, turns):  # noqa: F811
     made = slack_link(client, make_agent())
     assert slack_post(client, made, slack_dm(), secret="wrong").status_code == 401
@@ -438,9 +490,18 @@ def test_a_refused_bot_token_is_not_an_error_for_the_platform(client, turns, mon
     assert slack_post(client, made, slack_dm()).json() == {"ok": True}
 
 
-def test_nothing_of_the_file_is_read_or_repeated(client, turns):  # noqa: F811
-    """One call goes out, to the reply API; the name and the address are in none."""
+def test_nothing_of_the_file_is_read_or_repeated(client, turns, caplog):  # noqa: F811
+    """One call goes out, to the reply API; the name and the address are in none, nor in a
+    log line of any level."""
+    caplog.set_level("DEBUG")
     made = slack_link(client, make_agent())
     slack_post(client, made, slack_dm(text="look"))
     assert [p["url"] for p in turns.posted] == ["https://slack.com/api/chat.postMessage"]
+    slack_post(client, made, slack_dm(2))
     assert "ghostrap" not in json.dumps([turns.posted, turns.invoked], default=str)
+    feishu = feishu_link(client, make_agent("b"))
+    feishu_send(client, feishu, feishu_event("file", {"file_key": "key-of-it",
+                                                      "file_name": "ghostrap.pdf"}))
+    assert len(feishu_texts(turns)) == 1
+    for word in ("ghostrap", "key-of-it", "F0RDC39U1"):
+        assert word not in caplog.text

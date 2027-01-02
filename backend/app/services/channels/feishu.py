@@ -147,12 +147,18 @@ def _is_self(mention: dict[str, Any], bot: str | None) -> bool:
     return isinstance(who, dict) and who.get("open_id") == bot
 
 
+def _link(part: dict[str, Any]) -> str:
+    """A link as Feishu writes it in a text message: [words](address)."""
+    words, address = str(part.get("text") or ""), str(part.get("href") or "")
+    return f"[{words}]({address})" if words and address and words != address else words or address
+
+
 def _rich_text(
     content: Any, mentions: list[dict[str, Any]], bot: str | None
 ) -> tuple[str, bool]:
     """(the words of a `post`, whether it also carries an image, a video or the like).
 
-    The words are its title, text, code and link texts, and "@Name" for others; the mention
+    The words are its title, text, code and links, and "@Name" for others; the mention
     of this bot is the address, not part of the question."""
     others = {str(m.get("key")): str(m.get("name") or "") for m in mentions
               if not _is_self(m, bot)}
@@ -164,6 +170,8 @@ def _rich_text(
             if tag == "at":
                 name = others.get(str(part.get("user_id")))
                 words += f"@{name}" if name else ""
+            elif tag == "a":
+                words += _link(part)
             elif isinstance(part.get("text"), str):
                 words += part["text"]
             elif tag not in _DECORATION:

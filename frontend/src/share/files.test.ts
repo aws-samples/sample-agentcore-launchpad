@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { draggedFiles, pastedFiles } from "./files";
+import { pastedFiles, watchFiles } from "./files";
 
 /** The parts of a DataTransfer the page looks at. */
 const data = (text: string, ...names: string[]) =>
@@ -27,9 +27,30 @@ describe("files on the share page, which takes text only", () => {
     expect(pastedFiles(null)).toBe(false);
   });
 
-  it("dragged files are told from dragged text", () => {
-    expect(draggedFiles(data("", "a.png"))).toBe(true);
-    expect(draggedFiles(data("some words"))).toBe(false);
-    expect(draggedFiles(null)).toBe(false);
+  /** What the page does with one event: [the browser is kept from acting, the person is told]. */
+  const on = (type: string, carried: Record<string, unknown>) => {
+    const page = new EventTarget();
+    let told = 0;
+    const stop = watchFiles(page as Window, () => told++);
+    const event = Object.assign(new Event(type, { cancelable: true }), carried);
+    page.dispatchEvent(event);
+    stop();
+    page.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), carried));
+    return [event.defaultPrevented, told];
+  };
+
+  it("a file that is let go on the page does not open and is answered", () => {
+    expect(on("drop", { dataTransfer: data("", "a.png") })).toEqual([true, 1]);
+    expect(on("paste", { clipboardData: data("", "a.png") })).toEqual([true, 1]);
+  });
+
+  it("one that only passes over it is not", () => {
+    expect(on("dragover", { dataTransfer: data("", "a.png") })).toEqual([true, 0]);
+  });
+
+  it("text is left to the browser", () => {
+    for (const type of ["dragover", "drop"]) expect(on(type, { dataTransfer: data("some words") })).toEqual([false, 0]);
+    expect(on("paste", { clipboardData: data("some words") })).toEqual([false, 0]);
+    expect(on("drop", { dataTransfer: null })).toEqual([false, 0]);
   });
 });

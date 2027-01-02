@@ -13313,7 +13313,7 @@
       "no_bot": "Feishu did not say which bot this app has. Turn on the bot feature of the app on the Feishu open platform and publish a version. It is tried again the next time somebody mentions the bot in a group.",
       "unreachable": "Feishu gave no usable answer when it was asked which bot this is. Check that the server can reach open.feishu.cn, or open.larksuite.com for Lark. It is tried again the next time somebody mentions the bot in a group."
     },
-    "platformCode": "(Feishu error code {{code}})",
+    "platformCode": "Feishu error code: {{code}}.",
     "states": {
       "active": "Active",
       "expired": "Expired",

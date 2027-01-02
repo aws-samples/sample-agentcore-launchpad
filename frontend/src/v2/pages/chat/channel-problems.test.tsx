@@ -22,7 +22,7 @@ describe("a Feishu connection whose bot is not known", () => {
     const out = render(link({ reason: "credentials", code: 10014 }));
     expect(out).toContain("客服群：群里的消息没有回答");
     expect(out).toContain("用正确的凭证和区域重新接入");
-    expect(out).toContain("飞书错误码 10014");
+    expect(out).toContain("飞书错误码：10014。");
     expect(render(link({ reason: "no_bot" }))).toContain("开启机器人能力");
     expect(render(link({ reason: "unreachable" }))).not.toContain("错误码");
   });

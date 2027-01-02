@@ -49,7 +49,9 @@ UNREAD_TEXT = (
 )
 # one such answer per person and chat in this time, however many files are sent meanwhile
 UNREAD_REPLY_EVERY_S = 300
-# What the agent is told when text came with such content. Not shown to anyone.
+# What the agent is told when text came with such content. It goes with the question, so a
+# runtime that has memory keeps it there as part of what was said: what it stores is the
+# prompt it got, and the versions already deployed know no other field for it.
 UNREAD_NOTE = (
     "[Note from the chat platform, not written by the user: the message also carried a file, "
     "an image or other content that you cannot see, and the user has been told so. Answer the "
@@ -147,6 +149,19 @@ def _owed(link_id: str, answer: str, key_: str, every: float) -> bool:
         return True
 
 
+def _say(link: ShareLink, adapter: ModuleType, message: Inbound, text: str,
+         answer: str, key_: str, every: float) -> None:
+    """Give a fixed answer if it is owed. One that could not be sent does not count."""
+    if not _owed(link.id, answer, key_, every):
+        return
+    try:
+        adapter.reply(link, message, text)
+    except Exception:
+        with _seen_lock:
+            _told.pop((link.id, answer, key_), None)
+        raise
+
+
 def already_told(link_id: str, message: Inbound) -> bool:
     """A file of a batch whose sender has the answer. The webhook drops it before it takes
     from the link's rate limit, so that the question after ten photos still gets through."""
@@ -200,12 +215,12 @@ def _run_turn(db: Session, link: ShareLink, message: Inbound) -> None:
             return  # for another bot, or still not known: the channel's settings say why
         message = parsed
     if external_entry.paused(db, agent):
-        if _owed(link.id, "paused", message.conversation_key, PAUSED_REPLY_EVERY_S):
-            adapter.reply(link, message, PAUSED_TEXT)
+        _say(link, adapter, message, PAUSED_TEXT,
+             "paused", message.conversation_key, PAUSED_REPLY_EVERY_S)
         return
     if not message.text:  # only content that is not read: no turn, no session, no model call
-        if _owed(link.id, "unread", message.sender_key, UNREAD_REPLY_EVERY_S):
-            adapter.reply(link, message, UNREAD_TEXT)
+        _say(link, adapter, message, UNREAD_TEXT,
+             "unread", message.sender_key, UNREAD_REPLY_EVERY_S)
         return
     workspace = workspace_context(workspace_row)
     workspace_id, agent_id = link.workspace_id or "", agent.id

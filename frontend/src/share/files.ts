@@ -22,4 +22,28 @@ export function pastedFiles(data: DataTransfer | null): boolean {
 }
 
 /** While files are dragged only their presence is known, not what they are. */
-export const draggedFiles = (data: DataTransfer | null): boolean => Array.from(data?.types ?? []).includes("Files");
+const draggedFiles = (data: DataTransfer | null): boolean => Array.from(data?.types ?? []).includes("Files");
+
+/** Keep files that are dropped or pasted anywhere on the page from the browser, and call
+ *  `onFile` for them; one that is only dragged across is no reason to say anything. Returns
+ *  how to stop. */
+export function watchFiles(page: Window, onFile: () => void): () => void {
+  const onDrag = (e: DragEvent) => {
+    if (!draggedFiles(e.dataTransfer)) return;
+    e.preventDefault(); // on dragover too: without it the browser takes the drop itself
+    if (e.type === "drop") onFile();
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    if (!pastedFiles(e.clipboardData)) return;
+    e.preventDefault();
+    onFile();
+  };
+  page.addEventListener("dragover", onDrag);
+  page.addEventListener("drop", onDrag);
+  page.addEventListener("paste", onPaste);
+  return () => {
+    page.removeEventListener("dragover", onDrag);
+    page.removeEventListener("drop", onDrag);
+    page.removeEventListener("paste", onPaste);
+  };
+}

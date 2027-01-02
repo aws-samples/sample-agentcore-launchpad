@@ -13309,11 +13309,11 @@
     "secretsSet": "凭证已保存",
     "groupsSilent": "{{name}}：群里的消息没有回答",
     "groupsSilentWhy": {
-      "credentials": "飞书没有接受应用 ID 或应用密钥，所以无法确认哪个机器人是它；私聊的回答也发不出去。请撤销这条接入，用正确的凭证和区域重新接入。",
+      "credentials": "飞书没有接受应用 ID 或应用密钥，所以查不到这个应用的机器人是哪一个；私聊的回答也发不出去。请撤销这条接入，用正确的凭证和区域重新接入。",
       "no_bot": "飞书没有返回这个应用的机器人身份。请在飞书开放平台为应用开启机器人能力，并发布版本。下次有人在群里 @ 机器人时会自动重试。",
       "unreachable": "向飞书查询机器人身份时，没有得到有效的回答。请检查服务器能否访问 open.feishu.cn（Lark 为 open.larksuite.com）。下次有人在群里 @ 机器人时会自动重试。"
     },
-    "platformCode": "（飞书错误码 {{code}}）",
+    "platformCode": "飞书错误码：{{code}}。",
     "states": {
       "active": "有效",
       "expired": "已过期",

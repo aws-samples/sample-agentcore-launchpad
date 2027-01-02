@@ -6786,7 +6786,7 @@ answers):
 | Slack: a file of any kind (image, voice or video clip, snippet), a forwarded message without a comment | the sentence; no turn, no session, no model call |
 | Feishu: image, file, folder, audio, video, location, card, name card, shared event, task, vote, call, red packet, merged forward, or a type that is new | the same |
 | Slack text with files, Feishu rich text (`post`) with images or videos | the text is answered, the sentence stands above the answer, and the agent is told that there is something it cannot see (`prompt_note`, added after the curated answers were matched) |
-| Feishu rich text without them | its title, text, code and link texts are the question; people are `@Name`, the bot's own mention is left out |
+| Feishu rich text without them | its title, text, code and links (`[words](address)`) are the question; others are `@Name`, the bot's own mention is left out |
 | Feishu stickers, system messages, calendar invitations and changes; rich text with only an emoji; reactions; Slack edits, deletions, joins; bots | nothing |
 
 In groups and channels this takes a mention of the bot. A Feishu file cannot carry one, so
@@ -6795,8 +6795,11 @@ five minutes (`UNREAD_REPLY_EVERY_S`), and the other files of the batch are drop
 the link's rate limit, so the question after them still gets through. A paused agent and a
 failed turn give their own fixed answer and not this one. Feishu events are de-duplicated by
 `message_id`, as its reference asks: a repeated push may have another `event_id`. The share
-page has no upload either: a file that is dragged onto it does not open, and it or a pasted
-one gets the same sentence (`share/files.ts`). Nothing is sent to the backend.
+page has no upload either: a file that is dropped on it does not open, and it or a pasted
+one gets the same sentence (`share/files.ts`). Nothing is sent to the backend. An answer
+that could not be sent does not count as given. What the agent is told goes with the
+question, and a runtime stores the prompt it gets, so with memory on the note is in AgentCore
+Memory; the console's transcript does not have it.
 
 *In a Feishu group only a mention of this bot is for it*, in a topic too; @everyone, a
 mention of another bot and a reply without a mention are not. Direct messages need none.
