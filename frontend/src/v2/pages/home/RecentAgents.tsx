@@ -6,6 +6,7 @@ import { methodLabel } from "../../../components/methodChipMeta";
 import type { AgentInfo } from "../../../lib/api";
 import { fmtTime } from "../../format";
 import { Button, Card, type Column, LinkButton, Table, Tag, type TagTone } from "../../ui";
+import { agentStatusLabel } from "../agents/statusLabel";
 import { stageSummary } from "./common";
 
 const STATUS_TONE: Record<string, TagTone> = { active: "green", deploying: "blue", failed: "red", draft: "gray" };
@@ -46,7 +47,7 @@ export function RecentAgents({
       // the pipeline position only says something while a deploy is moving or stuck
       render: (agent) => (
         <>
-          <Tag tone={STATUS_TONE[agent.status] ?? "gray"}>{t(`status.${agent.status}`, { defaultValue: agent.status })}</Tag>
+          <Tag tone={STATUS_TONE[agent.status] ?? "gray"}>{agentStatusLabel(agent.status, t)}</Tag>
           {(agent.status === "deploying" || agent.status === "failed") && <span className="sub mono">{stageSummary(agent)}</span>}
         </>
       ),

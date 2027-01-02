@@ -22,6 +22,7 @@ import {
   Table,
   Tag,
 } from "../../ui";
+import { agentStatusLabel } from "../agents/statusLabel";
 import { type RegistryRecord, statusLabel } from "./common";
 import { SourceTag, StatusTag, SystemTag, TypeTag } from "./tags";
 
@@ -232,7 +233,7 @@ export function RecordDetail({ id }: { id: string }) {
     const agent = agents.data.get(record.record_id);
     if (!agent) return t("registry.drawer.liveCardNotLaunchpad");
     if (agent.spec.protocol !== "a2a") return t("registry.drawer.liveCardNotA2A");
-    if (agent.status !== "active" || !agent.arn) return t("registry.drawer.liveCardNotReady", { status: agent.status });
+    if (agent.status !== "active" || !agent.arn) return t("registry.drawer.liveCardNotReady", { status: agentStatusLabel(agent.status, t) });
     return null;
   })();
 
