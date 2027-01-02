@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../../auth/auth-context";
+import { DetailsHiddenNote } from "../../components/DetailsHiddenNote";
 import { ErrorCallout } from "../../components/ErrorCallout";
 import { api, dlcApi } from "../../lib/api";
 import { type ReleaseStorageEvidence, changeDelta, hasStorage, mountLabel, releaseStorage, storageDlcApi } from "../../lib/api/storageDlc";
@@ -312,7 +313,7 @@ export function V3Gate() {
 
           {underWay && <Notice s="wait"><span data-testid="v3-gate-moving">{t("v2.dlc.release.moving")}</span></Notice>}
           {!underWay && !failure && operation?.status === "failed" && (
-            <Notice s="act">{t("v2.dlc.release.moveFailed", { version: operation.version ?? "—", reason: moveError(operation).message })}</Notice>
+            <Notice s="act">{t("v2.dlc.release.moveFailed", { version: operation.version ?? "—", reason: moveError(operation).message })}<DetailsHiddenNote of={release.data} /></Notice>
           )}
           <ErrorCallout error={failure} params={{ agent_id: agent.id }} onDismiss={() => setFailure(null)}
             data-testid="v3-gate-error" />

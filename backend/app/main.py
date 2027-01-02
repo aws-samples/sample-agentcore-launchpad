@@ -19,6 +19,7 @@ from app.core.billing_policy import enforce_budget
 from app.core.config import get_settings, retired_settings_in_use
 from app.core.db import init_db
 from app.core.errors import register_error_handlers
+from app.core.hidden_values import refuse_hidden_body
 from app.core.route_policy import bind_request_project, enforce_route_policy
 from app.deployer.pipeline import resume_pending_jobs
 from app.evaluation.insight_routers import router as agent_insights_router
@@ -226,8 +227,10 @@ def create_app(resume_jobs: bool = False) -> FastAPI:
         openapi_url="/api/openapi.json",
         # Console authorization for every /api route lives in one auditable,
         # default-deny table instead of per-route Depends(require_admin). A billable
-        # route then meets its project's monthly budget (core/billing_policy.py).
-        dependencies=[Depends(enforce_route_policy), Depends(bind_request_project),
+        # route then meets its project's monthly budget (core/billing_policy.py). What was
+        # hidden in an answer is not taken back as if it were the text (core/hidden_values.py).
+        dependencies=[Depends(enforce_route_policy), Depends(refuse_hidden_body),
+                      Depends(bind_request_project),
                       Depends(enforce_budget)],
     )
 

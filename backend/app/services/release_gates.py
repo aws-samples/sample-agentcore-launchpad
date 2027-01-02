@@ -28,10 +28,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy.orm import Session
 
-from app.core import url_credentials
 from app.core.errors import AppError
 from app.models.ledger import Promotion, ReleaseBundle, Workspace
 from app.services import promotion as promotion_service
+from app.services.spec_view import Shown
 
 # Gates that inform but never refuse an execution. A project's budget (§11.3) is an
 # alert by design: the release still ships, the approver sees the spend. `storage` is
@@ -503,6 +503,7 @@ def build_plan(
     target: Workspace,
     source: Workspace | None,
     *,
+    shown: Shown,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """What executing this promotion would create or change in the target. Read-only.
@@ -642,8 +643,7 @@ def build_plan(
         "target_tier": target.tier,
         "mode": "replace" if existing is not None else "create",
         "items": items,
-        "stages": url_credentials.mask_value(
-            list(promotion.stages or []), url_credentials.spec_addresses(bundle.spec)),
+        "stages": shown.stages(promotion.stages),
         "observe_seconds": policy["observe_seconds"],
         "gates": gates,
         "can_execute": (

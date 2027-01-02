@@ -34,6 +34,7 @@ from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import access, agent_access, visibility
 from app.services.agentcore.client import control_client
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.services.withheld import Withheld
 
@@ -1088,7 +1089,11 @@ class WaiverDecisionIn(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
-def _release_payload(db: Session, ws: WorkspaceScope, agent: Agent) -> dict[str, Any]:
+def _release_payload(
+    db: Session, ws: WorkspaceScope, agent: Agent, reader: Reader
+) -> dict[str, Any]:
+    # why `live` did not move: whole for who may deploy the agent or sign its release
+    shown = reader.of(agent, signing=True)
     control = None
     if agent.endpoint_mode == "live":
         try:
@@ -1107,9 +1112,10 @@ def _release_payload(db: Session, ws: WorkspaceScope, agent: Agent) -> dict[str,
     return {
         "agent_id": agent.id,
         "release_mode": release_svc.release_mode(ws.row),
-        "state": release_svc.live_state(control, agent),
+        "state": shown.document(release_svc.live_state(control, agent)),
         # the running or last move of `live`: a request can outlast the proxy in front of it
-        "operation": release_svc.move_state(agent.id),
+        "operation": shown.document(release_svc.move_state(agent.id), failed=True),
+        "details_hidden": not shown.whole,
         "criteria_set": criteria_svc.set_out(cset) if cset else None,
         "pending": release_svc.record_out(pending) if pending else None,
         "records": [release_svc.record_out(r)
@@ -1124,8 +1130,9 @@ def get_release(
     agent_id: str,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _release_payload(db, ws, _agent(db, ws, agent_id))
+    return _release_payload(db, ws, _agent(db, ws, agent_id), reader)
 
 
 @router.post("/agents/{agent_id}/release/migrate")
@@ -1135,12 +1142,13 @@ def migrate_to_live(
     req: ReleaseMigrateIn | None = None,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
     with release_svc.moving(agent.id, "migrate", req.request_id if req else None):
         release_svc.migrate_agent(db, agent, control_client(ws.context), actor=_actor(request))
         db.commit()
-    return _release_payload(db, ws, agent)
+    return _release_payload(db, ws, agent, reader)
 
 
 @router.post("/agents/{agent_id}/release/evaluate", status_code=202)
@@ -1150,6 +1158,7 @@ def evaluate_release(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
     record = release_svc.pending_for(db, ws.id, agent.id)
@@ -1162,7 +1171,7 @@ def evaluate_release(
                                  is_admin=_bypasses(request),
                                  confirm_storage=req.confirm_storage)
     db.commit()
-    return _release_payload(db, ws, agent)
+    return _release_payload(db, ws, agent, reader)
 
 
 @router.get("/agents/{agent_id}/release/gate")
@@ -1191,6 +1200,7 @@ def sign_release(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
     with release_svc.moving(agent.id, "sign", req.request_id):
@@ -1201,7 +1211,7 @@ def sign_release(
                          note=req.note, storage_ack=req.storage_ack,
                          expect_version=req.expect_version)
         db.commit()
-    return _release_payload(db, ws, agent)
+    return _release_payload(db, ws, agent, reader)
 
 
 @router.post("/agents/{agent_id}/release/block")
@@ -1211,6 +1221,7 @@ def block_release(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
     with release_svc.moving(agent.id, "block"):  # not while it is being released
@@ -1219,7 +1230,7 @@ def block_release(
             raise NotFoundError("release.nothing_pending", "no release is open for this agent")
         release_svc.block(db, record, actor=_actor(request), note=req.note)
         db.commit()
-    return _release_payload(db, ws, agent)
+    return _release_payload(db, ws, agent, reader)
 
 
 @router.post("/agents/{agent_id}/release/rollback")
@@ -1229,6 +1240,7 @@ def rollback_release(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _agent(db, ws, agent_id)
     with release_svc.moving(agent.id, "rollback", req.request_id):
@@ -1236,7 +1248,7 @@ def rollback_release(
                                    actor=_actor(request), note=req.note,
                                    expect_version=req.expect_version)
         db.commit()
-    return {**out, **_release_payload(db, ws, agent)}
+    return {**out, **_release_payload(db, ws, agent, reader)}
 
 
 @router.get("/release-records")

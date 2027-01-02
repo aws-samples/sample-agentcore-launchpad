@@ -343,6 +343,7 @@ sudo systemctl start launchpad-backend
 | 其他流程：入站认证、回滚、金丝雀、晋级 | 可用，但节点没写模型时，角色可能按较新的默认模型授权，与代码不一致 | 可用，按代码中的模型授权 |
 | 重新部署、入站认证、回滚、晋级，代码没有写明某个模型时 | 部署成功，调用可能被拒绝 | 部署前拒绝，填写模型后即可继续 |
 | 以上操作和金丝雀，智能体没有保存代码时 | 部署成平台的通用模板 | 拒绝；智能体照常运行 |
+| 没有部署该智能体的权限时，修改金丝雀的代码 | 有 `project.write` 就可以 | 拒绝（`403 canary.code_needs_deploy`）：金丝雀使用已保存的代码。改代码需要 `agents.deploy`；提示词仍可以改 |
 | 金丝雀候选的代码新增了模型 | 能启动，但调用被拒绝 | 拒绝；请改为用这份代码重新部署 |
 | 更改网络或模型服务的 API 密钥 | 在画布上操作；带 OpenAI 或 Mantle 节点的流程自 2026-08-03 起被拒绝 | **编辑**（`BEDROCK_API_KEY` 只在已保存过时出现）。旧密钥也会从已保存的流程中清除 |
 | 生成的代码 | 查看、复制、下载 | 在 **编辑** 中查看、复制、下载；已部署的包在 **代码** 中查看 |
@@ -484,6 +485,7 @@ uv run python scripts/check_agent_images.py
 | Skill Lab 任务失败，提示 `larger than … MB`、`more than … files and directories` 或 `not enough free disk space` | 这是以前没有的上限，提示里写明是哪一项。如果确实需要这些产物，请调高对应设置（见 [setup.zh-CN.md](setup.zh-CN.md#skill-lab)）；否则让技能删掉不需要的内容。磁盘空间不足时，请删除旧作业或扩容。 |
 | 因为某个任务的 `id`，Skill Lab 任务集无法保存或运行 | 这个 id 用作目录名，但无法使用，例如 `.` 或 `claude_raw.txt`：请给任务改名。任务集里已有的其他 id 照常可用；只有新 id 限定为字母、数字、`.`、`_` 和 `-`。 |
 | 退回旧版本后，每个 Skill Lab 任务都失败并提示 `produced no result.json` | worker 角色已经收窄，而旧版后端不按这种方式使用它。运行 `scope_skill_lab_worker.py --restore`，见 [Skill Lab：收窄 worker 角色](#skill-lab收窄-worker-角色)。 |
+| 成员看到环境变量显示为 `‹launchpad:hidden›`，或部署失败只有简短原因；API 客户端把读到的 spec 送回时收到 `agent.hidden_values` | 这些内容只给能部署该 Agent 的人看：在项目里有 `agents.deploy`；`prod` 工作区里只有管理员。请授予权限，或请有权限的人查看。已保存的值和已部署的 Agent 都不变。 |
 | 保存 Agent 时提示 `agent.hidden_credentials`，或工具、MCP 记录的 URL 显示为 `https://***@…` | 这类 URL 里的用户名和密码不再显示，已部署的 Agent 仍在使用它们。URL 不变，或只改路径和查询参数时，保存会沿用；其他情况，以及新建 Agent 和画布（Studio）Agent，请填写完整的 URL。带 REST 工具的 Agent 需要**重新部署**：在此之前，运行中的版本在调用失败时会把工具的完整 URL 写进运行日志，也会写进模型看到的默认描述。升级后生成的发布包和项目导出里也不再包含它们。 |
 | 部署或回滚 Agent 时返回 `agent.skill_path_invalid`、`agent.skill_not_found` 或 `agent.skill_other_project` | 某个技能条目不是本工作区的一个技能，或本项目不能使用它。正在运行的版本不受影响。打开该 Agent，移除这个技能，再从列表中选择或重新上传。见[检查 Agent 使用的技能](#检查-agent-使用的技能)。 |
 | 保存、部署或回滚 BYOC Agent 时返回 `byoc.image_not_available` 或 `byoc.image_invalid` | 镜像不是本项目可用的，或不存在，或地址不是恰好一个 ECR 镜像。正在运行的版本不受影响。见[检查 Agent 使用的容器镜像](#检查-agent-使用的容器镜像)。 |

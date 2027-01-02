@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { showValue as show, useSnapshotDiff, useSnapshots } from "../../../lib/agent-admin/snapshots";
 import { errorMessage, type SpecChange } from "../../../lib/api";
 import { fmtTime } from "../../format";
@@ -47,7 +48,10 @@ function DiffModal({ agentId, pair, onClose }: { agentId: string; pair: [number,
       ) : data && data.changes.length === 0 ? (
         <span className="v2-muted">{t("v2.agents.snapshots.noChanges")}</span>
       ) : (
-        data?.changes.map((c) => <ChangeRow key={c.field} change={c} />)
+        <>
+          {data?.changes.map((c) => <ChangeRow key={c.field} change={c} />)}
+          <DetailsHiddenNote of={data} about="values" />
+        </>
       )}
     </Modal>
   );

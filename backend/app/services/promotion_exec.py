@@ -69,6 +69,7 @@ from app.services import (
 from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.audit import record_audit_event
+from app.services.spec_view import Shown
 from app.services.workspace import WorkspaceContext, context_for_workspace
 
 logger = logging.getLogger("launchpad.promotion")
@@ -1302,7 +1303,7 @@ def admit(
     return job
 
 
-def job_log(db, job_id: str | None, limit: int = 400) -> list[dict[str, Any]]:
+def job_log(db, job_id: str | None, shown: Shown, limit: int = 400) -> list[dict[str, Any]]:
     if not job_id:
         return []
     job = db.get(Job, job_id)
@@ -1314,5 +1315,4 @@ def job_log(db, job_id: str | None, limit: int = 400) -> list[dict[str, Any]]:
             lines.append(json.loads(raw))
         except ValueError:
             lines.append({"ts": None, "stage": "job", "level": "info", "msg": raw})
-    # lines written before errors were masked
-    return url_credentials.mask_value(lines, _known_addresses(db, job))
+    return shown.events(lines)

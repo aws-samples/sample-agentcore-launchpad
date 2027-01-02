@@ -1131,11 +1131,30 @@ def is_prod_protected(method: str, path_format: str) -> bool:
     return (lookup, path_format) in PROD_PROTECTED
 
 
+def _prod_guarded(scope: Any, method: str, path_format: str) -> bool:
+    """A route only an administrator may call in this workspace, because it is `prod`."""
+    return ((getattr(scope.row, "tier", None) or "dev") == TIER_PROD
+            and is_prod_protected(method, path_format))
+
+
+def may_call(request: Request, method: str, path_format: str) -> bool:
+    """Whether the caller of this request passes the permission and the prod guard of
+    another `perm:` route in the same workspace and project. For a read that shows more to
+    who may change the thing; it refuses and journals nothing."""
+    role = required_role(method, path_format) or ""
+    if not role.startswith(_PERM_PREFIX):
+        raise ValueError(f"{method} {path_format} is not decided by a permission")
+    try:
+        identity = require_permission(request, role.removeprefix(_PERM_PREFIX))
+    except AppError:
+        return False
+    scope = getattr(request.state, "workspace", None)
+    return identity.is_admin or scope is None or not _prod_guarded(scope, method, path_format)
+
+
 def _guard_prod(request: Request, scope: Any, method: str, path_format: str) -> None:
     """Refuse a member's agent mutation on a `prod` workspace; journal an admin's."""
-    if (getattr(scope.row, "tier", None) or "dev") != TIER_PROD:
-        return
-    if not is_prod_protected(method, path_format):
+    if not _prod_guarded(scope, method, path_format):
         return
     identity = require_identity(request)
     if not identity.is_admin:

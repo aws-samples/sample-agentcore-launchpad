@@ -26,6 +26,7 @@ from app.core.errors import (
     mapped_aws_error,
     public_aws_message,
 )
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import recommendations, run_cost, scorecard, service
@@ -56,6 +57,7 @@ from app.services import (
 from app.services.agentcore.client import control_client
 from app.services.aws_clients import is_assume_role_failure
 from app.services.creators import Creator
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.services.withheld import Withheld
 
@@ -1620,7 +1622,7 @@ def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[st
         "scenario_failures": run.scenario_failures or [],
         # sessions a partially failed batch skipped, and why (null when none / older row)
         "session_failures": run.session_failures,
-        "error": run.error,
+        "error": whole_reason(run.error),
         # additive: an operator stop is pending on this run (in-memory flag;
         # the row turns `stopped` once the poller/worker observes it)
         "stop_requested": service.stop_requested(run.id),
@@ -2393,6 +2395,7 @@ def accept_run_recommendation(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Accept a COMPLETED system-prompt recommendation: re-publish the run's Harness
     with the recommended prompt (UpdateHarness → a NEW Harness version; DEFAULT
@@ -2425,7 +2428,7 @@ def accept_run_recommendation(
     spec = AgentSpec(**spec.model_dump())
     result = republish_agent(
         db, agent, spec, ws, actor=Creator.of_request(request).name,
-        note="recommendation accepted", viewer=viewer,
+        note="recommendation accepted", viewer=viewer, reader=reader,
     )
     identity = getattr(request.state, "identity", None)
     recommendations.record_acceptance(

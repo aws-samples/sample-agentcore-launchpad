@@ -41,6 +41,7 @@ from app.services.invoke import (
     stop_agent_session,
 )
 from app.services.runtime_discovery import require_invoke_capability
+from app.services.spec_view import Reader, Shown, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.templates import context_layer_support, gateway_support
 
@@ -187,9 +188,12 @@ def _chat_bearer_token(
     return token
 
 
-def _console_events(events: Iterator[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+def _console_events(
+    events: Iterator[dict[str, Any]], shown: Shown
+) -> Iterator[dict[str, Any]]:
     """Rewrite an as_user refusal for the console: its fix is the "invoke as me"
-    toggle, not a user JWT. Runs before persistence, so the saved error matches."""
+    toggle, not a user JWT. An error also loses what the caller may not read of it
+    (``services/spec_view``). Runs before persistence, so the saved error matches."""
     for event in events:
         data = event["data"]
         code = data.get("code")
@@ -200,7 +204,8 @@ def _console_events(events: Iterator[dict[str, Any]]) -> Iterator[dict[str, Any]
                 agent_id=detail.get("agent_id", ""), console=True,
             )
             data = envelope(refusal.code, refusal.message, refusal.detail)
-            event = {"event": "error", "data": data}
+        if event["event"] == "error":
+            event = {"event": "error", "data": shown.told(data)}
         yield event
 
 
@@ -356,6 +361,7 @@ def chat(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> StreamingResponse:
     agent = _get_active_agent(db, ws, agent_id, viewer)
     # An assistant-owned session of the preset is private to the assistant page.
@@ -406,6 +412,7 @@ def chat(
     workspace_id = ws.id
     workspace = ws.context
     timeout_s = (agent.spec or {}).get("timeout_seconds")
+    shown = reader.of(agent, others=list)  # the session is closed by the time it is asked
     tool_approvals = _turn_tool_approvals(agent, req.approved())
 
     def run(stop: StopSignal) -> Iterator[dict[str, Any]]:
@@ -436,7 +443,7 @@ def chat(
             status_events=True,  # console only: phase / thinking / tool_end (chat-streaming S2)
             stop=stop,
             **stream_kwargs,
-        )), timeout_s=timeout_s)
+        ), shown), timeout_s=timeout_s)
         # Thread items are persisted in event order (int-pk = replay order) so
         # the playground can restore a session's history exactly as rendered.
         return persist_events(
@@ -704,6 +711,7 @@ def session_history(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Replay a session's thread exactly as it was rendered (int pk = order).
 
@@ -712,6 +720,7 @@ def session_history(
     agent = _agent_in(db, ws, agent_id, viewer)
     # a restored policy-denial card links to the Gateway the agent attaches
     denial_gateway = spec_gateway_id(agent.spec, ws.context)
+    shown = reader.of(agent)
     rows = (
         db.query(ChatMessage)
         .filter(
@@ -739,7 +748,7 @@ def session_history(
                 "id": r.id,
                 "verdict": mine.get(r.id),
                 "role": r.role,
-                "text": r.text,
+                "text": shown.said(r.text) if r.role == "error" and r.text else r.text,
                 "name": r.name,
                 "attachments": r.attachments or [],
                 "answered_by": r.answered_by,

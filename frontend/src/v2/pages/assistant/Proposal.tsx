@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import {
   type AgentInfo,
   type AssistantApproval,
@@ -520,6 +521,7 @@ export function Outcome({
         <Alert tone={failed ? "error" : succeeded ? "success" : "info"}>
           {failed ? t("assistantPage.outcomeFailed") : succeeded ? t("assistantPage.outcomeSucceeded") : t("assistantPage.outcomeRunning")}
           {failed && error && <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>{error}</div>}
+          {failed && error && <DetailsHiddenNote of={approval} />}
         </Alert>
       </div>
       <div className="v2-row">

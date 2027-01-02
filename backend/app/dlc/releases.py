@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.core.actor import same_actor, user_id_for
 from app.core.errors import AppError, NotFoundError, next_step
+from app.core.failure_reason import whole_reason
 from app.dlc import calibration as calibration_svc
 from app.dlc import criteria as criteria_svc
 from app.dlc import gate as gate_engine
@@ -165,7 +166,8 @@ def moving(agent_id: str, action: str, request_id: str | None = None) -> Iterato
                 if failed is not None:
                     move["error"] = {
                         "code": getattr(failed, "code", None) or type(failed).__name__,
-                        "message": str(getattr(failed, "message", None) or failed)[:500]}
+                        "message": whole_reason(
+                            str(getattr(failed, "message", None) or failed))[:500]}
 
 
 def _started(agent_id: str, version: str | None) -> None:
@@ -987,7 +989,7 @@ def live_state(control: Any, agent: Agent) -> dict[str, Any]:
             state["live_version"] = endpoint_version(control, agent, LIVE)
             state["candidate_version"] = endpoint_version(control, agent, CANDIDATE)
         except Exception as exc:  # noqa: BLE001
-            state["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            state["error"] = (whole_reason(f"{type(exc).__name__}: {exc}") or "")[:200]
     return state
 
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { api, errorMessage, type CanaryPairRow, type RuntimeCanaryInfo } from "../../../lib/api";
 import { ONLINE_EVAL_DEFAULT } from "../../../lib/experiments";
 import { creatorLabel, fmtScore, fmtTime } from "../../format";
@@ -146,7 +147,7 @@ export function CanaryDetail({ id }: { id: string }) {
           </Button>
         </div>
         {isRunning && <span className="v2-muted">{canary.progress ?? "…"}</span>}
-        {failed && <Alert tone="error">{canary.error}</Alert>}
+        {failed && <Alert tone="error">{canary.error}<DetailsHiddenNote of={canary} /></Alert>}
       </div>
     );
   };
@@ -456,7 +457,7 @@ export function CanaryDetail({ id }: { id: string }) {
       {liveSetup?.v_current && liveSetup.v_candidate && (
         <Alert>{t("canaryPage.versionFraming", { current: liveSetup.v_current, candidate: liveSetup.v_candidate })}</Alert>
       )}
-      {canary.error && ["advance:", "complete:"].some((p) => canary.error?.startsWith(p)) && <Alert tone="error">{canary.error}</Alert>}
+      {canary.error && ["advance:", "complete:"].some((p) => canary.error?.startsWith(p)) && <Alert tone="error">{canary.error}<DetailsHiddenNote of={canary} /></Alert>}
       {(canary.running_action === "rollback" || canary.error?.startsWith("rollback:")) && actionButton("rollback", t("canaryPage.rollback"))}
       {(canary.running_action === "cleanup" || canary.error?.startsWith("cleanup:")) && actionButton("cleanup", t("canaryPage.cleanup"))}
       {(a.complete || a.rollback) && (

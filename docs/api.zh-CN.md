@@ -939,7 +939,7 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 `POST /api/agents/{id}/studio-redeploy`（`perm:agents.deploy`，受生产保护）→
 `202 {agent, job_id, deployment_id}`：重新发布 Studio Agent 已保存的代码。请求体只写要更改的内容，`{}` 表示不改：
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`。
-被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。每个 Agent 都带 `error`（最近一次部署失败的完整报错）和 `error_summary`（同一报错缩成一句话，不含凭证和地址，供列表使用）。`GET /api/agents/{id}` 带有
+被更换的密钥也会从已保存的 Flow 中清除。所有响应都不显示 Studio Agent 的模型服务密钥，只显示 `******`。每个 Agent 都带 `error`（最近一次部署失败的报错）和 `error_summary`（同一报错缩成一句话，不含凭证和地址，供列表使用），见[谁能读到值和完整报错](#谁能读到值和完整报错)。`GET /api/agents/{id}` 带有
 `studio: {has_code, models, mantle, unresolved, allowed_models}`：角色将授权哪些模型、哪些模型无法从代码中
 读出，以及为它们保存的 ID。`allowed_models` 会替换已保存的列表，`null` 或 `[]` 表示清空。以下错误适用于所有会重新发布 Studio Agent 的路由：
 
@@ -952,11 +952,44 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 | `agent.stored_spec_invalid` | 422 | 已保存的设置不符合现在的校验规则，例如另有未锁定版本的依赖；`detail.errors`。用 `scripts/migrate_pin_requirements.py --apply` 锁定 |
 | `agent.not_studio` | 422 | 对其他方式的 Agent 调用 `studio-redeploy` |
 | `canary.candidate_models` | 422 | 金丝雀候选的代码新增了模型；`detail.added`。请改为用这份代码重新部署该 Agent |
+| `canary.code_needs_deploy` | 403 | 调用者不能部署该 Agent，创建金丝雀时发送的 `candidate.code` 又与看到的代码不一致。请不传，或原样发回。无论发了什么，返回的内容都相同 |
 | `agent.hidden_credentials` | 422 | 金丝雀候选改过的代码里，URL 仍是显示时的 `https://***@…`。请填写完整的 URL |
 
 `POST /api/agents/{id}/redeploy` 仍接受 Studio Agent 的完整 spec，包括修改过的 `code`。快照、快照差异、发布与
 项目导出、金丝雀中，Studio Agent 的模型服务密钥显示为 `******`。原来的
 `/api/execute*`、`/api/conversations*`、`/api/fix-code/stream` 与 `/api/generate-code/status` 返回 `404`。
+
+### 谁能读到值和完整报错
+
+调用者不能部署某个 Agent 时（`POST /api/agents/{id}/redeploy` 会因为缺少 `agents.deploy` 或工作区是 `prod` 而拒绝；系统预置则是
+管理员以外的所有人），响应带 `details_hidden: true`，并且：
+
+- `spec.env`、工具的 `config.headers` 和 `body`、工具 URL 的查询串以及路径中不是普通名称的部分、启动参数中除参数名以外的内容、
+  `code_bundle` 的内容，有值时显示 `‹launchpad:hidden›`；这里和后端 `SPEC_FIELDS` 都没有列出的字段也一样。空值仍是 `""`。`code` 和工具的
+  `description` 只在重复出现这些值的地方显示这个标记，其余一字不变。
+- `error`、各阶段的 `detail`、任务每条事件的 `msg` 都只有一句话原因；`debug` 事件（堆栈）不返回。
+- 任务的 `payload` 只有 ID 和进度（`stages`、`step`、`progress`、`agents`、`blocker`、`result` 等）。
+
+其他人得到 `details_hidden: false`、原值和完整报错，其中的凭证显示为 `[redacted]`。适用于 `GET /api/agents`、
+`/api/agents/{id}`、`…/conversions`、`…/snapshots/{seq}`、`…/snapshots/diff`、`…/versions`（`failure_reason`）、`…/mcp`、
+`…/source`、`…/runtime-logs`、`/api/jobs/{id}`、`/api/release-bundles/{id}/export` 和 `…/resolution`、`/api/promotions…`、
+`/api/runtime-canaries…`、`/api/experiments…`、`/api/system-agents`、架构助手的 `approval.agent_error`、
+`/api/projects/{id}/isolation…`，以及修改 Agent 的接口的响应。有 `promotion.approve` 的人也能看到晋升的完整报错；有 `release.sign` 的人也能看到 `live` 端点切换的
+完整报错（`GET /api/agents/{id}/release` 的 `operation`、`state.error` 和 `details_hidden`）。对话、架构助手和 Agent IDE 的报错，
+能看到这次对话的人都能看到全文，但不含凭证和自己看不到的值。
+
+| 错误码 | 状态 | 条件 |
+|---|---|---|
+| `agent.hidden_values` | 422 | 任何写入类 `/api` 接口的 JSON 请求体里有标记 `‹launchpad:hidden›`。它代替的是调用者看不到的内容，不会被保存。`detail` 有 `fields`、`where`（同样的位置，文本里还带行号，如 `custom_tools.scrub.code:10`）和 `marker`。请重新读取 Agent，或填写真实的内容。没有保存任何内容 |
+
+对话类接口（`…/invoke`、`/api/chat`、架构助手、Agent IDE 和 Greenlight 的对话）把这个标记当作用户说的话，照常接受。重新部署和
+金丝雀只在已保存的 spec 里本来就有这个标记时接受。你自己写的 `******` 或 `[redacted]` 不会因此被拒绝。金丝雀的
+`candidate.code`，以及实验里接受的建议，可以按显示的内容原样发回，后端使用已保存的文本。不能部署该 Agent 的人不能发送
+其他 `candidate.code`（`403 canary.code_needs_deploy`）：候选版本以 Agent 的角色运行，能读到它的环境变量，所以改代码就是部署。
+`system_prompt` 和 `tool_description_overrides` 仍可以改。实验建议改过之后，如果其中的 URL 仍是
+显示时的 `https://***@…`，也用这个错误码拒绝。`/api/mcp-servers/{agent_id}/reviews…` 里的工具文本从不遮盖：审批的人能看到全文。
+
+见 [architecture.zh-CN.md](architecture.zh-CN.md#谁能读到-spec-里的值和完整报错)。
 
 ## 控制台 Agent API——BYOC 上传 / Console Agents API: BYOC uploads
 
@@ -1649,6 +1682,9 @@ Workspace 范围的路由还有两种策略值。`perm:project.use`（对话、�
 | `tool_steward` | `project.use`、`mcp.approve`：审批 MCP 服务器的工具清单，且不持有任何可以自批的权限键 |
 | `viewer` | 无（只读） |
 | `inherit` | 账户自身的全局权限键，加上 `project.use` / `project.write`；账户持有 `promotion.approve` 时另加 `mcp.approve`；只存在于默认项目 |
+
+`biz_owner` 和 `release_ops` 没有 `agents.deploy`。他们可以运行实验和金丝雀（`project.write`），但启动 Studio Agent 的金丝雀时
+只能使用它现有的代码，见[谁能读到值和完整报错](#谁能读到值和完整报错)。
 
 项目级权限键为：`project.use`（对话 / 调用、反馈、标注、自己的会话）、`project.write`（项目内的普通写入）、
 `project.members`（管理本项目的成员与自定义角色）、`project.audit` / `project.share`（留待第三阶段），以及

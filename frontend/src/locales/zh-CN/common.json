@@ -2412,6 +2412,7 @@
     "agent.not_studio": "只有用 Strands Studio 画布创建的智能体才能这样重新部署。",
     "agent.stored_spec_invalid": "这个智能体保存的设置不符合现在的校验规则。管理员可以用 scripts/migrate_pin_requirements.py 锁定它的依赖版本。",
     "agent.studio_no_code": "这个 Studio 智能体没有保存代码，不能再次发布。",
+    "agent.hidden_values": "{{where}} 里有 {{marker}}。这个标记代替的是你看不到的内容，不能保存。请重新打开页面再编辑，或填入真实的内容。",
     "agent.studio_key_masked": "收到的是 ****** 这样的占位符，不是密钥。请填写真实的密钥；留空则保留已保存的密钥。",
     "agent.studio_model_invalid": "请填写准确的 Bedrock 模型 ID 或 ARN，用逗号分隔。不接受模型名称和通配符。",
     "agent.studio_models_unresolved": "无法从代码中读出这个 Studio 智能体调用的全部模型。请在它的设置页填写后重新部署。",
@@ -3060,6 +3061,7 @@
     "canary.candidate_empty": "候选版本必须有所改动。",
     "canary.candidate_invalid": "转换后的 Runtime 包缺少 main.py。",
     "canary.candidate_models": "候选代码调用了智能体角色未授权的模型。请改为用这份代码重新部署该智能体。",
+    "canary.code_needs_deploy": "你只能用智能体现有的代码启动这次金丝雀。要修改代码，请联系有部署权限的人。",
     "canary.dataset_required": "回放流量需要数据集。",
     "canary.dataset_unsupported": "该数据集不能作为金丝雀流量回放。",
     "canary.evaluator_categorical": "金丝雀比较的是数值分数——该评估器使用分类评分。",
@@ -18835,6 +18837,11 @@
     "models.open": "去模型设置",
     "network.open": "去网络配置档",
     "storage.open": "去存储目录"
+  },
+  "detailsHidden": {
+    "error": "这里只显示简短原因。完整报错请联系有部署权限的人查看。",
+    "values": "环境变量和请求头的值不显示。需要时请联系有部署权限的人查看。",
+    "candidateCode": "你不能修改代码：金丝雀会使用智能体现有的代码，代码里重复出现的配置值不显示。需要修改时请联系有部署权限的人。"
   },
   "delegation": {
     "label": "委派给其他智能体",

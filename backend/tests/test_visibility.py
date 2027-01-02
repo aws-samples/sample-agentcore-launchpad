@@ -817,7 +817,7 @@ def test_hidden_evaluators_cannot_be_referenced(evaluator_world, monkeypatch, bo
     monkeypatch.setattr(canary_routers, "control_client", lambda _ctx=None: evaluator_world)
     monkeypatch.setattr(canary_routers, "_eligible_agent",
                         lambda db, ws, aid, viewer=None: MagicMock(method="zip_runtime", id=aid))
-    monkeypatch.setattr(canary_routers, "_resolve_edited_spec", lambda agent, cand: {})
+    monkeypatch.setattr(canary_routers, "_resolve_edited_spec", lambda *args: {})
     monkeypatch.setattr(exp_routers.service, "run_action", lambda *a, **k: None)
     _isolate()
 
