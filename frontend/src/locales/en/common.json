@@ -2412,7 +2412,7 @@
     "agent.not_studio": "Only an agent built on the Strands Studio canvas is redeployed this way.",
     "agent.stored_spec_invalid": "This agent's stored settings do not pass today's checks. An administrator can pin its dependencies with scripts/migrate_pin_requirements.py.",
     "agent.studio_no_code": "This Studio agent has no stored code, so it cannot be published again.",
-    "agent.hidden_values": "A placeholder (******) was sent in place of a value you could not read. Reload the page and edit again, or enter the value.",
+    "agent.hidden_values": "{{where}} has {{marker}}. That mark stands in place of something you could not see, and it cannot be saved. Load the page again and edit from there, or enter the actual text.",
     "agent.studio_key_masked": "A placeholder such as ****** was sent instead of a key. Enter the real key, or leave the field empty to keep the stored one.",
     "agent.studio_model_invalid": "Enter exact Bedrock model ids or ARNs, separated by commas. Names and wildcards are not accepted.",
     "agent.studio_models_unresolved": "Not every model this Studio agent calls could be read from its code. Name them on its settings page and redeploy.",

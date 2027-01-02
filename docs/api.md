@@ -268,11 +268,11 @@ A caller who may not deploy an agent (`POST /api/agents/{id}/redeploy` would ref
 `agents.deploy` or because the workspace is `prod`; for a system preset anybody but an
 administrator) gets `details_hidden: true` and, in that answer:
 
-- `******` for every value that is set in `spec.env`, in a tool's `config.headers` and `body`, in the
+- `‹launchpad:hidden›` for every value that is set in `spec.env`, in a tool's `config.headers` and `body`, in the
   query string and in a path part of a tool's URL that is not plainly a name, for every start argument
   but a flag's name, and for the contents of `code_bundle`. So is any field this list and the
-  backend's `SPEC_FIELDS` do not know. An empty value stays `""`. `code` has `[redacted]` in place of
-  such a value.
+  backend's `SPEC_FIELDS` do not know. An empty value stays `""`. `code` and a
+  tool's `description` have the mark only where they repeat such a value; the rest of them is unchanged.
 - one sentence in place of `error`, of each stage's `detail` and of each job event's `msg`; `debug`
   events (stack traces) are left out.
 - a job's `payload` with only its ids and progress (`stages`, `step`, `progress`, `agents`, `blocker`,
@@ -291,7 +291,15 @@ whoever sees the turn, without credentials and without the values they do not re
 
 | Code | Status | When |
 |---|---|---|
-| `agent.hidden_values` | 422 | `POST /api/agents` or `…/redeploy` with `******`, or a canary candidate's code with `[redacted]`, where the stored spec has something else; `detail.fields`. Read the agent again, or send the value. The stored spec is unchanged |
+| `agent.hidden_values` | 422 | The JSON body of any writing `/api` route has the mark `‹launchpad:hidden›` in it. It stands in place of something the caller could not read and is never saved. `detail`: `fields`, `where` (the same with the line in a text, `custom_tools.scrub.code:10`) and `marker`. Read the agent again, or send the text itself. Nothing was stored |
+
+Conversations (`…/invoke`, `/api/chat`, assistant, coding and Greenlight turns) take the mark as what
+somebody said. A redeploy and a canary take it where the stored spec has the very same. Text of your own
+such as `******` or `[redacted]` is never refused for this. A canary's `candidate.code` and a
+recommendation accepted into an experiment may be sent exactly as they were shown: the stored text is
+used. An experiment's recommendation with a URL as it is shown, `https://***@…`, in edited text is
+refused with the same code. The tool texts of `/api/mcp-servers/{agent_id}/reviews…` are never cut: who
+approves a tool reads all of it.
 
 See [architecture.md](architecture.md#who-reads-the-values-in-a-spec-and-a-whole-error).
 

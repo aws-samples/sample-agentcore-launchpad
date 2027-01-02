@@ -78,6 +78,14 @@ def _detail(db: Session, review: McpToolReview) -> dict[str, Any]:
     return out
 
 
+def _shown(review: dict[str, Any], shown: Shown) -> dict[str, Any]:
+    """Only why it could not be published is a failure. The tools, what changed and the hints are
+    what somebody approves: they read every word of them, since a malicious instruction can be
+    written anywhere. Nothing is cut out of them, not even what looks like a credential or is the
+    value of a variable: the deployer, who may not approve their own server, sets both."""
+    return {**review, "publish_error": shown.failure(review["publish_error"])}
+
+
 @router.get("/{agent_id}/reviews")
 def list_reviews(
     agent_id: str,
@@ -91,7 +99,7 @@ def list_reviews(
         "agent_id": agent.id,
         **mcp_reviews.state(db, agent.id),
         "reviews": [
-            reader.of(agent).document(mcp_reviews.review_out(r, full=False))
+            _shown(mcp_reviews.review_out(r, full=False), reader.of(agent))
             for r in mcp_reviews.list_reviews(db, agent.id)
         ],
     }
@@ -107,7 +115,7 @@ def get_review(
     reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _server(db, ws, agent_id, viewer)
-    return reader.of(agent).document(_detail(db, _review(db, agent, review_id)))
+    return _shown(_detail(db, _review(db, agent, review_id)), reader.of(agent))
 
 
 def _decide(

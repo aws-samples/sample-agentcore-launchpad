@@ -3326,15 +3326,15 @@ administrator, so nothing changes. A caller that was not handed on (`Reader.NOBO
 
 | | May deploy the agent | Anybody else who sees it |
 |---|---|---|
-| `env` | as stored | the names; `******` for a value, `""` stays `""` |
-| `tools[].config` | as stored | `headers` and `body` values, a URL's query string and every part of its path that is not plainly a name, and any field that is not known are `******` |
-| `mcp.stdio_wrapper.args` | as stored | the names of the flags; everything else is `******` |
-| `code_bundle` (a converted agent), `studio_flow` | as stored | the names; `******` for every content |
-| `code`, `custom_tools[].code` | as stored | the code, with the values above and any URL's query string as `[redacted]` |
-| a spec field that is not in `SPEC_FIELDS` | as stored | `******` |
+| `env` | as stored | the names; `‹launchpad:hidden›` for a value, `""` stays `""` |
+| `tools[].config` | as stored | `headers` and `body` values, a URL's query string and every part of its path that is not plainly a name, and any field that is not known are `‹launchpad:hidden›`; its `description` is shown, but for what it repeats of these |
+| `mcp.stdio_wrapper.args` | as stored | the names of the flags; everything else is `‹launchpad:hidden›` |
+| `code_bundle` (a converted agent), `studio_flow` | as stored | the names; `‹launchpad:hidden›` for every content |
+| `code`, `custom_tools[].code` | as stored | the code, with `‹launchpad:hidden›` where it repeats one of the values above, and not a letter else |
+| a spec field that is not in `SPEC_FIELDS` | as stored | `‹launchpad:hidden›` |
 | `error`, `stages[].detail`, job `error` and `events` | whole, credentials as `[redacted]` | one sentence (`error_summary`'s rule); no stack trace |
 | a job's `payload` | whole, credentials as `[redacted]` | its progress and ids, one sentence of a failure; no other field |
-| **Code** page, runtime output | as before | the values above, where the platform's code or the agent's output repeats them, are `[redacted]` |
+| **Code** page, runtime output | as before | the values above, where the platform's code (`‹launchpad:hidden›`) or the agent's output (`[redacted]`) repeats them, are hidden. Code converted from a live Harness also loses query strings, written-out headers and literals named like a secret: its settings may be in no spec |
 
 - **Only what is listed is shown.** `core/spec_values.SPEC_FIELDS` names every field of `AgentSpec`
   down to the last one, as shown or with the rule that hides it. What is not in it is hidden, and
@@ -3359,12 +3359,23 @@ administrator, so nothing changes. A caller that was not handed on (`Reader.NOBO
 - **Turns:** the error of a chat, assistant or coding turn is not a deploy's, so whoever sees the
   turn reads all of it, without credentials and without the values they do not read. That holds for
   the stream, resuming it, the stored thread and the synchronous call.
-- **The placeholder is never stored.** A create or a redeploy that carries `******` where the stored
-  spec has something else is `422 agent.hidden_values`. It is not replaced by the stored value: who
-  may save reads the values, so a page opened before the permission was granted is opened again.
+- **The mark is never stored.** `‹launchpad:hidden›` stands for everything that was hidden in something a
+  reader may edit and send back; nobody types it, so a member's own `******` or `[redacted]` stays
+  theirs. `core/hidden_values.refuse_hidden_body` is an app-level dependency: a JSON body with the mark in
+  it is `422 agent.hidden_values` on every writing `/api` route, also one that is added later, with
+  the field and the line. Conversations are left out by name. A redeploy and a canary check for
+  themselves, since they compare with the stored spec. Uploaded files are not read by it. The mark is not
+  replaced by the stored value: who may save reads the values, so a page opened before the
+  permission was granted is opened again.
   Rollback, conversion, inbound-auth switches, canaries and release bundles start from the stored
   spec on the server, so they keep every value whoever asks for them. A canary's candidate code
-  that was sent as it was shown is the stored code; edited code with a `[redacted]` in it is refused.
+  that was sent as it was shown is the stored code, and so is a recommendation accepted into an
+  experiment; edited text with the mark in it is refused.
+- **A document is cut by what its fields are**, not by what they say (`Shown.document`, for an
+  experiment, a canary, a migration): a spec in it like a spec, an error like an error, and nothing else
+  but a password in a URL. A tool called `reset_password` keeps its description. The tools of an MCP
+  server under review are shown whole, whatever they look like: an instruction hidden in one would
+  otherwise be hidden from who has to find it.
 - `details_hidden: true` in an answer says that it was cut short; the console then says whom to ask.
 
 Source code, the system prompt and the files of a member's own upload are shown to everybody who

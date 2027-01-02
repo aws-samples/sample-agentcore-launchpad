@@ -57,7 +57,6 @@ def test_the_names_stay_and_the_values_go():
 ])
 def test_a_stored_spec_of_any_shape_is_read(spec):
     spec_values.hide_values(spec)
-    spec_values.hide_values_deep([spec])
     spec_values.texts_of(spec, every=True)
     spec_values.refuse_hidden(spec or {}, spec)
 
@@ -94,8 +93,8 @@ def test_a_placeholder_is_never_saved():
     with pytest.raises(HiddenValuesError) as refused:
         spec_values.refuse_hidden(shown, SPEC)
     assert set(refused.value.detail["fields"]) == {
-        "env.TOKEN", "env.A.B", "tools.config.url", "tools.config.headers.X-Any",
-        "tools.config.api_key", "tools.config.body", "mcp.stdio_wrapper.args"}
+        "env.TOKEN", "env.A.B", "tools.docs.config.url", "tools.docs.config.headers.X-Any",
+        "tools.r.config.api_key", "tools.r.config.body", "mcp.stdio_wrapper.args"}
     # one new value among untouched ones, and one of a variable that is not stored
     with pytest.raises(HiddenValuesError):
         spec_values.refuse_hidden({"env": {**SPEC["env"], "NEW": HIDDEN}}, SPEC)
@@ -105,6 +104,85 @@ def test_a_placeholder_is_never_saved():
     spec_values.refuse_hidden({"env": {"TOKEN": "new"}}, SPEC)
     # somebody's own value that looks like it stays theirs
     spec_values.refuse_hidden({"env": {"X": HIDDEN, "Y": "1"}}, {"env": {"X": HIDDEN}})
+
+
+# ── both ways, field by field ────────────────────────────────────────────────
+
+# all that a rule could take for a credential or for a placeholder
+TRICKY = ('password: "hunter2", token=abc123 [redacted] ****** *** … Bearer abcdef '
+          "https://u.example.test/A1b2/x?key=value&b=1#part a@b.example.test\nAPI_KEY=abc")
+
+
+def _leaves(rules, path=()):
+    for name, rule in rules.items():
+        if isinstance(rule, dict):
+            yield from _leaves(rule, (*path, name))
+        elif (*path, name) == ("tools", "config"):
+            yield from _leaves(spec_values._CONFIG_FIELDS, (*path, name))
+        else:
+            yield (*path, name), rule
+
+
+LEAVES = dict(_leaves(spec_values.SPEC_FIELDS))
+IN_LISTS = {"tools", "custom_tools", "few_shot_examples", "knowledge_bases", "a2a_skills"}
+
+
+def _one(path, value):
+    """A spec with ``value`` at ``path`` and nothing else."""
+    for name in reversed(path):
+        value = {name: [value] if name in IN_LISTS and isinstance(value, dict) else value}
+    return value
+
+
+@pytest.mark.parametrize("path", LEAVES, ids=".".join)
+def test_each_field_is_hidden_or_shown_to_the_letter(path):
+    rule = LEAVES[path]
+    if rule is spec_values.SHOWN:
+        for value in (TRICKY, [TRICKY, "x"], {"get_password": TRICKY, "url": TRICKY},
+                      7, True, None):
+            spec = _one(path, value)
+            assert spec_values.hide_values(spec) == spec
+            assert spec_values.hide_change(path[0], spec[path[0]]) == spec[path[0]]
+        return
+    secret = "fakeSecret77"
+    for value in (f"https://h.example.test/a?k={secret}#{secret}", f"https://h/{secret}/mcp",
+                  secret, {"X": secret}, [secret, {"y": [f"--a={secret}"]}]):
+        if rule in (spec_values._address, spec_values._query, spec_values._code) and not (
+                isinstance(value, str) and "://" in value):
+            continue  # an address, or code: what it says beside that is shown
+        if rule is spec_values._query and "?" not in value:
+            continue
+        # code repeats a setting, which is what hides it there
+        spec = {**_one(path, value), "env": {"K": secret}}
+        texts = spec_values.texts_of(spec, every=True)
+        shown = spec_values.hide_values(spec, texts)
+        assert secret not in json.dumps(shown), (path, value, shown)
+        assert HIDDEN in json.dumps(shown, ensure_ascii=False)
+        assert spec_values.texts_of({"env": {"K": secret}}, every=True) == [secret]
+        with pytest.raises(HiddenValuesError):
+            spec_values.refuse_hidden(shown, spec)
+        spec_values.refuse_hidden(spec, spec)
+
+
+@pytest.mark.parametrize(
+    "path", [p for p, r in LEAVES.items() if r is spec_values._code], ids=".".join)
+def test_code_that_repeats_no_setting_is_shown_to_the_letter(path):
+    spec = {**_one(path, TRICKY), "env": {"K": "fakeSecret77"}}
+    texts = spec_values.texts_of(spec, every=True)
+    assert spec_values.hide_values(spec, texts) == {**spec, "env": {"K": HIDDEN}}
+
+
+def test_a_value_of_a_few_characters_is_hidden_where_it_was_set_in_an_address():
+    spec = {"tools": [{"type": "mcp", "name": "t", "config": {"url": "https://h/a?k=abc123&n=1"}}]}
+    assert set(spec_values.texts_of(spec, every=True)) == {"k=abc123&n=1", "abc123"}
+
+
+def test_a_plain_word_in_an_address_is_no_value_to_look_for():
+    spec = {"tools": [{"type": "mcp", "name": "t", "config": {"url": "https://h/a?env=prod"}}],
+            "code": "STAGE = 'prod'  # env=prod is the query"}
+    shown = spec_values.hide_values(spec, spec_values.texts_of(spec, every=True))
+    assert shown["code"] == f"STAGE = 'prod'  # {HIDDEN} is the query"
+    assert shown["tools"][0]["config"]["url"] == f"https://h/a?{HIDDEN}"
 
 
 # ── a field nobody has decided about ─────────────────────────────────────────
@@ -231,13 +309,17 @@ def test_a_start_argument_is_known_in_a_text():
         "fkv4", "fake-pair-2"}
 
 
-def test_code_loses_the_settings_it_repeats_and_any_query_string():
-    spec = {"env": {"TOKEN": "fake-token-1"}, "code": (
+@pytest.mark.parametrize("method", ["studio", "zip_runtime"])
+def test_code_loses_the_settings_it_repeats(method):
+    """The canvas wrote an address into a Studio agent's code from a node's settings; anybody
+    else's address in their own code is theirs."""
+    spec = {"method": method, "env": {"TOKEN": "fake-token-1"}, "code": (
         "T = 'fake-token-1'\nU = 'https://h.example.test/a?key=fake-2'\nprint(1)"),
         "code_bundle": {"main.py": "U = 'x'", "empty.py": ""}}
     shown = spec_values.hide_values(spec, spec_values.texts_of(spec, every=True))
+    query = HIDDEN if method == "studio" else "key=fake-2"
     assert shown["code"] == (
-        "T = '[redacted]'\nU = 'https://h.example.test/a?[redacted]'\nprint(1)")
+        f"T = '{HIDDEN}'\nU = 'https://h.example.test/a?{query}'\nprint(1)")
     assert shown["code_bundle"] == {"main.py": HIDDEN, "empty.py": ""}
 
 
@@ -246,9 +328,10 @@ def test_exported_code_loses_what_was_set_on_the_harness_itself():
             'headers = {"Authorization": f"Bearer {token}"} if token else {}\n'
             'API_KEY = "fake-2"\ntoken = get_token()\n')
     assert spec_values.hide_code(code, [], exported=True) == (
-        'headers = {[redacted]}\n'
+        f'headers = {{{HIDDEN}}}\n'
         'headers = {"Authorization": f"Bearer {token}"} if token else {}\n'
-        'API_KEY = "[redacted]"\ntoken = get_token()\n')
+        f'API_KEY = "{HIDDEN}"\n'
+        'token = get_token()\n')
     assert spec_values.hide_code(code, []) == code
 
 
@@ -277,17 +360,21 @@ def test_a_real_value_that_looks_hidden_does_not_stop_another_edit():
         {**stored, "tools": [_tool("one", Y="new"), _tool("two", X=HIDDEN)]},
         {**stored, "tools": [_tool("zero"), _tool("two", X=HIDDEN), _tool("one")]},
         {**stored, "env": {**stored["env"], "A": "2"}},
-        {**stored, "env": {**stored["env"], "BANNER": f"{HIDDEN} welcome {HIDDEN}"}},
-        {**stored, "system_prompt": f"say [redacted] for a name, {HIDDEN}"},
+        {**stored, "env": {**stored["env"], "BANNER": "****** welcome [redacted]"}},
+        {**stored, "system_prompt": "say [redacted] for a name, ******"},
+        {**stored, "code": "x = '[redacted]'"},
     ):
         spec_values.refuse_hidden(spec, stored)
     for spec, field in (
-        ({**stored, "tools": [_tool("one", Y=HIDDEN)]}, "tools.config.headers.Y"),
-        ({**stored, "tools": [_tool("new", X=HIDDEN)]}, "tools.config.headers.X"),
+        ({**stored, "tools": [_tool("one", Y=HIDDEN)]}, "tools.one.config.headers.Y"),
+        ({**stored, "tools": [_tool("new", X=HIDDEN)]}, "tools.new.config.headers.X"),
         ({"mcp": {"stdio_wrapper": {"args": ["--key", HIDDEN]}}}, "mcp.stdio_wrapper.args"),
         ({"mcp": {"stdio_wrapper": {"args": [f"--key={HIDDEN}"]}}}, "mcp.stdio_wrapper.args"),
         ({"code_bundle": {"main.py": HIDDEN}}, "code_bundle.main.py"),
-        ({"code": "x = '[redacted]'"}, "code"),
+        ({"code": f"x = '{HIDDEN}'"}, "code"),
+        ({**stored, "env": {**stored["env"], "B": f"a {HIDDEN}"}}, "env.B"),
+        ({**stored, "system_prompt": f"say {HIDDEN}"}, "system_prompt"),
+        ({"env": {HIDDEN: "1"}}, f"env.{HIDDEN}"),
     ):
         with pytest.raises(HiddenValuesError) as refused:
             spec_values.refuse_hidden(spec, stored)

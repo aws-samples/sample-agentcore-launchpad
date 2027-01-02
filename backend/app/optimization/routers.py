@@ -22,20 +22,24 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import agent_access, creators, visibility
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
-from app.services.spec_view import Reader, require_reader
+from app.services.spec_view import Reader, Shown, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.system_agents import service as system_agents
 
 router = APIRouter(prefix="/api/experiments", tags=["experiments"])
 
 
-def _out(
-    exp: Experiment, reader: Reader = Reader.NOBODY
-) -> dict[str, Any]:
+def _shown(exp: Experiment, reader: Reader) -> Shown:
     # its promotion deploys the agent, so an error may quote what is set in the spec
     db = object_session(exp)
     agent = db.get(Agent, exp.agent_id) if db is not None and exp.agent_id else None
-    shown = reader.of_copy(agent.spec if agent is not None else None, exp.agent_id, db)
+    return reader.of_copy(agent.spec if agent is not None else None, exp.agent_id, db)
+
+
+def _out(
+    exp: Experiment, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
+    shown = _shown(exp, reader)
     status = service.experiment_status(exp)
     return {
         "id": exp.id,
@@ -287,6 +291,26 @@ def _validate_recommend_provider(req: ActionRequest) -> None:
 AGENT_FREE_ACTIONS = frozenset({"verdict", "cleanup"})
 
 
+def _as_stored(
+    req: ActionRequest, exp: Experiment, rec: dict[str, Any], reader: Reader
+) -> ActionRequest:
+    """What is accepted, with the stored text where it is exactly what was shown for it: it may
+    have had the password of an address in it. An edit that kept the placeholder is refused."""
+    shown = _shown(exp, reader)
+    update: dict[str, Any] = {}
+    if (sent := req.accepted_prompt) is not None:
+        control = (exp.artifacts.get("agent_meta") or {}).get("system_prompt")
+        stored = next((text for text in (rec.get("recommended_prompt"), control)
+                       if text and sent == shown.document(text)), rec.get("recommended_prompt"))
+        update["accepted_prompt"] = shown.stored_text(sent, stored, "accepted_prompt")
+    if (tools := req.accepted_tool_descriptions) is not None:
+        before = rec.get("tool_descriptions") or {}
+        update["accepted_tool_descriptions"] = {
+            name: shown.stored_text(says, before.get(name), f"accepted_tool_descriptions.{name}")
+            for name, says in tools.items()}
+    return req.model_copy(update=update)
+
+
 @router.post("/{exp_id}/action")
 def experiment_action(
     exp_id: str, req: ActionRequest, response: Response,
@@ -333,6 +357,7 @@ def experiment_action(
     # the client watches running_action/progress on the experiment itself
     if req.action == "accept":
         rec = exp.artifacts.get("recommend") or {}
+        req = _as_stored(req, exp, rec, reader)
         # tool-description-only recommendations have no recommended_prompt —
         # the treatment keeps the current production prompt
         meta = exp.artifacts.get("agent_meta") or {}

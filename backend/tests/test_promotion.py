@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.core import spec_values
 from app.core.config import get_settings
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.main import create_app
@@ -450,7 +451,7 @@ def test_spec_diff_truncates_and_labels_each_kind():
         )
     }
     assert set(rows) == {"changed", "removed", "added"}
-    assert rows["changed"]["after"] == "******"  # no field of a spec: nobody decided about it
+    assert rows["changed"]["after"] == spec_values.HIDDEN  # no field of a spec
     assert rows["changed"]["kind"] == "changed"
     assert rows["removed"]["kind"] == "removed" and rows["removed"]["after"] == "—"
     assert rows["added"]["kind"] == "added" and rows["added"]["before"] == "—"

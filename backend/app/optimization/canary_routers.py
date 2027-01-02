@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session, object_session
 
 from app.assistant import purge as assistant_purge
-from app.core import billing_policy, url_credentials
+from app.core import billing_policy, spec_values, url_credentials
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import owned_get, project_context, visible_in_current_project
@@ -316,6 +316,8 @@ def create_runtime_canary(
     viewer: Viewer = Depends(require_viewer),
     reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
+    # its code is compared with the agent's (`_resolve_edited_spec`); no other text is
+    spec_values.refuse_hidden(req.model_dump(exclude={"candidate": {"code"}}))
     creator = Creator.of_request(request)
     agent = _eligible_agent(db, ws, req.agent_id, viewer)
     if agent.method == "harness":

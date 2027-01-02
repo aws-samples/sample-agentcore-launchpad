@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 import app.routers.agents as agents_router
 from app.assistant import purge as assistant_purge
+from app.core import spec_values
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.core.errors import AppError
 from app.core.project_scope import project_context
@@ -45,7 +46,7 @@ from app.services import (
 from tests.test_project_scope import _login, _member_of, _project, _user, app  # noqa: F401
 from tests.test_projects_api import _admin
 
-HIDDEN = "******"
+HIDDEN = spec_values.HIDDEN
 ENV = {"API_TOKEN": "fake-env-token-1", "REGION_HINT": "fake-plain-value-2", "EMPTY": ""}
 HEADER, QUERY, ARG = "fake-header-value-3", "key=fake-query-value-4", "fake-arg-value-5"
 POSITIONAL = "postgresql://u:fake-dsn-value-9@db.example.test/x"  # no flag says it is a secret
@@ -483,7 +484,8 @@ def test_what_somebody_else_reads_is_refused_when_it_is_sent(editable):
     assert refused.status_code == 422, refused.text
     assert refused.json()["code"] == "agent.hidden_values"
     assert set(refused.json()["detail"]["fields"]) == {
-        "env.API_TOKEN", "env.REGION_HINT", "tools.config.url", "tools.config.headers.X-Api-Key"}
+        "env.API_TOKEN", "env.REGION_HINT", "tools.orders.config.url",
+        "tools.orders.config.headers.X-Api-Key"}
     assert editable.dev.post("/api/agents", json={**shown, "name": "a-copy"}).json()[
         "code"] == "agent.hidden_values"
     assert _stored("z1")["env"] == ENV and editable.launched == []
@@ -827,7 +829,7 @@ def test_a_canary_of_code_that_was_shown_cut_keeps_the_stored_code(world):
         return reader.of(agent).stored_code(text)
 
     assert candidate(shown) == code  # unchanged: the stored code, whole
-    for edited in (shown.replace("print(1)", "print(2)"), shown + "# [redacted]"):
+    for edited in (shown.replace("print(1)", "print(2)"), shown + f"# {HIDDEN}"):
         with pytest.raises(AppError) as refused:
             candidate(edited)
         assert refused.value.code == "agent.hidden_values"

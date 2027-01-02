@@ -964,8 +964,8 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 管理员以外的所有人），响应带 `details_hidden: true`，并且：
 
 - `spec.env`、工具的 `config.headers` 和 `body`、工具 URL 的查询串以及路径中不是普通名称的部分、启动参数中除参数名以外的内容、
-  `code_bundle` 的内容，有值时显示 `******`；这里和后端 `SPEC_FIELDS` 都没有列出的字段也一样。空值仍是 `""`。`code` 里的这些值
-  显示为 `[redacted]`。
+  `code_bundle` 的内容，有值时显示 `‹launchpad:hidden›`；这里和后端 `SPEC_FIELDS` 都没有列出的字段也一样。空值仍是 `""`。`code` 和工具的
+  `description` 只在重复出现这些值的地方显示这个标记，其余一字不变。
 - `error`、各阶段的 `detail`、任务每条事件的 `msg` 都只有一句话原因；`debug` 事件（堆栈）不返回。
 - 任务的 `payload` 只有 ID 和进度（`stages`、`step`、`progress`、`agents`、`blocker`、`result` 等）。
 
@@ -979,7 +979,12 @@ Agent 没有可挂载的托管网关、已部署配置中没有它，或本轮�
 
 | 错误码 | 状态 | 条件 |
 |---|---|---|
-| `agent.hidden_values` | 422 | `POST /api/agents` 或 `…/redeploy` 带着 `******`，或金丝雀候选代码带着 `[redacted]`，而已保存的内容不是它；附 `detail.fields`。请重新读取 Agent，或填写真实的值。已保存的 spec 不变 |
+| `agent.hidden_values` | 422 | 任何写入类 `/api` 接口的 JSON 请求体里有标记 `‹launchpad:hidden›`。它代替的是调用者看不到的内容，不会被保存。`detail` 有 `fields`、`where`（同样的位置，文本里还带行号，如 `custom_tools.scrub.code:10`）和 `marker`。请重新读取 Agent，或填写真实的内容。没有保存任何内容 |
+
+对话类接口（`…/invoke`、`/api/chat`、架构助手、Agent IDE 和 Greenlight 的对话）把这个标记当作用户说的话，照常接受。重新部署和
+金丝雀只在已保存的 spec 里本来就有这个标记时接受。你自己写的 `******` 或 `[redacted]` 不会因此被拒绝。金丝雀的
+`candidate.code`，以及实验里接受的建议，可以按显示的内容原样发回，后端使用已保存的文本。实验建议改过之后，如果其中的 URL 仍是
+显示时的 `https://***@…`，也用这个错误码拒绝。`/api/mcp-servers/{agent_id}/reviews…` 里的工具文本从不遮盖：审批的人能看到全文。
 
 见 [architecture.zh-CN.md](architecture.zh-CN.md#谁能读到-spec-里的值和完整报错)。
 

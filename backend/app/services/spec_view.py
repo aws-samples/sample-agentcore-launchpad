@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property, partial
 from typing import Any, ClassVar
 
@@ -44,13 +44,14 @@ _QUOTED_FIELDS = ("env", "tools", "mcp")
 
 def specs_before(db: Session | None, agent_ids: Iterable[str | None]) -> list[dict[str, Any]]:
     """The settings every publish of these agents had: an old deploy's failure quotes what a
-    variable was then. Only the fields that are hidden, since a spec may hold whole files."""
+    variable was then. Only the fields that are hidden, since a spec may hold whole files, and
+    once each: most publishes change something else."""
     wanted = [agent_id for agent_id in agent_ids if agent_id]
     if db is None or not wanted:
         return []
     with project_context(None):
         rows = db.execute(select(*(SpecSnapshot.spec[name] for name in _QUOTED_FIELDS)).where(
-            SpecSnapshot.agent_id.in_(wanted)))
+            SpecSnapshot.agent_id.in_(wanted)).distinct())
         return [dict(zip(_QUOTED_FIELDS, row, strict=True)) for row in rows]
 
 
@@ -130,37 +131,34 @@ class Shown:
                            for side in ("before", "after", "added", "removed") if side in row}}
                 for row in changes]
 
-    def document(self, value: Any, *, failed: bool = False) -> Any:
-        """A document that holds specs and failures: a canary's artifacts, a job's payload.
-        ``failed``: all of it is about something that failed."""
-        out = studio_agents.hide_keys_deep(
-            url_credentials.mask_value(url_credentials.mask_specs(value)))
-        if not self.values:
-            out = spec_values.hide_values_deep(out, self._set)
-        return self._failures(out, failed)
-
-    def _failures(self, value: Any, failed: bool) -> Any:
+    def document(self, value: Any, *, failed: bool = False, key: str = "") -> Any:
+        """A document that holds specs and failures (a canary's artifacts, a migration's run), by
+        what its fields are. Nothing else in it changes, whatever it says: who works on it sends
+        it back. ``failed``: all of it is about something that failed."""
         if isinstance(value, list):
-            return [self._failures(item, failed) for item in value]
-        if not isinstance(value, dict):
+            return [self.failure(item) if isinstance(item, str) and key in _LINES_KEYS
+                    else self.document(item, failed=failed, key=key) for item in value]
+        if isinstance(value, dict):
+            if key in _SPEC_KEYS:
+                return replace(self, spec=value).spec_out()
+            if key in _NAMED_TEXTS:  # the keys are tools' names, not fields
+                return {name: self.document(item, failed=failed) for name, item in value.items()}
+            failed = (failed or key in _ERROR_KEYS or value.get("status") == "failed"
+                      or value.get("state") == "failed")
+            return {name: self.document(item, failed=failed, key=str(name))
+                    for name, item in value.items()}
+        if not isinstance(value, str) or not value:
             return value
-        failed = failed or value.get("status") == "failed" or value.get("state") == "failed"
-        return {key: self._text(key, item, failed) for key, item in value.items()}
-
-    def _text(self, key: str, item: Any, failed: bool) -> Any:
-        if isinstance(item, list) and key in _LINES_KEYS:
-            return [self.failure(line) if isinstance(line, str) else self._failures(line, failed)
-                    for line in item]
-        if not isinstance(item, str):
-            return self._failures(item, failed or (key in _ERROR_KEYS and bool(item)))
         if key in _ERROR_KEYS or (failed and key in _TEXT_KEYS):
-            return self.failure(item)
-        # what a step says of itself: all of it, without what nobody is shown
-        return self.said(item) if key in _TEXT_KEYS else item
+            return self.failure(value)
+        hide = url_credentials.mask_url if _ADDRESS.match(value) else url_credentials.mask_text
+        return hide(value)
 
     def told(self, data: dict[str, Any]) -> dict[str, Any]:
         """The data of an ``error`` event, or an error's detail, of a turn that failed."""
-        return self._failures(data, False)
+        return {key: self.told(item) if isinstance(item, dict)
+                else self.said(item) if isinstance(item, str) and key in _SAID_KEYS
+                else item for key, item in data.items()}
 
     def job_payload(self, payload: Any, *, failed: bool) -> Any:
         """A job's own state. Every kind of job keeps what it works with there, so somebody
@@ -187,8 +185,18 @@ class Shown:
         stored = (self.spec or {}).get("code")
         if stored is not None and sent == (self.spec_out() or {}).get("code"):
             return stored
-        spec_values.refuse_hidden({"code": sent}, {"code": stored})
+        spec_values.refuse_hidden({"candidate": {"code": sent}}, {"candidate": {"code": stored}})
         return url_credentials.restore_code(sent, self.spec or {})
+
+    def stored_text(self, sent: str, stored: str | None, where: str) -> str:
+        """The same for a text of a document (``document``): a password in an address is all it
+        hides of one."""
+        if stored and sent == self.document(stored):
+            return stored
+        spec_values.refuse_hidden({where: sent}, {where: stored})
+        if url_credentials.is_hidden(sent) and not url_credentials.is_hidden(stored):
+            raise spec_values.HiddenValuesError({where: None}, "***@")
+        return sent
 
     def failure(self, text: str | None) -> str | None:
         """An error or a log line: whole without its credentials, or one sentence of it."""
@@ -267,7 +275,13 @@ class Shown:
 # how a canary, an experiment and a migration call a failure, and the text beside a status
 _ERROR_KEYS = frozenset({"error", "last_error", "tool_error", "system_prompt_error",
                          "failure_reason", "trace", "tools_error", "publish_error"})
-_TEXT_KEYS = frozenset({"detail", "reason", "message", "note", "upstream_message"})
+_TEXT_KEYS = frozenset({"detail", "reason", "message"})
+_SAID_KEYS = _ERROR_KEYS | _TEXT_KEYS | {"upstream_message"}
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_SPEC_KEYS = frozenset({"edited_spec", "spec"})
+# {a tool's name: its description}, in an experiment and a canary
+_NAMED_TEXTS = frozenset({"tools", "tool_descriptions", "accepted_tool_descriptions",
+                          "tool_description_overrides"})
 # the ids a job names, and its progress: `lib/assistant.ts` and the workspace pages read these
 _PAYLOAD_KEYS = frozenset({
     "agent_id", "deployment_id", "promotion_id", "bundle_id", "project_id", "workspace_id",

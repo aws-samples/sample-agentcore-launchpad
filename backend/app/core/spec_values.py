@@ -19,14 +19,15 @@ an older snapshot would silently get today's values.
 import json
 import re
 from collections.abc import Iterable, Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.core.errors import AppError
 from app.core.failure_reason import is_secret_name, without_values
-from app.core.redaction import MASK
-from app.core.url_credentials import mask_url
+from app.core.url_credentials import mask_text, mask_url
 
-HIDDEN = "******"
+# What stands where something is not shown. Nobody types it, so wherever it is sent back it is
+# known to be the platform's: a member's own "[redacted]" or "******" is theirs.
+HIDDEN = "‹launchpad:hidden›"
 
 # An address in a text, by its parts: server, path, query. Some services take the key as a part
 # of the path, so only what is plainly a name stays of that.
@@ -34,6 +35,7 @@ _URL = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://[^/?#\s\"'`<>]*)([^?#\s\"'`<>]*)(
                   r"(#[^\s\"'`<>]*)?")
 _PATH_NAME = re.compile(r"[a-z][a-z_.-]{0,23}|v\d{1,2}(?:\.\d{1,2})?")
 _QUERY = re.compile(r"(://[^\s?#\"'`<>]*\?)([^\s#\"'`<>]+)")
+_FRAGMENT = re.compile(r"(://[^\s#\"'`<>]*#)[^\s\"'`<>]+")
 # `--api-key` and `-k`. Not `-pVALUE`: some programs take a value right behind the letter.
 _FLAG = re.compile(r"--[A-Za-z][A-Za-z_-]*|-[A-Za-z]")
 # Shorter ones are words ("prod") that an unrelated text holds too.
@@ -46,12 +48,15 @@ _READABLE = re.compile(r"[A-Za-z]{1,10}|\d+|arn:\S+")
 
 
 class HiddenValuesError(AppError):
-    def __init__(self, fields: list[str]):
+    """``places``: {where it is: the line of it, in a text of several}, said as ``code:12``."""
+
+    def __init__(self, places: dict[str, int | None], marker: str = HIDDEN):
+        where = ", ".join(f"{at}:{line}" if line else at for at, line in places.items())
         super().__init__(
             "agent.hidden_values",
-            f"{', '.join(fields)} holds the placeholder ({HIDDEN}) that is shown instead of a "
-            "value you could not read — load the agent again, or enter the value",
-            {"fields": fields},
+            f"{where} has {marker}, which is shown in place of something you could not read and "
+            "is never saved — load the page again, or enter the text itself",
+            {"fields": list(places), "where": where, "marker": marker},  # the console's copy
             status_code=422,
         )
 
@@ -96,16 +101,26 @@ def _address(url: Any, texts: Iterable[str] = ()) -> Any:
 
 
 def _query(url: Any, texts: Iterable[str] = ()) -> Any:
-    """An address that is public but for what follows its "?"."""
-    return _QUERY.sub(rf"\1{HIDDEN}", mask_url(url)) if isinstance(url, str) else _all(url)
+    """An address that is public but for what follows its "?" or "#"."""
+    if not isinstance(url, str):
+        return _all(url)
+    return _FRAGMENT.sub(rf"\1{HIDDEN}", _QUERY.sub(rf"\1{HIDDEN}", mask_url(url)))
 
 
 def _code(code: Any, texts: Iterable[str] = ()) -> Any:
-    """Source code, which every member may read: without what it repeats of the settings. The
-    query string of any address goes, since code outlives the setting it was written from."""
-    if not isinstance(code, str):
-        return _all(code)
-    return _QUERY.sub(rf"\1{MASK}", without_values(code, texts))
+    """Source code, which every member may read: without what it repeats of the settings. What
+    somebody wrote into it themselves is not one of them."""
+    return without_values(code, texts, HIDDEN) if isinstance(code, str) else _all(code)
+
+
+def _config(config: Any, texts: Iterable[str] = ()) -> Any:
+    """What a tool is configured with. Its description is text a member or a registry wrote: it
+    loses what it repeats of this tool's own address and headers, and not a letter more."""
+    out = _apply(_CONFIG_FIELDS, config, texts)
+    if isinstance(out, dict) and isinstance(says := config.get("description"), str):
+        own = _texts(_config_strings(config), every=True)
+        out["description"] = without_values(mask_text(says, [str(config.get("url"))]), own, HIDDEN)
+    return out
 
 
 # ── every field ──────────────────────────────────────────────────────────────
@@ -117,6 +132,9 @@ def _shown(*names: str) -> dict[str, Any]:
     return dict.fromkeys(names, SHOWN)
 
 
+_CONFIG_FIELDS: dict[str, Any] = {
+    **_shown("gateway_id", "record_id", "tools", "method", "description"),
+    "url": _address, "headers": _all, "body": _all}
 _MOUNT = _shown("access_point_arn", "mount_path")
 SPEC_FIELDS: dict[str, Any] = {
     # what the agent is: every member reads its prompt, its models and what it may call
@@ -139,8 +157,7 @@ SPEC_FIELDS: dict[str, Any] = {
         **_shown("name", "description", "requirements", "execution"), "code": _code},
     "tools": {
         **_shown("type", "name"),
-        "config": {**_shown("gateway_id", "record_id", "tools", "method"),
-                   "url": _address, "description": _address, "headers": _all, "body": _all},
+        "config": _config,
         # names a Connection; the credential is in the vault
         "auth": {**_shown("connection", "kind", "mode", "scopes", "audience"),
                  "api_key": _shown("in", "in_", "name")},
@@ -191,14 +208,6 @@ SPEC_FIELDS: dict[str, Any] = {
     "discovery": _shown("resource_type", "runtime_name", "harness_name", "description",
                         "artifact_type", "authorizer_type", "aws_status", "last_updated_at"),
 }
-# The same settings in a document made of specs (a canary's artifacts), by the name they have
-# in every one. `edited_spec` and `spec` are specs, so nothing in them is shown by default.
-_DOCUMENT_FIELDS: dict[str, Any] = {
-    "edited_spec": SPEC_FIELDS, "spec": SPEC_FIELDS, "env": _all, "headers": _all, "args": _args,
-    "code": _code, "code_bundle": _all, "studio_flow": _all, "url": _address, "body": _all,
-}
-
-
 # ── hiding ───────────────────────────────────────────────────────────────────
 
 
@@ -220,20 +229,6 @@ def hide_values(spec: Any, texts: Iterable[str] = ()) -> Any:
     return _apply(SPEC_FIELDS, spec, [*texts]) if isinstance(spec, dict) else spec
 
 
-def hide_values_deep(value: Any, texts: Iterable[str] = ()) -> Any:
-    """The same settings hidden in a document that holds specs, however deep."""
-    if isinstance(value, dict):
-        return {
-            key: _apply(_DOCUMENT_FIELDS[key], item, texts) if key in _DOCUMENT_FIELDS
-            else HIDDEN if isinstance(item, str) and item and is_secret_name(str(key))
-            else hide_values_deep(item, texts)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [hide_values_deep(item, texts) for item in value]
-    return value
-
-
 # not one with a name in it: `{"Authorization": f"Bearer {token}"}`
 _HEADERS_WRITTEN_OUT = re.compile(r"(\bheaders\s*[=:]\s*)\{[^{}]*:[^{}]*\}")
 _WRITTEN_OUT = re.compile(r"""(?<![\w-])([\w-]{1,80})(["']?\s*[:=]\s*)(["'])[^"'\n{}]+\3""")
@@ -244,9 +239,10 @@ def hide_code(code: str, texts: Iterable[str], *, exported: bool = False) -> str
     live Harness, whose headers and keys may have been set in the AWS console and are in no spec."""
     code = _code(code, texts)
     if exported:
+        code = _QUERY.sub(rf"\1{HIDDEN}", code)
         code = _WRITTEN_OUT.sub(
-            lambda m: f"{m[1]}{m[2]}{m[3]}{MASK}{m[3]}" if is_secret_name(m[1]) else m[0], code)
-        code = _HEADERS_WRITTEN_OUT.sub(rf"\1{{{MASK}}}", code)
+            lambda m: f"{m[1]}{m[2]}{m[3]}{HIDDEN}{m[3]}" if is_secret_name(m[1]) else m[0], code)
+        code = _HEADERS_WRITTEN_OUT.sub(rf"\1{{{HIDDEN}}}", code)
     return code
 
 
@@ -265,8 +261,17 @@ def hide_change(field: str, value: Any, texts: Iterable[str] = ()) -> Any:
 # ── the same values in other text ────────────────────────────────────────────
 
 
-def _strings(value: Any, secret: bool = False) -> Iterator[tuple[str, bool]]:
-    """(text, whether it is a secret by its name) for every string in ``value``."""
+class Found(NamedTuple):
+    """A text to look for. ``secret``: by its name. ``short``: hidden also when it is a few
+    characters long, since it is a value in an address and no plain word (``?env=prod``)."""
+
+    text: str
+    secret: bool
+    short: bool = False
+
+
+def _strings(value: Any, secret: bool = False) -> Iterator[Found]:
+    """Every string in ``value``."""
     if isinstance(value, dict):
         for key, item in value.items():
             if key == "args" and isinstance(item, list):
@@ -278,20 +283,21 @@ def _strings(value: Any, secret: bool = False) -> Iterator[tuple[str, bool]]:
         for item in value:
             yield from _strings(item, secret)
     elif isinstance(value, str):
-        yield value, secret
+        yield Found(value, secret)
         for query in _QUERY.finditer(value):
-            yield query[2], True
+            yield Found(query[2], True)
             for part in query[2].split("&"):
                 name, _, given = part.partition("=")
-                yield given, is_secret_name(name)
+                yield Found(given, is_secret_name(name), short=not _PATH_NAME.fullmatch(given))
         for url in _URL.finditer(value):
-            yield from ((part, True) for part in (url[2] or "").split("/")
+            yield Found((url[4] or "")[1:], True)
+            yield from (Found(part, True) for part in (url[2] or "").split("/")
                         if part and not _PATH_NAME.fullmatch(part))
     elif isinstance(value, int | float) and not isinstance(value, bool):
-        yield str(value), secret
+        yield Found(str(value), secret)
 
 
-def _arguments(args: list[Any]) -> Iterator[tuple[str, bool]]:
+def _arguments(args: list[Any]) -> Iterator[Found]:
     flag = ""
     for arg in args:
         if not isinstance(arg, str):
@@ -308,6 +314,24 @@ def _arguments(args: list[Any]) -> Iterator[tuple[str, bool]]:
         flag = ""
 
 
+def _config_strings(config: dict[str, Any]) -> Iterator[Found]:
+    """What a tool's config hides. Its address is shown but for some of its parts."""
+    yield from _strings({key: item for key, item in config.items()
+                         if key != "url" and _CONFIG_FIELDS.get(key) is not SHOWN})
+    yield from (found for found in _strings(config.get("url")) if found.text != config.get("url"))
+
+
+def _canvas_strings(spec: dict[str, Any]) -> Iterator[Found]:
+    """The canvas wrote a Studio agent's code from its nodes, addresses and all. The nodes may be
+    gone, so the query strings are looked up in the code itself."""
+    flow = spec.get("studio_flow")
+    for text in (spec.get("code"), json.dumps(flow) if flow else None):
+        for query in _QUERY.finditer(text if isinstance(text, str) else ""):
+            yield Found(query[2], True)
+            yield from (Found(given, False, short=not _PATH_NAME.fullmatch(given))
+                        for given in (part.partition("=")[2] for part in query[2].split("&")))
+
+
 def _parsed(text: Any) -> Any:
     if not isinstance(text, str) or text.lstrip()[:1] not in ("{", "["):
         return None
@@ -320,7 +344,7 @@ def _parsed(text: Any) -> Any:
 def texts_of(*specs: Any, every: bool) -> list[str]:
     """What to look for in an error, a log or generated code. ``every``: all that is hidden;
     else only what its name says is a secret, for somebody who reads the values."""
-    found: list[tuple[str, bool]] = []
+    found: list[Found] = []
     for spec in specs:
         if not isinstance(spec, dict):
             continue
@@ -329,29 +353,26 @@ def texts_of(*specs: Any, every: bool) -> list[str]:
             found += _strings(value, is_secret_name(str(name)))
             found += _strings(_parsed(value))  # LAUNCHPAD_MCP_SERVERS: code has it in parts
         for tool in spec.get("tools") if isinstance(spec.get("tools"), list) else []:
-            config = tool.get("config") if isinstance(tool, dict) else None
-            if isinstance(config, dict):
-                shown = SPEC_FIELDS["tools"]["config"]
-                found += _strings({k: v for k, v in config.items() if shown.get(k) is not SHOWN
-                                   and k not in ("url", "description")})
-                found += [(text, secret) for key in ("url", "description")
-                          for text, secret in _strings(config.get(key)) if text != config.get(key)]
+            if isinstance(tool, dict) and isinstance(tool.get("config"), dict):
+                found += _config_strings(tool["config"])
+        if spec.get("method") == "studio":
+            found += _canvas_strings(spec)
         wrapper = spec["mcp"].get("stdio_wrapper") if isinstance(spec.get("mcp"), dict) else None
         if isinstance(wrapper, dict):
             found += _strings({"args": wrapper.get("args")})
+    return _texts(found, every=every)
+
+
+def _texts(found: Iterable[Found], *, every: bool) -> list[str]:
     texts = {
-        text for text, secret in found if (every or secret)
-        and len(text) >= (_MIN_SECRET_CHARS if secret else _MIN_CHARS)
+        text for text, secret, short in found if (every or secret)
+        and len(text) >= (_MIN_SECRET_CHARS if secret or short else _MIN_CHARS)
         and not _NO_SECRET.fullmatch(text) and (every or not _READABLE.fullmatch(text))
     }
     return sorted(texts, key=lambda text: (-len(text), text))
 
 
 # ── saving ───────────────────────────────────────────────────────────────────
-
-# the placeholder where one is shown: a whole value, a part of an address, a flag's value
-_PLACEHOLDER = re.compile(
-    rf"\A{re.escape(HIDDEN)}\Z|://\S*{re.escape(HIDDEN)}|\A--?[\w-]+={re.escape(HIDDEN)}\Z")
 
 
 def _matching(item: Any, n: int, before: Any) -> Any:
@@ -366,31 +387,32 @@ def _matching(item: Any, n: int, before: Any) -> Any:
     return item if item in before else before[n] if n < len(before) else None
 
 
-def _placeholders(rule: Any, value: Any, before: Any, path: str) -> Iterator[str]:
-    """Where ``value`` has one that ``before`` has not. What is shown to everybody holds none:
-    a prompt may say "[redacted]"."""
-    if rule is SHOWN or value == before:
-        return
+def marked(value: Any, before: Any = None, path: str = "") -> dict[str, int | None]:
+    """{where: line} of every :data:`HIDDEN` in ``value`` that ``before`` has not got there."""
+    if value == before:
+        return {}
+    found: dict[str, int | None] = {}
     if isinstance(value, dict):
         old = before if isinstance(before, dict) else {}
         for key, item in value.items():
-            yield from _placeholders(rule.get(key, _all) if isinstance(rule, dict) else rule,
-                                     item, old.get(key), f"{path}.{key}" if path else str(key))
+            at = f"{path}.{key}" if path else str(key)
+            if HIDDEN in str(key):
+                found[at] = None
+            found |= marked(item, old.get(key), at)
     elif isinstance(value, list):
         for n, item in enumerate(value):
-            yield from _placeholders(rule, item, _matching(item, n, before), path)
-    elif isinstance(value, str) and (
-        _PLACEHOLDER.search(value) or (rule is _code and _redacted(value, before))
-    ):
-        yield path
+            name = item.get("name") if isinstance(item, dict) else None
+            at = f"{path}.{name}" if path and isinstance(name, str) and name else path
+            found |= marked(item, _matching(item, n, before), at)
+    elif isinstance(value, str) and value.count(HIDDEN) > (
+            before.count(HIDDEN) if isinstance(before, str) else 0):
+        line = value[: value.index(HIDDEN)].count("\n") + 1
+        found[path] = line if "\n" in value else None
+    return found
 
 
-def _redacted(code: str, before: Any) -> bool:
-    return code.count(MASK) > (before.count(MASK) if isinstance(before, str) else 0)
-
-
-def refuse_hidden(spec: dict[str, Any], stored: dict[str, Any] | None = None) -> None:
-    """Refuse a spec to be saved that carries a placeholder, except where the stored one has
-    the very same text."""
-    if fields := list(dict.fromkeys(_placeholders(SPEC_FIELDS, spec, stored or {}, ""))):
-        raise HiddenValuesError(fields)
+def refuse_hidden(sent: Any, stored: Any = None) -> None:
+    """Refuse something to be saved that carries what the platform put in place of a value,
+    except where the stored one has the very same."""
+    if places := marked(sent, stored):
+        raise HiddenValuesError(places)

@@ -941,9 +941,9 @@ def get_agent(
     shown = reader.of(agent)
     out["deployments"] = [_deployment_out(d, shown) for d in deployments]
     if agent.method == studio_agents.METHOD:
-        # a model the code reads from a variable is quoted in it
-        out["studio"] = studio_agents.publish_view(
-            (agent.spec if shown.values else spec_values.hide_values(agent.spec)) or {})
+        view = studio_agents.publish_view(agent.spec or {})
+        # quotes what the code reads from a variable
+        out["studio"] = {**view, "unresolved": [shown.code(why) for why in view["unresolved"]]}
     return out
 
 
@@ -1099,7 +1099,10 @@ def get_agent_mcp(
         raise AppError(
             "agent.not_mcp_server", "this agent is not an MCP server", status_code=409
         )
-    return reader.of(agent).document(mcp_servers.server_status(ws.context, agent))
+    found, shown = mcp_servers.server_status(ws.context, agent), reader.of(agent)
+    # its tools stay as the server words them, as for who approves them (routers/mcp_reviews)
+    return {key: item if key == "tools" else shown.document(item, key=key)
+            for key, item in found.items()}
 
 
 @router.get("/agents/{agent_id}/source")
