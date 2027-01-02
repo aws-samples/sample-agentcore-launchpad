@@ -41,6 +41,24 @@ const CREDENTIAL_FIELDS: Record<ChannelPlatform, { key: string; labelKey: string
   ],
 };
 
+/** The connections that leave groups without an answer, each with why and what to do. */
+export function ChannelProblems({ links }: { links: ShareLinkInfo[] }) {
+  const { t } = useTranslation();
+  return links.map((link) => {
+    const problem = link.state === "active" ? link.channel?.problem : undefined;
+    if (!problem) return null;
+    return (
+      <Alert key={link.id} tone="warn">
+        <strong>{t("shareLinks.groupsSilent", { name: link.label || link.prefix })}</strong>
+        <div>
+          {t(`shareLinks.groupsSilentWhy.${problem.reason}`)}
+          {problem.code != null && ` ${t("shareLinks.platformCode", { code: problem.code })}`}
+        </div>
+      </Alert>
+    );
+  });
+}
+
 /**
  * Share links for one agent (T14): mint an account-free chat link, copy it (the
  * raw token is only ever shown right after creation), and revoke. The link-level
@@ -241,6 +259,7 @@ export function ShareLinksModal({
               )}
             </Alert>
           )}
+          <ChannelProblems links={links.data?.links ?? []} />
           <Table
             rows={(links.data?.links ?? []).filter((link) => link.kind !== "review")}
             rowKey={(l) => l.id}

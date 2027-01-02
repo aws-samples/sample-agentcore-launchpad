@@ -6798,6 +6798,21 @@ failed turn give their own fixed answer and not this one. Feishu events are de-d
 page has no upload either: a file that is dragged onto it does not open, and it or a pasted
 one gets the same sentence (`share/files.ts`). Nothing is sent to the backend.
 
+*In a Feishu group only a mention of this bot is for it*, in a topic too; @everyone, a
+mention of another bot and a reply without a mention are not. Direct messages need none.
+An app with `im:message.group_at_msg` gets only such messages, but one with
+`im:message.group_msg` (or `im:message.group_msg.include_bot:read`) gets every message of
+the group, and an event says that a bot was mentioned, not whether it is this app's. So the
+bot's own `open_id` is asked from `GET /open-apis/bot/v3/info` (`feishu.identify`, no
+permission needed) and compared with `mentions[].id.open_id`. It is asked when the channel
+is connected and kept in `channel_config.bot_open_id`. A channel saved before that asks the
+first time a group mentions a bot, in the background, and then reads the event again
+(`Inbound.pending`). While it cannot be known no group is answered, every further mention
+tries again, and the channel carries `problem {reason: credentials | no_bot | unreachable,
+code?}`, which the share dialog shows. Messages for somebody else are dropped before the
+link's rate limit. Slack needs none of this: in channels only `app_mention` is acted on,
+which Slack sends for a mention of this app.
+
 *Microsoft Teams is out of scope.* Its inbound path is the Bot Framework: an Azure bot
 registration, JWT validation of every activity against Microsoft's rotating JWKS, and
 replies through a service URL that arrives in each activity. That is a tenant-level

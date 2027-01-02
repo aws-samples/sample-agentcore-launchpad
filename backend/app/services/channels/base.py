@@ -25,6 +25,9 @@ class Inbound:
     # Who wrote, and in which chat. Files that one person sends there are one batch, also
     # when every message is a conversation of its own.
     sender_key: str = ""
+    # The whole event, when it mentions a bot and the channel does not know yet which bot it
+    # is (`Adapter.identify`). Nothing else of the message is filled in then but the ids.
+    pending: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,10 @@ class Adapter(Protocol):
 
     def verify(self, link: ShareLink, headers: Mapping[str, str], body: bytes) -> None:
         """Authenticate the platform's request. Raises AppError 401 when forged."""
+
+    def identify(self, link: ShareLink) -> dict[str, Any]:
+        """channel_config with who the channel's bot is, or with `problem`: why that is not
+        known. Never raises; asks the platform, so never on the webhook's own time."""
 
     def parse(self, link: ShareLink, payload: dict[str, Any]) -> Parsed: ...
 

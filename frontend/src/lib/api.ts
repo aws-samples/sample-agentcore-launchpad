@@ -8329,7 +8329,18 @@ export interface ShareLinkInfo {
   use_count: number;
   created_at: string | null;
   /** T30: present on Slack / Feishu links. Names which secrets are set, never a value. */
-  channel?: { platform: ChannelPlatform; config: Record<string, string>; secrets_set: string[] };
+  channel?: {
+    platform: ChannelPlatform;
+    config: Record<string, string>;
+    secrets_set: string[];
+    /** Feishu: why groups get no answer. `code` is the platform's own error number. */
+    problem?: ChannelProblem;
+  };
+}
+
+export interface ChannelProblem {
+  reason: "credentials" | "no_bot" | "unreachable";
+  code?: number;
 }
 
 export type ChannelPlatform = "slack" | "feishu";

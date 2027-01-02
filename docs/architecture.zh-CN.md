@@ -3063,6 +3063,15 @@ Slack、飞书渠道和分享页只读文字。文件从不下载，文件名、
 `message_id` 去重，这是官方文档的要求：重复推送的 `event_id` 可能不同。分享页也没有上传功能：拖进来的文件不会
 被打开，拖入或粘贴文件时页面显示同一句话（`share/files.ts`），不会向后端发送任何内容。
 
+**飞书群里只回答 @ 了这个机器人的消息**，话题里也一样；@所有人、@ 别的机器人、没有 @ 的回复都不算。私聊不需要 @。
+应用只有 `im:message.group_at_msg` 权限时，飞书只推送这类消息；有 `im:message.group_msg`（或
+`im:message.group_msg.include_bot:read`）时会推送群里的每条消息，而事件只说明 @ 的是机器人，不说明是不是
+这个应用的。所以用 `GET /open-apis/bot/v3/info` 查询机器人自己的 `open_id`（`feishu.identify`，不需要额外权限），
+再和 `mentions[].id.open_id` 比较。接入时查询一次，保存在 `channel_config.bot_open_id`；以前保存的渠道，在群里第一次
+有人 @ 机器人时在后台查询，然后重新读取这条消息（`Inbound.pending`）。查不到时群里一律不回，下次有人 @ 时再试，渠道会带上
+`problem {reason: credentials | no_bot | unreachable, code?}`，分享对话框里会显示原因。不是给它的消息在计入链接限流
+之前就被丢弃。Slack 不需要这样做：频道里只处理 `app_mention`，Slack 只在 @ 了这个应用时才发送它。
+
 ## Workspaces —— 多账号/多区域环境
 
 控制台管理的每一个环境都是一个 **workspace**:一对 `(account_id, region)`（带 UNIQUE 约束），

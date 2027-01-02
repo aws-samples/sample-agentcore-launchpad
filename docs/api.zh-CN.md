@@ -2038,7 +2038,8 @@ Workspace 必须绑定了发布包的项目，否则 `404 project.not_found`。
 ### 分享、评审与渠道链接；`/share` 接口
 
 链接的形状为 `{id, kind, agent_id, label, prefix, state: active|revoked|disabled|expired, created_by,
-expires_at, revoked_at, last_used_at, use_count, created_at}`，渠道链接另有 `channel`（平台以及哪些密钥已设置，
+expires_at, revoked_at, last_used_at, use_count, created_at}`，渠道链接另有 `channel`（飞书渠道暂时不能回答群消息时带
+`problem {reason: credentials|no_bot|unreachable, code?}`；平台以及哪些密钥已设置，
 从不返回值）。原始令牌只在创建时返回一次，只存储其哈希。链接属于其 Agent 的项目：Agent 离开该项目或项目被归档后，
 链接不再解析（`404`，与已撤销的令牌相同），归档会撤销项目的所有链接。`/share/*` 路由在链接的项目中运行，忽略
 `X-Project`，并按链接限流。
@@ -2049,7 +2050,7 @@ expires_at, revoked_at, last_used_at, use_count, created_at}`，渠道链接另�
 | `POST` | `/api/agents/{agent_id}/share-links` | `perm:project.write` | project | 请求体 `{label?, expires_in_days?（1–365）}` → `201` 链接 + `{token, path, url, embed_url, embed_snippet}` |
 | `GET` | `/api/agents/{agent_id}/review-links` | member | project | 类型为 `review` 的 `{links[链接]}` |
 | `POST` | `/api/agents/{agent_id}/review-links` | `perm:project.write` | project | 请求体 `{label?, expires_in_days?}` → `201` 链接 + `{token, path, url}`：领域专家评审页 |
-| `POST` | `/api/agents/{agent_id}/channel-links` | `perm:project.write` | project | 请求体 `{platform: slack\|feishu, label?, expires_in_days?, credentials{…}}` → `201` 链接 + `{token, path, url}`：在 IM 平台中配置的 webhook 地址。`422 channel.unsupported` / `channel.invalid_setup` |
+| `POST` | `/api/agents/{agent_id}/channel-links` | `perm:project.write` | project | 请求体 `{platform: slack\|feishu, label?, expires_in_days?, credentials{…}}` → `201` 链接 + `{token, path, url}`：在 IM 平台中配置的 webhook 地址。飞书会查询应用的机器人是谁，查不到时链接照样创建，并带上 `channel.problem`。`422 channel.unsupported` / `channel.invalid_setup` |
 | `POST` | `/api/share-links/{link_id}/revoke` | `perm:project.write` | project | → 链接。幂等：以第一次撤销时间为准 |
 | `GET` | `/share/{token}?embed=` | public | hub | `{kind, embed, label, agent{display_name}, expires_at}` |
 | `POST` | `/share/{token}/chat` | public | hub | 请求体 `{prompt, session_id?}` → 访客可见事件的 SSE。新会话得到由链接派生的匿名 actor；`session_id` 必须是这个链接开启的会话 |

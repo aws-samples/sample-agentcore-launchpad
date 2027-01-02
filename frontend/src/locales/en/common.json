@@ -13286,7 +13286,7 @@
     "embedHelp": "Paste this into your page's HTML. The chat shows without any surrounding page chrome, and the link's expiry and revoke still apply.",
     "copyEmbed": "Copy embed code",
     "channelsTitle": "Connect a chat app",
-    "channelsHelp": "Let people talk to this agent inside Slack or Feishu. Enter the app's credentials once: they are stored so the connection can work, and are never shown again.",
+    "channelsHelp": "Let people talk to this agent inside Slack or Feishu. Enter the app's credentials once: they are stored so the connection can work, and are never shown again. In a channel or a group, and in its threads, the agent answers only messages that mention the bot; a direct message needs no mention.",
     "platform": "App",
     "platforms": {
       "chat": "Web link",
@@ -13307,6 +13307,13 @@
     "webhookCreatedOnce": "Paste this request URL into the app's event subscription settings now. It is shown only once.",
     "channel": "Channel",
     "secretsSet": "Credentials stored",
+    "groupsSilent": "{{name}}: no answers in groups",
+    "groupsSilentWhy": {
+      "credentials": "Feishu did not accept the app ID or the app secret, so it is not known which bot this is. Answers to direct messages cannot be sent either. Revoke this connection and connect again with the right credentials and region.",
+      "no_bot": "Feishu did not say which bot this app has. Turn on the bot feature of the app on the Feishu open platform and publish a version. It is tried again the next time somebody mentions the bot in a group.",
+      "unreachable": "Feishu gave no usable answer when it was asked which bot this is. Check that the server can reach open.feishu.cn, or open.larksuite.com for Lark. It is tried again the next time somebody mentions the bot in a group."
+    },
+    "platformCode": "(Feishu error code {{code}})",
     "states": {
       "active": "Active",
       "expired": "Expired",

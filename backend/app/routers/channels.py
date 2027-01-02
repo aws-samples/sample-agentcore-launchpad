@@ -84,6 +84,7 @@ def create_channel_link(
         config=config,
         secrets_=secrets_,
     )
+    channels.identify(db, link)  # wrong credentials show here, not in a silent group
     path = f"{WEBHOOK_PATH}/{req.platform}/{raw}"
     origin = (request.headers.get("origin") or "").rstrip("/")
     # The webhook URL carries the link token, so like a share token it is shown once.

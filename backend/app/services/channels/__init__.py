@@ -78,14 +78,28 @@ def describe(link: ShareLink) -> dict | None:
     """What the console may know about a channel link: never a secret value."""
     if link.kind not in share_links.CHANNEL_KINDS:
         return None
+    config = dict(link.channel_config or {})
+    config.pop("bot_open_id", None)  # found out by the adapter, not a setting
+    # why the channel cannot answer groups (`identify`): {reason, code?}
+    problem = config.pop("problem", None)
     return {
         "platform": link.kind,
-        "config": dict(link.channel_config or {}),
+        "config": config,
+        **({"problem": problem} if problem else {}),
         "secrets_set": sorted(
             key.removesuffix("_sha256") for key, value in (link.channel_secrets or {}).items()
             if value
         ),
     }
+
+
+def identify(db: Session, link: ShareLink) -> None:
+    """Have the channel find out who its own bot is, and keep the answer on the link. Asked
+    when a channel is connected and, where that is not known, when a group mentions a bot."""
+    config = adapter_for(link.kind).identify(link)
+    if config != (link.channel_config or {}):
+        link.channel_config = config
+        db.commit()
 
 
 # ── de-duplication ──────────────────────────────────────────────────────────────
@@ -179,6 +193,12 @@ def _run_turn(db: Session, link: ShareLink, message: Inbound) -> None:
     workspace_row = get_workspace_row(db, link.workspace_id or "")
     if workspace_row is None:
         return
+    if message.pending is not None:
+        identify(db, link)
+        parsed = adapter.parse(link, message.pending).message
+        if parsed is None or parsed.pending is not None:
+            return  # for another bot, or still not known: the channel's settings say why
+        message = parsed
     if external_entry.paused(db, agent):
         if _owed(link.id, "paused", message.conversation_key, PAUSED_REPLY_EVERY_S):
             adapter.reply(link, message, PAUSED_TEXT)

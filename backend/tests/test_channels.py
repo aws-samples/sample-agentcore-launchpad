@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -22,6 +23,8 @@ SIGNING = "slack-signing-secret-123"
 # of that shape trips secret scanners on every commit, so the fixture is assembled here.
 BOT = "-".join(("xoxb", "test", "bot", "token"))
 VERIFY = "feishu-verification-token"
+# what GET /open-apis/bot/v3/info answers; the same id stands in a mention of the bot
+BOT_ID = "ou_e6e14f667cfe239d7b129b521dce0569"
 
 
 def make_agent(name="chan-agent") -> str:
@@ -39,7 +42,12 @@ def make_agent(name="chan-agent") -> str:
 
 
 @pytest.fixture(autouse=True)
-def fresh_state():
+def fresh_state(monkeypatch):
+    def offline(*args, **kwargs):
+        raise httpx.ConnectError("no network in tests")
+
+    monkeypatch.setattr(httpx, "post", offline)
+    monkeypatch.setattr(httpx, "get", offline)
     share_links.limiter.reset()
     channels.reset_seen()
     yield
@@ -59,9 +67,13 @@ def turns(monkeypatch):
     class Log:
         invoked: list[dict]
         posted: list[dict]
+        asked: list[dict]  # GET: who the Feishu bot is
+        bot: dict  # the answer to that
 
     log = Log()
-    log.invoked, log.posted = [], []
+    log.invoked, log.posted, log.asked = [], [], []
+    log.bot = {"code": 0, "msg": "ok", "bot": {"activate_status": 2, "app_name": "name",
+                                               "ip_white_list": [], "open_id": BOT_ID}}
 
     def fake_invoke(agent, prompt, session_id=None, actor_id="x", **kwargs):
         log.invoked.append({"agent": agent.id, "prompt": prompt, "session_id": session_id,
@@ -74,6 +86,11 @@ def turns(monkeypatch):
             return {"code": 0, "tenant_access_token": "t-abc"}
         return {"ok": True, "code": 0}
 
+    def fake_get(url, headers=None):
+        log.asked.append({"url": url, "headers": headers or {}})
+        return log.bot
+
+    monkeypatch.setattr(transport, "get_json", fake_get)
     monkeypatch.setattr(channels, "invoke_agent_text", fake_invoke)
     monkeypatch.setattr(transport, "post_json", fake_post)
     return log
@@ -337,8 +354,9 @@ def test_feishu_handshake_needs_the_verification_token(client, turns):
 def test_feishu_message_runs_the_agent_and_replies(client, turns):
     agent_id = make_agent()
     made = feishu_link(client, agent_id)
-    payload = feishu_message("@_user_1 hi there", mentions=[{"key": "@_user_1"}],
-                             chat_type="group")
+    payload = feishu_message("@_user_1 hi there", chat_type="group", mentions=[
+        {"key": "@_user_1", "id": {"open_id": BOT_ID}, "mentioned_type": "bot", "name": "name"}])
+    turns.posted.clear()  # the connection asked once who its bot is
     assert client.post(made["path"], json=payload).json() == {"ok": True}
     assert [t["prompt"] for t in turns.invoked] == ["hi there"]
     token_call, reply_call = turns.posted
@@ -373,6 +391,8 @@ def test_replies_may_only_go_to_the_known_hosts():
         transport.post_json("https://evil.example.com/hook", {})
     with pytest.raises(ValueError):
         transport.post_json("http://slack.com/api/chat.postMessage", {})
+    with pytest.raises(ValueError):
+        transport.get_json("https://evil.example.com/open-apis/bot/v3/info")
 
 
 def test_webhook_is_public_hub_global_and_console_route_is_a_project_write():

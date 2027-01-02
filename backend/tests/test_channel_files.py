@@ -14,6 +14,7 @@ from app.models.ledger import ChatMessage, ChatSession
 from app.services import channels, external_entry
 from app.services.channels import transport
 from tests.test_channels import (  # noqa: F401
+    BOT_ID,
     VERIFY,
     client,
     feishu_link,
@@ -94,8 +95,8 @@ def feishu_event(kind: str, content: dict | str, n: int | str = 1, *, chat_type=
     }
 
 
-def mention(kind="bot", key="@_user_1", name="Front Desk") -> dict:
-    return {"key": key, "id": {"union_id": "on_8ed6", "open_id": "ou_bot"},
+def mention(kind="bot", key="@_user_1", name="Front Desk", open_id=BOT_ID) -> dict:
+    return {"key": key, "id": {"union_id": "on_8ed6", "open_id": open_id},
             "mentioned_type": kind, "name": name, "tenant_key": "736588c9260f175e"}
 
 
@@ -238,7 +239,8 @@ CALENDAR = {"summary": "日程", "start_time": "1608265395000", "end_time": "160
     pytest.param(feishu_event("file", {"file_key": "k"}, chat_type="group"), id="group-file"),
     pytest.param(feishu_event("post", post([TEXT, IMG]), chat_type="group"), id="group-post"),
     pytest.param(feishu_event("post", post([TEXT, AT, IMG]), chat_type="group",
-                              mentions=[mention("user", name="Tom")]), id="group-to-a-person"),
+                              mentions=[mention("user", name="Tom", open_id="ou_tom")]),
+                 id="group-to-a-person"),
     pytest.param(feishu_event("post", post([{"tag": "emotion", "emoji_type": "SMILE"}])),
                  id="only-an-emoji"),
     pytest.param(feishu_event("post", "not json"), id="unreadable-post"),
@@ -249,6 +251,7 @@ CALENDAR = {"summary": "日程", "start_time": "1608265395000", "end_time": "160
 ])
 def test_feishu_stays_quiet(client, turns, payload):  # noqa: F811
     made = feishu_link(client, make_agent())
+    turns.posted.clear()  # connecting asked who the bot is
     assert feishu_send(client, made, payload) == {"ok": True}
     assert turns.posted == [] and turns.invoked == []
 
@@ -300,7 +303,7 @@ def test_feishu_rich_text_with_an_image_is_answered_and_says_so(client, turns, n
     content["content_v2"] = [[{"tag": "md", "text": "**第一行:**"}]]
     feishu_send(client, made, feishu_event("post", content, chat_type="group",
                                           mentions=[mention(), mention(
-                                              "user", "@_user_2", "Tom")]))
+                                              "user", "@_user_2", "Tom", "ou_tom")]))
     asked = "我是一个标题\n第一行:超链接\n@Tom\nreturn 0"
     assert [t["prompt"] for t in turns.invoked] == [asked]
     assert notes == [channels.UNREAD_NOTE]
@@ -385,6 +388,7 @@ def test_a_batch_later_is_answered_again(client, turns, monkeypatch):  # noqa: F
 def test_a_redelivered_event_is_answered_once(client, turns, monkeypatch):  # noqa: F811
     monkeypatch.setattr(channels, "UNREAD_REPLY_EVERY_S", 0)  # not the batch: the same event
     slack_made, made = slack_link(client, make_agent()), feishu_link(client, make_agent("b"))
+    turns.posted.clear()
     slack_post(client, slack_made, slack_dm())
     again = slack_post(client, slack_made, slack_dm(), headers={"x-slack-retry-num": "1"})
     assert again.json()["duplicate"] is True and slack_texts(turns) == [NOTICE]

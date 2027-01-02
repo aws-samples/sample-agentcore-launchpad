@@ -57,6 +57,10 @@ def verify(link: ShareLink, headers: Mapping[str, str], body: bytes) -> None:
         raise forged
 
 
+def identify(link: ShareLink) -> dict[str, Any]:
+    return link.channel_config or {}  # `app_mention` comes only for a mention of this app
+
+
 def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
     kind = payload.get("type")
     if kind == "url_verification":
