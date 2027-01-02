@@ -1,5 +1,5 @@
 import { Ellipsis } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { EDIT_HINT_KEY, EDIT_LABEL_KEY } from "../../../lib/agent-admin/edit";
@@ -19,7 +19,9 @@ const LABEL_KEY: Record<RowEntry["key"], string> = {
  * A row's "⋯" menu (ARIA menu button, same keys as the top bar's HelpMenu); what it offers
  * is V3's row menu (`rowEntries`), so both lists answer to the same permissions. The table
  * scrolls sideways and would clip a dropdown, so the menu is placed on the window next to
- * its button. An entry that cannot be used stays focusable and the menu says why.
+ * its button — and closes as soon as it would stand next to another row, or offer something
+ * else than when it was opened. An entry that cannot be used stays focusable, with its reason
+ * under it.
  */
 export function RowMenu({
   agent,
@@ -46,15 +48,28 @@ export function RowMenu({
     setOpen(false);
   }, []);
 
-  // placed before the first paint, then the focus moves onto the first entry
+  const offer = entries.map((e) => `${e.key}:${e.why ?? ""}`).join();
+  const opened = useRef<{ top: number; left: number; offer: string } | null>(null);
+  // Runs after every render, before it is painted: the list refreshes itself while an agent
+  // deploys, and its rows then move, change or go under an open menu.
   useLayoutEffect(() => {
+    if (!open) {
+      opened.current = null;
+      return;
+    }
     const pop = popRef.current;
-    if (!open || !pop || !buttonRef.current) return;
-    const box = buttonRef.current.getBoundingClientRect();
-    pop.style.top = `${menuTop(box, pop.offsetHeight, window.innerHeight)}px`;
-    pop.style.right = `${Math.max(MENU_EDGE, document.documentElement.clientWidth - box.right)}px`;
-    pop.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
-  }, [open]);
+    const box = buttonRef.current?.getBoundingClientRect();
+    if (!pop || !box) return setOpen(false);
+    const was = opened.current;
+    if (!was) {
+      opened.current = { top: box.top, left: box.left, offer };
+      pop.style.top = `${menuTop(box, pop.offsetHeight, window.innerHeight)}px`;
+      pop.style.right = `${Math.max(MENU_EDGE, document.documentElement.clientWidth - box.right)}px`;
+      pop.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    } else if (was.offer !== offer || Math.abs(was.top - box.top) > 1 || Math.abs(was.left - box.left) > 1) {
+      close(pop.contains(document.activeElement));
+    }
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -92,8 +107,7 @@ export function RowMenu({
       close(true);
     }
   };
-  const why = entries.find((e) => e.why)?.why;
-  const reason = why === "locked" ? lockTitle : why ? t(`v3.agent.editBlocked.${why}`) : undefined;
+  const reasonOf = (why: RowEntry["why"]) => (why === "locked" ? lockTitle : why ? t(`v3.agent.editBlocked.${why}`) : undefined);
   const label = t("v2.agents.list.rowMenu", { name: agent.display_name || agent.name });
 
   return (
@@ -119,29 +133,36 @@ export function RowMenu({
       {open && (
         <div ref={popRef} className="v2-agents-menu">
           <div role="menu" aria-label={label} onKeyDown={onMenuKey}>
-            {entries.map((entry) => (
-              <button
-                key={entry.key}
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className={entry.danger ? "danger" : undefined}
-                aria-disabled={entry.disabled || undefined}
-                aria-describedby={entry.disabled && reason ? id : undefined}
-                title={entry.key === "edit" && !entry.disabled ? t(EDIT_HINT_KEY) : undefined}
-                onClick={() => {
-                  if (entry.disabled) return;
-                  // the dialog an entry opens gives the focus back to the button
-                  close(true);
-                  run[entry.key === "remove" ? "delete" : entry.key]();
-                }}
-                data-testid={`v2-agent-${entry.key === "remove" ? "delete" : entry.key}-${agent.name}`}
-              >
-                {t(LABEL_KEY[entry.key])}
-              </button>
-            ))}
+            {entries.map((entry, i) => {
+              const reason = reasonOf(entry.why);
+              return (
+                <Fragment key={entry.key}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className={entry.danger ? "danger" : undefined}
+                    aria-disabled={entry.disabled || undefined}
+                    aria-describedby={reason ? `${id}-${entry.why}` : undefined}
+                    title={entry.key === "edit" && !entry.disabled ? t(EDIT_HINT_KEY) : undefined}
+                    onClick={() => {
+                      if (entry.disabled) return;
+                      // the dialog an entry opens gives the focus back to the button
+                      close(true);
+                      run[entry.key === "remove" ? "delete" : entry.key]();
+                    }}
+                    data-testid={`v2-agent-${entry.key === "remove" ? "delete" : entry.key}-${agent.name}`}
+                  >
+                    {t(LABEL_KEY[entry.key])}
+                  </button>
+                  {/* once, under the last of the entries that share it */}
+                  {reason && entries[i + 1]?.why !== entry.why && (
+                    <p id={`${id}-${entry.why}`} role="presentation">{reason}</p>
+                  )}
+                </Fragment>
+              );
+            })}
           </div>
-          {reason && <p id={id}>{reason}</p>}
         </div>
       )}
     </>

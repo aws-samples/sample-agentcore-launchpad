@@ -132,7 +132,7 @@
 .v2 .v2-agents-menu button:focus-visible { outline-color: var(--v2-primary); outline-offset: -2px; }
 .v2 .v2-agents-menu button.danger { color: var(--v2-danger-ink); }
 .v2 .v2-agents-menu button[aria-disabled="true"] { color: var(--v2-ink-4); cursor: not-allowed; }
-.v2 .v2-agents-menu p { margin: 4px 0 0; padding: 8px 10px 6px; border-top: 1px solid var(--v2-line-2); color: var(--v2-ink-2); font-size: 12.5px; line-height: 1.5; white-space: normal; }
+.v2 .v2-agents-menu p { margin: 0; padding: 0 10px 8px; color: var(--v2-ink-2); font-size: 12.5px; line-height: 1.5; white-space: normal; }
 .v2 .v2-agents-why { display: block; max-width: 320px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v2-danger-ink); font-size: 12px; }
 .v2 .v2-agents-clear { margin-top: 8px; }
 /* on a laptop the columns sit closer, so that a failure line leaves the actions on screen */

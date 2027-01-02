@@ -4156,10 +4156,12 @@ through the same backend routes and permission checks as the classic pages.
   workspace's agents. A row has its Chat link and a "⋯" menu (`agents/RowMenu.tsx`:
   edit, convert, delete or remove), whose entries are V3's `rowEntries`, so both lists
   apply the same permission, prod-lock and method rules; an entry the caller may not use
-  now is greyed and the menu says why. The list is ordered by the time it shows, newest
-  first; name and updated time sort from the header and, like the filters, live in the
-  URL (`sort=name|-name|updated`). A failed deploy shows `error_summary` under the status
-  (one sentence, without credentials or addresses); the whole error is on the detail page.
+  now is greyed with its own reason under it. The list refreshes itself while an agent
+  deploys, so an open menu closes when its row moves or what it offers changes. The list
+  is ordered by the time it shows, newest first; name and updated time sort from the
+  header and, like the filters, live in the URL (`sort=name|-name|updated`). A failed
+  deploy shows `error_summary` under the status (one sentence, without credentials or
+  addresses); the whole error is on the detail page.
   `?view=detail&id=`
   shows basic information, the five-stage deploy pipeline with the job log (polled
   while deploying), AWS versions/endpoints, BYOC artifact, conversion provenance and
