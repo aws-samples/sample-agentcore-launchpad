@@ -43,6 +43,7 @@ import { MountsCard } from "./agents/MountsCard";
 import { ReleaseCard } from "./agents/ReleaseCard";
 import { RowMenu } from "./agents/RowMenu";
 import { SnapshotsCard } from "./agents/SnapshotsCard";
+import { agentStatusLabel, awsStatusLabel } from "./agents/statusLabel";
 import { StudioAgentSettings } from "./agents/StudioAgentSettings";
 import { ToolsCard } from "./agents/ToolsCard";
 import { TryChat } from "./agents/TryChat";
@@ -155,10 +156,7 @@ function versionLabel(agent: AgentInfo): string {
 }
 
 /** Delete / convert confirmations shared by the list and the detail page. */
-function useAgentActions(
-  onDone: (action: "deleted" | "converted", agent: AgentInfo) => void,
-  deleteTitleKey = "v2.agents.deleteTitle",
-) {
+function useAgentActions(onDone: (action: "deleted" | "converted", agent: AgentInfo) => void) {
   const { t } = useTranslation();
   const toast = useV2Toast();
   const { pending, busy, askDelete, askConvert, cancel, confirm } = useSharedAgentActions({
@@ -185,7 +183,7 @@ function useAgentActions(
           ? t("v2.agents.convertTitle")
           : external
             ? t("v2.agents.removeTitle")
-            : t(deleteTitleKey)
+            : t("v2.agents.deleteTitle")
       }
       body={
         <>
@@ -229,10 +227,9 @@ function AgentList() {
   const { can } = useAuth();
   const perms = useAgentPermissions();
   const { data, loading, error, reload } = useLoad(() => api.listAgents(), "agents");
-  const actions = useAgentActions(() => reload(), "v2.agents.list.deleteTitle");
-  // this page's own words for the shared prod-lock sentence and statuses
-  const lockTitle = perms.locked ? t("v2.agents.list.prodLocked") : undefined;
-  const statusLabel = (s: string) => t(`v2.agents.list.status.${s}`, { defaultValue: s });
+  const actions = useAgentActions(() => reload());
+  const { lockTitle } = perms;
+  const statusLabel = (s: string) => agentStatusLabel(s, t);
   // filters live in the URL (defaults omitted) so Back from a detail and a reload keep them
   const { method, status, q, sort } = parseListParams(params);
 
@@ -370,7 +367,7 @@ function AgentList() {
             testId="v2-agent-new"
           >
             <Plus size={14} aria-hidden="true" />
-            {t("v2.agents.list.new")}
+            {t("v2.agents.new")}
           </Button>
           <Button onClick={() => navigate("/agents/import")} disabled={perms.locked} title={lockTitle}>
             <Download size={14} aria-hidden="true" />
@@ -508,7 +505,11 @@ function VersionsCard({ agentId }: { agentId: string }) {
           <Table
             columns={[
               { key: "v", title: t("v2.agents.colVersion"), render: (r) => <span className="mono">{r.version ?? "—"}</span> },
-              { key: "s", title: t("v2.agents.colStatus"), render: (r) => r.status ?? "—" },
+              {
+                key: "s",
+                title: t("v2.agents.colStatus"),
+                render: (r) => <span title={r.status ?? undefined}>{awsStatusLabel(r.status, t)}</span>,
+              },
               { key: "u", title: t("v2.agents.colUpdated"), className: "nowrap", render: (r) => fmtTime(r.last_updated_at) },
             ]}
             rows={data.versions}
@@ -531,7 +532,7 @@ function VersionsCard({ agentId }: { agentId: string }) {
               {
                 key: "s",
                 title: t("v2.agents.colStatus"),
-                render: (r) => <span title={r.failure_reason ?? undefined}>{r.status ?? "—"}</span>,
+                render: (r) => <span title={r.failure_reason ?? r.status ?? undefined}>{awsStatusLabel(r.status, t)}</span>,
               },
             ]}
             rows={data.endpoints}
@@ -597,7 +598,7 @@ function AgentDetail({ id }: { id: string }) {
               </span>
             )}
             <Tag tone={STATUS_TONE[agent.status] ?? "gray"} dot>
-              {t(`status.${agent.status}`, { defaultValue: agent.status })}
+              {agentStatusLabel(agent.status, t)}
             </Tag>
           </span>
         }
