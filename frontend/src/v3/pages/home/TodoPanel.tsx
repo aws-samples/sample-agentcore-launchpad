@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { Link } from "react-router-dom";
 
 import { WorkspaceLink } from "../../../components/WorkspaceLink";
+import { sampleLine } from "../../../v2/pages/home/common";
 import { ago } from "../../format";
 import { Lamp, Notice, Panel } from "../../ui";
 import { type HomeState, sourceNames, type TodoRow } from "./todo";
@@ -13,13 +14,13 @@ const SHOWN = 5;
 
 /** What the row is about, as a sentence. */
 function rowTitle(t: TFunction, row: TodoRow): string {
-  if (row.kind === "inbox") return t(`v2.inbox.item.${row.of}`, { count: row.count, defaultValue: t("v3.home.todo.other", { count: row.count }) });
+  if (row.item) return t(`v2.inbox.item.${row.of}`, { count: row.item.count, defaultValue: t("v3.home.todo.other", { count: row.item.count }) });
   if (row.kind === "job") return t(`v2.inbox.job.${row.of}`, { name: row.name, ...row.params, defaultValue: t("v2.inbox.job.other") });
   return t(`v3.home.todo.${row.kind}`, { name: row.name, ...row.params });
 }
 
 function rowDetail(t: TFunction, row: TodoRow): string {
-  const own = row.kind === "error_rate" || row.kind === "quality_low" ? t(`v3.home.todo.${row.kind}Detail`, row.params) : row.detail;
+  const own = row.kind === "error_rate" || row.kind === "quality_low" ? t(`v3.home.todo.${row.kind}Detail`, row.params) : row.item ? sampleLine(t, row.item) : row.detail;
   return [row.workspace && t("v2.inbox.fromWorkspace", { name: row.workspace.name }), row.project, own].filter(Boolean).join(" · ");
 }
 

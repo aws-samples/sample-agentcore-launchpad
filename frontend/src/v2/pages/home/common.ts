@@ -1,4 +1,6 @@
-import type { AgentInfo, OverviewInfo } from "../../../lib/api";
+import type { TFunction } from "i18next";
+
+import type { AgentInfo, InboxItem, OverviewInfo } from "../../../lib/api";
 import { parseTimestamp } from "../../../lib/timestamps";
 
 /**
@@ -36,6 +38,13 @@ export function serviceState(
     default:
       return kind === "usage" ? "idle" : "pending";
   }
+}
+
+/** The few names an inbox item gives; of accounts about to expire, the soonest when there are more. */
+export function sampleLine(t: TFunction, item: InboxItem): string {
+  if (item.key !== "accounts_expiring") return item.sample.join(" · ");
+  const list = item.sample.join(t("v2.inbox.listSep"));
+  return item.count > item.sample.length ? t("v2.inbox.soonest", { list }) : list;
 }
 
 /** The period of the average score: its first and last scored run, one date when they agree. */

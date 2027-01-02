@@ -10505,6 +10505,8 @@
       "overview": "账户概要",
       "pendingAlert": "该注册申请等待审批。通过后将授予所选工作区，并开始计算有效期。",
       "expiredAlert": "该账户已过期，无法登录。延长有效期即可恢复访问。",
+      "expiredSsoAlert": "该账号的有效期已过，当前会话已结束。它使用单点登录，下次登录时会自动续期，不需要手动延期。",
+      "ssoRenews": "下次单点登录时自动续期",
       "disabledAlert": "该账户已禁用，无法登录。",
       "validityTitle": "有效期",
       "validitySub": "延期在剩余时间上累加",
@@ -10537,6 +10539,7 @@
       "state": {
         "pending": "待审批",
         "active": "有效",
+        "expiring": "3 天内到期",
         "expired": "已过期",
         "disabled": "已禁用"
       },
@@ -11274,8 +11277,10 @@
       "item": {
         "accounts_pending_one": "{{count}} 个注册申请等待审批",
         "accounts_pending_other": "{{count}} 个注册申请等待审批",
-        "accounts_expiring_one": "{{count}} 个账户将在一周内过期",
-        "accounts_expiring_other": "{{count}} 个账户将在一周内过期",
+        "accounts_expiring_one": "{{count}} 个账号将在 3 天内到期",
+        "accounts_expiring_other": "{{count}} 个账号将在 3 天内到期",
+        "accounts_expired_one": "{{count}} 个账号已过期",
+        "accounts_expired_other": "{{count}} 个账号已过期",
         "workspaces_attention_one": "{{count}} 个工作区还没有完成初始化",
         "workspaces_attention_other": "{{count}} 个工作区还没有完成初始化",
         "workspaces_bootstrapping_one": "{{count}} 个工作区正在初始化",
@@ -11294,6 +11299,8 @@
         "network_leftovers_other": "{{count}} 个已删除的智能体还留有网络接口。要删除它们用过的子网或安全组，请先到 EC2 控制台检查"
       },
       "subNone": "没有要处理的事，下面只是提示",
+      "listSep": "、",
+      "soonest": "最早到期：{{list}}",
       "job": {
         "promotion_execute": "{{name}} 发布到 {{target}} 失败",
         "uninstall_system_agent": "卸载系统预置 {{name}} 失败",

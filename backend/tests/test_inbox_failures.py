@@ -5,15 +5,19 @@ says when its failure still needs someone: a deploy while the agent is `failed`,
 types while the newest run about the same thing is the failed one.
 """
 
+import ast
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 
 from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.models.assistant import AssistantConversation
-from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
+from app.models.ledger import Agent, AlertRule, Job, Promotion, ReleaseBundle, Workspace
 from app.models.projects import Project
+from app.services import inbox_failures
 from tests import test_visibility as tv
 from tests.conftest import TEST_PROJECT
 from tests.test_visibility import _add, _isolate
@@ -379,6 +383,192 @@ def test_leftover_network_interfaces_are_a_note_that_says_whose_they_are(client)
     assert (entry["name"], entry["resources"]) == ("vpc-helper", ["eni-0aa1", "eni-0bb2"])
     assert entry["to"] == "/v3/network"
     assert body["total"] == 0
+
+
+# ── an archived project ────────────────────────────────────────────────────────
+
+
+def _set_status(project: str, status: str) -> None:
+    with SessionLocal() as db:
+        db.get(Project, project).status = status
+        db.commit()
+
+
+def test_an_archived_project_s_work_waits_until_it_is_unarchived(client):
+    """It is read-only, administrators included: nothing of it can be handled."""
+    _prod()
+    _closing(None, "active")
+    _agent("broken", "failed", project="closing", error=ERROR)
+    released = _agent("shop", project="closing")
+    _promotion(released, "failed", project="closing")
+    _promotion(released, "pending", project="closing")
+    _job("cost_tags_backfill", {"scope": {"project_id": "closing"}}, project="closing")
+    kinds = {"deploys_failed": 1, "promotions_pending": 1, "jobs_failed": 2}
+
+    def counted() -> tuple[dict, int]:
+        body = client.get("/api/inbox").json()
+        return {i["key"]: i["count"] for i in body["items"] if i["key"] in kinds}, body["total"]
+
+    assert counted() == (kinds, 4)
+    _set_status("closing", "archived")
+    assert counted() == ({}, 0)
+    target = client.get("/api/inbox", headers={"X-Workspace": "prod-ws"}).json()
+    assert "jobs_failed" not in {i["key"] for i in target["items"]}
+    _set_status("closing", "active")
+    assert counted() == (kinds, 4)
+
+
+# Whose work each job type is. A project's own waits with the project; what serves the whole
+# workspace (or the platform) was only started from it, and any other project can retry it.
+OWN = {
+    "deploy_agent", "promotion_execute", "purge_assistant_conversation", "cost_tags_backfill",
+    "project_provision", "project_isolate",
+}
+SHARED = {
+    "coding_runtime_install", "coding_runtime_uninstall", "registry_sync_defaults",
+    "storage_provision", "uninstall_system_agent", "bootstrap_workspace",
+}
+ELSEWHERE = {"project_purge", "agent_eni_release"}  # the tests below
+
+
+def _job_types(source: str) -> set[str]:
+    """The types a module queues: written into `Job(type=…)`, or its `…JOB_TYPE` constants."""
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "Job"]
+    given = [word.value for call in calls for word in call.keywords if word.arg == "type"]
+    found = {value.value for value in given if isinstance(value, ast.Constant)}
+    if len(found) < len(given):  # a name
+        found |= set(re.findall(r'^\w*JOB_TYPE = "(\w+)"', source, re.M))
+    return found
+
+
+def test_a_job_type_is_found_however_it_is_written():
+    assert _job_types('Job(workspace_id=w, type="a")') == {"a"}
+    assert _job_types('JOB_TYPE = "b"\ndb.add(Job(type=JOB_TYPE, payload={}))') == {"b"}
+    assert _job_types('JOB_TYPE = "b"\nselect(Job).where(Job.type == JOB_TYPE)') == set()
+
+
+def test_every_job_type_says_whose_work_it_is():
+    """A type missing here is listed whatever becomes of the project: nothing is hidden by
+    default. Say which it is, and hide it only if it is the project's own."""
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    declared = set()
+    for path in app_dir.rglob("*.py"):
+        if "skill_lab" in path.parts:
+            continue  # its jobs are rows of their own table
+        declared |= _job_types(path.read_text(encoding="utf-8"))
+    assert declared == OWN | SHARED | ELSEWHERE
+    # a deploy and a release are read from their own rows, by the agent's / release's project
+    assert set(inbox_failures._PROJECT_JOBS) == OWN - {"deploy_agent", "promotion_execute"}
+
+
+@pytest.mark.parametrize("type_", sorted(SHARED - {"uninstall_system_agent",
+                                                   "bootstrap_workspace"}))
+def test_work_of_the_workspace_is_listed_whatever_becomes_of_the_project(client, type_):
+    """The row names the project it was started in (`project_scope` stamps it), no more."""
+    _closing(None, "active")
+    payload = {"storage_id": "st1"} if type_ == "storage_provision" else {}
+    _job(type_, payload, project="closing", age=3)
+    for status in ("active", "archived"):
+        _set_status("closing", status)
+        (entry,) = _items(client)["jobs_failed"]["entries"]
+        # no project: the console must not switch to the archived one before the link opens
+        assert (entry["type"], entry["project"]) == (type_, None), status
+    _job(type_, payload, "succeeded", error=None)  # started from another project
+    assert "jobs_failed" not in _items(client)
+
+
+def test_a_registry_sync_and_the_coding_runtime_do_not_settle_each_other(client):
+    def failed() -> list[str]:
+        item = _items(client).get("jobs_failed", {"entries": []})
+        return sorted(entry["type"] for entry in item["entries"])
+
+    _job("registry_sync_defaults", {}, age=5)
+    _job("coding_runtime_install", {}, age=5)
+    assert failed() == ["coding_runtime_install", "registry_sync_defaults"]
+    _job("registry_sync_defaults", {}, "succeeded", age=3, error=None)
+    assert failed() == ["coding_runtime_install"]
+    _job("registry_sync_defaults", {}, age=2)
+    _job("coding_runtime_install", {}, "succeeded", age=1, error=None)
+    assert failed() == ["registry_sync_defaults"]
+
+
+def test_a_preset_that_failed_to_uninstall_is_listed_whatever_the_row_names(client):
+    _closing(None)
+    preset = _agent("architect", "uninstalling", system_key="architect", project=None)
+    _job("uninstall_system_agent", {"agent_id": preset}, project="closing")
+    assert _items(client)["jobs_failed"]["count"] == 1
+
+
+@pytest.mark.parametrize("type_", ["registry_sync_later", "something_new"])
+def test_a_type_nobody_placed_is_never_hidden(client, type_):
+    _closing(None)
+    _job(type_, {}, project="closing")
+    assert _items(client)["jobs_failed"]["count"] == 1
+
+
+def test_a_project_s_own_tag_run_waits_and_the_workspace_s_does_not(client):
+    _closing(None)
+    _job("cost_tags_backfill", {"scope": {"project_id": "closing", "agent_ids": None}},
+         project="closing")
+    assert "jobs_failed" not in _items(client)
+    _job("cost_tags_backfill", {"scope": {"project_id": None, "agent_ids": None},
+                                "platform": True}, project=None)
+    assert _items(client)["jobs_failed"]["count"] == 1
+
+
+def _alert(name: str, project: str | None, **kw) -> str:
+    """A firing rule; the insert stamps a project, so a workspace rule clears it after."""
+    rule = _add(AlertRule(workspace_id=DEFAULT_WORKSPACE_ID, project_id=project or TEST_PROJECT,
+                          name=name, **{"kind": "error_rate", "threshold": 0.1,
+                                        "state": "firing", **kw}))
+    if project is None:
+        with SessionLocal() as db:
+            db.get(AlertRule, rule).project_id = None
+            db.commit()
+    return rule
+
+
+def test_an_archived_project_s_alert_waits_and_the_workspace_s_still_counts(client):
+    """It is not read again, and nobody may switch it off: 409 `project.archived`."""
+    _closing(None, "active")
+    rule = _alert("shop errors", "closing")
+    _alert("all spend", None, kind="cost_mtd_usd")
+    _alert("other errors", TEST_PROJECT)
+
+    def firing() -> list[str]:
+        item = _items(client)["alerts_firing"]
+        assert item["count"] == len(item["sample"])
+        return sorted(s.split(":")[0] for s in item["sample"])
+
+    assert firing() == ["all spend", "other errors", "shop errors"]
+    _set_status("closing", "archived")
+    for call in (client.patch(f"/api/alerts/{rule}", json={"enabled": False},
+                              headers={"X-Project": "closing"}),
+                 client.delete(f"/api/alerts/{rule}", headers={"X-Project": "closing"})):
+        assert call.status_code in (404, 409)
+    assert firing() == ["all spend", "other errors"]
+    assert client.get("/api/inbox").json()["total"] == 2
+    _set_status("closing", "active")
+    assert firing() == ["all spend", "other errors", "shop errors"]
+
+
+def test_an_archived_project_hides_no_other_project_s_work_nor_its_own_failed_purge(client):
+    _closing(ASKED)
+    _agent("broken", "failed", project="closing")
+    _agent("other", "failed")
+    _job("project_purge", {"project_id": "closing"}, project="closing", workspace=None)
+    items = _items(client)
+    assert [e["name"] for e in items["deploys_failed"]["entries"]] == ["other"]
+    assert [e["type"] for e in items["jobs_failed"]["entries"]] == ["project_purge"]
+
+
+def test_an_archived_project_s_leftover_interfaces_are_still_worth_knowing(client):
+    """Whoever deletes the subnet needs them, whatever became of the project."""
+    _closing(None)
+    agent = _agent("vpc-helper", "deleted", project="closing")
+    _job("agent_eni_release", {"agent_id": agent}, project="closing", error="eni-0aa1")
+    assert _items(client)["network_leftovers"]["count"] == 1
 
 
 # ── what the total means ──────────────────────────────────────────────────────

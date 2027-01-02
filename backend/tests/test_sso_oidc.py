@@ -7,6 +7,7 @@ one-time state — is exercised without a network.
 """
 
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -151,6 +152,14 @@ def _user(subject: str = "subject-1") -> User | None:
         return db.scalars(select(User).where(User.external_subject == subject)).first()
     finally:
         db.close()
+
+
+def _set_account(**fields: Any) -> None:
+    with SessionLocal() as db:
+        user = db.scalars(select(User).where(User.external_subject == "subject-1")).one()
+        for key, value in fields.items():
+            setattr(user, key, value)
+        db.commit()
 
 
 def _epoch() -> int:
@@ -323,6 +332,33 @@ class TestAccountPolicy:
             finally:
                 db.close()
             assert _error_of(_sign_in(client, idp)) == "auth.account_disabled"
+
+    @pytest.mark.parametrize("left", [timedelta(days=-40), timedelta(days=2)])
+    def test_signing_in_renews_an_account_that_expired_or_is_about_to(self, gated, idp, left):
+        """Why the inbox and the accounts page's `expiring` filter leave SSO accounts out."""
+        _provider(valid_days=30)
+        with TestClient(gated, client=("127.0.0.1", 4321)) as client:
+            _sign_in(client, idp)
+            _set_account(expires_at=datetime.now(UTC) + left)
+            # an expired account's session is over until the next sign-in
+            assert client.get("/api/me/access").status_code == (401 if left.days < 0 else 200)
+            assert _error_of(_sign_in(client, idp)) is None
+            assert client.get("/api/me/access").status_code == 200
+        ends = users_service.as_utc(_user().expires_at)
+        assert ends > datetime.now(UTC) + timedelta(days=29)
+
+    @pytest.mark.parametrize("status", ["disabled", "pending"])
+    def test_an_expired_account_that_is_not_active_is_neither_let_in_nor_renewed(
+        self, gated, idp, status
+    ):
+        _provider(valid_days=30)
+        with TestClient(gated, client=("127.0.0.1", 4321)) as client:
+            _sign_in(client, idp)
+            _set_account(status=status, expires_at=datetime.now(UTC) - timedelta(days=1))
+            before = _user().expires_at
+            assert _error_of(_sign_in(client, idp)) == f"auth.account_{status}"
+            assert client.get("/api/me/access").status_code == 401
+        assert (_user().status, _user().expires_at) == (status, before)
 
     def test_a_username_collision_gets_a_suffix(self, gated, idp):
         _provider()

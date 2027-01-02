@@ -665,9 +665,15 @@ def _inactive_projects(db: Session, project_ids: set[str]) -> set[str]:
     return {pid for pid, status in rows if status != "active"}
 
 
-def firing_rules(db: Session, workspace_id: str) -> list[AlertRule]:
-    """Rules currently firing — read from the row, so the inbox costs no AWS call."""
-    return list(
+def firing_rules(
+    db: Session, workspace_id: str, *, archived: bool = True
+) -> list[AlertRule]:
+    """Rules currently firing — read from the row, so the inbox costs no AWS call.
+
+    `archived=False` leaves out the rules of a project that is not active: they are not read
+    again (`_evaluate_rule`) and take no change, so they would fire for ever. A workspace
+    rule (no project) measures every project and stays."""
+    rules = list(
         db.scalars(
             select(AlertRule).where(
                 AlertRule.workspace_id == workspace_id,
@@ -676,6 +682,10 @@ def firing_rules(db: Session, workspace_id: str) -> list[AlertRule]:
             )
         ).all()
     )
+    if archived:
+        return rules
+    inactive = _inactive_projects(db, {rule.project_id for rule in rules if rule.project_id})
+    return [rule for rule in rules if rule.project_id not in inactive]
 
 
 def rule_out(rule: AlertRule, skipped: str | None = None) -> dict[str, Any]:

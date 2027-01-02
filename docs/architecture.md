@@ -4640,11 +4640,14 @@ backend surface.
   online quality under 50 % (exactly when those cards are red), agents whose deploy is
   failed now, blocked / undecided / waiting releases, and — administrators only — the
   inbox's `action` and `warn` items. Deploys in progress and `info` items are a quiet strip
-  under the list and in no count. "All is well" needs every source to have answered: a
-  failed or partial one (releases beyond the 24-agent budget included) is named and the
-  count becomes "at least". A member gets no inbox and sees only the agents the backend
-  lists for them. Announcements are one line that opens in place; the Agent lifecycle and
-  the services' setup show only while the workspace has no agent.
+  under the list and in no count; accounts already expired are one of them, and accounts
+  expiring within 3 days are one row that counts once (`as_one`). While the page is in an
+  archived project, its failed agents and releases are not listed. "All is well" needs
+  every source to have answered: a failed or partial one (releases beyond the 24-agent
+  budget included) is named and the count becomes "at least". A member gets no inbox and
+  sees only the agents the backend lists for them. Announcements are one line that opens
+  in place; the Agent lifecycle and the services' setup show only while the workspace has
+  no agent.
 - **Rebuilt modules (batch 1, Agent build).** `/v3/create` is the launch page: the
   scenario templates (`GET /api/agent-templates`) and a blank start fill a quick
   managed-Harness form (name, instructions, mounted knowledge bases) that posts the
@@ -6282,11 +6285,12 @@ agent) are advisory here and become blocking with T26. Every decision is journal
 `audit_events`.
 
 **The inbox (T22).** `GET /api/inbox` (ADMIN) aggregates everything waiting on a human:
-pending registrations, accounts expiring within a week, workspaces not `ready` (including
-`registered` — a registration nobody finished cannot be used and holds its
-`(account, region)` slot), failed work in the selected workspace, promotions awaiting
-review, and active agents never evaluated. Failed work is what is broken *now*, not every
-`failed` row (`services/inbox_failures.py`): an agent while its status is `failed` (one
+pending registrations, accounts expiring within 3 days (one errand, `as_one`, however
+many), workspaces not `ready` (including `registered` — a registration nobody finished
+cannot be used and holds its `(account, region)` slot), failed work in the selected
+workspace, promotions awaiting review, and active agents never evaluated. Failed work is
+what is broken *now*, not every `failed` row (`services/inbox_failures.py`): an agent
+while its status is `failed` (one
 entry however many attempts failed), per agent and target the promotion that **ran** last,
 when it failed — a request that was rejected, cancelled or never executed settles nothing —
 listed in both the source workspace, where it opens, and the target, which names the source
@@ -6302,11 +6306,27 @@ error merely quotes goes whole — the value AWS echoes, a JSON object, a list, 
 that is not plainly a name from code — because no pattern knows every secret. Releases
 waiting for a review are listed one by one the same way, each with its project, since the
 release page shows one project only. `info`
-items, a workspace being bootstrapped included, are listed but not in `total`. It mixes hub-global and workspace-scoped
-reads on purpose, because that is how an administrator works: one environment in focus,
-the tenancy always visible. Every item carries a `to` the console renders as a link —
-an inbox whose rows cannot be acted on is a wall of numbers. It surfaces as a card at the
-top of the V2 workbench, rendered only for an administrator and only when non-empty.
+items, a workspace being bootstrapped included, are listed but not in `total`.
+
+Which accounts those are is `users.expiry_attention()`, which the accounts page's
+`status=expiring` filter and its "expiring soon" card read too, so the three agree; the
+days are `users.EXPIRY_NOTICE_DAYS` and nowhere else (a test holds the console's sentences
+to it). An account that already expired — what `users.authenticate` refuses — is over and
+only an `info` item. Disabled and pending accounts are neither, and neither is a single
+sign-on account: its next sign-in renews it (`sso_mapping._renew`), which the accounts
+page says in its row, since its `expired` filter still lists it. An **archived** project's
+own work (failed deploys, jobs and releases, releases to review, its firing alert rules)
+is left out until the project is unarchived: it is read-only, administrators included, so
+nobody could settle it. Its failed purge stays. So does what was only started from it:
+most job rows are stamped with the project that was current, but only the types in
+`inbox_failures._PROJECT_JOBS` are that project's work. The coding runtime, the registry's
+default records (read from the workspace's shared Gateway), storage and preset uninstalls
+are the workspace's, and a type nobody placed is listed. The inbox mixes hub-global and
+workspace-scoped reads on purpose, because that is how an administrator works: one
+environment in focus, the tenancy always visible. Every item carries a `to` the console
+renders as a link — an inbox whose rows cannot be acted on is a wall of numbers. It
+surfaces as a card at the top of the V2 workbench, rendered only for an administrator and
+only when non-empty.
 
 **The target is a grant boundary too.** The route policy authorizes only the request's
 own workspace (`X-Workspace`), but a promotion names a *second* one. Every route that
