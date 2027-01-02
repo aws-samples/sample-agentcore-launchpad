@@ -68,7 +68,7 @@
       "categoryId": "build",
       "title": {
         "en": "Agent Management",
-        "zh-CN": "Agent 管理"
+        "zh-CN": "智能体"
       },
       "path": "/v2/agents"
     },

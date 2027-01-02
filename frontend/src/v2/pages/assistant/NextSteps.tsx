@@ -24,6 +24,7 @@ import {
 import { fmtTime } from "../../format";
 import { useV2Toast } from "../../hooks";
 import { Alert, Button, Card, Confirm, Select, Tag } from "../../ui";
+import { agentStatusLabel } from "../agents/statusLabel";
 import { RunRecommendations } from "../tasks/RunRecommendations";
 import { shortId, useReadOnly } from "./common";
 import { HarnessCanary } from "./HarnessCanary";
@@ -116,6 +117,7 @@ export function NextStepsCard({
   const agentReady = agent
     ? agent.status === "active"
     : !!deployed?.agentId && deployed.jobStatus === "succeeded" && deployed.agentStatus === "active";
+  const agentStatus = agent?.status ?? deployed?.agentStatus;
   const isHarness = (agent?.method ?? "harness") === "harness";
 
   const runParams = new URLSearchParams({ view: "new" });
@@ -264,7 +266,7 @@ export function NextStepsCard({
               ? t("assistantNext.chat.failed", { name: agentName })
               : t("assistantNext.chat.waiting", {
                 name: agentName,
-                status: String(agent?.status ?? deployed?.jobStatus ?? deployed?.agentStatus ?? "—"),
+                status: agentStatus ? agentStatusLabel(agentStatus, t) : deployed?.jobStatus ?? "—",
               })}
         </Step>
 

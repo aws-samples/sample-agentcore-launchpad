@@ -5,11 +5,13 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
-import { api, type AgentInfo, type AssistantApproval } from "../../../lib/api";
+import { api, type AgentInfo, type AssistantApproval, type AssistantEvalOperation } from "../../../lib/api";
+import type { DeployedAgent } from "../../../lib/assistant";
 import { mount, stubDom } from "../../../lib/mount-for-tests";
 import zh from "../../../locales/zh-CN/common.json";
 import { V2_NAV } from "../../nav";
 import { V2Agents } from "../Agents";
+import { NextStepsCard } from "../assistant/NextSteps";
 import { Outcome } from "../assistant/Proposal";
 import { RecentAgents } from "../home/RecentAgents";
 
@@ -38,7 +40,7 @@ const copy = new Map<string, string>();
 
 /** Copy whose keys the pages put together, or get from the server. */
 const WHOLE = new RegExp(`^(${[
-  "v2\\.(agents|nav|palette|connections|myConnections|registry\\.demo|workspaces\\.tierHint)", "v3\\.(nav|create)",
+  "v2\\.(agents|nav|palette|onboard|connections|myConnections|registry\\.demo|workspaces\\.tierHint)", "v3\\.(nav|create)",
   "delegation|templates|strandsBuilder|studioRetired|inboundAuth|agentTools|glossary|apiErrors",
 ].join("|")})\\.`);
 
@@ -81,14 +83,23 @@ describe("the Chinese copy of the agent pages and the shell", () => {
     expect(wrong.map((key) => `${key}: ${copy.get(key)}`)).toEqual([]);
   });
 
+  it("calls the management page and the card of an agent the same on every page of V2 and V3", () => {
+    const everywhere = import.meta.glob<string>(["../../**/*.{ts,tsx}", "../../../v3/**/*.{ts,tsx}", "!**/*.test.*"], { query: "?raw", import: "default", eager: true });
+    const used = [...new Set(Object.values(everywhere).flatMap(keysIn))].map((key) => `${key}: ${copy.get(key)}`);
+    expect(used.filter((line) => /智能体(管理|名片)/.test(line)).length).toBeGreaterThan(10);
+    expect(used.filter((line) => /agent ?(管理|名片)/i.test(line))).toEqual([]);
+  });
+
   it("names a menu group the same where another page does", () => {
-    const { categories } = JSON.parse(readFileSync(new URL("../../../../../backend/app/data/video_sections.json", import.meta.url), "utf8")) as {
+    const { categories, sections } = JSON.parse(readFileSync(new URL("../../../../../backend/app/data/video_sections.json", import.meta.url), "utf8")) as {
       categories: { id: string; title: Record<string, string> }[];
+      sections: { id: string; title: Record<string, string> }[];
     };
     for (const lng of ["en", "zh-CN"]) {
       const t = i18n.getFixedT(lng);
       expect(categories.map(({ id, title }) => [id, title[lng]])).toEqual(V2_NAV.map((group) => [group.key, t(group.labelKey)]));
     }
+    expect(sections.filter(({ title }) => WORD.test(title["zh-CN"]))).toEqual([]);
     expect(copy.get("v3.greenlight.eyebrow")).toBe(`${copy.get("v2.nav.groupRun")} · Greenlight`);
   });
 
@@ -143,6 +154,20 @@ describe("an agent's status", () => {
       await page.render(<MemoryRouter><Outcome revision={1} approval={approval} job={null} agent={null} /></MemoryRouter>);
       expect(page.text()).toContain(`lab-service${word}`);
     }
+  });
+
+  it("has the list's words in the architect's next steps", async () => {
+    vi.spyOn(api, "listEvaluationRuns").mockReturnValue(new Promise(() => undefined));
+    const operation = { resources: [] } as unknown as AssistantEvalOperation;
+    const says = async (deployed: Partial<DeployedAgent>, lng: string) => {
+      await i18n.changeLanguage(lng);
+      await page.render(<MemoryRouter><NextStepsCard operation={operation} proposal={null} deployed={{ agentId: null, agentName: "lab", agentStatus: null, jobStatus: null, ...deployed }} /></MemoryRouter>);
+      return page.text();
+    };
+    expect(await says({ agentStatus: "deploying", jobStatus: "running" }, "en")).toContain("(Deploying)");
+    expect(await says({ agentStatus: "deploying", jobStatus: "running" }, "zh-CN")).toContain("（部署中）");
+    expect(await says({ agentStatus: "something_new" }, "zh-CN")).toContain("（something_new）");
+    expect(await says({ jobStatus: "queued" }, "en")).toContain("(queued)");
   });
 
   it("has the list's words for a status, not the stored value", async () => {
