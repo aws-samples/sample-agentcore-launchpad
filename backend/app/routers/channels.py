@@ -84,6 +84,7 @@ def create_channel_link(
         config=config,
         secrets_=secrets_,
     )
+    channels.identify(db, link)  # wrong credentials show here, not in a silent group
     path = f"{WEBHOOK_PATH}/{req.platform}/{raw}"
     origin = (request.headers.get("origin") or "").rstrip("/")
     # The webhook URL carries the link token, so like a share token it is shown once.
@@ -124,6 +125,8 @@ def inbound(
     message = parsed.message
     if channels.already_seen(link.id, message.event_id):
         return JSONResponse({"ok": True, "duplicate": True})
+    if channels.already_told(link.id, message):
+        return JSONResponse({"ok": True})
     share_links.enforce_rate_limit(link.id)
     channels.claim(link.id, message.event_id)
     share_links.record_use(link.id)

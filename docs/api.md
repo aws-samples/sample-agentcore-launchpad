@@ -2942,7 +2942,8 @@ project: the target workspace must be bound to the bundle's project, otherwise
 See [architecture.md](architecture.md#share-links-external-pages-and-thumbs-feedback-roadmap-t13t15).
 A link is `{id, kind, agent_id, label, prefix, state: active|revoked|disabled|expired,
 created_by, expires_at, revoked_at, last_used_at, use_count, created_at}`, plus
-`channel` (platform and which secrets are set, never a value) on a channel link. The
+`channel` (platform and which secrets are set, never a value; `problem {reason:
+credentials|no_bot|unreachable, code?}` while a Feishu channel cannot answer groups) on a channel link. The
 raw token is returned once, at creation; only its hash is stored. A link belongs to
 its agent's project: it stops resolving (`404`, like a revoked token) when the agent
 leaves that project or the project is archived, and archiving revokes the project's
@@ -2955,14 +2956,14 @@ are rate limited per link.
 | `POST` | `/api/agents/{agent_id}/share-links` | `perm:project.write` | project | Body `{label?, expires_in_days? (1–365)}` → `201` link + `{token, path, url, embed_url, embed_snippet}` |
 | `GET` | `/api/agents/{agent_id}/review-links` | member | project | `{links[link]}` of kind `review` |
 | `POST` | `/api/agents/{agent_id}/review-links` | `perm:project.write` | project | Body `{label?, expires_in_days?}` → `201` link + `{token, path, url}`: an SME review page |
-| `POST` | `/api/agents/{agent_id}/channel-links` | `perm:project.write` | project | Body `{platform: slack\|feishu, label?, expires_in_days?, credentials{…}}` → `201` link + `{token, path, url}`: the webhook URL to configure in the IM platform. `422 channel.unsupported` / `channel.invalid_setup` |
+| `POST` | `/api/agents/{agent_id}/channel-links` | `perm:project.write` | project | Body `{platform: slack\|feishu, label?, expires_in_days?, credentials{…}}` → `201` link + `{token, path, url}`: the webhook URL to configure in the IM platform. For Feishu it asks who the app's bot is; when that fails the link is created all the same and carries `channel.problem`. `422 channel.unsupported` / `channel.invalid_setup` |
 | `POST` | `/api/share-links/{link_id}/revoke` | `perm:project.write` | project | → link. Idempotent: the first revocation time stands |
 | `GET` | `/share/{token}?embed=` | public | hub | `{kind, embed, label, agent{display_name}, expires_at}` |
 | `POST` | `/share/{token}/chat` | public | hub | Body `{prompt, session_id?}` → SSE of the visitor-visible events. A new session gets an anonymous actor derived from the link; a `session_id` must be one this link started |
 | `POST` | `/share/{token}/feedback` | public | hub | Body `{session_id, message_id, verdict, comment?}` → `{message_id, verdict}` (source `share`) |
 | `GET` | `/share/review/{token}` | public | hub | `{kind, label, agent{display_name}, expires_at, items[…]}`: the answers queued for review |
 | `POST` | `/share/review/{token}/rate` | public | hub | Body `{message_id, verdict, comment?, correction?}` → `{message_id, verdict}` (source `review`) |
-| `POST` | `/share/channels/{platform}/{token}` | public | hub | The IM platform's inbound webhook. The signature is verified per platform; a handshake is answered inline, a message is acknowledged at once (`{ok: true}`, `duplicate: true` for a redelivered event) and answered out of band |
+| `POST` | `/share/channels/{platform}/{token}` | public | hub | The IM platform's inbound webhook. The signature is verified per platform; a handshake is answered inline, a message is acknowledged at once (`{ok: true}`, `duplicate: true` for a redelivered event) and answered out of band. Only text is read: a file, an image or the like gets one fixed sentence and starts no turn ([details](architecture.md#channel-publishing-gitops-export-environment-comparison-and-drift-roadmap-t30t32)) |
 
 #### Outside access to an agent that can run commands
 

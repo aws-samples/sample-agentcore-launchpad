@@ -77,6 +77,16 @@ entry below was observed during implementation — none is speculative.
   hands questions to one that can, and no administrator has allowed it for outside
   callers. Its detail page says why, under *Outside access*. See
   [upgrade.md](upgrade.md#outside-callers-and-agents-that-can-run-commands).
+- **A share link, Slack or Feishu answers "Only text works here".** Files, images, voice
+  messages and the like are not read there; the text next to them is. In Slack channels and
+  Feishu groups a file is answered only when the message mentions the bot, and a Feishu file
+  cannot. One person gets the sentence once in five minutes per chat. Attachments work in
+  the console's chat.
+- **A Feishu bot does not answer in a group.** It answers messages that mention it, in a
+  topic too; @everyone and another bot's mention do not count. If it is mentioned and still
+  silent, open the agent's share dialog in V2 chat: a warning there says when Launchpad
+  could not find out which bot is the app's own, why, and what to do. The app also needs the
+  permission to receive group messages.
 - **A Claude Agent SDK agent no longer runs a Skill's script.** It reads a Skill's
   instructions and files and has no command line; the deploy log names the Skills that
   have scripts. Use a Harness with Shell selected, or Strands with the sandboxed tools.

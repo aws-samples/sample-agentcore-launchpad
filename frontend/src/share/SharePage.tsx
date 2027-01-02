@@ -6,6 +6,8 @@ import { ApiError, errorMessage, type FeedbackVerdict, localizedMessage } from "
 import { sseEvents } from "../lib/chat";
 import { type ShareInfo, shareApi } from "../lib/share";
 import { V2Lang } from "../v2/Lang";
+import { Alert } from "../v2/ui";
+import { watchFiles } from "./files";
 import { type ChatMessage, Thread } from "../v2/pages/chat/Thread";
 import "../v2/v2.css";
 import "../v2/pages/chat/chat.css";
@@ -38,6 +40,8 @@ export function SharePage({ token }: { token: string }) {
   // the answer a thumbs-down comment box is open for
   const [commenting, setCommenting] = useState<number | null>(null);
   const [comment, setComment] = useState("");
+  // a file was dropped here or pasted; said until the next message is sent
+  const [fileSeen, setFileSeen] = useState(false);
 
   useEffect(() => {
     document.body.classList.add("v2-body");
@@ -63,10 +67,17 @@ export function SharePage({ token }: { token: string }) {
     if (info) document.title = info.agent.display_name;
   }, [info]);
 
+  // On the window: a file dropped beside the page's column would open all the same.
+  const chatting = info != null && !gone && !paused;
+  useEffect(() => {
+    if (chatting) return watchFiles(window, () => setFileSeen(true));
+  }, [chatting]);
+
   const send = async () => {
     const prompt = input.trim();
     if (!prompt || busy) return;
     setInput("");
+    setFileSeen(false);
     setBusy(true);
     setMessages((m) => [...m, { kind: "user", text: prompt }]);
     let agentOpen = false;
@@ -217,6 +228,11 @@ export function SharePage({ token }: { token: string }) {
           </form>
         )}
       </main>
+      {fileSeen && (
+        <div className="share-text-only" data-testid="share-text-only">
+          <Alert tone="warn">{t("sharePage.textOnly")}</Alert>
+        </div>
+      )}
       <form
         className="share-composer"
         onSubmit={(e) => {

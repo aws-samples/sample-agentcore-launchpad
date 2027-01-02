@@ -946,6 +946,24 @@ they have, and a conversion to code takes over what the Harness had. An architec
 that is installed already goes on proposing both until its preset is updated (skill 1.5.9:
 the System presets page shows the update).
 
+## Feishu groups: only a mention is answered
+
+**What changes.** In a Feishu or Lark group the agent answers only messages that mention
+its bot, in a topic too. @everyone, a mention of another bot and a reply without a mention
+get no answer. Before, a Feishu app that is allowed to read every group message
+(`im:message.group_msg` or `im:message.group_msg.include_bot:read`) had every text in the
+group answered; an app that only receives messages that mention it notices no difference.
+Direct messages and Slack are as before; Slack channels always needed a mention.
+
+**What to do.** Nothing: channels that are connected keep working. Launchpad asks Feishu
+once who the app's bot is, for an existing channel the first time somebody mentions a bot in
+a group. This uses the stored app ID and secret and needs no further permission. If it
+fails, groups get no answer, and the share dialog in V2 chat says why: credentials that are
+no longer valid (revoke and connect again), the bot feature of the app is off, or the server
+cannot reach Feishu. Tell the people in such groups that they have to mention the bot now.
+
+**Going back** to an older version brings the old behaviour back.
+
 ## New optional settings
 
 All of these have defaults, so an upgrade needs none of them. Each is a key in
