@@ -124,6 +124,13 @@ checkout that has them, the local-only Trellis specs under `.trellis/spec/launch
   `tests/test_route_policy.py` fails on drift in both directions — so a new endpoint
   needs a row there in the same change.
 
+- **A spec and a failed deploy are shown through one reader.** The values set in a spec and the
+  whole text of an error are for who may deploy the agent. Anything that answers with
+  `Agent.spec`, a copy of it, or a deploy's error, stage detail or log goes through
+  `services/spec_view` (`reader: Reader = Depends(require_reader)`); the default reader shows
+  less. A new `AgentSpec` field is hidden until it is listed in `core/spec_values.SPEC_FIELDS`, and
+  a test fails until it is.
+
 - **System-managed presets are server-owned.** `Agent.system_key` (never settable via
   `AgentSpec`) marks a platform preset (`backend/app/system_agents/`); the ordinary
   redeploy/delete/convert routes refuse such rows before any AWS call, and admins

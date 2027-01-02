@@ -590,6 +590,8 @@ export interface Waiver {
 }
 
 export interface ReleaseState {
+  /** the caller reads one sentence of why the endpoint did not move (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   agent_id: string;
   release_mode: "direct" | "gated";
   state: LiveState;

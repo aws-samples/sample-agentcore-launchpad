@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { api, errorMessage } from "../../../lib/api";
 import { storageFlag, withStorageConfirm } from "../../../lib/storage-confirm";
 import { useLoad, useV2Toast } from "../../hooks";
@@ -184,9 +185,11 @@ export function CanaryStart() {
                 rows={14}
                 value={code}
                 placeholder={t("canaryPage.candidateCodePlaceholder")}
+                readOnly={!!agent?.details_hidden}
                 onChange={(e) => setCode(e.target.value)}
                 data-testid="v2-canary-code"
               />
+              <DetailsHiddenNote of={agent} about="candidateCode" />
             </Field>
           )}
           <RampPlan kind="runtime" runFirst={runFirst} onChange={setRunFirst} disabled={busy} />

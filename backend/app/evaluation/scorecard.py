@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
+from app.core.failure_reason import whole_reason
 from app.evaluation.models import EvalDataset, EvalRun
 from app.evaluation.scenarios import input_preview, normalize_scenarios
 from app.models.ledger import Agent, Deployment, SpecSnapshot
@@ -333,7 +334,7 @@ def _run_entry(
         "name": run.name,
         "agent_key": agent_key(run),
         "status": run.status,
-        "error": run.error,
+        "error": whole_reason(run.error),
         "created_at": iso(run.created_at),
         "updated_at": iso(run.updated_at),
         "evaluators": list(run.evaluators or []),

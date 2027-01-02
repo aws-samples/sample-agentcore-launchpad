@@ -97,6 +97,7 @@ from app.assistant.principal import (
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation.agentcore_eval import ALL_BUILTIN_EVALUATORS, FAILURE_ANALYSIS
@@ -371,6 +372,8 @@ def operation_out(op: EvaluationAssetOperation) -> dict[str, Any]:
     resources = []
     for r in op.resources or []:
         out = {k: r.get(k) for k in _PUBLIC_RESOURCE_KEYS if k in r}
+        if isinstance(out.get("error"), str):
+            out["error"] = whole_reason(out["error"])
         result = r.get("result") or {}
         if r.get("kind") == "dataset" and result.get("dataset_id"):
             out["link"] = f"/evaluation?view=datasets&ds={result['dataset_id']}"
@@ -393,7 +396,7 @@ def operation_out(op: EvaluationAssetOperation) -> dict[str, Any]:
         "max_attempts": MAX_ATTEMPTS,
         "requires_new_plan": any(_ambiguous_lambda_package(r) for r in op.resources or []),
         "dataset_id": op.dataset_id,
-        "error": op.error,
+        "error": whole_reason(op.error),
         "resources": resources,
         "created_at": op.created_at.isoformat() if op.created_at else None,
         "updated_at": op.updated_at.isoformat() if op.updated_at else None,

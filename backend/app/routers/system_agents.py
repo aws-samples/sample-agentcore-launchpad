@@ -21,6 +21,7 @@ from app.routers.auth import require_admin, require_identity
 from app.routers.registry import _invalidate_attachables, _record_out
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import MAX_TOKENS_CEILING, KnowledgeBaseRef, ModelSource, ReasoningEffort
+from app.services.spec_view import Reader, require_reader
 from app.system_agents import presets as catalogue
 from app.system_agents import service, skill_registry
 from app.system_agents.presets import EDITABLE_FIELDS, PresetEdit
@@ -129,6 +130,7 @@ def install_system_agent(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> Any:
     from fastapi.responses import JSONResponse
 
@@ -148,7 +150,7 @@ def install_system_agent(
     if outcome.job is not None and outcome.changed:  # only the claim winner launches
         start_deploy_async(outcome.job.id)
     body = {
-        "agent": _agent_out(outcome.agent, outcome.deployment),
+        "agent": _agent_out(outcome.agent, outcome.deployment, reader),
         "job_id": outcome.job.id if outcome.job else None,
         "deployment_id": outcome.deployment.id if outcome.deployment else None,
         "created": outcome.created,
@@ -226,6 +228,7 @@ def uninstall_system_agent(
     request: Request,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     from fastapi.responses import JSONResponse
 
@@ -242,7 +245,7 @@ def uninstall_system_agent(
     return JSONResponse(
         status_code=202,
         content={
-            "agent": _agent_out(outcome.agent),
+            "agent": _agent_out(outcome.agent, reader=reader),
             "job_id": outcome.job.id,
             "operation": "uninstall",
             "attempt": outcome.attempt,

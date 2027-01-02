@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core import url_credentials
 from app.core.errors import NotFoundError
 from app.models.ledger import Agent, SpecSnapshot
-from app.services import studio_agents
+from app.services.spec_view import Shown
 
 # Top-level spec field -> the group the console labels it with.
 _GROUPS = {
@@ -73,7 +73,8 @@ def stamp_version(db: Session, deployment_id: str, version: str | None) -> None:
         snap.aws_version = str(version)
 
 
-def snapshot_out(snap: SpecSnapshot, *, with_spec: bool) -> dict[str, Any]:
+def snapshot_out(snap: SpecSnapshot, *, shown: Shown | None = None) -> dict[str, Any]:
+    """``shown``: also its spec, as this caller reads it."""
     out: dict[str, Any] = {
         "seq": snap.seq,
         "agent_id": snap.agent_id,
@@ -83,8 +84,8 @@ def snapshot_out(snap: SpecSnapshot, *, with_spec: bool) -> dict[str, Any]:
         "note": snap.note,
         "created_at": snap.created_at.isoformat() if snap.created_at else None,
     }
-    if with_spec:
-        out["spec"] = studio_agents.hide_keys(url_credentials.mask_spec(snap.spec))
+    if shown is not None:
+        out.update(spec=shown.spec_out(), details_hidden=shown.details_hidden)
     return out
 
 

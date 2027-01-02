@@ -168,7 +168,7 @@ function AgentList() {
                     <div className="v3-name">
                       <div>
                         <Link className="v3-inline-link" to={detailHref(a)}><b>{a.display_name || a.name}</b></Link>
-                        <small>{a.status === "failed" ? (a.error ?? "").slice(0, 80) : a.name}</small>
+                        <small>{a.status === "failed" ? a.error_summary ?? "" : a.name}</small>
                       </div>
                     </div>
                   </td>

@@ -91,6 +91,8 @@ export interface ABMetric {
 }
 
 export interface ExperimentInfo {
+  /** the caller reads one sentence of a failure (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   id: string;
   name: string;
   agent_id: string;

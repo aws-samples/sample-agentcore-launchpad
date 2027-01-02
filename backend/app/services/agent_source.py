@@ -38,6 +38,7 @@ from app.models.ledger import Agent
 from app.services import byoc_uploads
 from app.services.agentcore import harness as harness_api
 from app.services.agentcore import runtime as runtime_api
+from app.services.spec_view import Shown
 from app.services.workspace import WorkspaceContext
 
 GENERATED_METHODS = {"zip_runtime", "studio"}
@@ -256,10 +257,12 @@ def _code_view(
     first: list[str],
     only: str | None,
     generated_for: Agent | None = None,
+    shown: Shown | None = None,
     **meta: Any,
 ) -> dict[str, Any]:
     """``generated_for``: the platform wrote these files from this agent's spec, so its
-    tools' addresses may be in them (not in a bundled Skill, which is somebody's own text)."""
+    tools' addresses may be in them (not in a bundled Skill, which is somebody's own text).
+    ``shown``: for a caller who does not read the values of that spec, without those too."""
     members = _ordered(members, first)
     listed = members[:MAX_LISTED_FILES]
     files = _files(archive, listed, only)
@@ -267,7 +270,8 @@ def _code_view(
         known = url_credentials.spec_addresses(generated_for.spec)
         for entry in files:
             if entry["content"] is not None and not entry["path"].startswith("skills/"):
-                entry["content"] = url_credentials.mask_text(entry["content"], known)
+                text = url_credentials.mask_text(entry["content"], known)
+                entry["content"] = shown.code(text) if shown is not None else text
     return {
         "kind": "code",
         "origin": origin,
@@ -281,7 +285,7 @@ def _code_view(
 
 
 def _generated_package(
-    control: Any, s3: Any, agent: Agent, only: str | None
+    control: Any, s3: Any, agent: Agent, only: str | None, shown: Shown | None = None
 ) -> dict[str, Any]:
     if not agent.resource_id:
         raise _unavailable(
@@ -320,6 +324,7 @@ def _generated_package(
             first=[entry, *bundle, "requirements.txt", "requirements.lock"],
             only=only,
             generated_for=agent,
+            shown=shown,
             entrypoint=entry,
             runtime_version=_iso(runtime.get("agentRuntimeVersion")),
             package_updated_at=_iso(modified),
@@ -327,7 +332,8 @@ def _generated_package(
 
 
 def _container_context(
-    workspace: WorkspaceContext, s3: Any, agent: Agent, only: str | None
+    workspace: WorkspaceContext, s3: Any, agent: Agent, only: str | None,
+    shown: Shown | None = None,
 ) -> dict[str, Any]:
     key = CONTAINER_CONTEXT_KEY.format(name=agent.name)
     archive, modified = _open_zip(s3, _artifacts_bucket(workspace), key)
@@ -344,6 +350,7 @@ def _container_context(
             first=["main.py", "Dockerfile", "requirements.txt"],
             only=only,
             generated_for=agent,
+            shown=shown,
             entrypoint="main.py",
             package_updated_at=_iso(modified),
         )
@@ -478,6 +485,7 @@ def agent_source(
     *,
     path: str | None = None,
     deployment_status: str | None = None,
+    shown: Shown | None = None,
 ) -> dict[str, Any]:
     """The CODE view for ``agent``; 409 ``agent.source_unavailable`` when it has none.
 
@@ -488,9 +496,9 @@ def agent_source(
     if agent.method == "harness":
         view = _harness_config(control, agent)
     elif agent.method in GENERATED_METHODS:
-        view = _generated_package(control, s3, agent, path)
+        view = _generated_package(control, s3, agent, path, shown)
     elif agent.method == "container":
-        view = _container_context(workspace, s3, agent, path)
+        view = _container_context(workspace, s3, agent, path, shown)
     elif agent.method == "byoc":
         view = _byoc_source(workspace, s3, agent, path)
     else:

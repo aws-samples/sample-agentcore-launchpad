@@ -238,8 +238,9 @@ permission; creating another kind of agent with one is `422 agent.skill_path_inv
 names only what changes, and `{}` changes nothing:
 `{network?: {profile_id} | null, provider_keys?: {OPENAI_API_KEY?, BEDROCK_API_KEY?}, allowed_models?: [id, …]}`.
 A replaced key is also removed from the stored flow. No response shows a Studio agent's provider
-keys: they read as `******`. Every agent carries `error` (the last deploy failure, whole) and
-`error_summary`, the same in one sentence without credentials or addresses, for a list. `GET /api/agents/{id}` carries
+keys: they read as `******`. Every agent carries `error` (the last deploy failure) and
+`error_summary`, the same in one sentence without credentials or addresses, for a list; see
+[who reads what](#values-and-whole-errors-who-reads-them). `GET /api/agents/{id}` carries
 `studio: {has_code, models, mantle, unresolved, allowed_models}`: what the role will grant,
 which models could not be read from the code, and the ids stored for them. `allowed_models`
 replaces the stored list; `null` or `[]` clears it. Refusals, on every route that re-publishes a Studio
@@ -254,12 +255,56 @@ agent:
 | `agent.stored_spec_invalid` | 422 | The stored settings do not pass today's checks, for example another unpinned dependency; `detail.errors`. `scripts/migrate_pin_requirements.py --apply` pins them |
 | `agent.not_studio` | 422 | `studio-redeploy` on an agent of another method |
 | `canary.candidate_models` | 422 | A canary candidate's code adds a model; `detail.added`. Redeploy the agent with that code instead |
+| `canary.code_needs_deploy` | 403 | A caller who may not deploy the agent started a canary with `candidate.code` other than the code they were shown. Leave it out, or send it unchanged. The answer is the same whatever was sent |
 | `agent.hidden_credentials` | 422 | A canary candidate's edited code has a URL as it is shown, `https://***@…`. Enter the complete URL |
 
 `POST /api/agents/{id}/redeploy` still takes a Studio agent's whole spec, edited `code`
 included. Snapshots, their differences, release and project exports and canaries show a
 Studio agent's provider keys as `******`. The former `/api/execute*`,
 `/api/conversations*`, `/api/fix-code/stream` and `/api/generate-code/status` answer `404`.
+
+### Values and whole errors: who reads them
+
+A caller who may not deploy an agent (`POST /api/agents/{id}/redeploy` would refuse them, by
+`agents.deploy` or because the workspace is `prod`; for a system preset anybody but an
+administrator) gets `details_hidden: true` and, in that answer:
+
+- `‹launchpad:hidden›` for every value that is set in `spec.env`, in a tool's `config.headers` and `body`, in the
+  query string and in a path part of a tool's URL that is not plainly a name, for every start argument
+  but a flag's name, and for the contents of `code_bundle`. So is any field this list and the
+  backend's `SPEC_FIELDS` do not know. An empty value stays `""`. `code` and a
+  tool's `description` have the mark only where they repeat such a value; the rest of them is unchanged.
+- one sentence in place of `error`, of each stage's `detail` and of each job event's `msg`; `debug`
+  events (stack traces) are left out.
+- a job's `payload` with only its ids and progress (`stages`, `step`, `progress`, `agents`, `blocker`,
+  `result`…).
+
+Everybody else gets `details_hidden: false`, the values, and the whole text with credentials shown
+as `[redacted]`. This applies to `GET /api/agents`, `/api/agents/{id}`, `…/conversions`,
+`…/snapshots/{seq}`, `…/snapshots/diff`, `…/versions` (`failure_reason`), `…/mcp`, `…/source`,
+`…/runtime-logs`, `/api/jobs/{id}`, `/api/release-bundles/{id}/export` and `…/resolution`,
+`/api/promotions…`, `/api/runtime-canaries…`, `/api/experiments…`, `/api/system-agents`, the
+assistant's `approval.agent_error`, `/api/projects/{id}/isolation…`, and the answers of the routes
+that change an agent. `promotion.approve` also reads the whole error of a promotion, and
+`release.sign` that of a move of the `live` endpoint (`GET /api/agents/{id}/release`: `operation`,
+`state.error`, `details_hidden`). The error of a chat, assistant or coding turn stays whole for
+whoever sees the turn, without credentials and without the values they do not read.
+
+| Code | Status | When |
+|---|---|---|
+| `agent.hidden_values` | 422 | The JSON body of any writing `/api` route has the mark `‹launchpad:hidden›` in it. It stands in place of something the caller could not read and is never saved. `detail`: `fields`, `where` (the same with the line in a text, `custom_tools.scrub.code:10`) and `marker`. Read the agent again, or send the text itself. Nothing was stored |
+
+Conversations (`…/invoke`, `/api/chat`, assistant, coding and Greenlight turns) take the mark as what
+somebody said. A redeploy and a canary take it where the stored spec has the very same. Text of your own
+such as `******` or `[redacted]` is never refused for this. A canary's `candidate.code` and a
+recommendation accepted into an experiment may be sent exactly as they were shown: the stored text is
+used. Who may not deploy the agent cannot send any other `candidate.code`
+(`403 canary.code_needs_deploy`): the candidate runs with the agent's role and reads its environment, so
+changed code is a deploy. They still edit `system_prompt` and `tool_description_overrides`. An experiment's recommendation with a URL as it is shown, `https://***@…`, in edited text is
+refused with the same code. The tool texts of `/api/mcp-servers/{agent_id}/reviews…` are never cut: who
+approves a tool reads all of it.
+
+See [architecture.md](architecture.md#who-reads-the-values-in-a-spec-and-a-whole-error).
 
 ## Console Agents API — BYOC uploads
 
@@ -2351,6 +2396,10 @@ see `GET /api/role-templates`):
 | `tool_steward` | `project.use`, `mcp.approve`: reviews MCP servers' tool lists, and holds nothing it could approve for itself |
 | `viewer` | none (read only) |
 | `inherit` | the account's own global keys plus `project.use` / `project.write`, and `mcp.approve` when the account holds `promotion.approve`; it exists in the default project only |
+
+`biz_owner` and `release_ops` hold no `agents.deploy`. They run experiments and canaries
+(`project.write`), but start a Studio agent's canary only with the code it has: see
+[who reads what](#values-and-whole-errors-who-reads-them).
 
 The project keys are `project.use` (chat / invoke, feedback, labels, own sessions),
 `project.write` (ordinary writes in the project), `project.members` (the project's

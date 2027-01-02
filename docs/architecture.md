@@ -3312,6 +3312,81 @@ agent runs: who may deploy it can send the user name and password to another pat
 server, or change its code or a command so that it reads its own configuration. The REST tools of a running agent name only the host in their log, in their default
 description and in an error.
 
+### Who reads the values in a spec, and a whole error
+
+Everybody who sees an agent sees what it is made of. Two things are for who may **deploy** it: the
+values somebody typed into its settings, and the whole text of a failed deploy.
+
+`services/spec_view.Reader` decides, once per request, from the checks of
+`POST /api/agents/{id}/redeploy` itself (`route_policy.may_call`): `agents.deploy` in the
+request's project, and in a `prod` workspace an administrator only, since members do not deploy
+there. A system preset's are an administrator's. The creator does not matter: whoever may re-publish
+an agent they see could read its values by publishing other code. Without sign-in everybody is an
+administrator, so nothing changes. A caller that was not handed on (`Reader.NOBODY`) shows less.
+
+| | May deploy the agent | Anybody else who sees it |
+|---|---|---|
+| `env` | as stored | the names; `‹launchpad:hidden›` for a value, `""` stays `""` |
+| `tools[].config` | as stored | `headers` and `body` values, a URL's query string and every part of its path that is not plainly a name, and any field that is not known are `‹launchpad:hidden›`; its `description` is shown, but for what it repeats of these |
+| `mcp.stdio_wrapper.args` | as stored | the names of the flags; everything else is `‹launchpad:hidden›` |
+| `code_bundle` (a converted agent), `studio_flow` | as stored | the names; `‹launchpad:hidden›` for every content |
+| `code`, `custom_tools[].code` | as stored | the code, with `‹launchpad:hidden›` where it repeats one of the values above, and not a letter else |
+| a spec field that is not in `SPEC_FIELDS` | as stored | `‹launchpad:hidden›` |
+| `error`, `stages[].detail`, job `error` and `events` | whole, credentials as `[redacted]` | one sentence (`error_summary`'s rule); no stack trace |
+| a job's `payload` | whole, credentials as `[redacted]` | its progress and ids, one sentence of a failure; no other field |
+| **Code** page, runtime output | as before | the values above, where the platform's code (`‹launchpad:hidden›`) or the agent's output (`[redacted]`) repeats them, are hidden. Code converted from a live Harness also loses query strings, written-out headers and literals named like a secret: its settings may be in no spec |
+
+- **Only what is listed is shown.** `core/spec_values.SPEC_FIELDS` names every field of `AgentSpec`
+  down to the last one, as shown or with the rule that hides it. What is not in it is hidden, and
+  `tests/test_spec_values.py` fails until a new field is decided; `test_spec_values_access.py` does
+  the same for the fields of an answer. That a field also holds a value is what gets forgotten.
+- **Hiding** is `core/spec_values.py` for a spec and `core/failure_reason.py` for a text:
+  `short_reason` is the sentence, `whole_reason` keeps every sentence, account, ARN and address and
+  hides what is a credential by its shape or by the name in front of it, and the values of the
+  agent's own variables, headers and start arguments that are named like one (not an ARN, a number
+  or a plain word, which an error needs). It is done when a row is read, so it applies to rows that
+  were stored before; nothing in the ledger changes. A failure is compared with every spec it may
+  quote: the agent's snapshots too, and for a release, a migration or a clear job, whose payload
+  names no agent at the top, those of every agent it works on (`spec_view.specs_of_job`).
+- **Every place** that shows a spec or such a failure asks the reader: the agent list and detail,
+  conversions, snapshots and their differences, jobs, endpoints, MCP server status, release bundle
+  exports and resolutions, promotions, canaries, experiments, system presets, the assistant's
+  `agent_error`, a conversation's clear job and project isolation. `tests/test_spec_values_access.py` asks every `GET` route as
+  people of different roles.
+- **Promotions:** who holds `promotion.approve` runs releases, so also reads the whole error of one,
+  without the values. A promotion's difference shows nobody a value. In the same way
+  `release.sign` reads why the `live` endpoint did not move; anybody else gets one sentence.
+- **Turns:** the error of a chat, assistant or coding turn is not a deploy's, so whoever sees the
+  turn reads all of it, without credentials and without the values they do not read. That holds for
+  the stream, resuming it, the stored thread and the synchronous call.
+- **The mark is never stored.** `‹launchpad:hidden›` stands for everything that was hidden in something a
+  reader may edit and send back; nobody types it, so a member's own `******` or `[redacted]` stays
+  theirs. `core/hidden_values.refuse_hidden_body` is an app-level dependency: a JSON body with the mark in
+  it is `422 agent.hidden_values` on every writing `/api` route, also one that is added later, with
+  the field and the line. Conversations are left out by name. A redeploy and a canary check for
+  themselves, since they compare with the stored spec. Uploaded files are not read by it. The mark is not
+  replaced by the stored value: who may save reads the values, so a page opened before the
+  permission was granted is opened again.
+  Rollback, conversion, inbound-auth switches, canaries and release bundles start from the stored
+  spec on the server, so they keep every value whoever asks for them. A canary's candidate code
+  that was sent as it was shown is the stored code, and so is a recommendation accepted into an
+  experiment; edited text with the mark in it is refused.
+- **Changed code is a deploy.** A canary's candidate runs with the agent's role and environment, so who
+  may not deploy the agent starts one only with the code as they were shown it
+  (`Shown.stored_code`, `403 canary.code_needs_deploy`; the forms show it read-only). The answer is the same
+  for every other text, the stored code included, so nobody can try out what is hidden. The prompt and
+  the tool descriptions stay theirs to edit. Only a Studio agent's candidate takes code.
+- **A document is cut by what its fields are**, not by what they say (`Shown.document`, for an
+  experiment, a canary, a migration): a spec in it like a spec, an error like an error, and nothing else
+  but a password in a URL. A tool called `reset_password` keeps its description. The tools of an MCP
+  server under review are shown whole, whatever they look like: an instruction hidden in one would
+  otherwise be hidden from who has to find it.
+- `details_hidden: true` in an answer says that it was cut short; the console then says whom to ask.
+
+Source code, the system prompt and the files of a member's own upload are shown to everybody who
+sees the agent: a credential does not belong there. Keep one in a Connection
+([identity.md](identity.md)).
+
 ### Spec snapshots and rollback
 
 `Agent.spec` is overwritten on every publish, so on its own the ledger cannot say what an

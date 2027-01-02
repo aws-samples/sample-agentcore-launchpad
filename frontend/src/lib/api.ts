@@ -98,6 +98,8 @@ export interface StudioRedeployInput {
 }
 
 export interface AgentInfo {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   id: string;
   name: string;
   /** Human label from `spec.display_name` (any language); null ⇒ show `name`. */
@@ -318,6 +320,8 @@ export interface SystemPresetOperation {
 
 /** One row of `GET /api/system-agents` — ledger-only, never an AWS read. */
 export interface SystemPresetInfo {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   key: string;
   name: string;
   label: string;
@@ -713,6 +717,8 @@ export interface SpecChange {
 }
 
 export interface SnapshotDiff {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   from: SpecSnapshotInfo;
   to: SpecSnapshotInfo;
   changes: SpecChange[];
@@ -828,6 +834,8 @@ export interface CanaryPairRow {
 }
 
 export interface RuntimeCanaryInfo {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   id: string;
   name: string;
   champion_agent_id: string;
@@ -988,6 +996,8 @@ export interface JobEvent {
 }
 
 export interface JobInfo {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   id: string;
   type: string;
   status: "queued" | "running" | "succeeded" | "failed";
@@ -1784,6 +1794,8 @@ export interface AssistantBindings {
 export type AssistantProposalStatus = "draft" | "invalid" | "approved" | "rejected" | "superseded";
 
 export interface AssistantApproval {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   approved_by: string | null;
   approved_at: string | null;
   agent_id: string | null;
@@ -5945,6 +5957,8 @@ export interface SpecDiffRow {
 
 /** T21 — one request to release a bundle into another environment. */
 export interface PromotionInfo {
+  /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
+  details_hidden?: boolean;
   id: string;
   bundle_id: string;
   bundle: ReleaseBundleInfo | null;

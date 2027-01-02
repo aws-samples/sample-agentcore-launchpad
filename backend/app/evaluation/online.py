@@ -36,6 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import service as eval_service
@@ -1133,7 +1134,8 @@ def _report_row(summary: dict[str, Any], *, origin: str, run: EvalRun | None = N
         "sessions": _sessions(res),
         "origin": origin,
         "run_id": run.id if run else None,
-        "error": (summary.get("errorDetails") or [None])[0] or (run.error if run else None),
+        "error": whole_reason(
+            (summary.get("errorDetails") or [None])[0] or (run.error if run else None)),
         # console-started reports only; AWS-scheduled batches have no creator
         **creators.fields(run),
     }

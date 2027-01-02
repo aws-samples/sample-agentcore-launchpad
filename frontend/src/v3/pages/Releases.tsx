@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { DetailsHiddenNote } from "../../components/DetailsHiddenNote";
 import { ApiErrorDetail } from "../../components/ApiErrorDetail";
 import { useAuth } from "../../auth/auth-context";
 import { ErrorCallout } from "../../components/ErrorCallout";
@@ -480,6 +481,7 @@ function ExecutionPanel({ p, onChanged }: { p: PromotionInfo; onChanged: () => v
           <Notice s="act">
             {current.failed_stage ? `${t("v2.promotions.failedAt", { stage: t(`v2.promotions.stage.${current.failed_stage}`) })} — ` : ""}
             {current.error}
+            <DetailsHiddenNote of={current} />
           </Notice>
         </div>
       )}
