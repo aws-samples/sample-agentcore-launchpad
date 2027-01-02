@@ -131,6 +131,11 @@ checkout that has them, the local-only Trellis specs under `.trellis/spec/launch
   less. A new `AgentSpec` field is hidden until it is listed in `core/spec_values.SPEC_FIELDS`, and
   a test fails until it is.
 
+- **The files of a Skill are changed through one check.** `skills/<name>/` is read by every deploy and by
+  a Harness at session start, so writing there goes inside `services/skill_edits.editing`: it takes the
+  permission to redeploy every agent that uses the Skill, and keeps an agent from being saved with it
+  meanwhile. A writer that names no `editor` changes only Skills no agent uses.
+
 - **System-managed presets are server-owned.** `Agent.system_key` (never settable via
   `AgentSpec`) marks a platform preset (`backend/app/system_agents/`); the ordinary
   redeploy/delete/convert routes refuse such rows before any AWS call, and admins

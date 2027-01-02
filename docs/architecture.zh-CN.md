@@ -868,6 +868,43 @@ Registry 上的编辑与重新导入不会热更新 zip、container 或 Studio �
 抓取新的快照。A2A 有两个彼此独立的 Skill 概念:`AgentSpec.skills` 挂载指令/资源 bundle，而
 `AgentSpec.a2a_skills` 发布 AgentCard 的路由元数据。
 
+### 谁能修改技能的文件
+
+注册技能的文件都在同一个目录 `skills/<name>/` 里。每次部署都打包当时目录里的内容，托管 Harness 在会话开始时读取它，
+所以修改一个正在使用的技能，就是修改使用它的 Agent。因此要求与重新部署相同：对**每个**使用它的 Agent，都要通过
+`POST /api/agents/{id}/redeploy` 的检查（在该 Agent 所在项目有 `agents.deploy`；`prod` 工作区和系统预置只有管理员）。其他人得到
+`403 registry.skill_in_use`。没有 Agent 使用的技能不变，有 `project.write` 就能修改。
+
+以下任何一处用到这个技能，都算正在使用（`services/skill_edits.py`）：
+
+- Agent 的当前配置，不论状态，也不论在工作区的哪个项目（包括技能共享到的项目）；
+- 还能回滚到的旧版本；
+- 正在运行的金丝雀的候选版本；
+- 已申请、已批准或正在执行的、晋升到本工作区的发布；
+- Studio Agent 的代码，它按名称打开技能。
+
+| 写入 `skills/<name>/` 的途径 | 是否检查 |
+|---|---|
+| 编辑 `SKILL.md`、替换整包（`PUT /api/registry/records/{id}`） | 是 |
+| 从 URL 或 git 重新导入 | 是，下载之前查一次，写文件之前再查一次 |
+| 删除记录 | 是 |
+| 用旧名称重新注册或导入，而旧文件仍有 Agent 在用 | 是 |
+| 发布 Skill Lab 的训练结果 | 是 |
+| 同步默认记录 | 示例技能被调用者不能部署的 Agent 使用时，保持原样 |
+| Skill Lab 初始化时的示例技能 | 只写没有 Agent 使用的名称 |
+
+不受影响的：记录的描述和生命周期，Agent 拿不到它们；为单个 Agent 上传的技能（`agent-skills/`）、系统预置（`system-skills/`）和已批准方案的
+副本（`assistant-skills/`），这些目录不会写第二次；晋升、迁移和移动项目，它们只用已有的技能部署 Agent。
+
+`skill_edits.editing` 是写这个目录的唯一途径。它在一次事务里完成检查，并标记该技能正在修改（`skill_edits` 表）；所有 Agent
+保存时都经过 `create_deployment`，文件写完之前它返回 `409 agent.skill_changing`。台账同一时间只有一个写入者，所以要么修改时已经看到
+这个 Agent，要么 Agent 在修改之后才保存。重启会清除标记；重启会打断的修改，列在“进行中的工作”清单里。
+
+能在项目里写入的人仍可以准备没有 Agent 使用的技能。只有能部署某个 Agent 的人选用并发布，它才会进入该 Agent，与其他配置一样。
+
+拒绝时只列出调用者看得到的 Agent，其余只说明还有。记录带有 `content_lock`，页面据此把按钮变灰，并说明该找谁。同一 AWS 账号和区域里的
+另一套控制台共用同一个桶，它的 Agent 不在本台账里，所以不计算在内。
+
 ### 技能下载可以连接到哪里
 
 从 URL 或 git 仓库导入的技能，地址由控制台用户填写，重新导入时还会再取一次。因此
@@ -3166,7 +3203,7 @@ namespaces / search / 抽取任务返回 `memory.actor_not_found`，共享的 `d
 
 - `perm:project.use`（对话、调用、反馈、标注、本人的会话）与 `perm:project.write`（其他一般写入）是项目级权限键。所有成员写路由都已重新分类，所以普通的 `member` 条目只剩读路由和中枢全局路由。
 - 项目作用域路由上的 `perm:<key>` 按请求所在项目的有效权限检查（`require_permission` 读 `request.state.project`），而不是账号的权限。
-- `infra` / `infra+perm:<key>` 标记对工作区共享基础设施的写入（治理策略、注册中心的 MCP / 技能记录、网关 Lambda 与工具目标、模板市场发布、价格刷新）。工作区只有一个活跃项目时，`require_infra` 按 `project.write`（或 `<key>`）放行；有多个时只允许管理员（`403 auth.infra_admin_required`）：一个项目不能改变另一个项目所依赖的东西。
+- `infra` / `infra+perm:<key>` 标记对工作区共享基础设施的写入（治理策略、注册中心的 MCP / 技能记录、网关 Lambda 与工具目标、模板市场发布、价格刷新）。工作区只有一个活跃项目时，`require_infra` 按 `project.write`（或 `<key>`）放行；有多个时只允许管理员（`403 auth.infra_admin_required`）：一个项目不能改变另一个项目所依赖的东西。有 Agent 在用的技能，修改文件的要求更高，见[谁能修改技能的文件](#谁能修改技能的文件)。
 - `pperm:<key>` 用于中枢全局的 `/api/projects/{project_id}/…` 路由：在路径所指项目中持有 `<key>`（非成员得到 404）。
 - `PROJECT_EXEMPT` 列出不需要项目的工作区作用域路由（目录、工作区设置、放行策略、`/api/costs`、`/api/inbox`、网络配置档写入……）。`HUB_GLOBAL_PREFIXES` 新增 `/api/projects`、`/api/role-templates`、`/api/me`、`/api/admins`、`/api/project-groups`、`/api/departments`。
 

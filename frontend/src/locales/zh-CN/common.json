@@ -2473,6 +2473,7 @@
     "system_agent.not_installed": "当前 Workspace 未安装该系统预置。",
     "system_agent.unknown": "未知的系统预置。",
     "registry.skill_files_exist": "以前同名技能的文件还在。请换一个名称。",
+    "registry.skill_in_use": "有你不能部署的智能体正在使用这个技能的文件，所以你不能修改。请联系能部署所有这些智能体的人，或管理员。你也可以换一个名称注册自己的技能。",
     "registry.name_exists": "同名记录已存在。",
     "registry.invalid_url": "注册 MCP 需要 http(s) 服务器 URL。",
     "registry.skill_md_required": "注册技能需要 SKILL.md 内容。",
@@ -2632,6 +2633,7 @@
     "agent.iam_value_invalid": "该智能体的某项设置含有通配符或变量，不能写入角色策略。请去掉该字符后重新部署。",
     "agent.skill_not_found": "所选技能在本项目中不可用。请从列表中选择，或重新上传。",
     "agent.skill_other_project": "技能“{{skill}}”由其他项目注册，本智能体不能带着它部署。请从智能体中移除该技能，或向对方项目索取文件后上传自己的副本。正在运行的版本不受影响。",
+    "agent.skill_changing": "技能 {{skill}} 的文件正在修改，请稍后再试。",
     "agent.skill_path_invalid": "填写的技能不是本工作区的技能。请从列表中选择，或上传该技能。",
     "agent.memory_not_managed": "所选记忆资源不由本工作区管理。请从记忆资源列表中选择，或请管理员将其纳管。",
     "agent.memory_extracts_long_term": "所选记忆资源带有长期记忆策略，会自行抽取长期记录，而这个智能体没有开启长期记忆。请勾选“跨会话记住用户偏好与事实”（API：memory.long_term = true），或改选一个不带长期记忆策略的记忆资源。",
@@ -18837,6 +18839,14 @@
     "models.open": "去模型设置",
     "network.open": "去网络配置档",
     "storage.open": "去存储目录"
+  },
+  "skillLock": {
+    "comma": "、",
+    "hidden": "你看不到的智能体",
+    "namedAndHidden": "{{names}} 和你看不到的其他智能体",
+    "deployer": "你不能修改或删除这个技能的文件。使用它的智能体：{{users}}。修改文件也会改变这些智能体的行为。请联系能部署所有这些智能体的人，或管理员。",
+    "admin": "你不能修改或删除这个技能的文件。使用它的智能体：{{users}}。修改文件也会改变这些智能体的行为。请联系管理员。",
+    "description": "描述仍然可以修改。"
   },
   "detailsHidden": {
     "error": "这里只显示简短原因。完整报错请联系有部署权限的人查看。",

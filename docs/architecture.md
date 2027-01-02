@@ -1602,6 +1602,52 @@ artifacts. Re-publish the agent to capture a new snapshot. A2A has two separate
 Skill concepts: `AgentSpec.skills` mounts instruction/resource bundles, while
 `AgentSpec.a2a_skills` publishes AgentCard routing metadata.
 
+### Who may change the files of a Skill
+
+The files of a registered Skill are one folder, `skills/<name>/`. Every deploy packages what is
+there at that moment, and a managed Harness reads it when a session starts, so changing the files of
+a Skill an agent uses changes that agent. It takes what a redeploy takes: the check of
+`POST /api/agents/{id}/redeploy` (`agents.deploy` in the agent's own project, an administrator in a
+`prod` workspace or for a preset), for **every** agent that uses the Skill. Anybody else gets
+`403 registry.skill_in_use`. A Skill no agent uses is changed with `project.write`, as before.
+
+An agent uses a Skill (`services/skill_edits.py`) when one of these names it:
+
+- its settings, whatever its state, in any project of the workspace (also one the Skill is shared with);
+- an older version it can be rolled back to;
+- the candidate of a canary that runs;
+- a release that is requested, approved or running into this workspace;
+- the code of a Studio agent, which opens Skills by name.
+
+| Writes in `skills/<name>/` | Checked |
+|---|---|
+| Edit of `SKILL.md`, replacement of the bundle (`PUT /api/registry/records/{id}`) | yes |
+| Re-import from a URL or git | yes, before the source is fetched and again before the files are written |
+| Delete of the record | yes |
+| Registering or importing a name whose earlier files agents still use | yes |
+| Publishing a Skill Lab training | yes |
+| Sync of the default records | the sample Skill is left as it is when agents use it that the caller may not deploy |
+| Sample Skills of the Skill Lab bootstrap | only names no agent uses |
+
+Not concerned: the description and the lifecycle of a record, which no agent is given; uploads for one
+agent (`agent-skills/`), presets (`system-skills/`) and an approved plan's copies
+(`assistant-skills/`), whose folders are never written twice; releases, migrations and project moves, which
+deploy agents with Skills that are already there.
+
+`skill_edits.editing` is the one way to write in the folder. It asks and marks the Skill as being
+changed (`skill_edits` table) in one transaction; `create_deployment`, through which every agent is
+saved, refuses with `409 agent.skill_changing` until the files are written. The ledger has one writer
+at a time, so either the change sees the agent, or the agent is saved after the change. A restart
+clears the marks; the in-flight inventory lists a change that a restart would cut off.
+
+Whoever may write in the project can still prepare a Skill that no agent uses. It reaches an agent
+only when somebody who may deploy that agent picks it and publishes it, as with any other setting.
+
+A refusal names the agents the caller can see, and says only that there are others. A record has
+`content_lock`, so the pages disable the buttons and say whom to ask. Another console on the
+same AWS account and Region shares the bucket; its agents are not in this ledger and are not
+counted.
+
 ### Where a Skill download may connect
 
 A Skill imported from a URL or a git repository comes from an address a console user typed,
@@ -6964,7 +7010,7 @@ explicitly.
 - `perm:project.use` (chat, invoke, feedback, labels, the caller's own sessions) and `perm:project.write` (every other ordinary write) are project keys. Every member write route has been reclassified, so a plain `member` entry is a read or a hub-global route.
 - `perm:<key>` on a project-scoped route is checked against the effective keys of the request's project (`require_permission` reads `request.state.project`), not the account's.
 - `infra` / `infra+perm:<key>` marks a write to workspace-shared infrastructure (governance policies, registry MCP / skill records, gateway Lambda and tool targets, marketplace publishing, price refresh). `require_infra` lets it through on `project.write` (or `<key>`) while the workspace holds one active project and requires an administrator once it holds several (`403 auth.infra_admin_required`): one project must not reshape what another runs on.
-  The exception is a registry **Agent-skill** record: it belongs to the project that registered it (a `resource_creators` row of kind `registry_skill`, written by `POST /api/registry/records` and `/skills/import`), so in a multi-project workspace that project's members create one and run its lifecycle (`PUT`, `DELETE`, `/action`, `/reimport`) with `project.write`. MCP records, skills no project owns (system presets, records created outside the console) and every other `infra` route stay administrator-only (`PROJECT_SKILL_CREATE` / `PROJECT_SKILL_RECORD` in `route_policy.py`).
+  The exception is a registry **Agent-skill** record: it belongs to the project that registered it (a `resource_creators` row of kind `registry_skill`, written by `POST /api/registry/records` and `/skills/import`), so in a multi-project workspace that project's members create one and run its lifecycle (`PUT`, `DELETE`, `/action`, `/reimport`) with `project.write`. The files of a Skill that agents use take more: see [Who may change the files of a Skill](#who-may-change-the-files-of-a-skill). MCP records, skills no project owns (system presets, records created outside the console) and every other `infra` route stay administrator-only (`PROJECT_SKILL_CREATE` / `PROJECT_SKILL_RECORD` in `route_policy.py`).
 - `pperm:<key>` is for the hub-global `/api/projects/{project_id}/…` routes: `<key>` in the project named by the path (a non-member gets 404).
 - `PROJECT_EXEMPT` lists the workspace-scoped routes that need no project (catalogues, workspace settings, release policies, `/api/costs`, `/api/inbox`, network profile writes, …). `HUB_GLOBAL_PREFIXES` gained `/api/projects`, `/api/role-templates`, `/api/me`, `/api/admins`, `/api/project-groups`, `/api/departments`.
 

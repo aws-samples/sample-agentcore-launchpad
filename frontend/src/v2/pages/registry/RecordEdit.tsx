@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { api, errorMessage, type RegistryInspectedSkill, type RegistryUpdateBody } from "../../../lib/api";
 import { parseMcpUrl, parseSkillDefinition, parseSkillMd } from "../../../lib/registry";
+import { skillLockReason } from "../../../lib/skill-lock";
 import { fmtTime } from "../../format";
 import { useLoad, useV2Toast } from "../../hooks";
 import { Alert, Button, Card, Confirm, Descriptions, Field, FlowHeader, OptionCard, Spin } from "../../ui";
@@ -103,6 +104,7 @@ export function RecordEdit({ id }: { id: string }) {
   const orig = draftFrom(record);
   const isMcp = record.type === "MCP";
   const isSkill = record.type === "AGENT_SKILLS";
+  const lock = skillLockReason(t, record);
   const descChanged = draft.desc !== orig.desc;
   const urlChanged = isMcp && draft.url !== orig.url;
   const mdChanged = isSkill && mode === "md" && draft.md !== orig.md;
@@ -234,6 +236,7 @@ export function RecordEdit({ id }: { id: string }) {
           </Card>
           {isSkill && (
             <Card title={t("v2.registry.content")}>
+              {lock && <div data-testid="skill-lock"><Alert tone="warn">{lock} {t("skillLock.description")}</Alert></div>}
               <div className="v2-options" style={{ marginBottom: 16 }}>
                 <OptionCard
                   title={t("v2.registry.editMode.md")}
@@ -249,6 +252,7 @@ export function RecordEdit({ id }: { id: string }) {
                   title={t("v2.registry.editMode.zip")}
                   desc={t("v2.registry.editModeDesc.zip")}
                   on={mode === "zip"}
+                  disabled={!!lock}
                   onClick={() => setMode("zip")}
                   testId="v2-registry-edit-mode-zip"
                 />
@@ -259,6 +263,7 @@ export function RecordEdit({ id }: { id: string }) {
                     className="v2-textarea mono"
                     rows={14}
                     value={draft.md}
+                    readOnly={!!lock}
                     onChange={(e) => set({ md: e.target.value })}
                     data-testid="v2-registry-edit-md"
                   />
