@@ -19,7 +19,8 @@ vi.mock("../../../workspace/project-context", async (original) => ({
 }));
 
 /** "Agent" for an agent — not in a product name, a path, a package or an identifier. */
-const WORD = /(?<![\w./@-])[Aa]gents?(?!\w| (?:SDK|IDE|Context|Insights|Registry)|-to-)/;
+const WORD =
+  /(?<![\w./@-])(?!(?<=Strands |Greenlight for )Agents\b)[Aa]gents?(?!\w| (?:SDK|IDE|Context|Insights|Registry|OAuth)|-(?:to-|DLC))/;
 const GAP = /智能体 [\u4e00-\u9fff]|[\u4e00-\u9fff] 智能体/;
 
 const copy = new Map<string, string>();
@@ -78,9 +79,11 @@ describe("the Chinese copy of the agent pages", () => {
   });
 
   it("tells an agent from a product name", () => {
-    for (const bad of ["新建 Agent", "子 Agent（内置）", "Claude Agent SDK Agent", "3 个 agents"]) expect(bad).toMatch(WORD);
-    for (const good of ["Claude Agent SDK", "AgentCore Runtime", "Agent IDE", "Agent Context", "Agent-to-Agent 协议", ".claude/agents", "strands-agents-tools", "agentic"])
-      expect(good).not.toMatch(WORD);
+    for (const bad of ["新建 Agent", "子 Agent（内置）", "Claude Agent SDK Agent", "Strands Agent", "3 个 agents"]) expect(bad).toMatch(WORD);
+    for (const good of [
+      "Claude Agent SDK", "AgentCore Runtime", "Agent IDE", "Agent Context", "Agent-to-Agent 协议", "Agent-DLC", "Agent OAuth 客户端",
+      "AWS Greenlight for Agents", "Strands Agents", ".claude/agents", "strands-agents-tools", "agentic",
+    ]) expect(good).not.toMatch(WORD);
   });
 });
 

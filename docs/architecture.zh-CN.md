@@ -809,7 +809,7 @@ SB-2 字段只在至少设置了一个时才额外生成支持文件（`builder_
 
 ### 委派（`AgentSpec.delegation`）
 
-**委派**（Delegation，见 [GLOSSARY.md](../GLOSSARY.md)）让 Agent 在提问时到注册中心找其他 Agent，把问题交给其中一个。设置 `delegation: {allow: [...]}` 后，Agent 在自己的工具之外多出两个工具：`discover_agents`（检索注册中心）与 `call_agent`（把一条完整、自足的消息交给本轮检索返回的某张名片，按名称精确匹配）。**路由 Agent** 是只具备委派能力的普通 Agent（场景模板 `routing-agent`）。上表中的 Agent 工具是它的静态对应物；两者为何保持为两种能力、却共用一个调用核心，见 [ADR-0001](adr/0001-delegation-and-agent-tools-share-one-call-core.md)。
+**委派**（Delegation，见 [GLOSSARY.md](../GLOSSARY.md)）让 Agent 在提问时到注册中心找其他 Agent，把问题交给其中一个。设置 `delegation: {allow: [...]}` 后，Agent 在自己的工具之外多出两个工具：`discover_agents`（检索注册中心）与 `call_agent`（把一条完整、自足的消息交给本轮检索返回的某张名片，按名称精确匹配）。**路由智能体**是只具备委派能力的普通 Agent（场景模板 `routing-agent`）。上表中的 Agent 工具是它的静态对应物；两者为何保持为两种能力、却共用一个调用核心，见 [ADR-0001](adr/0001-delegation-and-agent-tools-share-one-call-core.md)。
 
 **适用范围。** `zip_runtime`（Strands）与 `container`（Claude Agent SDK），且 `protocol=http`，不能与 `code` / `code_bundle` 同用（`schemas/delegation.py`）。跳数计数只随平台自己的 payload 传递，因此 A2A、MCP Agent 与 Harness 只能做末端的专家 Agent。必须开启按 Agent 的执行角色（`422 delegation.shared_role`）。`discover_agents` / `call_agent` 是保留名，Agent 工具、自定义工具与 REST 工具都不能占用；container 的 MCP 服务器不能命名为 `launchpad_delegation`。远程 MCP 或 Gateway 工具若与保留名重名，运行时会丢弃它并记一行日志。
 
@@ -838,7 +838,7 @@ SB-2 字段只在至少设置了一个时才额外生成支持文件（`builder_
 
 **trace 路径。** 每一轮记录 `discover` / `invoke` 条目（最多 20 条，之后一个 `truncated` 标记；失败的调用标 `error`），随 runtime 的 `complete` 事件以 `delegation_trace` 返回。`invoke_runtime_text`（及其 bearer 变体）把它放进 `result["delegation_trace"]`；经护栏筛查时丢弃，金丝雀分流的轮次不带它。对话流（控制台与 `/v1`）从不发送它，`/v1` 的 JSON 只挑选既有字段，因此两者都没有变化。
 
-**A2A 演示。** 注册中心 → A2A DEMO（`POST /api/registry/a2a-demo`）只接受设置了 `delegation` 的 Agent，其他 Agent 返回 `400 registry.a2a_demo_unsupported`。它像 `POST /api/agents/{id}/invoke` 一样调用 `invoke_agent_text`（上游错误映射、`live` 放行门、预算），actor 为 `scoped_actor(agent, "a2a-demo")`，但返回 SSE 流而不是 JSON：一轮委派（模型、discover、模型、一个专家 Agent、模型）通常要 45–60 秒，超过 50 秒的同步时限。这一轮在独立线程上运行，期间流每隔 `KEEPALIVE_SECONDS`（15 秒）发送一个具名 `heartbeat`（`{elapsed_ms}`），最后恰好发送一个 `result`（`{answer, trace, session_id, latency_ms}`）或一个 `error`（错误信封）。600 秒上限到达时流以 `invoke.timeout` 结束；这一轮本身从不取消，客户端断开时也不取消。404 / 400 拒绝与预算用尽（409）仍是普通 JSON，在流打开之前抛出。`api.registryA2ADemo` 用对话客户端的 `sseEvents` 读取这个流。页面把 trace 展示为 DISCOVER / SELECT / INVOKE / RESPOND 四个阶段。演示步骤见 [a2a-demo.md](a2a-demo.md)；其中的 `front-desk` 是由 `backend/scripts/deploy_frontdesk_agent.py` 部署的路由 Agent。
+**A2A 演示。** 注册中心 → A2A DEMO（`POST /api/registry/a2a-demo`）只接受设置了 `delegation` 的 Agent，其他 Agent 返回 `400 registry.a2a_demo_unsupported`。它像 `POST /api/agents/{id}/invoke` 一样调用 `invoke_agent_text`（上游错误映射、`live` 放行门、预算），actor 为 `scoped_actor(agent, "a2a-demo")`，但返回 SSE 流而不是 JSON：一轮委派（模型、discover、模型、一个专家 Agent、模型）通常要 45–60 秒，超过 50 秒的同步时限。这一轮在独立线程上运行，期间流每隔 `KEEPALIVE_SECONDS`（15 秒）发送一个具名 `heartbeat`（`{elapsed_ms}`），最后恰好发送一个 `result`（`{answer, trace, session_id, latency_ms}`）或一个 `error`（错误信封）。600 秒上限到达时流以 `invoke.timeout` 结束；这一轮本身从不取消，客户端断开时也不取消。404 / 400 拒绝与预算用尽（409）仍是普通 JSON，在流打开之前抛出。`api.registryA2ADemo` 用对话客户端的 `sseEvents` 读取这个流。页面把 trace 展示为 DISCOVER / SELECT / INVOKE / RESPOND 四个阶段。演示步骤见 [a2a-demo.md](a2a-demo.md)；其中的 `front-desk` 是由 `backend/scripts/deploy_frontdesk_agent.py` 部署的路由智能体。
 
 **名片与回填。** `register_agent_record` 在每张 Agent 名片上写入 `launchpad.agent_id`、`launchpad.inbound` 与 `launchpad.runtime_user`。委派方的名片宣告一个 “delegate” 路由技能，而不是 calculator / clock。此前写入的名片通过 `backend/scripts/refresh_a2a_cards.py` 补上这些元数据（管理员手动运行，覆盖所有带注册中心的工作空间，支持 `--workspace`、`--dry-run`）：它使用真实的台账行，跳过从未注册以及 REJECTED / DEPRECATED 的记录，只重新发布原本就是 APPROVED 的记录。它从不在启动时运行。在控制台对活跃 Agent 的记录执行提交 / 批准 / 发布 / 重新发布时，会先按台账重新生成过时的名片（`registry_console.console_action`），再提交，或提交后批准。
 
@@ -846,7 +846,7 @@ SB-2 字段只在至少设置了一个时才额外生成支持文件（`builder_
 
 **成本。** 对专家 Agent 的调用是 runtime 到 runtime，不经平台的调用入口：不计入任何人的月度预算，成本归到各专家 Agent 自己的成本标签，与 Agent 工具相同。
 
-**控制台。** V2 向导（V3 也复用它）在 Strands 与 container 的工具卡片里提供“委派给其他 Agent”开关和可选的白名单，并在确认页显示一行。详情页的工具卡片显示委派分组（V2 与 V3）。V3 新建页列出 routing-agent 场景，链接到 V2 向导。
+**控制台。** V2 向导（V3 也复用它）在 Strands 与 container 的工具卡片里提供“委派给其他智能体”开关和可选的白名单，并在确认页显示一行。详情页的工具卡片显示委派分组（V2 与 V3）。V3 新建页列出 routing-agent 场景，链接到 V2 向导。
 
 ### Registry 技能与部署快照
 
