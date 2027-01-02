@@ -8,7 +8,7 @@ a runnable command; run them from the repo root unless noted. Paired doc:
 ## 0. What dev mode means
 
 - Backend `uvicorn --reload` on `:8000`, frontend `vite dev` on `:5173`,
-  both bound `0.0.0.0` (via `make dev`) — code edits hot-reload.
+  both bound to `127.0.0.1` — code edits hot-reload.
 - `LAUNCHPAD_RUN_MODE` is unset/`dev` → login gate is **off** locally
   (`/api/auth/status` returns `auth_required: false`).
 - AWS side is REAL (`us-west-2` by default): anything that deploys/invokes hits
@@ -38,9 +38,15 @@ make dev          # foreground; Ctrl-C stops both services
 ```
 
 What it does (`scripts/dev.sh`): backend `uv run uvicorn app.main:app --reload
---host 0.0.0.0 --port $PLATFORM_API_PORT` + frontend `npm run dev -- --host
-0.0.0.0 --port $PLATFORM_UI_PORT`. Override ports with `PLATFORM_API_PORT` /
+--host 127.0.0.1 --port $PLATFORM_API_PORT` + frontend `npm run dev -- --host
+127.0.0.1 --port $PLATFORM_UI_PORT`. Override ports with `PLATFORM_API_PORT` /
 `PLATFORM_UI_PORT` env vars.
+
+To open the console of a remote dev box, forward the port instead of widening the
+bind: `ssh -L 5173:127.0.0.1:5173 <host>` (or an SSM port-forwarding session).
+`LAUNCHPAD_HOST` (frontend) and `LAUNCHPAD_API_HOST` (backend) bind another address,
+as they do for `start.py`; do not put the Vite development server on a network you do
+not trust.
 
 Agent-friendly variants:
 

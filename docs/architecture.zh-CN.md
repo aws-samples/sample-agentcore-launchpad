@@ -3629,7 +3629,8 @@ id 供提示使用,并通过 `setSearchParams(..., { replace: true })` 一次性
 `./start.py` 启动平台的两个后台进程,等待全部 HTTP 健康检查通过,并把进程归属
 信息和日志写入 `.run/`。`./stop.sh` 只会优雅停止这些已记录的进程组。默认模式
 使用开发服务器;`./start.py --prod` 会构建平台前端,提供生产构建预览,并关闭后端
-自动重载。`bash scripts/dev.sh`(`make dev`)仍是绑定当前终端的前台运行方式。
+自动重载。`bash scripts/dev.sh`(`make dev`)仍是绑定当前终端的前台运行方式；它默认也只绑定
+loopback，并读取与 `start.py` 相同的两个绑定地址变量。
 
 | 服务 | 端口 | 覆盖变量 |
 |---|---|---|
