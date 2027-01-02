@@ -45,14 +45,18 @@ What it does (`scripts/dev.sh`): backend `uv run uvicorn app.main:app --reload
 To open the console of a remote dev box, forward the port instead of widening the
 bind: `ssh -L 5173:127.0.0.1:5173 <host>` (or an SSM port-forwarding session).
 `LAUNCHPAD_HOST` (frontend) and `LAUNCHPAD_API_HOST` (backend) bind another address,
-as they do for `start.py`; do not put the Vite development server on a network you do
-not trust.
+as they do for `start.py`. Both launchers refuse an address other machines can reach
+while no `auth_password` / `LAUNCHPAD_AUTH_PASSWORD` is set. Do not put the Vite
+development server on a network you do not trust.
+
+The frontend forwards to the backend that `make dev` started, so `PLATFORM_API_PORT`
+needs nothing else; `LAUNCHPAD_API` still points it at another backend.
 
 Agent-friendly variants:
 
 ```bash
 # background, single service each (when you only need one side)
-make backend      # backend only, 127.0.0.1 semantics differ: binds default host, --reload
+make backend      # backend only, 127.0.0.1:8000, --reload
 make frontend     # frontend only
 
 # throwaway parallel stack that does NOT disturb a user-owned running stack:

@@ -92,7 +92,8 @@ ssh -L 5173:127.0.0.1:5173 <user>@<dev-host>
 
 `LAUNCHPAD_HOST` (frontend) and `LAUNCHPAD_API_HOST` (backend) bind another address.
 Set them only on a network you trust: the frontend is then Vite's development server,
-which is not made to face a network.
+which is not made to face a network. Without `auth_password` both launchers refuse to
+start on such an address.
 
 Every setting named in this document is a key in `config/launchpad.yaml`, or the
 same name upper-cased with a `LAUNCHPAD_` prefix in the process environment
