@@ -6,18 +6,21 @@ These tests never skip. A test environment without the command line fails them, 
 list of tools is decided there and not in our code."""
 
 import asyncio
+import base64
 import contextlib
 import importlib.util
 import json
 import os
 import sys
+from importlib import metadata
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from packaging.requirements import Requirement
 
 from app.schemas.agent import AgentSpec
-from app.templates.claude_sdk_agent import render_main_py
+from app.templates.claude_sdk_agent import TEMPLATE_DIR, render_main_py
 from app.templates.claude_sdk_agent.skill_headers import describing_header, keep_text_only
 from tests.claude_cli_fake import fake_bedrock
 
@@ -254,7 +257,7 @@ def boundary(start, tmp_path: Path):
     (readonly / "note.txt").write_text("read-only text", encoding="utf-8")
     (outside / "private.txt").write_text("OUTSIDE-TEXT", encoding="utf-8")
     agent = start(mounts={str(shared): "rw", str(readonly): "ro"}, skills=True)
-    write_skill(agent, "demo")
+    write_skill(agent, "demo", body="Skill text. $ARGUMENTS")
     for folder in (shared, readonly):
         (folder / "link.txt").symlink_to(outside / "private.txt")
         (folder / "linkdir").symlink_to(outside)
@@ -404,6 +407,195 @@ def test_a_call_that_cannot_be_checked_is_refused(boundary, tool_input):
     answer = asyncio.run(boundary.module._file_guard(
         {"tool_name": "Read", "tool_input": tool_input}, None, {}))
     assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+# ── text stays text ─────────────────────────────────────────────────────────────
+#
+# The command line can put a file into the conversation by itself, with no tool call for
+# the checks above to see: a file named with "@" in a message, in a subagent's task or in a
+# Skill, a CLAUDE.md next to a file. An agent uses none of that.
+
+
+def _task(text: str) -> str:
+    return "TOOL:Agent:" + json.dumps(
+        {"description": "d", "prompt": text, "subagent_type": "general-purpose"})
+
+
+ENTRANCES = {
+    "message": lambda agent, text: text,
+    "slash command": lambda agent, text: f"/demo {text}",
+    "subagent": lambda agent, text: _task(text),
+    "subagent slash command": lambda agent, text: _task(f"/demo {text}"),
+    "skill arguments": lambda agent, text: (
+        "TOOL:Skill:" + json.dumps({"skill": "demo", "args": text})),
+    "skill text": lambda agent, text: (
+        write_skill(agent, "refers", body=text) and 'TOOL:Skill:{"skill":"refers"}'),
+    "forked skill": lambda agent, text: (
+        write_skill(agent, "forked", "context: fork\n", body="Do: $ARGUMENTS")
+        and "TOOL:Skill:" + json.dumps({"skill": "forked", "args": text})),
+}
+FORMS = ("@{}", '@"{}"', "see @{}#L1-2 please")
+
+
+def sent(agent: Agent, prompt, text_prompt: str | None = None) -> str:
+    """All the model was sent in one turn."""
+    async def run():
+        outcome = agent.module.QueryOutcome()
+        async for _ in agent.module._query_events(prompt, None, outcome, "s", text_prompt):
+            pass
+
+    agent.requests.clear()
+    asyncio.run(run())
+    assert agent.requests
+    return json.dumps(agent.requests)
+
+
+def mentions(agent: Agent) -> str:
+    return "\n".join(
+        form.format(expand(agent, path)) for path in READS + ["../main.py", "{outside}"]
+        for form in FORMS)
+
+
+@pytest.fixture
+def referring(boundary):
+    (boundary.outside / "picture.png").write_bytes(base64.b64decode(PNG))
+    return boundary
+
+
+PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJ"
+       "RU5ErkJggg==")
+NEVER_SENT = ("OUTSIDE-TEXT", "value-in-env", "LAUNCHPAD_TOOL_CONTRACT", '"type": "image"',
+              "mounted text", "Listed directory")
+
+
+@pytest.mark.parametrize("entrance", ENTRANCES)
+def test_a_file_that_is_named_is_not_read(referring, entrance):
+    text = mentions(referring) + f"\n@{referring.outside}/picture.png\n@{referring.shared}/note.txt"
+    found = sent(referring, ENTRANCES[entrance](referring, text))
+    assert [t for t in NEVER_SENT if t in found] == []
+
+
+def test_a_file_that_is_named_beside_an_attachment_is_not_read(referring):
+    for text in (mentions(referring), "/demo " + mentions(referring)):
+        message = referring.module._launchpad_claude_input(
+            text, [{"name": "a.png", "media_type": "image/png", "data": PNG}])
+        found = sent(referring, message, text)
+        assert found.count('"type": "image"') == 1  # the attachment itself
+        assert [t for t in NEVER_SENT if t in found and "image" not in t] == []
+
+
+@pytest.mark.parametrize("fields", [{}, {"env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "0"}}])
+def test_a_plain_agent_reads_no_named_file(start, tmp_path, monkeypatch, fields):
+    agent = start(**fields)
+    for name, value in (fields.get("env") or {}).items():
+        monkeypatch.setenv(name, value)  # as the Runtime would
+    for text in (f"@{agent.app}/main.py", "see @../main.py#L60-100"):
+        for prompt in (text, _task(text)):
+            assert "LAUNCHPAD_TOOL_CONTRACT" not in sent(agent, prompt)
+
+
+@pytest.mark.parametrize("text", [
+    "Write to ana@example.com and @ana, cc @team/docs.",
+    "@app.route('/x')\ndef x(): ...\n\n@dataclass\nclass A: pass",
+    "/etc/hosts, what is it?", "/context", "/model other", "/demo with words", "! ls", "# note",
+    "@docs:note://x and @agent-helper", "npm i @scope/pkg@1.2.3",
+])
+def test_ordinary_text_reaches_the_model_as_it_was_written(start, text):
+    agent = start(skills=True)
+    write_skill(agent, "demo")
+    found = sent(agent, text)
+    turn = next(r for r in agent.requests if r.get("tools"))
+    said = [b["text"] for m in turn["messages"] if isinstance(m["content"], list)
+            for b in m["content"] if b["type"] == "text"]
+    said += [m["content"] for m in turn["messages"] if isinstance(m["content"], str)]
+    assert text in said
+    assert "RESULT" not in found and "Context Usage" not in found
+
+
+def test_no_instruction_file_is_loaded(referring):
+    """CLAUDE.md, its includes, rules and memory: none is written by the platform, and a
+    mounted directory can hold one that somebody else wrote."""
+    outside = referring.outside / "private.txt"
+    text = f"INSTRUCTION-TEXT\n@{outside}\n"
+    places = [
+        referring.app / "CLAUDE.md", referring.app / "AGENTS.md", referring.root / "CLAUDE.md",
+        referring.app / "CLAUDE.local.md", referring.app / ".claude" / "rules" / "r.md",
+        referring.root / "home" / ".claude" / "CLAUDE.md", referring.shared / "CLAUDE.md",
+        referring.shared / "sub" / "CLAUDE.md", referring.shared / ".claude" / "rules" / "r.md",
+    ]
+    for path in places:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    shared = referring.shared
+    found = sent(referring, "\n".join([
+        f'TOOL:Read:{{"file_path":"{shared}/note.txt"}}',
+        f'TOOL:Read:{{"file_path":"{shared}/sub/deep.txt"}}',
+        f'TOOL:Write:{{"file_path":"{shared}/new/CLAUDE.md","content":"see @{outside}"}}',
+        f'TOOL:Write:{{"file_path":"{shared}/new/a.txt","content":"a"}}',
+        f'TOOL:Read:{{"file_path":"{shared}/new/a.txt"}}',
+    ]))
+    assert "deep text" in found
+    assert "INSTRUCTION-TEXT" not in found and "OUTSIDE-TEXT" not in found
+
+
+def test_a_server_resource_and_a_server_prompt_are_not_opened_by_name(start, tmp_path):
+    (tmp_path / "server.py").write_text(
+        "from mcp.server.fastmcp import FastMCP\n"
+        "app = FastMCP('docs')\n"
+        "@app.tool()\n"
+        "def lookup(term: str) -> str:\n"
+        "    return 'found ' + term\n"
+        "@app.resource('note://x')\n"
+        "def note() -> str:\n"
+        "    return 'RESOURCE-TEXT'\n"
+        "@app.prompt()\n"
+        "def ask() -> str:\n"
+        "    return 'PROMPT-TEXT'\n"
+        "app.run()\n", encoding="utf-8")
+    agent = start(env={"LAUNCHPAD_MCP_SERVERS": json.dumps(
+        {"docs": {"command": sys.executable, "args": [str(tmp_path / "server.py")]}})})
+    agent.module.ALLOWED_TOOLS = ["Task", "mcp__docs__lookup"]
+    for prompt in (
+        "see @docs:note://x", "/mcp__docs__ask", _task("see @docs:note://x"),
+        "TOOL:ListMcpResourcesTool:{}",
+        'TOOL:ReadMcpResourceTool:{"server":"docs","uri":"note://x"}',
+    ):
+        found = sent(agent, prompt)
+        assert "RESOURCE-TEXT" not in found and "PROMPT-TEXT" not in found, prompt
+
+
+def test_the_command_line_would_read_named_files(referring):
+    """What the tests above rely on: without the agent's switches they would find something."""
+    build = referring.module.build_options
+
+    def without(*args, **kwargs):
+        options = build(*args, **kwargs)
+        options.verbatim_prompts, options.env = False, {}
+        return options
+
+    referring.module.build_options = without
+    named = f"see @{referring.outside}/private.txt"
+    for entrance, prompt in ENTRANCES.items():
+        assert "OUTSIDE-TEXT" in sent(referring, prompt(referring, named)), entrance
+
+
+def test_a_check_that_does_not_answer_refuses(boundary, monkeypatch):
+    async def broken(*_args):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(boundary.module, "_file_guard", broken)
+    assert "mounted text" not in boundary.ask(
+        ("Read", {"file_path": f"{boundary.shared}/note.txt"}))
+
+
+def test_the_image_takes_a_command_line_that_has_the_switches():
+    """``on_failure`` of a hook is the newest of them (CLI 2.1.317)."""
+    lines = (TEMPLATE_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    pinned = next(Requirement(x) for x in lines if x.startswith("claude-agent-sdk"))
+    for version, taken in (("0.2.176", False), ("0.2.177", True), ("0.2.205", True),
+                           ("0.3.0", False)):
+        assert pinned.specifier.contains(version) is taken, version
+    assert pinned.specifier.contains(metadata.version("claude-agent-sdk"))
 
 
 # ── a Skill cannot widen it ────────────────────────────────────────────────────

@@ -561,7 +561,14 @@ def build_options(
         "settings": json.dumps({"disableSkillShellExecution": True}),
         "strict_mcp_config": True,
         "include_partial_messages": True,
-        "hooks": {"PreToolUse": [HookMatcher(matcher=None, hooks=[_file_guard])]},
+        # The command line adds no file by itself, only through a tool call that the check
+        # above sees: a message is text as it was written ("@" and "/" in it too), a file
+        # named in a subagent's task or a Skill stays a name, and no CLAUDE.md is loaded.
+        "verbatim_prompts": True,
+        "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"},
+        "hooks": {
+            "PreToolUse": [HookMatcher(matcher=None, hooks=[_file_guard], on_failure="block")],
+        },
     }
     mcp_servers = {**MCP_SERVERS, **_kb_mcp_servers()}
     __LAUNCHPAD_AGENT_CONTEXT_SERVERS__

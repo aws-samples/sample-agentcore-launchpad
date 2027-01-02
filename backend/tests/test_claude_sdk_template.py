@@ -172,7 +172,7 @@ def test_container_requirements_pin_drifting_deps():
     that fails every invoke — the image is built fresh by CodeBuild each time."""
     requirements = Path("app/templates/claude_sdk_agent/requirements.txt").read_text()
     assert "aws-opentelemetry-distro==0.19.*" in requirements
-    assert "claude-agent-sdk==0.2.*" in requirements
+    assert "claude-agent-sdk>=0.2.177,<0.3" in requirements
     assert "bedrock-agentcore==1.30.*" in requirements
     assert "openinference-instrumentation-claude-agent-sdk>=0.1.3,<0.2" in requirements
     assert "boto3>=1.44.17,<2" in requirements  # agent-registry searchType (Delegation)
