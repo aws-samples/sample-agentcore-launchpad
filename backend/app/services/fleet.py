@@ -37,6 +37,7 @@ from app.models.ledger import (
 )
 from app.models.projects import Project, ProjectWorkspace
 from app.services import alerts as alert_service
+from app.services import project_purge
 
 # A bootstrap state that means the environment cannot serve anything yet.
 UNUSABLE_STATES = ("registered", "bootstrapping", "failed")
@@ -44,10 +45,10 @@ STALE_DEPLOY_DAYS = 90
 
 
 def _counts_by_workspace_project(
-    db: Session, model: Any, **filters: Any
+    db: Session, model: Any, *where: Any, **filters: Any
 ) -> dict[tuple[str, str | None], int]:
     """`(workspace, project) → rows`; project None = workspace / platform-level rows."""
-    query = select(model.workspace_id, model.project_id, func.count()).group_by(
+    query = select(model.workspace_id, model.project_id, func.count()).where(*where).group_by(
         model.workspace_id, model.project_id
     )
     for column, value in filters.items():
@@ -96,7 +97,11 @@ def _fleet_overview(db: Session, project: str | None) -> dict[str, Any]:
         "agents_active": _counts_by_workspace_project(db, Agent, status="active"),
         "agents_deploying": _counts_by_workspace_project(db, Agent, status="deploying"),
         "agents_failed": _counts_by_workspace_project(db, Agent, status="failed"),
-        "jobs_failed": _counts_by_workspace_project(db, Job, status="failed"),
+        # a project purge is the hub's, not the work of the workspace its row names; the
+        # inbox lists a failed one until it is retried or called off
+        "jobs_failed": _counts_by_workspace_project(
+            db, Job, Job.type != project_purge.JOB_TYPE, status="failed"
+        ),
         "promotions_pending": _counts_by_workspace_project(db, Promotion, status="pending"),
         "alerts_firing": _counts_by_workspace_project(
             db, AlertRule, state=alert_service.STATE_FIRING

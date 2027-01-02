@@ -423,7 +423,10 @@ def start_purge(db: Session, identity: Any, row: Project, *, now: datetime | Non
                        {"project_id": row.id, "jobs": sorted(busy)}, status_code=409)
     carried = (previous.payload or {}) if previous is not None else {}
     job = Job(
-        type=JOB_TYPE, workspace_id=None, status="queued", project_id=row.id,
+        # hub-global, filed like the journal: the project may span workspaces or be bound
+        # to none, `default` cannot be deleted, and a row with no workspace stops the next
+        # start (db.assert_every_row_has_a_workspace)
+        type=JOB_TYPE, workspace_id=DEFAULT_WORKSPACE_ID, status="queued", project_id=row.id,
         payload={
             "project_id": row.id,
             "stage": STAGES[0],

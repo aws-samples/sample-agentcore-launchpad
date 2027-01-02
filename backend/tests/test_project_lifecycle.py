@@ -5,20 +5,27 @@ injectable agent teardown (no AWS here), deletes the project's ledger rows and l
 a tombstone; the default project cannot be deleted."""
 
 import json
+import os
+import sqlite3
+import subprocess
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
+from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal, engine
 from app.core.project_scope import current_project, project_context
-from app.models.ledger import Agent, ApiKey, AuditEvent, ChatSession, Job
+from app.models.ledger import Agent, ApiKey, AuditEvent, ChatSession, Job, Workspace
 from app.models.platform_settings import PlatformSetting
 from app.models.projects import Project, ProjectMember, ProjectWorkspace
-from app.services import inflight, project_purge
+from app.services import image_repositories, inflight, project_purge
+from app.services import projects as projects_service
 from app.services.audit import record_audit_event
+from app.services.workspace import context_for_workspace
 from tests.conftest import TEST_DEPARTMENT, TEST_PROJECT
 from tests.test_project_scope import (  # noqa: F401
     ADMIN,
@@ -326,7 +333,7 @@ def test_a_running_purge_is_not_started_twice_but_a_stale_one_is_taken_over(worl
     db = SessionLocal()
     try:
         with project_context(None):
-            job = Job(type=project_purge.JOB_TYPE, workspace_id=None, status="running",
+            job = Job(type=project_purge.JOB_TYPE, workspace_id=WS, status="running",
                       project_id="alpha", payload={"project_id": "alpha", "stage": "ledger",
                                                    "agents_done": [world.a1, world.a2]})
             db.add(job)
@@ -368,7 +375,7 @@ def test_a_restart_resumes_a_live_purge(world):
     db = SessionLocal()
     try:
         with project_context(None):
-            db.add(Job(type=project_purge.JOB_TYPE, workspace_id=None, status="running",
+            db.add(Job(type=project_purge.JOB_TYPE, workspace_id=WS, status="running",
                        project_id="alpha", payload={"project_id": "alpha"}))
             db.commit()
         items = [i for i in inflight.collect_inflight(db)
@@ -390,3 +397,262 @@ def test_the_default_teardown_is_the_agent_delete_pipeline(monkeypatch):
     agent = SimpleNamespace(id="a1", workspace_id=WS)
     assert project_purge._default_agent_teardown(None, agent) is True
     assert calls == [("a1", f"ctx:{WS}")]
+
+
+# ── the next start of the backend ─────────────────────────────────────────────
+
+BACKEND = Path(__file__).resolve().parents[1]
+# what uvicorn does with `app.main:app`, short of listening: config, init_db, the resume
+# of interrupted jobs. The agent teardown is the same fake as `world`'s (no AWS).
+_BOOT = """
+import sys
+from pathlib import Path
+
+import app.core.config as config
+
+config.CONFIG_FILE = Path(sys.argv[1])
+config.get_settings.cache_clear()
+from app.services import project_purge
+
+
+def teardown(db, agent):
+    print("TORN", agent.id)
+    agent.status = "deleted"
+    db.commit()
+    return True
+
+
+project_purge.AGENT_TEARDOWN = teardown
+import app.main
+
+for thread in list(project_purge._LIVE.values()):
+    thread.join(60)
+print("BOOTED")
+"""
+
+
+def _ledger_copy(tmp_path) -> Path:
+    """The ledger as a restarted process finds it (a copy: the suite keeps its own)."""
+    path = tmp_path / "restart.db"
+    with sqlite3.connect(engine.url.database) as src, sqlite3.connect(path) as dst:
+        src.backup(dst)
+    return path
+
+
+def _boot(ledger: Path) -> subprocess.CompletedProcess:
+    """Start the backend on `ledger` in a new process that cannot reach AWS."""
+    config = ledger.with_suffix(".yaml")
+    config.write_text("account_id: '111122223333'\nresources:\n  artifacts_bucket: b\n",
+                      encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
+    env |= {"LAUNCHPAD_DATABASE_URL": f"sqlite:///{ledger}", "PYTHONPATH": str(BACKEND),
+            "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+            "AWS_EC2_METADATA_DISABLED": "true", "AWS_ENDPOINT_URL": "http://127.0.0.1:9",
+            "AWS_CONFIG_FILE": os.devnull, "AWS_SHARED_CREDENTIALS_FILE": os.devnull}
+    return subprocess.run([sys.executable, "-c", _BOOT, str(config)], cwd=ledger.parent,
+                          env=env, capture_output=True, text=True, timeout=180, check=False)
+
+
+def _sql(ledger: Path, statement: str, *args) -> list[tuple]:
+    with sqlite3.connect(ledger) as conn:
+        return conn.execute(statement, args).fetchall()
+
+
+def _purge_rows(ledger: Path) -> list[tuple]:
+    return _sql(ledger, "SELECT * FROM jobs WHERE type = ? ORDER BY id", project_purge.JOB_TYPE)
+
+
+class _BackendStopped(BaseException):
+    """The process dying mid-job: nothing after it runs, not even the failure path."""
+
+
+def _purge_until(world, monkeypatch, outcome: str) -> str:
+    """The real purge flow up to `outcome`; the job's id."""
+    _request(world)
+    _expire_cooling_off()
+    if outcome == "failed":
+        world.fail.add(world.a2)
+    elif outcome == "running":
+        teardown = project_purge.AGENT_TEARDOWN
+
+        def dies_on_the_second(db, agent):
+            if agent.id == world.a2:
+                raise _BackendStopped
+            return teardown(db, agent)
+
+        def spawn(job_id):
+            try:
+                project_purge.run_purge(job_id)
+            except _BackendStopped:
+                pass
+
+        monkeypatch.setattr(project_purge, "AGENT_TEARDOWN", dies_on_the_second)
+        monkeypatch.setattr(project_purge, "_spawn", spawn)
+    res = world.admin.post("/api/projects/alpha/purge")
+    assert res.status_code == 202, res.text
+    job_id = res.json()["job_id"]
+    assert _row(Job, job_id).status == outcome
+    return job_id
+
+
+@pytest.mark.parametrize("written_by", ["this build", "an older build"])
+@pytest.mark.parametrize("outcome", ["succeeded", "failed", "running"])
+def test_the_backend_starts_again_after_a_purge(world, tmp_path, monkeypatch, outcome,
+                                                written_by):
+    job_id = _purge_until(world, monkeypatch, outcome)
+    # as written, before any start repairs it: an older version may be what starts next
+    assert _row(Job, job_id).workspace_id == WS
+    ledger = _ledger_copy(tmp_path)
+    if written_by == "an older build":  # it filed the job under no workspace
+        _sql(ledger, "UPDATE jobs SET workspace_id = NULL WHERE id = ?", job_id)
+    first = _boot(ledger)
+    assert first.returncode == 0 and "BOOTED" in first.stdout, first.stderr[-2000:]
+    # a purge the stop interrupted goes on from its checkpoint; a finished one stays as it is
+    resumed = outcome == "running"
+    assert ("TORN" in first.stdout) is resumed and world.a1 not in first.stdout
+    assert _sql(ledger, "SELECT workspace_id, project_id, status FROM jobs WHERE id = ?",
+                job_id) == [(WS, "alpha", "succeeded" if resumed else outcome)]
+    assert _sql(ledger, "SELECT status FROM projects WHERE id = 'alpha'") == [
+        ("archived" if outcome == "failed" else "deleted",)]
+    # starting once more changes nothing
+    settled = _purge_rows(ledger)
+    again = _boot(ledger)
+    assert again.returncode == 0, again.stderr[-2000:]
+    assert _purge_rows(ledger) == settled
+
+
+@pytest.mark.parametrize("table, statement", [
+    ("jobs", "UPDATE jobs SET workspace_id = NULL WHERE type = 'deploy_agent'"),
+    ("agents", "UPDATE agents SET workspace_id = NULL WHERE project_id <> 'alpha'"),
+])
+def test_any_other_row_with_no_workspace_still_stops_the_start(world, tmp_path, monkeypatch,
+                                                               table, statement):
+    job_id = _purge_until(world, monkeypatch, "failed")
+    ledger = _ledger_copy(tmp_path)
+    _sql(ledger, "UPDATE jobs SET workspace_id = NULL WHERE id = ?", job_id)
+    _sql(ledger, statement)
+    res = _boot(ledger)
+    assert res.returncode != 0
+    assert f"ledger rows with no workspace_id: {table}=1." in res.stderr, res.stderr[-2000:]
+
+
+def test_a_purge_job_is_read_on_the_lifecycle_view_only(world, monkeypatch):
+    """It is the hub's: filing it under `default` does not open it to the project's
+    members there, who may read the project again once a purge failed."""
+    job_id = _purge_until(world, monkeypatch, "failed")
+    headers = {"X-Workspace": WS, "X-Project": "alpha"}
+    dev = _login(world.app, "dev")
+    assert dev.get(f"/api/agents/{world.a2}", headers=headers).status_code == 200
+    for client in (dev, world.admin):
+        res = client.get(f"/api/jobs/{job_id}", headers=headers)
+        assert res.status_code == 404 and res.json()["code"] == "job.not_found"
+    view = world.admin.get("/api/projects/alpha/lifecycle").json()
+    assert view["purge_job"]["id"] == job_id and view["purge_job"]["status"] == "failed"
+
+
+# ── a purge is not the work of the workspace its job is filed under ───────────
+
+SPOKE = "spoke-ws"
+
+
+@pytest.fixture
+def two_projects(world):
+    """alpha, bound to `default`, and delta, bound to another workspace only: both with
+    agents, both asked to be deleted and past the cooling-off."""
+    db = SessionLocal()
+    try:
+        db.add(Workspace(id=SPOKE, name="Spoke", account_id="444455556677", region="eu-west-1",
+                         bootstrap_status="ready", resources={}))
+        db.commit()
+    finally:
+        db.close()
+    res = world.admin.post("/api/projects", json={"id": "delta", "name": "Delta",
+                                                  "workspaces": [SPOKE],
+                                                  "department_id": TEST_DEPARTMENT})
+    assert res.status_code == 201, res.text
+    world.d1 = _agent("delta-one", "delta")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE agents SET workspace_id = :ws WHERE id = :id"),
+                     {"ws": SPOKE, "id": world.d1})
+    for project in ("alpha", "delta"):
+        assert world.admin.post(f"/api/projects/{project}/archive").status_code == 200
+        res = world.admin.post(f"/api/projects/{project}/delete-request")
+        assert res.status_code == 200, res.text
+        _expire_cooling_off(project)
+    return world
+
+
+def _purge(world, project: str) -> Job:
+    res = world.admin.post(f"/api/projects/{project}/purge")
+    assert res.status_code == 202, res.text
+    return _row(Job, res.json()["job_id"])
+
+
+def _fleet(world, project: str | None = None) -> tuple[dict[str, int], int]:
+    res = world.admin.get("/api/fleet", params={"project": project} if project else None)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    return ({r["id"]: r["jobs_failed"] for r in body["workspaces"]},
+            body["totals"]["needs_attention"])
+
+
+def test_the_fleet_counts_a_failed_purge_for_no_workspace(two_projects):
+    world = two_projects
+    world.fail.update({world.a1, world.d1})
+    assert [_purge(world, p).status for p in ("alpha", "delta")] == ["failed", "failed"]
+    nothing = ({WS: 0, SPOKE: 0}, 0)
+    assert _fleet(world) == nothing
+    assert _fleet(world, "alpha") == ({WS: 0}, 0) and _fleet(world, "delta") == ({SPOKE: 0}, 0)
+    # the inbox is where it is handled
+    (item,) = [i for i in world.admin.get("/api/inbox").json()["items"]
+               if i["key"] == "jobs_failed"]
+    assert {e["name"] for e in item["entries"]} == {"Alpha", "Delta"}
+    # retried and done: the failed attempts stay in the ledger and count nowhere either
+    assert [_purge(world, p).status for p in ("alpha", "delta")] == ["succeeded", "succeeded"]
+    assert _fleet(world) == nothing
+    # a failure of the workspace's own still counts
+    db = SessionLocal()
+    try:
+        db.add(Job(workspace_id=WS, project_id=TEST_PROJECT, type="deploy_agent",
+                   status="failed", payload={}))
+        db.commit()
+    finally:
+        db.close()
+    assert _fleet(world) == ({WS: 1, SPOKE: 0}, 1)
+
+
+def test_a_purge_job_is_not_a_row_the_project_holds_in_the_workspace(two_projects):
+    """What an unbind counts as standing in its way."""
+    world = two_projects
+    world.fail.update({world.a1, world.d1})
+    for project in ("alpha", "delta"):
+        assert _purge(world, project).status == "failed"
+    db = SessionLocal()
+    try:
+        assert projects_service.rows_in_workspace(db, "alpha", WS)["jobs"] == 1  # its deploy
+        # only its journal, which the deletion request already filed there
+        assert set(projects_service.rows_in_workspace(db, "delta", WS)) == {"audit_events"}
+    finally:
+        db.close()
+
+
+def test_a_running_purge_holds_up_the_image_repositories_of_its_own_workspaces(
+        two_projects, monkeypatch):
+    world = two_projects
+    seen = {}
+
+    def in_the_way(workspace_id: str) -> bool:
+        return any("jobs are queued or running" in b for b in image_repositories.blockers(
+            context_for_workspace(workspace_id)))
+
+    teardown = project_purge.AGENT_TEARDOWN
+
+    def looks_around(db, agent):
+        seen[agent.project_id] = {ws: in_the_way(ws) for ws in (WS, SPOKE)}
+        return teardown(db, agent)
+
+    monkeypatch.setattr(project_purge, "AGENT_TEARDOWN", looks_around)
+    for project in ("alpha", "delta"):
+        assert _purge(world, project).status == "succeeded"
+    assert seen == {"alpha": {WS: True, SPOKE: False}, "delta": {WS: False, SPOKE: True}}
+    assert not in_the_way(WS) and not in_the_way(SPOKE)

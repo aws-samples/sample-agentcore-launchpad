@@ -6074,7 +6074,8 @@ preset exists; `POST` (ADMIN) provisions it, since that creates a real Bedrock r
 
 **Fleet (T37).** `GET /api/fleet` (ADMIN, hub-global — the one read that deliberately spans
 environments) puts every workspace in one table: agents active/deploying/failed, failed
-jobs, pending releases, firing alerts. It is a **ledger read on purpose**: fanning Logs
+jobs (a project purge belongs to no workspace and is not counted; the inbox lists it),
+pending releases, firing alerts. It is a **ledger read on purpose**: fanning Logs
 Insights across every account would be slow, billed per scan, and would blank the whole page
 when one spoke's role lapsed. The per-workspace telemetry stays one click away on that
 workspace's own pages. A workspace whose bootstrap is `registered`, `bootstrapping` or

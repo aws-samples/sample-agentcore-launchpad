@@ -267,6 +267,7 @@ def init_db(bind=None) -> None:
 
     seed_legacy_catalog(bind)
     _adopt_unscoped_account_audit_rows(bind)
+    _adopt_unscoped_project_purges(bind)
     assert_every_row_has_a_workspace(bind)
     _seed_default_projects(bind)
     flatten_project_groups(bind)
@@ -313,6 +314,32 @@ def _adopt_unscoped_account_audit_rows(bind) -> None:
         conn.execute(
             statement, {"ws": DEFAULT_WORKSPACE_ID, "actions": list(ACCOUNT_AUDIT_ACTIONS)}
         )
+
+
+def _adopt_unscoped_project_purges(bind) -> None:
+    """Give the project purge jobs of earlier builds the hub's workspace.
+
+    `services/project_purge.py` wrote them with a NULL workspace (the job is hub-global),
+    so a backend that had purged a project never started again. Every status: a finished
+    or failed row stops the start as much as an interrupted one. As narrow as the repair
+    above — only this job type — and a no-op once the rows are filed. The ledger is fixed
+    in place, so the older build starts on it too after a rollback."""
+    import logging
+
+    from sqlalchemy import inspect, text
+
+    if "jobs" not in inspect(bind).get_table_names():
+        return
+    with bind.begin() as conn:
+        filed = conn.execute(
+            text("UPDATE jobs SET workspace_id = :ws "
+                 "WHERE workspace_id IS NULL AND type = 'project_purge'"),
+            {"ws": DEFAULT_WORKSPACE_ID},
+        ).rowcount
+    if filed:
+        logging.getLogger(__name__).warning(
+            "filed %d project purge job(s) with no workspace under '%s'",
+            filed, DEFAULT_WORKSPACE_ID)
 
 
 def schema_drift(bind) -> dict[str, list[str]]:
