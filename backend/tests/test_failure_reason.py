@@ -286,28 +286,35 @@ CUT = {
 }
 
 
+def _words(kind):
+    """What must not be left of it, the later words of a value with spaces too."""
+    return {"quoted": ["correct", "horse", "battery", "staple"],
+            "escaped": ["fake", "value", "of it"],
+            "header": ["fake", "header value"]}.get(kind) or [CUT[kind][1][:6]]
+
+
 @pytest.mark.parametrize("kind", CUT)
 @pytest.mark.parametrize("limit", [200, failure_reason._SCAN_CHARS])
 def test_no_part_of_a_credential_is_left_where_an_error_is_cut(kind, limit):
     """Wherever the cut falls in it, also where only the first part of a long text is read."""
-    secret, part = CUT[kind]
+    secret = CUT[kind][0]
     for offset in range(len(secret) + 2):
         error = f"{'x ' * ((limit - offset) // 2)}{secret} and on {'y ' * limit}"
         kept = failure_reason.kept_reason(error, limit)
         assert len(kept) <= limit and kept.startswith("x x")
-        assert part not in kept, (offset, kept[-60:])
-        assert part[:6] not in kept, (offset, kept[-60:])
+        assert not [w for w in _words(kind) if w in kept], (offset, kept[-60:])
 
 
 @pytest.mark.parametrize("kind", CUT)
 def test_what_is_masked_does_not_pull_half_a_credential_into_view(kind):
     """A long value gets shorter when it is masked, and the end of the scanned part moves up."""
-    secret, part = CUT[kind]
+    secret = CUT[kind][0]
     scan = failure_reason._SCAN_CHARS
     for offset in range(len(secret) + 2):
         head = f"token={'z' * (scan - offset - 7)} "
-        assert part[:6] not in failure_reason.kept_reason(f"{head}{secret} {'y ' * 99}", 500)
-        assert part[:6] not in (short_reason(f"{head}{secret} {'y ' * 99}") or "")
+        for shown in (failure_reason.kept_reason(f"{head}{secret} {'y ' * 99}", 500),
+                      short_reason(f"{head}{secret} {'y ' * 99}") or ""):
+            assert not [w for w in _words(kind) if w in shown], (offset, shown)
 
 
 def test_a_kept_error_is_cut_at_a_word():

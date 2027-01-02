@@ -923,13 +923,126 @@ def test_why_a_session_was_not_evaluated(world):
                 assert not [v for v in SECRETS if v in text], (who, text)
 
 
-@pytest.mark.parametrize("code", ["InternalServerException", "ValidationException", None])
+def _whole_run_fails(monkeypatch, said):
+    """``a-run`` as the real replay leaves it when its agent fails every scenario."""
+    from app.evaluation import service, simulation
+    from tests.conftest import ws_ctx
+
+    monkeypatch.setattr(service, "data_client", lambda ws: None)
+    monkeypatch.setattr(simulation, "is_simulated", lambda scenario: True)
+    monkeypatch.setattr(simulation, "run_simulated_scenario", _fails(RuntimeError(said)))
+    service.execute_run(
+        "a-run", workspace=ws_ctx(), agent_arn="arn:x", method="harness", service_name="s",
+        log_group="/g", evaluators=["Builtin.Correctness"], mode="evaluators", wait_seconds=0,
+        items=[{"scenario_id": n, "turns": [{"input": n}]} for n in ("p1", "p2")])
+
+
+READERS = (("viewer", False), ("biz", False), ("ops", False), ("dev", True), ("admin", True))
+
+
+def test_a_run_whose_every_scenario_failed(world, monkeypatch):
+    """Its error is the first scenario's, word for word: also the value of a variable that no
+    pattern knows, which only the agent's settings tell."""
+    _whole_run_fails(monkeypatch, f"{ARN} {NEEDED} with {ENV['API_TOKEN']} in "
+                                  f"{ENV['REGION_HINT']} {SHAPED}")
+    with SessionLocal() as db:
+        assert ENV["API_TOKEN"] in db.get(EvalRun, "a-run").error  # it is hidden when it is read
+    for who, whole in READERS:
+        person = getattr(world, who)
+        card = [r for r in _get(person, "/api/eval/scorecard").json()["runs"]
+                if r["id"] == "a-run"]
+        runs = [_get(person, "/api/eval/runs/a-run").json(),
+                _get(person, "/api/eval/runs").json()["runs"][0], *card,
+                *_get(person, "/api/eval/runs/compare-pair?a=a-run&b=a-run").json()[
+                    "runs"].values()]
+        assert len(runs) == 5
+        for run in runs:
+            text = run["error"]
+            assert text.startswith("RuntimeError: all 2 " if whole else "all 2 "), (who, text)
+            assert NEEDED in text and (ARN in text) is whole, (who, text)
+            assert not [v for v in (ENV["API_TOKEN"], SHAPED) if v in text], (who, text)
+            assert (ENV["REGION_HINT"] in text) is whole, (who, text)
+
+
+def test_a_short_run_error_still_says_how_many_sessions_failed(world):
+    """The console reads from it how much of an older run was scored."""
+    counted = "3 of 10 sessions failed during batch evaluation."
+    stored = {
+        counted: counted.rstrip("."),
+        f"{ARN} {NEEDED}. {counted}": None,
+        f"{{'code': 'x', 'message': '{counted}'}}": None,
+    }
+    for error, exact in stored.items():
+        with SessionLocal() as db:
+            run = db.get(EvalRun, "a-run")
+            run.status, run.error = "completed", error
+            db.commit()
+        text = _get(world.viewer, "/api/eval/runs/a-run").json()["error"]
+        assert "3 of 10 sessions failed" in text and "111122223333" not in text, text
+        assert exact is None or text == exact
+        assert _get(world.dev, "/api/eval/runs/a-run").json()["error"] == error
+
+
+def test_a_judges_own_error_follows_the_same_rule(world, monkeypatch):
+    from app.evaluation import service
+
+    said = f"{ARN} {NEEDED} {ENV['API_TOKEN']} {SHAPED}"
+    monkeypatch.setattr(service, "run_results", lambda run, *, workspace: {
+        "available": True, "sessions": [{"session_id": "s1", "results": [
+            {"evaluator_id": "e", "error_type": "E", "error_message": said},
+            {"evaluator_id": "f", "score": 1.0, "error_message": None}]}]})
+    with SessionLocal() as db:
+        run = db.get(EvalRun, "a-run")
+        run.session_ids, run.dataset_id = ["s1"], "d1"
+        run.scenario_map = {"s1": {"scenario_id": "p1", "input": "x"}}
+        db.commit()
+    for who, whole in READERS:
+        person = getattr(world, who)
+        compared = _get(person, "/api/eval/runs/compare-pair?a=a-run&b=a-run").json()
+        for records in (_get(person, "/api/eval/runs/a-run/results").json()["sessions"][0][
+                            "results"], compared["cases"][0]["a"]["results"]):
+            failed, scored = records
+            assert scored == {"evaluator_id": "f", "score": 1.0, "error_message": None}
+            text = failed["error_message"]
+            assert NEEDED in text and (ARN in text) is whole, (who, text)
+            assert not [v for v in (ENV["API_TOKEN"], SHAPED) if v in text], (who, text)
+
+
+def test_why_a_continuous_report_failed(world, monkeypatch):
+    from app.evaluation import online
+
+    said = f"{ARN} {NEEDED} {ENV['API_TOKEN']} {SHAPED}"
+    arn = "arn:aws:bedrock-agentcore:us-west-2:1:online-evaluation-config/oe-1"
+    monkeypatch.setattr(online, "get_config", lambda *a, **kw: {
+        "arn": arn, "agent_id": "a1", "mode": "insights", "insights": []})
+    monkeypatch.setattr(online, "data_client", lambda ctx: None)
+    monkeypatch.setattr(online, "_source_info", lambda data, batch: (arn, {}))
+    batches = [{"batchEvaluationId": "b1", "status": "FAILED", "errorDetails": [said]}]
+    monkeypatch.setattr(online.ac, "list_batch_evaluations", lambda data, limit: batches)
+    monkeypatch.setattr(online.ac, "get_batch_evaluation", lambda data, batch_id: batches[0])
+    monkeypatch.setattr(online.ac, "report_source_arn", lambda batch: arn)
+    with SessionLocal() as db:
+        run = db.get(EvalRun, "a-run")
+        run.dataset_name, run.error = "online:oe-1", said
+        db.commit()
+    for who, whole in READERS:
+        person = getattr(world, who)
+        rows = _get(person, "/api/eval/online/oe-1/reports").json()["reports"]
+        detail = _get(person, "/api/eval/online/oe-1/reports/b1").json()
+        assert {row["origin"] for row in rows} == {"console", "aws_scheduled"}
+        for text in (*(row["error"] for row in rows), *detail["error_details"]):
+            assert NEEDED in text and (ARN in text) is whole, (who, text)
+            assert not [v for v in (ENV["API_TOKEN"], SHAPED) if v in text], (who, text)
+
+
+@pytest.mark.parametrize("code", ["InternalServerException", "ValidationException", "mount", None])
 def test_a_demo_turn_that_fails_is_told_like_any_other(world, monkeypatch, code):
     import app.routers.registry as registry_router
 
     said = f"{ARN} {NEEDED} {ENV['API_TOKEN']} {SHAPED} {AWS}"
-    error = ClientError({"Error": {"Code": code, "Message": said}}, "InvokeHarness") \
-        if code else RuntimeError(said)
+    error = RuntimeError(f"S3 mount failed: {said}" if code == "mount" else said) \
+        if code in ("mount", None) else \
+        ClientError({"Error": {"Code": code, "Message": said}}, "InvokeHarness")
     monkeypatch.setattr(registry_router, "invoke_agent_text", _fails(error))
     with SessionLocal() as db:
         agent = db.get(Agent, "a1")
@@ -943,6 +1056,9 @@ def test_a_demo_turn_that_fails_is_told_like_any_other(world, monkeypatch, code)
         assert answer.status_code == 200 and NEEDED in answer.text, answer.text
         assert ("role/deployer" in answer.text) is whole, answer.text
         assert not [v for v in SECRETS if v in answer.text], answer.text
+        if code == "mount":
+            assert '"code": "agent.mount_failed"' in answer.text
+            assert "could not mount its storage" in answer.text
 
 
 # ── what the review found ────────────────────────────────────────────────────

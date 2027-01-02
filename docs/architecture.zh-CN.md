@@ -1814,8 +1814,10 @@ MCP 或 REST 工具的 URL 可以带用户名和密码（`https://user:password@
   `release.sign` 的人能看到 `live` 端点没有切换的完整原因，其他人只看到一句话。
 - **对话**：对话、架构助手和 Agent IDE 的报错不是部署失败，能看到这次对话的人都能看到全文，但不含凭证，也不含自己看不到的值。
   流式输出、断线重连、保存的记录和同步调用都一样。
-- **评估、A2A 演示和架构助手的资源目录**按上表处理：评估里某个场景或会话失败的原因（`scenario_failures`、`session_failures`）、
-  演示对话失败的原因，以及工作区资源读取失败的原因（`catalog.warnings`），不能部署的人只看到一句话。架构助手的模型读到的也是这一句话，
+- **评估、A2A 演示和架构助手的资源目录**按上表处理：评估运行及其场景、会话失败的原因（`error`、`scenario_failures`、
+  `session_failures`、评估器的 `error_message`，以及持续评估报告的 `error` 和 `error_details`；见 `evaluation/failures.py`）、
+  演示对话失败的原因，以及工作区资源读取失败的原因（`catalog.warnings`），不能部署的人只看到一句话。
+  评估运行的这句话会保留“N of M sessions failed”，页面要用它判断。架构助手的模型读到的也是这一句话，
   因为谁问它都会复述。
 - **先遮盖，再截断**：密钥只剩一半就认不出来了，所以凡是要截短后保存或返回的报错，都经过 `failure_reason.kept_reason`：
   最多读取前 4,000 个字符，遮盖后在单词处截断。`tests/test_reason_cut_guard.py` 会检查源代码，出现其他截断方式就失败；

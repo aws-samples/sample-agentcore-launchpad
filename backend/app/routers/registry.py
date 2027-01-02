@@ -266,8 +266,15 @@ def _a2a_demo_error(exc: BaseException, session_id: str, shown: Shown) -> dict[s
         exc = upstream
     if isinstance(exc, AppError):
         said = shown.told(envelope(exc.code, exc.message, exc.detail))
-        if isinstance(detail := said.get("detail"), dict) and detail.get("upstream_message"):
-            detail["upstream_message"] = shown.failure(detail["upstream_message"])
+        detail = said.get("detail")
+        if upstream is not None and isinstance(detail, dict):
+            for key in ("upstream_message", "reason"):  # AWS's words; the message may quote them
+                if isinstance(raw := detail.get(key), str) and raw:
+                    detail[key] = shown.failure(raw) or ""
+                    if raw in said["message"]:
+                        said["message"] = said["message"].replace(raw, detail[key])
+                    elif key == "reason":
+                        said["message"] = shown.failure(said["message"])
         return said
     mapped = mapped_aws_error(exc)
     if mapped is not None and isinstance(exc, ClientError):

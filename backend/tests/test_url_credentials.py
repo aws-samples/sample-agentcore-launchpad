@@ -953,17 +953,19 @@ def test_a_failed_canary_or_experiment_action_is_stored_without_it(client, monke
         assert "mcpuser" not in error and PW[:4] not in error
 
 
-def test_a_failed_smoke_test_is_reported_without_it(monkeypatch):
+# one with a "/" in its password is found only by who knows the address
+@pytest.mark.parametrize("url", [URL, URL.replace(PW, f"p/{PW}")])
+def test_a_failed_smoke_test_is_reported_without_it(monkeypatch, url):
     from app.services import promotion_exec
 
     logged = []
     run = types.SimpleNamespace(
-        promotion_id="p", target=None, project_id=None, known=[],
+        promotion_id="p", target=None, project_id=None, known=[url],
         log=lambda text, **_: logged.append(text))
     monkeypatch.setattr(promotion_exec, "_execution", lambda _: {"target_agent_id": "a"})
     monkeypatch.setattr(promotion_exec, "_patch_execution", lambda *a, **kw: None)
     monkeypatch.setattr(promotion_exec, "_sleep", lambda _: None)
-    texts = [f"Value '{URL}' failed", f"{'x' * 120} '{URL}' failed"]  # 160 characters are kept
+    texts = [f"Value '{url}' failed", f"{'x' * 120} '{url}' failed"]  # 160 characters are kept
     monkeypatch.setattr(promotion_exec, "_smoke_prompts", lambda _: texts)
     for transient in (False, True):
         monkeypatch.setattr(

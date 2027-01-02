@@ -26,10 +26,17 @@ from app.core.errors import (
     mapped_aws_error,
     public_aws_message,
 )
-from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context
 from app.evaluation import agentcore_eval as ac
 from app.evaluation import recommendations, run_cost, scorecard, service
+from app.evaluation.failures import (
+    Failures,
+    failures_for,
+    nobody,
+    run_error,
+    scenarios_and_sessions,
+    shown_results,
+)
 from app.evaluation.findings import batch_findings
 from app.evaluation.models import EvalDataset, EvalRecommendation, EvalRun
 from app.evaluation.online_evaluators import require_visible_evaluators
@@ -57,7 +64,7 @@ from app.services import (
 from app.services.agentcore.client import control_client
 from app.services.aws_clients import is_assume_role_failure
 from app.services.creators import Creator
-from app.services.spec_view import Reader, Shown, require_reader
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.services.withheld import Withheld
 
@@ -1592,41 +1599,15 @@ class RunCreate(BaseModel):
     confirm_storage: bool = False
 
 
-def _failures_for(db: Session, reader: Reader) -> Callable[[EvalRun], Shown]:
-    """How much of why a run's sessions failed the caller reads: what an agent answered is
-    its failure, so it is the agent's rule (``services/spec_view``)."""
-    agents: dict[str | None, Shown] = {}
-
-    def of(run: EvalRun) -> Shown:
-        if run.agent_id not in agents:
-            agents[run.agent_id] = reader.of(
-                db.get(Agent, run.agent_id) if run.agent_id else None)
-        return agents[run.agent_id]
-    return of
-
-
-def _shown_failures(run: EvalRun, shown: Shown) -> dict[str, Any]:
-    scenarios, sessions = run.scenario_failures or [], run.session_failures
-    if sessions and sessions.get("sessions"):
-        sessions = {**sessions, "sessions": [
-            {**s, "message": shown.failure(s.get("message")) or ""} for s in sessions["sessions"]]}
-    return {
-        # dataset scenarios the agent failed after every retry
-        "scenario_failures": [{**f, "error": shown.failure(f.get("error")) or ""}
-                              for f in scenarios],
-        # sessions a partially failed batch skipped, and why (null when none / older row)
-        "session_failures": sessions,
-    }
-
-
 def _run_out(
     run: EvalRun, *, snapshot: dict[str, Any] | None = None,
-    failures: Callable[[EvalRun], Shown] = lambda run: Reader.NOBODY.of(None),
+    failures: Failures = nobody,
 ) -> dict[str, Any]:
     """A run's payload. ``snapshot`` is the agent version it evaluated
     (``scorecard.resolve_snapshots``: ``{seq, source: stamped|inferred|observed}``, or
     null without an agent or a deployed snapshot) — resolved by the caller, a page at
-    a time. ``failures``: ``_failures_for`` the caller."""
+    a time. ``failures``: ``failures_for`` the caller."""
+    shown = failures(run.agent_id)
     return {
         "id": run.id,
         "agent_id": run.agent_id,
@@ -1649,9 +1630,8 @@ def _run_out(
         "insights": run.insights,
         # dataset scenarios that ended on the agent's budget and are scored as they are
         "budget_stops": run.budget_stops or [],
-        **(_shown_failures(run, failures(run)) if run.scenario_failures or run.session_failures
-           else {"scenario_failures": [], "session_failures": None}),
-        "error": whole_reason(run.error),
+        **scenarios_and_sessions(run, shown),
+        "error": run_error(run.error, shown),
         # additive: an operator stop is pending on this run (in-memory flag;
         # the row turns `stopped` once the poller/worker observes it)
         "stop_requested": service.stop_requested(run.id),
@@ -1667,7 +1647,7 @@ def _run_out(
 def _run_one(db: Session, run: EvalRun, reader: Reader) -> dict[str, Any]:
     """One run's payload, its version resolved on its own (the by-id routes)."""
     return _run_out(run, snapshot=scorecard.resolve_snapshot(db, run),
-                    failures=_failures_for(db, reader))
+                    failures=failures_for(db, reader))
 
 
 @router.get("/runs")
@@ -1717,7 +1697,7 @@ def list_runs(
         query.order_by(EvalRun.created_at.desc()).offset(offset).limit(limit).all()
     )
     snaps = scorecard.resolve_snapshots(db, rows)
-    failures = _failures_for(db, reader)
+    failures = failures_for(db, reader)
     return {
         "runs": [_run_out(r, snapshot=snaps.get(r.id), failures=failures) for r in rows],
         "total": total,
@@ -1732,6 +1712,7 @@ def get_scorecard(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Agent scorecards, ledger-only (no AWS call): the workspace's scored runs the
     viewer may see — insights runs excluded, runs of a hidden agent dropped — each
@@ -1756,6 +1737,7 @@ def get_scorecard(
     return scorecard.scorecard_out(
         db, ws.id, list(reversed(rows[:cap])),
         agent_id=agent_id, viewer=viewer, truncated=len(rows) > cap,
+        failures=failures_for(db, reader),
     )
 
 
@@ -1787,10 +1769,12 @@ def _replayed_items(
     return None
 
 
-def _side_results(run: EvalRun, ws: WorkspaceScope) -> tuple[dict[str, Any], dict[str, list]]:
+def _side_results(
+    run: EvalRun, ws: WorkspaceScope, failures: Failures,
+) -> tuple[dict[str, Any], dict[str, list]]:
     """(``{available, reason?, detail?, truncated?}``, ``session_id → judge records``) of
     one run; ``truncated`` = the stream held more records than one read returns."""
-    read = service.run_results(run, workspace=ws.context)
+    read = shown_results(service.run_results(run, workspace=ws.context), failures(run.agent_id))
     status = {"available": bool(read.get("available"))}
     for key in ("reason", "detail", "truncated"):
         if read.get(key):
@@ -1826,6 +1810,7 @@ def compare_runs(
                 {"run_id": run.id, "mode": run.mode, "status": run.status},
                 status_code=422,
             )
+    failures = failures_for(db, reader)
     labels = scorecard.dataset_labels(db, [run_a, run_b], workspace_id=ws.id, viewer=viewer)
     snaps = scorecard.resolve_snapshots(db, [run_a, run_b])
     aligned = scorecard.align(run_a, run_b,
@@ -1833,8 +1818,8 @@ def compare_runs(
     cases: list[dict[str, Any]] = []
     results = None
     if aligned["alignment"] != scorecard.ALIGN_NONE:
-        status_a, by_a = _side_results(run_a, ws)
-        status_b, by_b = _side_results(run_b, ws)
+        status_a, by_a = _side_results(run_a, ws, failures)
+        status_b, by_b = _side_results(run_b, ws, failures)
         results = {"a": status_a, "b": status_b}
         cases = scorecard.build_cases(run_a, run_b, aligned["maps"], {"a": by_a, "b": by_b})
     config = scorecard.config_change(db, run_a, run_b, snaps.get(run_a.id), snaps.get(run_b.id))
@@ -1844,8 +1829,7 @@ def compare_runs(
         config = None
     return {
         "runs": {
-            side: {**_run_out(run, snapshot=snaps.get(run.id),
-                              failures=_failures_for(db, reader)),
+            side: {**_run_out(run, snapshot=snaps.get(run.id), failures=failures),
                    "benchmark": scorecard.benchmark_of(run, labels)}
             for side, run in (("a", run_a), ("b", run_b))
         },
@@ -1874,12 +1858,14 @@ def get_run_results(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Per-session scores + judge explanations of a terminal evaluators run,
     read on demand from the batch's results log stream (never persisted).
     ``available=false`` + ``reason`` when there is nothing to read."""
     run = _run_in(db, ws, run_id, viewer=viewer)
-    return service.run_results(run, workspace=ws.context)
+    return shown_results(service.run_results(run, workspace=ws.context),
+                         failures_for(db, reader)(run.agent_id))
 
 
 @router.get("/runs/{run_id}/findings")
