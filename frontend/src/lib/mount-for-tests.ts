@@ -2,9 +2,13 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
 
+/** Where elements are, for a test about places: set `rect`. */
+export const layout: { rect: (node: { contains(other: unknown): boolean }) => Partial<DOMRect> } = { rect: () => ({}) };
+
 /**
  * Mounts a tree for real, effects included, without a DOM library: stand-ins for the few
- * node calls React makes. Enough to read the page's text; there are no events or layout.
+ * node calls React makes. Enough to read the page's text. There are no events or layout, but
+ * a test can call an element's own handlers (`props`), and give elements a place (`rect`).
  */
 class Node {
   childNodes: Node[] = [];
@@ -22,8 +26,19 @@ class Node {
     this.childNodes.splice(this.childNodes.indexOf(before), 0, node);
   }
   removeChild(node: Node) { this.childNodes = this.childNodes.filter((n) => n !== node); }
-  setAttribute() {}
-  removeAttribute() {}
+  private attributes: Record<string, string> = {};
+  setAttribute(name: string, value: unknown) { this.attributes[name] = String(value); }
+  removeAttribute(name: string) { delete this.attributes[name]; }
+  /** Only `[attribute="value"]`. */
+  querySelectorAll(selector: string): Node[] {
+    const [, name, value] = /^\[([\w-]+)="(.*)"\]$/.exec(selector) ?? [];
+    return this.childNodes.flatMap((n) => [...(name && n.attributes[name] === value ? [n] : []), ...n.querySelectorAll(selector)]);
+  }
+  querySelector(selector: string) { return this.querySelectorAll(selector)[0] ?? null; }
+  contains(node: unknown): boolean { return node === this || this.childNodes.some((n) => n.contains(node)); }
+  focus() { (this.ownerDocument as { activeElement: unknown }).activeElement = this; }
+  offsetHeight = 0;
+  getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, ...layout.rect(this) }; }
   addEventListener() {}
   removeEventListener() {}
 }
@@ -47,5 +62,14 @@ export function mount() {
     render: (tree: ReactNode) => act(async () => root.render(tree)),
     unmount: () => act(async () => root.unmount()),
     text: () => at.textContent,
+    /** the element with this data-testid, or all with this attribute; null / [] without */
+    find: (testId: string) => at.querySelector(`[data-testid="${testId}"]`),
+    all: (attribute: string, value: string) => at.querySelectorAll(`[${attribute}="${value}"]`),
+    /** what React gave that element: its handlers and attributes */
+    props: (testId: string): Record<string, unknown> | undefined => {
+      const node = at.querySelector(`[data-testid="${testId}"]`);
+      const key = node && Object.keys(node).find((k) => k.startsWith("__reactProps$"));
+      return key ? (node as unknown as Record<string, Record<string, unknown>>)[key] : undefined;
+    },
   };
 }

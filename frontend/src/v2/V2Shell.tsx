@@ -51,19 +51,18 @@ function WorkspaceSelect() {
   const { t } = useTranslation();
   const { workspaces, current, select } = useWorkspace();
   if (workspaces.length === 0) return null;
+  // T05: a non-dev tier is part of the name, so prod is never picked by mistake
+  const name = (ws: (typeof workspaces)[number]) =>
+    `${ws.name} · ${ws.region}${ws.tier && ws.tier !== "dev" ? ` · ${t(`v2.workspaces.tier.${ws.tier}`)}` : ""}`;
   return (
     <>
       <FilterSelect
         label={t("topbar.workspaceLabel")}
-        title={t("topbar.workspaceTitle")}
+        // a narrow bar cuts the name with "…": the whole one is in the tooltip
+        title={[current && name(current), t("topbar.workspaceTitle")].filter(Boolean).join("\n")}
+        className="v2-top-scope"
         value={current?.id ?? ""}
-        options={workspaces.map((ws) => ({
-          value: ws.id,
-          // T05: a non-dev tier is part of the name, so prod is never picked by mistake
-          label: `${ws.name} · ${ws.region}${
-            ws.tier && ws.tier !== "dev" ? ` · ${t(`v2.workspaces.tier.${ws.tier}`)}` : ""
-          }`,
-        }))}
+        options={workspaces.map((ws) => ({ value: ws.id, label: name(ws) }))}
         onChange={select}
         testId="v2-workspace-select"
       />
@@ -86,11 +85,12 @@ function ProjectSelect() {
   const { projects, current, switchable, boundProjects, select } = useProject();
   const label = useProjectLabel();
   if (!current) return null;
+  const whole = `${t("v3.project.label")} · ${label(current)}`;
   if (!switchable) {
     if (!showsProjectChip(switchable, boundProjects, current)) return null;
     return (
-      <span title={t("v3.project.label")} data-testid="v2-project-chip">
-        <Tag tone="outline">{`${t("v3.project.label")} · ${label(current)}`}</Tag>
+      <span className="v2-top-scope" title={whole} data-testid="v2-project-chip">
+        <Tag tone="outline">{whole}</Tag>
       </span>
     );
   }
@@ -110,7 +110,8 @@ function ProjectSelect() {
   return (
     <FilterSelect
       label={t("v3.project.label")}
-      title={t("v3.project.label")}
+      title={whole}
+      className="v2-top-scope"
       value={current.id}
       options={options}
       onChange={select}
@@ -236,7 +237,7 @@ export function V2Shell({ classic = false }: { classic?: boolean }) {
               <HelpMenu />
               <div className="v2-user">
                 <span className="v2-avatar">{displayName.slice(0, 1).toUpperCase()}</span>
-                <span>{displayName}</span>
+                <span className="v2-user-name" title={displayName} data-testid="v2-user-name">{displayName}</span>
                 {authRequired && (
                   <button
                     type="button"
