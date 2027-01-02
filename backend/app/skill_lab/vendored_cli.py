@@ -372,6 +372,79 @@ class _S3:
         return {"Body": self._Unread(answer)} if Key.endswith("/out.tar.gz") else answer
 
 
+# ── the checks that open a task's files ────────────────────────────────────
+
+# Runs in the judge's sandbox with the vendored package and no other code of the platform.
+# What the libraries print goes to stderr.
+_CHECKS = """
+import importlib, json, os, sys
+out = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+evidence, scratch = sys.argv[1:]
+try:
+    verdict = importlib.import_module("skillopt.envs.skilleval.verdict")
+    criteria, broken = verdict.run_deterministic_checks(
+        json.load(sys.stdin), evidence_dir=evidence, scratch_dir=scratch)
+    answer = {"criteria": criteria, "broken": sorted(broken)}
+except Exception as exc:
+    answer = {"error": f"{type(exc).__name__}: {exc}"}
+json.dump(answer, out)
+"""
+_MAX_CHECKS_BYTES = 8 * MIB
+
+# What the sandbox has of the host's programs: where it looks, and the trees it can read.
+_SANDBOX_PATH = "/usr/bin:/bin:/usr/local/bin"
+_SANDBOX_TREES = ("/usr", "/bin", "/lib", "/lib64")
+# The files that need a program, and its names
+_PROGRAMS = (
+    ({".pdf"}, ("pdfinfo",)), ({".pdf"}, ("pdftotext",)), ({".pdf"}, ("pdftoppm",)),
+    ({".xls", ".doc", ".ppt"}, ("libreoffice", "soffice")),
+)
+
+
+def unreachable_programs(suffixes: set[str] | None = None) -> list[str]:
+    """Programs that this host has and the sandbox cannot run, for these files or for all."""
+    hidden = []
+    for needs, names in _PROGRAMS:
+        if suffixes is not None and not needs & suffixes:
+            continue
+        here = next(filter(None, map(shutil.which, names)), None)
+        inside = (shutil.which(name, path=_SANDBOX_PATH) for name in names)
+        if here and not any(
+            path and os.path.realpath(path).startswith(tuple(f"{t}/" for t in _SANDBOX_TREES))
+            for path in inside
+        ):
+            hidden.append(here)
+    return hidden
+
+
+def _check_rows(text: bytes, checks: list[dict]) -> tuple[list[dict], frozenset[str]]:
+    """The answer of `_CHECKS`. A file that took over the process which decoded it can have
+    written anything, so only a result for each of these checks is taken from it."""
+    answer = json.loads(text)
+    if "error" in answer:
+        raise ValueError(_text(answer["error"], 2000))
+    rows = []
+    for check, row in zip(checks, answer["criteria"], strict=True):
+        passed, score, reason = row["passed"], row["score"], row["reason"]
+        locator = row["evidence"][0]["locator"]  # the cell, for a check of a workbook
+        if (
+            row["id"] != check["id"] or type(passed) is not bool or not isinstance(reason, str)
+            or type(score) not in (int, float) or not 0 <= score <= 1
+        ):
+            raise ValueError("it is not a result of the checks")
+        rows.append({
+            "id": check["id"], "passed": passed, "score": score,
+            "reason": _text(reason, _MAX_ERROR_CHARS),
+            "evidence": [
+                {"path": check["path"], "locator": _text(locator, 1000), "source": "structure"}],
+        })
+    broken = frozenset(answer["broken"])
+    if not broken <= {check["path"] for check in checks if check.get("required", True)}:
+        raise ValueError("it names a file that is not checked")
+    return rows, broken
+
+
 # ── what is replaced ───────────────────────────────────────────────────────
 
 
@@ -463,7 +536,87 @@ def _patch_dataloader(module: Any) -> None:
     _replace(module, _validate_id=_validate_id, _load_json_or_jsonl=_load_json_or_jsonl)
 
 
+def _patch_judge(module: Any) -> None:
+    """The model's tools open a task's files in a sandbox without network or credentials. The
+    vendored judge starts that sandbox once to test it, and then runs the checks that need no
+    model in its own process, which has both. They run in the same sandbox instead."""
+    judge, run_checks = module._judge_with_snapshot, module.run_deterministic_checks
+    build_argv = module._build_sandbox_argv
+    write_verdict, write_usage = module._write_verdict_json, module._persist_worker_trace
+
+    def _build_sandbox_argv(**kwargs: Any) -> list[str]:
+        # The first process in the sandbox is the launcher, and /proc shows the others what
+        # it was started with. `--clearenv` is only for what it starts.
+        keep = [f"{name}={os.environ[name]}" for name in ("PATH", "HOME") if name in os.environ]
+        argv = build_argv(**kwargs)
+        argv[argv.index("PATH") + 1] = _SANDBOX_PATH
+        return ["env", "-i", *keep, *argv]
+
+    def _judge_with_snapshot(*, config: Any, **kwargs: Any) -> dict[str, Any]:
+        _task.judge = config
+        return judge(config=config, **kwargs)
+
+    def run_deterministic_checks(
+        checks: list[dict], *, evidence_dir: str, scratch_dir: str
+    ) -> tuple[list[dict], frozenset[str]]:
+        if not checks or not os.listdir(evidence_dir):  # nothing to open
+            return run_checks(checks, evidence_dir=evidence_dir, scratch_dir=scratch_dir)
+        if hidden := unreachable_programs(
+                {os.path.splitext(check["path"])[1].lower() for check in checks}):
+            raise module.EvaluationError(
+                f"the judge's sandbox cannot run {', '.join(hidden)}: it has only the programs "
+                "below /usr. Install the package of the operating system")
+        config = _task.judge
+        with (
+            tempfile.TemporaryDirectory(
+                prefix="skillopt-checks-", ignore_cleanup_errors=True) as scratch,
+            tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err,
+        ):
+            argv = module._build_sandbox_argv(
+                evidence_dir=evidence_dir, scratch_dir=scratch,
+                sandbox_command=config.sandbox_command, timeout=config.timeout,
+                max_scratch_bytes=config.max_scratch_bytes,
+                inner_command=[
+                    sys.executable, "-c", _CHECKS, module._EVIDENCE_MOUNT, module._SCRATCH_MOUNT],
+            )
+            try:
+                done = subprocess.run(
+                    argv, input=json.dumps(checks).encode(), stdout=out, stderr=err,
+                    timeout=max(600, 8 * config.timeout),  # as long as its CPU limit
+                )
+                for file in (out, err):
+                    file.seek(0)
+                text = out.read(_MAX_CHECKS_BYTES + 1)
+                if done.returncode or len(text) > _MAX_CHECKS_BYTES:
+                    detail = _text(err.read(2000).decode("utf-8", "replace"))
+                    raise ValueError(f"exit {done.returncode}: {detail}")
+                return _check_rows(text, checks)
+            except (
+                OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError,
+                AttributeError, RecursionError,
+            ) as exc:
+                raise module.EvaluationError(
+                    f"the checks could not run in the sandbox: {_text(exc, 3000)}") from None
+
+    def _replacing(write: Any, name: str) -> Any:
+        """The model's tools can write to this directory: a link there is not followed."""
+        def written(scratch_dir: str, content: Any) -> None:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(scratch_dir, name))
+            write(scratch_dir, content)
+        return written
+
+    _replace(
+        module, _judge_with_snapshot=_judge_with_snapshot,
+        run_deterministic_checks=run_deterministic_checks,
+        _build_sandbox_argv=_build_sandbox_argv,
+        _write_verdict_json=_replacing(write_verdict, "verdict.json"),
+        _persist_worker_trace=_replacing(write_usage, "judge-usage.json"),
+    )
+
+
 _PATCHES = {
+    "skillopt.envs.skilleval.agentic_judge": _patch_judge,
     "skillopt.model.agentcore_runner": _patch_runner,
     "skillopt.model.codex_harness": _patch_harness,
     "skillopt.envs.skilleval.rollout": _patch_rollout,

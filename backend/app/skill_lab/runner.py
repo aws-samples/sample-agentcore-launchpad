@@ -26,7 +26,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.services.child_process import AWS_CREDENTIAL_ENV, spawn_kwargs
 from app.services.workspace import WorkspaceContext
-from app.skill_lab import artifacts
+from app.skill_lab import artifacts, venv
 from app.skill_lab.infra import EXEC_JOBS_PREFIX
 from app.skill_lab.worker_build import VENDOR_ROOT, _codex_catalog_bytes
 
@@ -168,7 +168,7 @@ def require_worker(workspace: WorkspaceContext) -> dict[str, str]:
             "support assumed-role workspaces yet",
             status_code=400,
         )
-    if not Path(get_settings().skill_lab_python).exists():
+    if not venv.usable(venv.interpreter(get_settings().skill_lab_python)):
         raise AppError(
             "skill_lab.not_provisioned",
             "skill-lab interpreter missing — run `make bootstrap`",
@@ -395,7 +395,7 @@ def build_eval_command(
     assets_dir: Path | None = None,
 ) -> list[str]:
     command = [
-        get_settings().skill_lab_python,
+        venv.interpreter(get_settings().skill_lab_python),
         str(VENDORED_CLI), str(EVAL_SCRIPT),
         "--skill", str(skill_dir),
         "--tasks", str(tasks_file),
@@ -529,7 +529,9 @@ def build_taskgen_command(
     count = int(params["count"])
     if len(skill_dirs) > 1:
         count = max(count, len(skill_dirs) * TASKGEN_MIN_TASKS_PER_SKILL)
-    command = [get_settings().skill_lab_python, str(VENDORED_CLI), str(TASKGEN_SCRIPT)]
+    command = [
+        venv.interpreter(get_settings().skill_lab_python), str(VENDORED_CLI), str(TASKGEN_SCRIPT),
+    ]
     for skill_dir in skill_dirs:
         command += ["--skill", str(skill_dir)]
     command += [
@@ -812,7 +814,7 @@ BUNDLE_MODULE = "skillopt.envs.skilleval.bundle"
 
 def _run_bundle_cli(args: list[str], log: Callable[[str], None]) -> None:
     result = subprocess.run(
-        [get_settings().skill_lab_python, "-m", BUNDLE_MODULE, *args],
+        [venv.interpreter(get_settings().skill_lab_python), "-m", BUNDLE_MODULE, *args],
         cwd=VENDOR_ROOT,
         capture_output=True,
         text=True,
@@ -913,7 +915,7 @@ def build_train_config(
 
 def build_train_command(*, config_file: Path, out_dir: Path) -> list[str]:
     return [
-        get_settings().skill_lab_python,
+        venv.interpreter(get_settings().skill_lab_python),
         str(VENDORED_CLI), str(TRAIN_SCRIPT),
         "--config", str(config_file),
         "--out_root", str(out_dir),

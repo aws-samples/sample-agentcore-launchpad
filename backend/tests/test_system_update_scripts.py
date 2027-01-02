@@ -79,7 +79,8 @@ def host(tmp_path):
     c1 = commit(origin, "c1", base)
     live = tmp_path / "live"
     sh("git", "clone", "-q", str(origin), str(live), cwd=tmp_path)
-    c2 = commit(origin, "c2", {"README.md": "two\n"})
+    c2 = commit(origin, "c2", {
+        "README.md": "two\n", "backend/scripts/skill_lab_env.py": "# run through uv\n"})
     (live / "frontend" / "dist").mkdir(parents=True)
     (live / "frontend" / "dist" / "index.html").write_text("c1", encoding="utf-8")
     updates = live / "data" / "updates"
@@ -104,7 +105,10 @@ case "$1" in
   *) exit 0 ;;
 esac
 """)
-    uv = fake_bin(bin_dir / "uv", f'echo "uv $* in $PWD" >>{calls}\n')
+    uv = fake_bin(bin_dir / "uv", f"""
+echo "uv $* in $PWD" >>{calls}
+case "$*" in *skill_lab_env.py*) [ ! -e {bin_dir}/fail-skill-lab ] ;; esac
+""")
 
     handler = type("Console", (_Console,), {"repo": live, "refuse": set()})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -155,6 +159,49 @@ def test_applies_a_fast_forward_and_passes_the_health_check(host):
     assert list((host["live"] / "data").glob("launchpad.db.bak-*")), "the ledger is backed up first"
     assert not (host["updates"] / "apply.request").exists()
     assert not (host["updates"] / "apply.processing").exists()
+
+
+def _order(host) -> list[str]:
+    return [next(k for k in ("skill_lab_env.py update", "sync", "systemctl restart") if k in line)
+            for line in host["calls"].read_text().splitlines() if "systemctl cat" not in line]
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_the_skill_lab_environment_is_updated_before_the_restart(host, works):
+    if not works:
+        (host["tmp"] / "bin" / "fail-skill-lab").touch()
+    code, result = apply(host, {"update_id": UPDATE_ID, "sha": host["c2"], "action": "update"})
+    assert code == 0 and result["status"] == "done"  # the console does not depend on it
+    assert _order(host) == ["sync", "skill_lab_env.py update", "systemctl restart"]
+    said = [line for line in result["log"] if "Skill Lab" in line and "not updated" in line]
+    assert bool(said) != works
+    if said:  # sudo does not look where uv usually is
+        assert f"-H {host['env']['LAUNCHPAD_UV']} run" in said[0]
+
+
+def test_the_command_to_repeat_names_where_uv_was_found(host):
+    (host["tmp"] / "bin" / "fail-skill-lab").touch()
+    found = host["env"]["LAUNCHPAD_UV"]
+    host["env"]["LAUNCHPAD_UV"] = "uv"
+    host["env"]["PATH"] = f"{Path(found).parent}:{host['env']['PATH']}"
+    _, result = apply(host, {"update_id": UPDATE_ID, "sha": host["c2"], "action": "update"})
+    assert any(f"-H {found} run" in line for line in result["log"])
+
+
+def test_a_rollback_goes_back_to_the_environment_of_that_version(host):
+    updated = apply(host, {"update_id": UPDATE_ID, "sha": host["c2"], "action": "update"})
+    assert updated[0] == 0
+    c3 = commit(host["origin"], "c3", {"README.md": "three\n"})
+    cache = host["updates"] / "repo.git"
+    sh("git", "-C", str(cache), "fetch", "-q", str(host["origin"]), "main", cwd=host["tmp"])
+    stage = host["updates"] / f"stage-{c3}"
+    (stage / "frontend" / "dist").mkdir(parents=True)
+    (stage / ".launchpad-stage-ok").write_text(c3 + "\n", encoding="utf-8")
+    host["refuse"].add(c3)
+    host["calls"].unlink()
+    code, result = apply(host, {"update_id": UPDATE_ID, "sha": c3, "action": "update"})
+    assert code == 1 and result["status"] == "rolled_back" and head(host) == host["c2"]
+    assert _order(host)[-3:] == ["sync", "systemctl restart", "skill_lab_env.py update"]
 
 
 def test_health_failure_rolls_back_to_the_previous_commit(host):

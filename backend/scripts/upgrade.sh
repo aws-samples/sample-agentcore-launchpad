@@ -24,6 +24,8 @@
 #   --dry-run ends here.
 #   5. git merge --ff-only, uv sync --frozen, npm ci && npm run build (old dist kept as
 #      frontend/dist.prev)
+#      then the Skill Lab environment, if this host has one (skill_lab_env.py update): a
+#      failure keeps the one in use and does not stop the upgrade
 #   6. restart the units; the console must report the target's version.sha
 #   7. any failure in 5–6: back to the previous commit + dist, uv sync, restart
 #      ("rolled back"). The ledger is left as migrated (old versions start on it — see
@@ -221,6 +223,12 @@ answers() {  # answers: something healthy answers (an old version reports no ver
   done
   return 1
 }
+skill_lab_env() {  # the packages of Skill Lab, by the checkout's lock file; no failure of the run
+  [ -f "$REPO/backend/scripts/skill_lab_env.py" ] || return 0
+  say "Skill Lab environment"
+  (cd "$REPO/backend" && as_owner "$UV" run --frozen python scripts/skill_lab_env.py update) >>"$LOG" 2>&1 \
+    || say "the Skill Lab environment was not updated, the one from before stays in use — see $LOG, then run it again as $OWNER: cd $REPO/backend && sudo -u $OWNER -H $UV run python scripts/skill_lab_env.py update"
+}
 revert() {
   say "rolling back to ${PREV:0:8}"
   run git -C "$REPO" reset --hard --quiet "$PREV"
@@ -231,6 +239,7 @@ revert() {
   (cd "$REPO/backend" && as_owner "$UV" sync --frozen) >>"$LOG" 2>&1 || say "uv sync on rollback failed — see $LOG"
   restart || say "restart on rollback failed — see $LOG"
   if answers; then
+    skill_lab_env
     say "ROLLED BACK: the console runs ${PREV:0:8} again — log: $LOG · backup: $BACKUP"
     exit 2
   fi
@@ -253,6 +262,7 @@ fi
 step "git merge --ff-only ${NEW:0:8}" do_merge
 step "backend: uv sync --frozen" do_sync
 step "frontend: npm ci && npm run build" do_build
+skill_lab_env
 say "restarting $SERVICES (the ledger migrates on this start)"
 restart || { say "FAILED: systemctl restart"; revert; }
 if ! reports "$NEW"; then

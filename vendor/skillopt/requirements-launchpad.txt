@@ -13,6 +13,6 @@ json_repair>=0.61.0   # upstream's own floor (pyproject [claude] extra)
 # sandbox is provisioned (see LAUNCHPAD_DEVIATIONS.md).
 mcp>=1.26,<2
 openpyxl>=3.1
-Pillow>=10.0
+Pillow>=13.0       # above upstream's floor: security fixes
 python-docx>=1.1
 python-pptx>=1.0.0   # upstream's floor; 0.6.x predates the shapes API used

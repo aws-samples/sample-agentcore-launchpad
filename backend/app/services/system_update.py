@@ -1025,6 +1025,8 @@ def manual_commands(row: SystemUpdate) -> list[str]:
         "rm -rf frontend/dist.prev && mv frontend/dist frontend/dist.prev",
         f"cp -a {stage}/frontend/dist frontend/dist",
         "(cd backend && uv sync --frozen)",
+        "test ! -f backend/scripts/skill_lab_env.py || "
+        "(cd backend && uv run --frozen python scripts/skill_lab_env.py update)",
         "sudo systemctl restart launchpad-backend launchpad-frontend",
         "curl -s localhost:8000/api/auth/status",
     ]
