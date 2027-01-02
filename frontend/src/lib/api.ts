@@ -4761,7 +4761,8 @@ export interface WorkspacePurgeResult {
 /* ── console accounts (admin user management) ──────────────────────────── */
 
 export type UserState = "pending" | "active" | "expired" | "disabled";
-export type UserStatusFilter = "all" | UserState;
+/** `expiring`: the active accounts the home page says expire within a week */
+export type UserStatusFilter = "all" | UserState | "expiring";
 
 export interface ConsoleUser {
   id: string;
@@ -6314,6 +6315,8 @@ export interface InboxItem {
   key: string;
   severity: "action" | "warn" | "info";
   count: number;
+  /** one thing to handle, whatever number it names; otherwise each of `count` is one */
+  as_one?: boolean;
   to: string;
   sample: string[];
   /** failed work and releases to review, one by one */

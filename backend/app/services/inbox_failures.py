@@ -22,12 +22,15 @@ owns the state:
   one. A newer queued or running run is a retry. A type added later whose runs name neither
   an agent nor a conversation counts run by run until :func:`_subject` knows it.
 
+An archived project is read-only, administrators included, so its failed work and its releases
+cannot be handled: none of it is listed until the project is active again. Its failed purge is,
+and its leftover interfaces stay a note.
+
 The caller answers administrators only (route policy ADMIN, a steward excluded): they reach
 every workspace and project named here.
 """
 
 import re
-from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
@@ -41,6 +44,7 @@ from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.models.projects import Project
 from app.schemas.agent import display_name_of
 from app.services.project_purge import lifecycle
+from app.services.projects import STATUS_ACTIVE_PROJECT
 from app.services.promotion import STATUS_PENDING
 from app.services.promotion_exec import (
     STATUS_EXECUTING,
@@ -78,13 +82,6 @@ def _agent_name(agent: Agent) -> str:
     return display_name_of(agent.spec) or agent.name
 
 
-def _projects(db: Session, ids: Iterable[str | None]) -> dict[str, dict[str, str]]:
-    wanted = {i for i in ids if i}
-    names = {p.id: p.name for p in db.scalars(
-        select(Project).where(Project.id.in_(wanted or [""])))}
-    return {i: {"id": i, "name": names.get(i, i)} for i in wanted}
-
-
 def _entry(row_id: str, *, to: str, at: Any, reason: str | None, project_id: str | None,
            **extra: Any) -> dict[str, Any]:
     """One thing that is broken: what it is, why in a sentence, and the page to fix it on.
@@ -94,11 +91,22 @@ def _entry(row_id: str, *, to: str, at: Any, reason: str | None, project_id: str
             "project": project_id, **extra}
 
 
-def _named(db: Session, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    projects = _projects(db, (e["project"] for e in entries))
+def _named(
+    db: Session, entries: list[dict[str, Any]], *, read_only: bool = False
+) -> list[dict[str, Any]]:
+    """Newest first, each with its project's name; ``read_only`` keeps those of a project
+    that takes no change."""
+    projects = {p.id: p for p in db.scalars(select(Project).where(
+        Project.id.in_({e["project"] for e in entries if e["project"]})))}
+    out = []
     for entry in entries:
-        entry["project"] = projects.get(entry["project"])
-    return sorted(entries, key=lambda e: e["at"] or "", reverse=True)
+        pid = entry["project"]
+        project = projects.get(pid)
+        if project is not None and project.status != STATUS_ACTIVE_PROJECT and not read_only:
+            continue
+        entry["project"] = {"id": pid, "name": project.name if project else pid} if pid else None
+        out.append(entry)
+    return sorted(out, key=lambda e: e["at"] or "", reverse=True)
 
 
 def failed_deploys(db: Session, workspace_id: str) -> list[dict[str, Any]]:
@@ -260,4 +268,4 @@ def network_leftovers(db: Session, workspace_id: str) -> list[dict[str, Any]]:
             job.id, type=job.type, name=_agent_name(agent) if agent else agent_id,
             to="/v3/network", at=job.updated_at, reason=None, project_id=job.project_id,
             resources=re.findall(r"eni-[0-9a-f]+", job.error or "")))
-    return _named(db, out)
+    return _named(db, out, read_only=True)

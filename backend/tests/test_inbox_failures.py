@@ -381,6 +381,57 @@ def test_leftover_network_interfaces_are_a_note_that_says_whose_they_are(client)
     assert body["total"] == 0
 
 
+# ── an archived project ────────────────────────────────────────────────────────
+
+
+def _set_status(project: str, status: str) -> None:
+    with SessionLocal() as db:
+        db.get(Project, project).status = status
+        db.commit()
+
+
+def test_an_archived_project_s_work_waits_until_it_is_unarchived(client):
+    """It is read-only, administrators included: nothing of it can be handled."""
+    _prod()
+    _closing(None, "active")
+    _agent("broken", "failed", project="closing", error=ERROR)
+    released = _agent("shop", project="closing")
+    _promotion(released, "failed", project="closing")
+    _promotion(released, "pending", project="closing")
+    _job("registry_sync_defaults", {}, project="closing")
+    kinds = {"deploys_failed": 1, "promotions_pending": 1, "jobs_failed": 2}
+
+    def counted() -> tuple[dict, int]:
+        body = client.get("/api/inbox").json()
+        return {i["key"]: i["count"] for i in body["items"] if i["key"] in kinds}, body["total"]
+
+    assert counted() == (kinds, 4)
+    _set_status("closing", "archived")
+    assert counted() == ({}, 0)
+    target = client.get("/api/inbox", headers={"X-Workspace": "prod-ws"}).json()
+    assert "jobs_failed" not in {i["key"] for i in target["items"]}
+    _set_status("closing", "active")
+    assert counted() == (kinds, 4)
+
+
+def test_an_archived_project_hides_no_other_project_s_work_nor_its_own_failed_purge(client):
+    _closing(ASKED)
+    _agent("broken", "failed", project="closing")
+    _agent("other", "failed")
+    _job("project_purge", {"project_id": "closing"}, project="closing", workspace=None)
+    items = _items(client)
+    assert [e["name"] for e in items["deploys_failed"]["entries"]] == ["other"]
+    assert [e["type"] for e in items["jobs_failed"]["entries"]] == ["project_purge"]
+
+
+def test_an_archived_project_s_leftover_interfaces_are_still_worth_knowing(client):
+    """Whoever deletes the subnet needs them, whatever became of the project."""
+    _closing(None)
+    agent = _agent("vpc-helper", "deleted", project="closing")
+    _job("agent_eni_release", {"agent_id": agent}, project="closing", error="eni-0aa1")
+    assert _items(client)["network_leftovers"]["count"] == 1
+
+
 # ── what the total means ──────────────────────────────────────────────────────
 
 

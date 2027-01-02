@@ -498,7 +498,8 @@ def test_the_inbox_surfaces_pending_work_with_a_link_each(admin, developer):
     assert all(item["to"] for item in body["items"])
     # notes (an agent never evaluated) are listed, not counted as waiting on someone
     assert body["total"] == sum(
-        item["count"] for item in body["items"] if item["severity"] != "info")
+        1 if item.get("as_one") else item["count"]
+        for item in body["items"] if item["severity"] != "info")
     # action items sort above warnings, warnings above info
     order = [item["severity"] for item in body["items"]]
     assert order == sorted(order, key=lambda s: {"action": 0, "warn": 1, "info": 2}[s])

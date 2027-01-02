@@ -14,7 +14,7 @@ import re
 import secrets
 import string
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -291,6 +291,35 @@ def account_state(user: User, now: datetime | None = None) -> str:
     if user.status != STATUS_ACTIVE:
         return STATUS_DISABLED
     return "expired" if is_expired(user, now) else STATUS_ACTIVE
+
+
+# how long before the end an administrator is told
+EXPIRY_NOTICE = timedelta(days=7)
+
+
+def expiry_attention(
+    users: Iterable[User], now: datetime | None = None
+) -> tuple[list[User], list[User]]:
+    """`(expired, expiring)`: whom an administrator would have to extend, soonest first.
+
+    `expired` is what `authenticate` refuses; `expiring` still signs in and ends within
+    `EXPIRY_NOTICE`, the seventh day included. A disabled or pending account is neither:
+    extending it lets nobody in. Nor is a single sign-on account: its next sign-in renews
+    it (`sso_mapping._renew`)."""
+    moment = now or datetime.now(UTC)
+    expired: list[User] = []
+    expiring: list[User] = []
+    for user in users:
+        ends, state = as_utc(user.expires_at), account_state(user, moment)
+        if ends is None or is_sso_account(user):
+            continue
+        if state == "expired":
+            expired.append(user)
+        elif state == STATUS_ACTIVE and ends <= moment + EXPIRY_NOTICE:
+            expiring.append(user)
+    for rows in (expired, expiring):
+        rows.sort(key=lambda user: (as_utc(user.expires_at), user.username))
+    return expired, expiring
 
 
 def days_remaining(user: User, now: datetime | None = None) -> int | None:
@@ -672,7 +701,9 @@ def record_login(db: Session, user: User) -> None:
 
 # --- admin management -------------------------------------------------------
 
-STATUS_FILTERS = ("all", "pending", "active", "expired", "disabled")
+# `expiring` is no state of its own: the active accounts `expiry_attention` names
+FILTER_EXPIRING = "expiring"
+STATUS_FILTERS = ("all", "pending", "active", FILTER_EXPIRING, "expired", "disabled")
 
 
 @dataclass(frozen=True)
@@ -693,7 +724,8 @@ def list_users(
     role: str | None = None,
     project_id: str | None = None,
 ) -> UserPage:
-    """One page of accounts, newest first, each with its grants and memberships.
+    """One page of accounts, newest first (`expiring`: soonest first), each with its
+    grants and memberships.
 
     `role` filters the global role; `project_id` keeps the accounts that reach the
     project as members (a direct row — not the admin bypass). An unknown project
@@ -718,6 +750,8 @@ def list_users(
     # same helper the auth path uses (one definition of "expired")
     if status in (STATUS_PENDING, STATUS_ACTIVE, "expired", STATUS_DISABLED):
         rows = [row for row in rows if account_state(row, now) == status]
+    elif status == FILTER_EXPIRING:
+        rows = expiry_attention(rows, now)[1]
     total = len(rows)
     window = rows[offset : offset + limit] if limit > 0 else rows[offset:]
     ids = [row.id for row in window]

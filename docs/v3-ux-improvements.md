@@ -38,7 +38,16 @@ four different numbers, and "all quiet" above a 98 % error rate.
 - Failures count while they are true. An agent that was deployed again or
   deleted is not a failure; a row names the agent, says why in one sentence and
   opens it.
-- Deploys in progress and notes (agents never evaluated, interfaces a deleted
+- A thing is one errand. Each registration, release and failure is handled on its
+  own and counts on its own; accounts that expire within a week are extended in
+  one go from one list, so they are one row that says how many and names the
+  soonest. An installation with 127 of them used to read "128 things".
+- What is over is not waiting. Accounts that already expired are a note with a link
+  to their list; the work of an archived project is not listed at all.
+- A number opens the list it counted: the accounts page has the same "expires within
+  a week" filter. Where a list shows more than the count, the row says why (a single
+  sign-on account renews itself).
+- Deploys in progress and notes (expired accounts, agents never evaluated, interfaces a deleted
   agent left behind) sit in a quiet strip under the list and are never counted.
   A note about a leftover says whose it is and what to do.
 - Nothing to handle is one line that says what was checked.
