@@ -137,6 +137,7 @@ def serialize_builtin(db: Session, settings: Settings | None = None) -> dict:
         "state": users_service.STATUS_ACTIVE,
         "expires_at": None,
         "days_remaining": None,
+        "expires_soon": False,
         "created_at": None,
         "last_login_at": None,
         "login_count": 0,

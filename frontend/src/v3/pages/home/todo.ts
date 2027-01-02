@@ -2,7 +2,7 @@
 // the list under it and its counts all come from here, so they cannot disagree.
 import type { TFunction } from "i18next";
 
-import type { AgentInfo, InboxEntry, InboxInfo, ObsDashboard, OnlineQuality } from "../../../lib/api";
+import type { AgentInfo, InboxEntry, InboxInfo, InboxItem, ObsDashboard, OnlineQuality } from "../../../lib/api";
 import { v3TwinOf } from "../../nav";
 import { attentionFor } from "../../signals";
 import type { Signal } from "../../ui";
@@ -26,6 +26,8 @@ export interface HomeSources {
   inbox: Read<InboxInfo> | null;
   /** the project the page is in; entries of another one say so and switch to it */
   projectId?: string | null;
+  /** that project is archived: nobody can change its agents or sign its releases */
+  readOnly?: boolean;
 }
 
 export type SourceKey = "agents" | "releases" | "traffic" | "quality" | "inbox";
@@ -36,6 +38,8 @@ export interface TodoRow {
   kind: "error_rate" | "deploy_failed" | "gate_blocked" | "gate_invalid" | "release_waiting" | "quality_low" | "inbox" | "job";
   /** the inbox item's key, or the job's type */
   of?: string;
+  /** what an `inbox` row speaks for: the number it names may be more than it counts */
+  item?: InboxItem;
   signal: Signal;
   /** sorts the list: lower first */
   rank: number;
@@ -123,6 +127,7 @@ export function readHome(src: HomeSources): HomeState {
         deploying.push({ name: hit.agentName, to: agentHref(a.id) });
         continue;
       }
+      if (src.readOnly) continue;
       const deploy = hit.kind === "deploy_failed";
       todo.push({
         key: `${hit.kind}:${a.id}`, kind: hit.kind, signal: hit.signal, rank: RANK[hit.kind], count: 1, name: hit.agentName,
@@ -166,8 +171,8 @@ export function readHome(src: HomeSources): HomeState {
     } else {
       const rank = item.key === "alerts_firing" ? RANK.alerts_firing : item.severity === "action" ? RANK.action : RANK.warn;
       todo.push({
-        key: item.key, kind: "inbox", of: item.key, signal: inboxSignal(item.severity), rank, count: item.count,
-        detail: item.sample.join(" · ") || null, to: v3Href(item.to),
+        key: item.key, kind: "inbox", of: item.key, item, signal: inboxSignal(item.severity), rank,
+        count: item.as_one ? 1 : item.count, to: v3Href(item.to),
       });
     }
   }

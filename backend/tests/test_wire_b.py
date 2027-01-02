@@ -266,7 +266,7 @@ def test_a_steward_s_inbox_is_accounts_and_workspaces(world, monkeypatch):
     from app.services import alerts as alert_service
 
     monkeypatch.setattr(alert_service, "firing_rules",
-                        lambda db, ws: [SimpleNamespace(name="r", kind="k", last_detail="x")])
+                        lambda db, ws, **_: [SimpleNamespace(name="r", kind="k", last_detail="x")])
     db = SessionLocal()
     try:  # a failed purge belongs to no workspace, and is still project data
         db.get(Project, "shop").settings = {"lifecycle": {"deletion": {"purge_after": "2026"}}}
@@ -281,7 +281,8 @@ def test_a_steward_s_inbox_is_accounts_and_workspaces(world, monkeypatch):
     assert res.status_code == 200, res.text
     keys = {i["key"] for i in res.json()["items"]}
     assert keys <= {"accounts_pending", "accounts_expiring", "workspaces_attention"}
-    assert res.json()["total"] == sum(i["count"] for i in res.json()["items"])
+    assert res.json()["total"] == sum(
+        1 if i.get("as_one") else i["count"] for i in res.json()["items"])
 
 
 def test_the_cross_platform_reads_are_structure_for_a_steward(world):

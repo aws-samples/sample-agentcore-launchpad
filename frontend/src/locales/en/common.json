@@ -10507,6 +10507,8 @@
       "overview": "Account overview",
       "pendingAlert": "This registration awaits approval. Approving it grants the selected workspaces and starts the validity window.",
       "expiredAlert": "This account has expired and can no longer sign in. Extend its validity to restore access.",
+      "expiredSsoAlert": "This account's validity has ended, and so has its session. It uses single sign-on: the next sign-in renews it, so nobody has to extend it.",
+      "ssoRenews": "Renews at the next single sign-on",
       "disabledAlert": "This account is disabled and can no longer sign in.",
       "validityTitle": "Validity",
       "validitySub": "extensions stack on the remaining time",
@@ -10539,6 +10541,7 @@
       "state": {
         "pending": "Pending approval",
         "active": "Active",
+        "expiring": "Expires within 3 days",
         "expired": "Expired",
         "disabled": "Disabled"
       },
@@ -11276,8 +11279,10 @@
       "item": {
         "accounts_pending_one": "{{count}} registration awaiting approval",
         "accounts_pending_other": "{{count}} registrations awaiting approval",
-        "accounts_expiring_one": "{{count}} account expires within a week",
-        "accounts_expiring_other": "{{count}} accounts expire within a week",
+        "accounts_expiring_one": "{{count}} account expires within 3 days",
+        "accounts_expiring_other": "{{count}} accounts expire within 3 days",
+        "accounts_expired_one": "{{count}} account has expired",
+        "accounts_expired_other": "{{count}} accounts have expired",
         "workspaces_attention_one": "{{count}} workspace is not set up",
         "workspaces_attention_other": "{{count}} workspaces are not set up",
         "workspaces_bootstrapping_one": "{{count}} workspace is being set up",
@@ -11296,6 +11301,8 @@
         "network_leftovers_other": "{{count}} deleted agents left network interfaces. Before you delete their subnets or security groups, check the EC2 console"
       },
       "subNone": "Nothing to handle. Just notes below",
+      "listSep": ", ",
+      "soonest": "Soonest: {{list}}",
       "job": {
         "promotion_execute": "Releasing {{name}} to {{target}} failed",
         "uninstall_system_agent": "Uninstalling the preset {{name}} failed",

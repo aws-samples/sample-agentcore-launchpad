@@ -22,7 +22,7 @@ import {
   Tag,
 } from "../../ui";
 import { useUserActions } from "./actions";
-import { isStatusFilter, PAGE_SIZE, USER_STATES } from "./common";
+import { isStatusFilter, PAGE_SIZE, USER_FILTERS } from "./common";
 import { CreateUserDialog } from "./CreateUser";
 import { RoleTag, StateTag, ValidityCell } from "./tags";
 
@@ -244,7 +244,7 @@ export function UserList() {
             label={t("v2.users.col.state")}
             value={status === "all" ? "" : status}
             allLabel={t("v2.common.all")}
-            options={USER_STATES.map((value) => ({ value, label: t(`v2.users.state.${value}`) }))}
+            options={USER_FILTERS.map((value) => ({ value, label: t(`v2.users.state.${value}`) }))}
             onChange={(value) => setParam("status", value || null)}
             testId="v2-users-status"
           />

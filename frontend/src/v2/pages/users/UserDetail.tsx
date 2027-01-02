@@ -8,6 +8,7 @@ import { fmtTime } from "../../format";
 import { useLoad } from "../../hooks";
 import { Alert, Button, Card, Descriptions, FlowHeader, LinkButton, Spin } from "../../ui";
 import { useUserActions } from "./actions";
+import { renewsAtSignIn } from "./common";
 import { GrantChip, RoleTag, StateTag, ValidityCell } from "./tags";
 
 /**
@@ -96,7 +97,9 @@ export function UserDetail({ username }: { username: string }) {
       />
 
       {user.state === "pending" && <Alert tone="info">{t("v2.users.pendingAlert")}</Alert>}
-      {user.state === "expired" && <Alert tone="warn">{t("v2.users.expiredAlert")}</Alert>}
+      {user.state === "expired" && (renewsAtSignIn(user)
+        ? <Alert tone="info">{t("v2.users.expiredSsoAlert")}</Alert>
+        : <Alert tone="warn">{t("v2.users.expiredAlert")}</Alert>)}
       {user.state === "disabled" && <Alert tone="warn">{t("v2.users.disabledAlert")}</Alert>}
 
       <Card title={t("v2.users.overview")} testId="v2-users-overview">
