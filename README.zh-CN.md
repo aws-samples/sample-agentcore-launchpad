@@ -183,7 +183,8 @@ export LAUNCHPAD_AUTH_COOKIE_SECURE=true            # 仅在 HTTPS 前置(如 Cl
 | 平台控制台 | `http://localhost:5173` | `PLATFORM_UI_PORT` |
 | 平台 API | `http://localhost:8000` | `PLATFORM_API_PORT` |
 
-可以通过 `LAUNCHPAD_HOST` 和 `LAUNCHPAD_API_HOST` 修改 UI 与 API 的绑定地址。
+可以通过 `LAUNCHPAD_HOST` 和 `LAUNCHPAD_API_HOST` 修改 UI 与 API 的绑定地址
+（`make dev` 同样读取它们，未设置时只绑定本机回环地址）。
 如果指定端口已被占用，启动器会在创建进程前退出。
 
 启用登录网关后，登录页也会提供**注册**入口（用户名 + 公司邮箱 + 密码）。
