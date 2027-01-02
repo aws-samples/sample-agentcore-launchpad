@@ -37,6 +37,7 @@ import {
 import { envelopeText } from "../../../lib/errors";
 import { useAgentProjectPick } from "../../../lib/useAgentProjectPick";
 import { ProjectField } from "../agents/ProjectCard";
+import { agentStatusLabel } from "../agents/statusLabel";
 import { fmtTime } from "../../format";
 import { useV2Toast } from "../../hooks";
 import { Alert, Button, Card, Confirm, FlowHeader, Spin, Tag } from "../../ui";
@@ -738,7 +739,7 @@ export function AssistantDetail({
                   {olderApprovals.map((p) => (
                     <li key={p.id}>
                       {t("assistantPage.revision", { n: p.revision })} · {p.approval?.agent_name} ·{" "}
-                      {String(p.approval?.agent_status ?? "").toUpperCase()} · job {shortId(p.approval?.job_id)} ·{" "}
+                      {p.approval?.agent_status ? agentStatusLabel(p.approval.agent_status, t) : ""} · job {shortId(p.approval?.job_id)} ·{" "}
                       {String(p.approval?.job_status ?? "").toUpperCase()}
                     </li>
                   ))}
