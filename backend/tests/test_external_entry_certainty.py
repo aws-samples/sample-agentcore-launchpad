@@ -116,6 +116,16 @@ def _candidate(agent_id: str, spec: dict, version: str = "2") -> None:
     change(agent_id, add)
 
 
+def _record_of(agent_id: str) -> str | None:
+    db = SessionLocal()
+    try:
+        with project_context(None):
+            return db.scalars(select(ReleaseRecord.candidate_version).where(
+                ReleaseRecord.agent_id == agent_id)).first()
+    finally:
+        db.close()
+
+
 def _restart() -> None:
     with releases._MOVES_LOCK:
         releases._MOVES.clear()
@@ -258,6 +268,21 @@ def test_a_live_version_nothing_describes_counts(client, aws):
     assert told(client, agent_id) == ("paused", ["version_unknown"])
 
 
+def test_a_confirmed_version_is_read_again_after_a_start_and_every_hour(
+    client, aws, monkeypatch,
+):
+    """An older version of the platform, or somebody in AWS, may have moved it since."""
+    agent_id = _live("stale", NONE)
+    _candidate(agent_id, SHELL)
+    aws.live = aws.target = "2"
+    assert told(client, agent_id) == ("open", [])
+    assert _tick() == {"asked": 1, "settled": 1}
+    assert told(client, agent_id) == ("paused", ["shell"])
+    assert _tick() == {"asked": 0, "settled": 0}
+    monkeypatch.setattr(releases, "READ_AGAIN_EVERY", timedelta(0))
+    assert _tick()["asked"] == 1
+
+
 def test_a_version_without_any_record_counts(client):
     agent_id = make("unstamped", NONE)
     change(agent_id, lambda db, row: db.scalars(select(SpecSnapshot).where(
@@ -275,8 +300,10 @@ def test_a_version_counts_from_the_moment_it_may_be_served(client, stage, expect
     assert state(client, agent_id)["state"] == expected
 
 
-def test_the_ledger_is_free_while_aws_moves_live(client, aws):
+@pytest.mark.parametrize("mode", ["direct", "gated"])
+def test_the_ledger_is_free_while_aws_moves_live(client, aws, monkeypatch, mode):
     agent_id = _live("free", NONE)
+    monkeypatch.setattr(releases, "release_mode", lambda _ws: mode)
 
     def write():
         db = SessionLocal()
@@ -289,9 +316,8 @@ def test_the_ledger_is_free_while_aws_moves_live(client, aws):
 
     aws.during = write
     _deploy(agent_id, NONE, "2")
+    assert (_record_of(agent_id) is not None) is (mode == "gated")  # it went through
     _candidate(agent_id, NONE, "3")
-    change(agent_id, lambda db, row: setattr(
-        db.scalars(select(ReleaseRecord)).one(), "previous_live_version", "2"))
     for path in ("sign", "rollback"):
         res = client.post(f"/api/agents/{agent_id}/release/{path}", json={"note": "x"})
         assert res.status_code == 200, res.text
@@ -332,15 +358,15 @@ def test_the_permission_of_an_agent_goes_with_it(client):
     assert state(client, caller)["state"] == "paused"
 
 
-def test_a_removal_that_waits_for_aws_counts_until_it_is_done(client):
+@pytest.mark.parametrize("calls", [_by_tool, lambda _target: _delegate()], ids=["tool", "search"])
+def test_a_removal_that_waits_for_aws_counts_until_it_is_done(client, calls):
     target = make("worker", SHELL)
-    callers = [make("by-tool", _by_tool(target), method="zip_runtime"),
-               make("by-search", _delegate(), method="zip_runtime")]
+    caller = make("caller", calls(target), method="zip_runtime")
     change(target, lambda db, row: (setattr(row, "status", "deleted"),
                                     setattr(row, "teardown_pending_at", datetime.now(UTC))))
-    assert [state(client, c)["state"] for c in callers] == ["paused"] * 2
+    assert state(client, caller)["state"] == "paused"
     change(target, lambda db, row: setattr(row, "teardown_pending_at", None))
-    assert [state(client, c)["state"] for c in callers] == ["open"] * 2
+    assert state(client, caller)["state"] == "open"
 
 
 def test_an_agent_no_row_explains_counts(client):
@@ -460,8 +486,8 @@ def test_a_question_about_one_agent_ends_nobody_elses_permission(client):
     allow(client, target)
     publish(target, {"native_tools": ["shell", "file_operations"]}, "2")
     assert state(client, front)["state"] == "paused"
-    client.get("/api/external-entries")
-    client.get("/v1/agents", headers=key(client, agent_ids=[front]))
+    client.get("/v1/agents", headers=key(client, agent_ids=[front, target]))
+    assert len(client.get("/api/external-entries").json()["paused"]) == 2
     assert _open_grants() == {target} and audit("external_entry.end") == []
     assert state(client, target)["state"] == "paused"
     assert _open_grants() == set()
@@ -553,3 +579,22 @@ def test_many_questions_at_once_end_a_permission_once(client):
     assert failed == []
     assert [state(client, i)["state"] for i in [*ids, grown]] == ["allowed"] * 3 + ["paused"]
     assert [e.target for e in audit("external_entry.end") if e.id not in before] == [grown]
+
+
+def test_the_publish_ends_a_permission_that_nobody_asked_about(client, aws):
+    """So publishing it back does not bring the permission back."""
+    agent_id = make("unseen", SHELL)
+    allow(client, agent_id)
+    _deploy(agent_id, {"native_tools": ["shell", "file_operations"]}, "2")
+    assert _open_grants() == set()
+    _deploy(agent_id, SHELL, "3")
+    assert state(client, agent_id)["state"] == "paused"
+
+
+def test_a_release_ends_it_too(client, aws):
+    agent_id = _live("unseen", SHELL)
+    allow(client, agent_id)
+    _candidate(agent_id, {"native_tools": ["shell", "file_operations"]})
+    res = client.post(f"/api/agents/{agent_id}/release/sign", json={"note": "x"})
+    assert res.status_code == 200, res.text
+    assert _open_grants() == set()

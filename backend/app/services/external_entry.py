@@ -492,6 +492,15 @@ def look(db: Session, agent: Agent) -> Assessment:
     return found
 
 
+def outgrown(db: Session, agent: Agent) -> None:
+    """After a version went into service: end a grant it has outgrown, whoever asks next.
+    Never raises: the version is up either way."""
+    try:
+        look(db, agent)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("outside access of %s not looked at: %s", agent.id, type(exc).__name__)
+
+
 def paused(db: Session, agent: Agent) -> bool:
     return look(db, agent).state == PAUSED
 

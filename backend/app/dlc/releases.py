@@ -179,6 +179,8 @@ def moving(agent_id: str, action: str, request_id: str | None = None) -> Iterato
 
 _ASKING: dict[str, int] = {}  # agent id -> moves this process is waiting for
 _ASKING_LOCK = threading.Lock()
+_READ_AT: dict[str, datetime] = {}  # agent id -> when this process last read the endpoint
+READ_AGAIN_EVERY = timedelta(hours=1)
 
 
 @contextmanager
@@ -233,8 +235,10 @@ def settle(agent_id: str, control: Any) -> bool:
             with _ASKING_LOCK:  # a move that began meanwhile has the say
                 if agent_id in _ASKING:
                     return False
-                agent.live_confirmed, agent.live_asked = serves, None
-                db.commit()
+                if (agent.live_confirmed, agent.live_asked) != (serves, None):
+                    agent.live_confirmed, agent.live_asked = serves, None
+                    db.commit()
+            _READ_AT[agent_id] = _now()
             return True
     except Exception as exc:  # noqa: BLE001 — asked again on the next tick
         logger.warning("live version of agent %s not read: %s", agent_id, type(exc).__name__)
@@ -244,14 +248,18 @@ def settle(agent_id: str, control: Any) -> bool:
 
 
 def settle_all(db: Session) -> dict[str, Any]:
-    """The scheduler's: every agent whose `live` version is not confirmed."""
+    """The scheduler's: every agent whose `live` version is not confirmed, and after a start
+    and then every hour the others, which something else than this process may have moved."""
     from app.services.agentcore.client import control_client
     from app.services.workspace import context_for_workspace
 
-    rows = db.execute(select(Agent.id, Agent.workspace_id).where(
+    open_moves = or_(Agent.live_confirmed.is_(None), Agent.live_asked.is_not(None))
+    every = db.execute(select(Agent.id, Agent.workspace_id, open_moves).where(
         Agent.endpoint_mode == LIVE, Agent.status != "deleted",
-        or_(Agent.live_confirmed.is_(None), Agent.live_asked.is_not(None)),
-    ).order_by(Agent.updated_at).limit(50)).all()
+    ).order_by(open_moves.desc(), Agent.updated_at)).all()
+    due = _now() - READ_AGAIN_EVERY
+    rows = [(agent_id, workspace_id) for agent_id, workspace_id, open_move in every
+            if open_move or _READ_AT.get(agent_id, due) <= due][:50]
     db.rollback()  # nothing is held open while AWS answers
     done = 0
     for agent_id, workspace_id in rows:

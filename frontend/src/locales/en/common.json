@@ -19370,6 +19370,7 @@
     "missingNote": "It also hands questions to agents the platform has no record of, so it cannot tell what they do.",
     "openHandsOn": "It cannot run commands itself. It hands questions to agents that can, and an administrator allowed those. Anyone with a link or a key can use it.",
     "liveUnconfirmed": "AWS has not confirmed which version the live endpoint serves, so every version it may serve counts. The platform asks AWS again every minute.",
-    "liveBehind": "This goes by version {{serves}}, which answers outside callers, and not by version {{latest}}, the last one published."
+    "liveBehind": "This goes by version {{serves}}, which answers outside callers, and not by version {{latest}}, the last one published.",
+    "howLive": "To restore access: if the last published version no longer has these abilities, put it into service: sign the release that is waiting, or publish once more if there is none. Or have an administrator allow it."
   }
 }

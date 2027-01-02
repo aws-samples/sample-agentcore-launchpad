@@ -1221,6 +1221,7 @@ def sign_release(
                          expect_version=req.expect_version)
         external_entry.keep_version(db, agent, before, keep, record.candidate_version)
         db.commit()
+        external_entry.outgrown(db, agent)
     return _release_payload(db, ws, agent, reader)
 
 
@@ -1261,6 +1262,7 @@ def rollback_release(
                                    expect_version=req.expect_version)
         external_entry.keep_version(db, agent, before, keep, out["live_version"])
         db.commit()
+        external_entry.outgrown(db, agent)
     return {**out, **_release_payload(db, ws, agent, reader)}
 
 

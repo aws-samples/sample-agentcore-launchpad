@@ -832,7 +832,8 @@ in the same step; nobody else can, and nothing is kept without the tick.
 **What the version and the agents it reaches are taken from.** Behind a `live` endpoint it
 is the version AWS confirmed. While a move there is under way, failed or timed out, and for
 up to a minute after the upgrade, every version the endpoint may serve counts; the platform
-asks AWS again every minute, and when the release page is opened. An agent that was removed
+asks AWS again every minute, and when the release page is opened. A confirmed version is read
+again every hour. An agent that was removed
 from the console goes on counting for the agents that call it as long as AWS may still run
 it, which is always so for an imported one. Take it out of their settings and publish, or
 check in AWS that its Runtime or Harness is deleted and allow them. An image you bring is

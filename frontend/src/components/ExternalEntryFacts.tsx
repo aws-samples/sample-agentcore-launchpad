@@ -60,6 +60,7 @@ export function ExternalEntryFacts({ state }: { state: ExternalEntryState }) {
       {state.state === "paused" && (
         <p style={{ margin: 0 }}>
           {t(state.reasons.includes("old_template") ? "externalEntry.howRepublish"
+            : live?.confirmed && live.serves !== live.latest ? "externalEntry.howLive"
             : removed.length > 0 || state.specialists_missing ? "externalEntry.howRemoved"
             : state.reasons.every((r) => r === "specialist") ? "externalEntry.howSpecialist" : "externalEntry.how")}
           {!state.can_allow && ` ${t("externalEntry.askAdmin")}`}

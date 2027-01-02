@@ -66,6 +66,7 @@ describe("why an agent does not answer outside callers", () => {
   it("says which version it goes by when that is not the last one published", () => {
     expect(facts({ live: { confirmed: true, serves: "1", latest: "1" } })).not.toContain("external-entry-live");
     expect(facts({ live: { confirmed: true, serves: "1", latest: "2" } })).toContain("正在对外服务的版本 1");
+    expect(facts({ live: { confirmed: true, serves: "1", latest: "2" } })).toContain("签署放行");
     expect(facts({ live: { confirmed: false, serves: "1", latest: "2" } })).toContain("AWS 还没有确认");
   });
 

@@ -732,6 +732,10 @@ def _finish(
         agent.error = error
     deployment.ended_at = now
     db.commit()
+    if error is None:
+        from app.services import external_entry
+
+        external_entry.outgrown(db, agent)
 
 
 # One live worker per deploy job in this process. A repeated approval (or any
