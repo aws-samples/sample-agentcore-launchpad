@@ -173,7 +173,19 @@ def test_the_skill_lab_environment_is_updated_before_the_restart(host, works):
     code, result = apply(host, {"update_id": UPDATE_ID, "sha": host["c2"], "action": "update"})
     assert code == 0 and result["status"] == "done"  # the console does not depend on it
     assert _order(host) == ["sync", "skill_lab_env.py update", "systemctl restart"]
-    assert any("Skill Lab" in line and "not updated" in line for line in result["log"]) != works
+    said = [line for line in result["log"] if "Skill Lab" in line and "not updated" in line]
+    assert bool(said) != works
+    if said:  # sudo does not look where uv usually is
+        assert f"-H {host['env']['LAUNCHPAD_UV']} run" in said[0]
+
+
+def test_the_command_to_repeat_names_where_uv_was_found(host):
+    (host["tmp"] / "bin" / "fail-skill-lab").touch()
+    found = host["env"]["LAUNCHPAD_UV"]
+    host["env"]["LAUNCHPAD_UV"] = "uv"
+    host["env"]["PATH"] = f"{Path(found).parent}:{host['env']['PATH']}"
+    _, result = apply(host, {"update_id": UPDATE_ID, "sha": host["c2"], "action": "update"})
+    assert any(f"-H {found} run" in line for line in result["log"])
 
 
 def test_a_rollback_goes_back_to_the_environment_of_that_version(host):

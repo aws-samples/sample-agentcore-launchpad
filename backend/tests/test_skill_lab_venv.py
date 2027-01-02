@@ -377,6 +377,7 @@ def test_another_user_than_the_owner_of_the_data_is_refused(host, monkeypatch, c
     with pytest.raises(RuntimeError, match=f"as {re.escape(me)}, who owns") as refused:
         venv.update(install=True)
     assert f"sudo -u {me}" in str(refused.value)
+    assert "sudo chown" in str(refused.value)
     assert not host.calls and not host.envs.exists()
     assert skill_lab_env.main(["update"]) == (2 if had_one else 0)
     if had_one:

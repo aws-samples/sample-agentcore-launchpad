@@ -190,7 +190,9 @@ def _require_owner() -> None:
         except KeyError:
             name = f"#{owner}"
         raise RuntimeError(
-            f"run this as {name}, who owns {data} (sudo -u {name} -H …), not as another user")
+            f"run this as {name}, who owns {data} (sudo -u {name} -H …), not as another user. If "
+            f"the backend runs as another user, make that one the owner first: "
+            f"sudo chown <that user> {data}")
 
 
 @contextlib.contextmanager
