@@ -931,6 +931,7 @@ def invoke_agent_text(
     user_role: str | None = None,
     user_email: str | None = None,
     delegated_user: str | None = None,
+    prompt_note: str | None = None,
 ) -> dict[str, Any]:
     """The single entry point both entrances share (console chat and `/v1`).
 
@@ -952,6 +953,10 @@ def invoke_agent_text(
     ``delegated_user``: the signed-in console username, from the console entrances
     only; sent as the payload's ``launchpad_user`` to an agent that calls other
     agents (``delegated_user_for``), never for ``console_user=False``.
+
+    ``prompt_note`` is the platform's own word to the agent, sent below the prompt (a
+    channel: the message carried a file nobody reads). It is added after the curated
+    answers were matched, which see only what the person wrote.
 
     T12: when the agent opted into PII protection, both ends of the turn are
     screened — the prompt before dispatch (so a `block` refusal costs no model call)
@@ -989,6 +994,8 @@ def invoke_agent_text(
                 "answered_by": "rule",
                 "rule": {"id": hit.rule_id, "name": hit.name},
             }
+    if prompt_note:
+        prompt = f"{prompt}\n\n{prompt_note}"
     try:
         result = _dispatch_invoke(
             agent,

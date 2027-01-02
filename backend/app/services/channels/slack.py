@@ -65,8 +65,9 @@ def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
         return Parsed("ignore")
     event = payload.get("event") or {}
     etype = event.get("type")
-    # Bots (including this one) and edits/joins/etc. never trigger a turn.
-    if event.get("bot_id") or event.get("subtype"):
+    # Bots (including this one) and edits/joins/etc. never trigger a turn. `file_share` is
+    # a person's message that carries files, with or without text.
+    if event.get("bot_id") or event.get("subtype") not in (None, "", "file_share"):
         return Parsed("ignore")
     # A channel message that mentions the bot arrives twice (message + app_mention);
     # act on the mention, and on plain `message` events only in direct messages.
@@ -77,7 +78,10 @@ def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
     text = _MENTION.sub("", str(event.get("text") or "")).strip()
     channel = str(event.get("channel") or "")
     ts = str(event.get("ts") or "")
-    if not text or not channel or not ts:
+    # Files of every kind (images, voice and video clips, snippets) come in `files`. A
+    # forwarded message is an attachment, and without a comment there is no text beside it.
+    unread = bool(event.get("files")) or (not text and bool(event.get("attachments")))
+    if not (text or unread) or not channel or not ts:
         return Parsed("ignore")
     thread_ts = str(event.get("thread_ts") or "")
     if thread_ts:
@@ -93,6 +97,8 @@ def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
             text=text,
             conversation_key=key,
             reply={"channel": channel, "thread_ts": thread_ts or ts},
+            unread=unread,
+            sender_key=f"{channel}|{event.get('user') or ''}",
         ),
     )
 

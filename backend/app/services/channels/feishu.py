@@ -82,6 +82,63 @@ def verify(link: ShareLink, headers: Mapping[str, str], body: bytes) -> None:
         raise forged
 
 
+# What a person did not send as something to read: notices of the chat and the calendar, and
+# a sticker, which mostly means "got it".
+_NO_ANSWER = frozenset({"system", "calendar", "general_calendar", "sticker"})
+# parts of a rich text message that are neither text nor a file
+_DECORATION = frozenset({"at", "emotion", "hr"})
+
+
+def _is_bot(mention: dict[str, Any]) -> bool:
+    return mention.get("mentioned_type", "bot") == "bot"
+
+
+def _rich_text(content: Any, mentions: list[dict[str, Any]]) -> tuple[str, bool]:
+    """(the words of a `post`, whether it also carries an image, a video or the like).
+
+    The words are its title, text, code and link texts, and "@Name" for people; the mention
+    of the bot is the address, not part of the question."""
+    people = {str(m.get("key")): str(m.get("name") or "") for m in mentions if not _is_bot(m)}
+    lines, unread = [str(content.get("title") or "")], False
+    for paragraph in content.get("content") or []:
+        words = ""
+        for part in paragraph:
+            tag = part.get("tag")
+            if tag == "at":
+                name = people.get(str(part.get("user_id")))
+                words += f"@{name}" if name else ""
+            elif isinstance(part.get("text"), str):
+                words += part["text"]
+            elif tag not in _DECORATION:
+                unread = True
+        lines.append(words)
+    return "\n".join(line for line in lines if line.strip()).strip(), unread
+
+
+def _read(message: dict[str, Any]) -> tuple[str, bool]:
+    """(the text to answer, whether there is something that is not read); ("", False) when
+    the message wants no answer."""
+    kind = message.get("message_type")
+    mentions = message.get("mentions") or []
+    if kind != "text" and message.get("chat_type") != "p2p" and not any(map(_is_bot, mentions)):
+        # Files cannot mention anyone; an app that may read every group message gets them all.
+        return "", False
+    if kind not in ("text", "post"):
+        return "", bool(kind) and kind not in _NO_ANSWER
+    try:
+        content = json.loads(message.get("content") or "{}")
+        if kind == "post":
+            return _rich_text(content, mentions)
+        text = str(content.get("text") or "")
+    except (ValueError, TypeError, AttributeError):
+        return "", False
+    for mention in mentions:
+        key = mention.get("key")
+        if key:
+            text = text.replace(str(key), "")
+    return text.strip(), False
+
+
 def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
     if payload.get("type") == "url_verification":
         return Parsed("handshake", response={"challenge": str(payload.get("challenge", ""))})
@@ -89,23 +146,14 @@ def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
     if header.get("event_type") != "im.message.receive_v1":
         return Parsed("ignore")
     event = payload.get("event") or {}
-    if (event.get("sender") or {}).get("sender_type") != "user":
+    sender = event.get("sender") or {}
+    if sender.get("sender_type") != "user":
         return Parsed("ignore")
     message = event.get("message") or {}
-    if message.get("message_type") != "text":
-        return Parsed("ignore")
-    try:
-        text = str(json.loads(message.get("content") or "{}").get("text") or "")
-    except ValueError:
-        return Parsed("ignore")
-    for mention in message.get("mentions") or []:
-        key = mention.get("key")
-        if key:
-            text = text.replace(str(key), "")
-    text = text.strip()
+    text, unread = _read(message)
     message_id = str(message.get("message_id") or "")
     chat_id = str(message.get("chat_id") or "")
-    if not text or not message_id or not chat_id:
+    if not (text or unread) or not message_id or not chat_id:
         return Parsed("ignore")
     if message.get("chat_type") == "p2p":
         key = chat_id
@@ -114,10 +162,13 @@ def parse(link: ShareLink, payload: dict[str, Any]) -> Parsed:
     return Parsed(
         "message",
         message=Inbound(
-            event_id=str(header.get("event_id") or message_id),
+            # not the header's event_id, which a repeated push does not have to keep
+            event_id=message_id,
             text=text,
             conversation_key=key,
             reply={"message_id": message_id},
+            unread=unread,
+            sender_key=f"{chat_id}|{(sender.get('sender_id') or {}).get('open_id') or ''}",
         ),
     )
 

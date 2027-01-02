@@ -13348,6 +13348,7 @@
     "commentPlaceholder": "What went wrong? (optional)",
     "commentSend": "Send",
     "rateFailed": "Could not save your feedback",
+    "textOnly": "Only text works here. The files, images or other content you sent were not read; please send the content as text.",
     "pausedTitle": "This assistant is not available right now",
     "pausedBody": "The link itself is fine. Ask the person who sent it to you."
   },

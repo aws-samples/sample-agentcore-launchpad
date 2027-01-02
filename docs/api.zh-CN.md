@@ -2056,7 +2056,7 @@ expires_at, revoked_at, last_used_at, use_count, created_at}`，渠道链接另�
 | `POST` | `/share/{token}/feedback` | public | hub | 请求体 `{session_id, message_id, verdict, comment?}` → `{message_id, verdict}`（来源 `share`） |
 | `GET` | `/share/review/{token}` | public | hub | `{kind, label, agent{display_name}, expires_at, items[…]}`：待评审的回答 |
 | `POST` | `/share/review/{token}/rate` | public | hub | 请求体 `{message_id, verdict, comment?, correction?}` → `{message_id, verdict}`（来源 `review`） |
-| `POST` | `/share/channels/{platform}/{token}` | public | hub | IM 平台的入站 webhook。按平台校验签名；握手请求当场应答，消息立即确认（`{ok: true}`，重复投递的事件带 `duplicate: true`），回答异步发回 |
+| `POST` | `/share/channels/{platform}/{token}` | public | hub | IM 平台的入站 webhook。按平台校验签名；握手请求当场应答，消息立即确认（`{ok: true}`，重复投递的事件带 `duplicate: true`），回答异步发回。只读文字：收到文件、图片等内容时只回一句固定的话，不触发对话（见 [architecture.zh-CN.md](architecture.zh-CN.md#聊天渠道和分享页只读文字)） |
 
 #### 能运行命令的智能体的对外访问
 

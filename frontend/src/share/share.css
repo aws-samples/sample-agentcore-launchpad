@@ -9,6 +9,8 @@
 .v2 .share-comment .v2-input { flex: 1; }
 .v2 .share-composer { display: flex; gap: 8px; align-items: flex-end; padding: 12px 0 16px; }
 .v2 .share-composer .v2-textarea { flex: 1; resize: none; }
+.v2 .share-text-only { padding-top: 8px; }
+.v2 .share-text-only .v2-alert { margin-bottom: 0; }
 .v2.share-gone { align-items: center; justify-content: center; text-align: center; color: var(--v2-ink-2); }
 .v2.share-gone h1 { font-size: 20px; margin: 0 0 8px; color: var(--v2-ink); }
 /* Embedded in an <iframe> (T30): fill the frame, drop the centered column and the page gutters. */

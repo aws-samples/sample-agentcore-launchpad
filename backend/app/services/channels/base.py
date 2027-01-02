@@ -12,12 +12,19 @@ class Inbound:
     """One user message, reduced to what the shared pipeline needs."""
 
     event_id: str
+    # "" when nothing of the message is text: then `unread` is True
     text: str
     # Stable id of the conversation on the platform (DM, or channel thread): the
     # same key always lands in the same agent session.
     conversation_key: str
     # Opaque, adapter-private routing data for the reply (channel, thread, ...).
     reply: dict[str, Any] = field(default_factory=dict)
+    # The message carried something that is not text (a file, an image, a voice message...).
+    # Only that it did: no name, key or address of it leaves the adapter.
+    unread: bool = False
+    # Who wrote, and in which chat. Files that one person sends there are one batch, also
+    # when every message is a conversation of its own.
+    sender_key: str = ""
 
 
 @dataclass(frozen=True)

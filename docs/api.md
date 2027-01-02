@@ -2919,7 +2919,7 @@ are rate limited per link.
 | `POST` | `/share/{token}/feedback` | public | hub | Body `{session_id, message_id, verdict, comment?}` → `{message_id, verdict}` (source `share`) |
 | `GET` | `/share/review/{token}` | public | hub | `{kind, label, agent{display_name}, expires_at, items[…]}`: the answers queued for review |
 | `POST` | `/share/review/{token}/rate` | public | hub | Body `{message_id, verdict, comment?, correction?}` → `{message_id, verdict}` (source `review`) |
-| `POST` | `/share/channels/{platform}/{token}` | public | hub | The IM platform's inbound webhook. The signature is verified per platform; a handshake is answered inline, a message is acknowledged at once (`{ok: true}`, `duplicate: true` for a redelivered event) and answered out of band |
+| `POST` | `/share/channels/{platform}/{token}` | public | hub | The IM platform's inbound webhook. The signature is verified per platform; a handshake is answered inline, a message is acknowledged at once (`{ok: true}`, `duplicate: true` for a redelivered event) and answered out of band. Only text is read: a file, an image or the like gets one fixed sentence and starts no turn ([details](architecture.md#channel-publishing-gitops-export-environment-comparison-and-drift-roadmap-t30t32)) |
 
 #### Outside access to an agent that can run commands
 

@@ -124,6 +124,8 @@ def inbound(
     message = parsed.message
     if channels.already_seen(link.id, message.event_id):
         return JSONResponse({"ok": True, "duplicate": True})
+    if channels.already_told(link.id, message):
+        return JSONResponse({"ok": True})
     share_links.enforce_rate_limit(link.id)
     channels.claim(link.id, message.event_id)
     share_links.record_use(link.id)

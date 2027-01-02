@@ -41,6 +41,21 @@ PAUSED_TEXT = (
 )
 # one such answer per conversation in this time, however much is written meanwhile
 PAUSED_REPLY_EVERY_S = 3600
+# The answer to something that is not text: it is never downloaded, and no model is asked.
+UNREAD_TEXT = (
+    "Only text works here. The files, images or other content you sent were not read; "
+    "please send the content as text.\n"
+    "目前只支持文字，没有读到你发的文件、图片等内容，请把内容用文字发过来。"
+)
+# one such answer per person and chat in this time, however many files are sent meanwhile
+UNREAD_REPLY_EVERY_S = 300
+# What the agent is told when text came with such content. Not shown to anyone.
+UNREAD_NOTE = (
+    "[Note from the chat platform, not written by the user: the message also carried a file, "
+    "an image or other content that you cannot see, and the user has been told so. Answer the "
+    "text. Do not guess or describe what that content says; where the answer depends on it, "
+    "say that you could not read it.]"
+)
 # IM messages are read in a chat pane, not a document; cap what one reply carries.
 MAX_REPLY_CHARS = 8000
 
@@ -100,21 +115,32 @@ def reset_seen() -> None:
         _told.clear()
 
 
-_told: OrderedDict[tuple[str, str], float] = OrderedDict()
+# when a fixed answer was last given: (link, which answer, to whom) -> time
+_told: OrderedDict[tuple[str, str, str], float] = OrderedDict()
 
 
-def _tell_paused(link_id: str, conversation_key: str) -> bool:
-    """Whether this conversation is owed the "not available" answer now."""
-    key, now = (link_id, conversation_key), time.monotonic()
+def _owed(link_id: str, answer: str, key_: str, every: float) -> bool:
+    """Whether this fixed answer is to be given now; if so, it counts as given."""
+    key, now = (link_id, answer, key_), time.monotonic()
     with _seen_lock:
         last = _told.get(key)
-        if last is not None and now - last < PAUSED_REPLY_EVERY_S:
+        if last is not None and now - last < every:
             return False
         _told[key] = now
         _told.move_to_end(key)
         while len(_told) > _SEEN_MAX:
             _told.popitem(last=False)
         return True
+
+
+def already_told(link_id: str, message: Inbound) -> bool:
+    """A file of a batch whose sender has the answer. The webhook drops it before it takes
+    from the link's rate limit, so that the question after ten photos still gets through."""
+    if message.text or not message.unread:
+        return False
+    with _seen_lock:
+        last = _told.get((link_id, "unread", message.sender_key))
+    return last is not None and time.monotonic() - last < UNREAD_REPLY_EVERY_S
 
 
 # ── the turn ────────────────────────────────────────────────────────────────────
@@ -154,8 +180,12 @@ def _run_turn(db: Session, link: ShareLink, message: Inbound) -> None:
     if workspace_row is None:
         return
     if external_entry.paused(db, agent):
-        if _tell_paused(link.id, message.conversation_key):
+        if _owed(link.id, "paused", message.conversation_key, PAUSED_REPLY_EVERY_S):
             adapter.reply(link, message, PAUSED_TEXT)
+        return
+    if not message.text:  # only content that is not read: no turn, no session, no model call
+        if _owed(link.id, "unread", message.sender_key, UNREAD_REPLY_EVERY_S):
+            adapter.reply(link, message, UNREAD_TEXT)
         return
     workspace = workspace_context(workspace_row)
     workspace_id, agent_id = link.workspace_id or "", agent.id
@@ -169,15 +199,20 @@ def _run_turn(db: Session, link: ShareLink, message: Inbound) -> None:
             agent, message.text, session_id=session_id,
             actor_id=memory_service.scoped_actor(agent.id, actor_id),
             workspace=workspace,
+            prompt_note=UNREAD_NOTE if message.unread else None,
         )
-        answer = str(result.get("text") or "").strip() or GENERIC_ERROR
+        answer = str(result.get("text") or "").strip()
+        unread = message.unread and bool(answer)
+        answer = answer or GENERIC_ERROR
         save_message(workspace_id, agent_id, session_id, "agent", answer)
     except Exception as exc:  # the platform user only ever sees the generic text
         logger.warning("channel turn failed for link %s: %s", link_id, exc)
-        answer = GENERIC_ERROR
+        answer, unread = GENERIC_ERROR, False
         save_message(workspace_id, agent_id, session_id, "error", f"{type(exc).__name__}")
     if len(answer) > MAX_REPLY_CHARS:
         answer = answer[: MAX_REPLY_CHARS - 1] + "…"
+    if unread:
+        answer = f"{UNREAD_TEXT}\n\n{answer}"
     try:
         adapter.reply(link, message, answer)
     except Exception as exc:

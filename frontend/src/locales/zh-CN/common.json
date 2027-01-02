@@ -13348,6 +13348,7 @@
     "commentPlaceholder": "哪里不好？（可选）",
     "commentSend": "发送",
     "rateFailed": "反馈保存失败",
+    "textOnly": "目前只支持文字，没有读到你发的文件、图片等内容，请把内容用文字发过来。",
     "pausedTitle": "这个助手暂时不能使用",
     "pausedBody": "链接本身没有问题。请联系给你链接的人。"
   },
