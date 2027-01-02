@@ -1,12 +1,17 @@
-/** The agent detail and creation pages: one Chinese word for an agent, one word per status. */
+/** The agent pages and the shell around every page: one Chinese word for an agent, one word per status. */
+import { readFileSync } from "node:fs";
+
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../../i18n";
-import { api, type AgentInfo } from "../../../lib/api";
+import { api, type AgentInfo, type AssistantApproval } from "../../../lib/api";
 import { mount, stubDom } from "../../../lib/mount-for-tests";
 import zh from "../../../locales/zh-CN/common.json";
+import { V2_NAV } from "../../nav";
 import { V2Agents } from "../Agents";
+import { Outcome } from "../assistant/Proposal";
+import { RecentAgents } from "../home/RecentAgents";
 
 vi.mock("../../../auth/auth-context", async (original) => ({
   ...(await original<object>()), useAuth: () => ({ isAdmin: true, can: () => true }),
@@ -32,20 +37,17 @@ const copy = new Map<string, string>();
 })(zh, "");
 
 /** Copy whose keys the pages put together, or get from the server. */
-const WHOLE = /^(v2\.agents|delegation|templates|strandsBuilder|studioRetired|inboundAuth|agentTools|glossary)\./;
-/** What a request of these pages can be refused with (`apiErrors.<code>`); the rest of that table is other pages'. */
-const ERRORS = new RegExp(`^apiErrors\\.(${[
-  "(agent_tools|agent_context|byoc|delegation|runtime_config|storage)\\..+",
-  "agent\\.(?!not_active|not_mcp_server|prompt_drift_unsupported|tool_approval_requires_console).+",
-  "agents\\.skill_attach_failed", "aws_context\\.gateway_invalid", "context_layer\\.(legacy|unsupported_method)",
-  "marketplace\\.agent_not_active", "network\\.(public_not_allowed|preflight_failed)", "workspace\\.prod_protected",
-  "promotion\\.(agent_not_active|snapshot_not_found|system_managed|v1_retired|cpu_architecture_immutable)",
-].join("|")})$`);
+const WHOLE = new RegExp(`^(${[
+  "v2\\.(agents|nav|palette|connections|myConnections|registry\\.demo|workspaces\\.tierHint)", "v3\\.(nav|create)",
+  "delegation|templates|strandsBuilder|studioRetired|inboundAuth|agentTools|glossary|apiErrors",
+].join("|")})\\.`);
 
 const SOURCES = import.meta.glob<string>(
   [
     "./*.{ts,tsx}", "../Agents.tsx", "../../../lib/agent-admin/*.ts", "../../../workspace/useProdLock.ts",
-    "../../../lib/{agent-spec,agent-tools-text,delegation,identity-ui,inbound-auth,storage-mounts}.ts", "!**/*.test.*",
+    "../../../lib/{agent-spec,agent-tools-text,delegation,identity-ui,inbound-auth,storage-mounts}.ts",
+    "../../{CommandPalette,V2Shell}.tsx", "../../nav.ts", "../{Connections,MyConnections}.tsx", "../connections/*.{ts,tsx}", "../registry/A2ADemo.tsx",
+    "../../../v3/{CommandPalette,Shell}.tsx", "../../../v3/nav.ts", "../../../v3/pages/Create.tsx", "../../../v3/pages/create/*.{ts,tsx}", "!**/*.test.*",
   ],
   { query: "?raw", import: "default", eager: true },
 );
@@ -57,10 +59,10 @@ function keysIn(source: string): string[] {
   return [...named, ...[...copy.keys()].filter((key) => starts.some((start) => key.startsWith(start)))];
 }
 
-describe("the Chinese copy of the agent pages", () => {
+describe("the Chinese copy of the agent pages and the shell", () => {
   const keys = new Set([
     ...Object.values(SOURCES).flatMap(keysIn),
-    ...[...copy.keys()].filter((key) => WHOLE.test(key) || ERRORS.test(key)),
+    ...[...copy.keys()].filter((key) => WHOLE.test(key)),
   ]);
 
   it("is found", () => {
@@ -68,6 +70,7 @@ describe("the Chinese copy of the agent pages", () => {
     for (const key of [
       "v2.agents.new", "create.configure.byocModelsHint", "identity.mode.as_agent", "network.sub", "storage.mount.noteByo",
       "v2.contextLayer.wizard.noteStrands", "apiErrors.agent.not_found", "apiErrors.promotion.v1_retired",
+      "v2.nav.groupBuild", "v2.palette.placeholder", "v2.workspaces.tierHint.prod", "v2.myConnections.empty", "registry.a2aDemo.noHits", "v3.create.wayIdeSub",
     ]) expect(keys, key).toContain(key);
   });
 
@@ -76,6 +79,17 @@ describe("the Chinese copy of the agent pages", () => {
     expect(copy.get("glossary.name.agent")).toBe("智能体（Agent）");
     const wrong = [...keys].filter((key) => key !== "glossary.name.agent" && (WORD.test(copy.get(key)!) || GAP.test(copy.get(key)!)));
     expect(wrong.map((key) => `${key}: ${copy.get(key)}`)).toEqual([]);
+  });
+
+  it("names a menu group the same where another page does", () => {
+    const { categories } = JSON.parse(readFileSync(new URL("../../../../../backend/app/data/video_sections.json", import.meta.url), "utf8")) as {
+      categories: { id: string; title: Record<string, string> }[];
+    };
+    for (const lng of ["en", "zh-CN"]) {
+      const t = i18n.getFixedT(lng);
+      expect(categories.map(({ id, title }) => [id, title[lng]])).toEqual(V2_NAV.map((group) => [group.key, t(group.labelKey)]));
+    }
+    expect(copy.get("v3.greenlight.eyebrow")).toBe(`${copy.get("v2.nav.groupRun")} · Greenlight`);
   });
 
   it("tells an agent from a product name", () => {
@@ -87,7 +101,7 @@ describe("the Chinese copy of the agent pages", () => {
   });
 });
 
-describe("the detail page", () => {
+describe("an agent's status", () => {
   let page: ReturnType<typeof mount>;
   let opened = 0;
   beforeAll(() => {
@@ -117,6 +131,19 @@ describe("the detail page", () => {
     await page.render(<MemoryRouter key={++opened} initialEntries={["/v2/agents?view=detail&id=a1"]}><V2Agents /></MemoryRouter>);
     return page.text();
   };
+
+  it("has the list's words on the home page and in the architect too", async () => {
+    await i18n.changeLanguage("en");
+    for (const [status, word] of [["active", "Running"], ["deploying", "Deploying"], ["failed", "Failed"], ["something_new", "something_new"]]) {
+      const agent = { id: "a1", name: "lab-service", display_name: null, method: "harness", status, created_at: null, deployments: [] } as unknown as AgentInfo;
+      await page.render(<MemoryRouter><RecentAgents agents={[agent]} loading={false} error={null} onRetry={() => undefined} /></MemoryRouter>);
+      expect(page.text()).toContain(word);
+      expect(page.text()).not.toContain(status.toUpperCase());
+      const approval = { agent_name: "lab-service", agent_status: status, job_id: "j1", job_status: null } as unknown as AssistantApproval;
+      await page.render(<MemoryRouter><Outcome revision={1} approval={approval} job={null} agent={null} /></MemoryRouter>);
+      expect(page.text()).toContain(`lab-service${word}`);
+    }
+  });
 
   it("has the list's words for a status, not the stored value", async () => {
     for (const [status, en, cn] of [["active", "Running", "运行中"], ["deploying", "Deploying", "部署中"], ["failed", "Failed", "失败"], ["deleted", "Deleted", "已删除"]] as const) {

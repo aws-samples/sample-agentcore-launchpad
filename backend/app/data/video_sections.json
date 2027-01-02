@@ -12,21 +12,21 @@
       "id": "build",
       "title": {
         "en": "Agent development",
-        "zh-CN": "Agent 开发"
+        "zh-CN": "智能体开发"
       }
     },
     {
       "id": "run",
       "title": {
         "en": "Agent runtime",
-        "zh-CN": "Agent 运行"
+        "zh-CN": "智能体运行"
       }
     },
     {
       "id": "eval",
       "title": {
         "en": "Agent evaluation",
-        "zh-CN": "Agent 评估"
+        "zh-CN": "智能体评估"
       }
     },
     {
