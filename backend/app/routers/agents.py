@@ -22,6 +22,7 @@ from app.core import url_credentials
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import short_reason
 from app.core.project_scope import current_project, project_context, visible_in_current_project
 from app.deployer import byoc as byoc_method
 from app.deployer import container as container_method
@@ -139,6 +140,8 @@ def _agent_out(agent: Agent, deployment: Deployment | None = None) -> dict[str, 
         # an error stored before errors were masked may quote an address
         "error": url_credentials.mask_text(
             agent.error or "", url_credentials.spec_addresses(agent.spec)) or None,
+        # the same in one sentence, for a list (core/failure_reason)
+        "error_summary": short_reason(agent.error, url_credentials.spec_addresses(agent.spec)),
         "spec": studio_agents.hide_keys(url_credentials.mask_spec(agent.spec)),
         # Server-owned; None for every ordinary agent. The console renders the
         # SYSTEM chip and disables the protected actions from this, never from spec.

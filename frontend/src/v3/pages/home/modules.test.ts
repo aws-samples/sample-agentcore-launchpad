@@ -6,12 +6,13 @@ import { fmtSpan, inboxSignal, LIFECYCLE, qualitySignal, serviceRows } from "./m
 
 const t = ((key: string, opts?: { n?: number }) => `${key}:${opts?.n ?? ""}`) as unknown as TFunction;
 
-const info = (services: Record<string, boolean>): OverviewInfo => ({
+const info = (service_state: OverviewInfo["service_state"]): OverviewInfo => ({
   registry_assets: { agents: 0, tools: 0, skills: 0, total: 0 },
   active_sessions: 0,
-  eval_pass_rate: null,
+  eval_score: { mean: null, scores: 0, runs: 0, from: null, to: null },
   eval_runs: 0,
-  services,
+  services: {},
+  service_state,
   service_detail: { gateway: "gw-1" },
 });
 
@@ -41,16 +42,17 @@ describe("Command center modules", () => {
     expect(inboxSignal("info")).toBe("info");
   });
 
-  it("reads service health and links each row to its V3 page", () => {
-    const rows = serviceRows(info({ gateway: true, memory: false, policy: false }), 0);
+  it("claims a service is ready only when it was checked", () => {
+    const rows = serviceRows(info({ gateway: "configured", memory: "missing", policy: "missing", registry: "unknown", observability: "verified" }), 0);
     const by = Object.fromEntries(rows.map((r) => [r.id, r]));
     expect(by.runtime).toMatchObject({ state: "idle", signal: "off", to: "/v3/agents" });
-    expect(by.gateway).toMatchObject({ state: "ready", signal: "ok", to: "/v3/governance", detail: "gw-1" });
+    expect(by.gateway).toMatchObject({ state: "configured", signal: "off", to: "/v3/governance", detail: "gw-1" });
     expect(by.memory).toMatchObject({ state: "pending", signal: "wait", to: "/v3/memory" });
     expect(by.policy).toMatchObject({ state: "idle", signal: "off" });
+    expect(by.registry).toMatchObject({ state: "unknown", signal: "wait", to: "/v3/registry" });
+    expect(by.observability).toMatchObject({ state: "ready", signal: "ok", to: "/v3/observability" });
     expect(by.evaluation.to).toBe("/v3/tasks");
-    expect(by.registry.to).toBe("/v3/registry");
-    expect(by.observability.to).toBe("/v3/observability");
-    expect(serviceRows(info({}), 2).find((r) => r.id === "runtime")?.state).toBe("ready");
+    // the ledger's count of active agents, not a check of each one
+    expect(serviceRows(info({}), 2).find((r) => r.id === "runtime")).toMatchObject({ state: "configured", signal: "off" });
   });
 });

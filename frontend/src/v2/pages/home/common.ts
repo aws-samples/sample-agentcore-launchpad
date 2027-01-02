@@ -1,4 +1,5 @@
-import type { AgentInfo } from "../../../lib/api";
+import type { AgentInfo, OverviewInfo } from "../../../lib/api";
+import { parseTimestamp } from "../../../lib/timestamps";
 
 /**
  * Service-health rows (mirrors the classic Overview): "bootstrap" rows come from
@@ -14,6 +15,36 @@ export const SERVICES = [
   { id: "evaluation", kind: "usage", to: "/v2/eval/tasks" },
   { id: "observability", kind: "bootstrap", to: "/v2/observability" },
 ] as const;
+
+/** `configured` is as far as an id in the workspace's settings goes: only a service the
+ *  backend read from AWS for this answer is `ready`. */
+export type ServiceState = "ready" | "configured" | "unknown" | "idle" | "pending";
+
+export function serviceState(
+  { id, kind }: Pick<(typeof SERVICES)[number], "id" | "kind">,
+  info: OverviewInfo,
+  activeAgents: number | null,
+): ServiceState {
+  if (id === "runtime") return (activeAgents ?? 0) > 0 ? "configured" : "idle";
+  switch (info.service_state[id]) {
+    case "verified":
+      return "ready";
+    case "configured":
+      return "configured";
+    case "unknown":
+      return "unknown";
+    default:
+      return kind === "usage" ? "idle" : "pending";
+  }
+}
+
+/** The period of the average score: its first and last scored run, one date when they agree. */
+export function scorePeriod(score: OverviewInfo["eval_score"], lang: string): string {
+  const day = (iso: string | null) =>
+    parseTimestamp(iso)?.toLocaleDateString(lang, { year: "numeric", month: "short", day: "numeric" }) ?? "";
+  const [from, to] = [day(score.from), day(score.to)];
+  return from === to ? from : `${from} – ${to}`;
+}
 
 /**
  * The first-run hero's three routes to a first agent, in one place. `template`

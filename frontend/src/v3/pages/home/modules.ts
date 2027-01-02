@@ -1,9 +1,9 @@
 // Pure helpers for the Command center modules carried over from the V2 Workbench
-// (registry assets, pass rate, online quality, TTFA, inbox, lifecycle, service health).
+// (registry assets, average score, online quality, TTFA, inbox, lifecycle, services).
 import type { TFunction } from "i18next";
 
 import type { InboxItem, OverviewInfo } from "../../../lib/api";
-import { SERVICES } from "../../../v2/pages/home/common";
+import { SERVICES, type ServiceState, serviceState } from "../../../v2/pages/home/common";
 import { v3TwinOf } from "../../nav";
 import type { Signal } from "../../ui";
 
@@ -43,8 +43,7 @@ export function inboxSignal(severity: InboxItem["severity"]): Signal {
 export interface ServiceRow {
   id: (typeof SERVICES)[number]["id"];
   to: string;
-  /** ready · "usage" not used yet (normal on a fresh account) · "bootstrap" missing */
-  state: "ready" | "idle" | "pending";
+  state: ServiceState;
   signal: Signal;
   detail: string;
 }
@@ -55,17 +54,13 @@ function serviceLink(to: string): string {
   return v3TwinOf(to, "") ?? to;
 }
 
-/** One row per AgentCore service, as the V2 Workbench's service health reads it. */
+const SERVICE_SIGNAL: Record<ServiceState, Signal> = { ready: "ok", configured: "off", idle: "off", unknown: "wait", pending: "wait" };
+
+/** One row per AgentCore service, as the V2 Workbench reads it. */
 export function serviceRows(info: OverviewInfo, activeAgents: number | null): ServiceRow[] {
-  return SERVICES.map(({ id, kind, to }) => {
-    const ready = id === "runtime" ? (activeAgents ?? 0) > 0 : Boolean(info.services[id]);
-    const state: ServiceRow["state"] = ready ? "ready" : kind === "usage" ? "idle" : "pending";
-    return {
-      id,
-      to: serviceLink(to),
-      state,
-      signal: state === "ready" ? "ok" : state === "idle" ? "off" : "wait",
-      detail: id === "runtime" ? "" : (info.service_detail[id] ?? ""),
-    };
+  return SERVICES.map((service) => {
+    const { id, to } = service;
+    const state = serviceState(service, info, activeAgents);
+    return { id, to: serviceLink(to), state, signal: SERVICE_SIGNAL[state], detail: id === "runtime" ? "" : (info.service_detail[id] ?? "") };
   });
 }

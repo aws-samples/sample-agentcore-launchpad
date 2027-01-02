@@ -39,3 +39,67 @@
 .v3 .v3-home-ann summary time { color: var(--v3-text-3); font-size: 12px; flex: none; }
 .v3 .v3-home-ann summary .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v3 .v3-home-ann[open] .v3-ann-preview { margin-top: 8px; }
+
+/* The page: one explicit column. An implicit `auto` one grows to the widest row's
+   max-content and pushes a phone-wide page sideways. */
+.v3 .v3-home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.v3 .v3-home-lead, .v3 .v3-home-todo-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+
+.v3 .v3-home > .v3-head { margin-bottom: 4px; }
+.v3 .v3-home-fleet { align-items: start; } /* a short traffic panel is not stretched to the table */
+.v3 .v3-home-todo-wrap button.v3-inline-link { border: 0; padding: 0; background: none; cursor: pointer; }
+
+/* what needs someone: one row each, the reason under the sentence */
+.v3 .v3-home-todo { list-style: none; margin: 0; padding: 0; }
+.v3 .v3-home-todo li {
+  display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 14px;
+  padding: 11px 20px;
+}
+.v3 .v3-home-todo li + li { border-top: 1px solid var(--v3-line-soft); }
+.v3 .v3-home-todo .what { min-width: 0; grid-column: 2; }
+.v3 .v3-home-todo .what b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.v3 .v3-home-todo .what small {
+  color: var(--v3-text-2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.v3 .v3-home-todo time { color: var(--v3-text-3); font-size: 12px; font-variant-numeric: tabular-nums; grid-column: 3; }
+.v3 .v3-home-todo .v3-btn { grid-column: 4; white-space: nowrap; }
+.v3 .v3-home-more {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 40px;
+  border: 0; border-top: 1px solid var(--v3-line-soft); background: none; color: var(--v3-text-2); font: inherit; font-size: 13px; cursor: pointer;
+}
+.v3 .v3-home-more:hover { background: var(--v3-ink-hover); color: var(--v3-text); }
+.v3 .v3-home-more:focus-visible { outline: 2px solid var(--v3-info); outline-offset: -2px; }
+.v3 .v3-home-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.v3 .v3-home-clear { display: flex; align-items: center; gap: 10px; color: var(--v3-text-2); font-size: 13.5px; }
+.v3 .v3-home-clear svg { flex: none; color: var(--v3-text-3); }
+.v3 .v3-home-clear svg.ok { color: var(--v3-ok); }
+
+/* under way, or worth knowing: no box, no count */
+.v3 .v3-home-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.v3 .v3-home-notes li {
+  display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: baseline; gap: 10px;
+  color: var(--v3-text-2); font-size: 13px; overflow-wrap: anywhere;
+}
+
+/* the platform's notices: one line until opened */
+.v3 .v3-home-news { border: 1px solid var(--v3-line); border-radius: var(--v3-r); background: var(--v3-ink-2); min-width: 0; }
+.v3 .v3-home-news > summary {
+  display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 16px; cursor: pointer; list-style: none; font-size: 13px;
+}
+.v3 .v3-home-news > summary::-webkit-details-marker { display: none; }
+.v3 .v3-home-news > summary:focus-visible { outline: 2px solid var(--v3-info); outline-offset: 2px; border-radius: var(--v3-r); }
+.v3 .v3-home-news > summary svg { flex: none; color: var(--v3-text-3); }
+.v3 .v3-home-news > summary .label { flex: none; color: var(--v3-text-3); }
+.v3 .v3-home-news > summary .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3 .v3-home-news > summary time { flex: none; color: var(--v3-text-3); font-size: 12px; }
+.v3 .v3-home-news[open] > summary .chev { transform: rotate(180deg); }
+.v3 .v3-home-news-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0 16px 16px; justify-items: stretch; }
+.v3 .v3-home-news-body > .v3-btn { justify-self: start; }
+
+@media (max-width: 760px) {
+  .v3 .v3-home-todo li { padding-inline: 16px; grid-template-columns: 8px minmax(0, 1fr) auto; }
+  .v3 .v3-home-todo time { grid-column: 3; grid-row: 1; }
+  .v3 .v3-home-todo .v3-btn { grid-column: 2; justify-self: start; margin-top: 4px; }
+  .v3 .v3-home-news > summary .label { display: none; }
+}

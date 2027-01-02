@@ -144,7 +144,7 @@ describe("YourTurn", () => {
 
   it("my turns with a button each; the others' quiet, saying who has it", () => {
     const out = html(<YourTurnView data={data} />);
-    expect(out).toContain("Your turn (biz-owner)");
+    expect(out).toContain("Suggested next steps (biz-owner)");
     expect(out).toContain("Sign the criteria table");
     expect(out).toContain('href="/v3/standards?agent=ag-1&amp;view=criteria"');
     expect(out).toContain("Waiting on others");
@@ -154,7 +154,7 @@ describe("YourTurn", () => {
 
   it("nothing on either side renders nothing", () => {
     expect(html(<YourTurnView data={{ ...data, mine: [], waiting: [] }} />)).toBe("");
-    expect(html(<YourTurnView data={{ ...data, mine: [] }} />)).toContain("Nothing waits on you right now.");
+    expect(html(<YourTurnView data={{ ...data, mine: [] }} />)).toContain("No step for you right now.");
   });
 });
 

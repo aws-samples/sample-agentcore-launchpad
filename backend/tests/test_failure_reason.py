@@ -1,0 +1,181 @@
+"""One sentence out of a stored failure, with nothing private left in it."""
+
+import time
+
+import pytest
+
+from app.core.failure_reason import MAX_CHARS, short_reason
+
+
+def test_aws_boilerplate_is_dropped_and_one_sentence_kept():
+    assert short_reason(
+        "ValidationException: An error occurred (ValidationException) when calling the "
+        "UpdateAgentRuntime operation: Execution role is missing required permissions. "
+        "Ensure the role can pull the image."
+    ) == "Execution role is missing required permissions"
+
+
+def test_lines_are_joined_and_long_lists_collapsed():
+    assert short_reason(
+        "ParamValidationError: Parameter validation failed:\nUnknown parameter in memory"
+    ) == "Parameter validation failed: Unknown parameter in memory"
+    assert short_reason(
+        "RuntimeError: could not resolve ['strands-agents[otel]>=1.0,<2', 'bedrock-agentcore"
+        "==1.17.*', 'aws-opentelemetry-distro>=0.10,<1']: no matching version"
+    ) == "could not resolve […]: no matching version"
+
+
+@pytest.mark.parametrize("secret", [
+    "https://mcpuser:hunter2-pass@tools.example.com/mcp",
+    "https://tools.internal.example.com:8443/mcp?token=abc",
+    "AKIAIOSFODNN7EXAMPLE",
+    "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcDEF123",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcDEF123",
+    "api_key=sk-live-123",
+    "password: 'two words'",
+    '"client_secret": "s3cr3t"',
+    "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "10.0.12.7:5432",
+    "fe80::1ff:fe23:4567:890a",
+    "ip-10-0-1-5.us-west-2.compute.internal",
+    "db.corp.example.com",
+    "localhost:8000",
+    "arn:aws:iam::111122223333:role/launchpad-exec",
+    "111122223333",
+    "/home/ubuntu/workspace/app/main.py",
+    "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "river@example.com",
+])
+def test_credentials_and_internal_addresses_never_survive(secret):
+    reason = short_reason(f"RuntimeError: cannot reach {secret} now")
+    assert reason.startswith("cannot reach") and "…" in reason
+    for part in ("hunter2", "mcpuser", "example", "EXAMPLE", "eyJ", "sk-live", "two words",
+                 "words", "s3cr3t", "wJalr", "10.0", "10-0", "fe80", "localhost", "8000",
+                 "111122223333", "ubuntu", "a1b2c3", "river@"):
+        assert part not in reason, (part, reason)
+
+
+def test_a_password_that_ends_a_url_in_text_is_hidden_when_its_address_is_known():
+    url = "https://mcpuser:pa ss'word@tools.example.com/mcp"
+    reason = short_reason(f"RuntimeError: {'x' * 60} {url} failed", known=[url])
+    assert "word" not in reason and "mcpuser" not in reason
+
+
+# the independent review's inputs (2027-01-02), each of which used to come out whole
+REVIEWED = {
+    r'rejected {\"Authorization\":\"abc123secret\"} by the gateway': "abc123secret",
+    "Incorrect API key provided: sk-proj-AbCd1234EfGh5678": "AbCd1234EfGh5678",
+    "Incorrect API key provided: sk-ant-api03-Zx9_Qw-8rTy" + "Aa1-" * 20 + "TAIL99": "TAIL99",
+    "cannot reach mcp.acme.ai/v1?sig=AbC123 now": "acme",
+    "invalid password hunter2": "hunter2",
+    "refused with cookie: session=abcd1234": "abcd1234",
+    "refused with x-auth: abcd1234": "abcd1234",
+    "cannot reach tools.acme.co.jp now": "acme",
+    'cannot reach "db-prod" now': "db-prod",
+    "cannot reach redis-primary:6379 now": "redis-primary",
+}
+
+
+@pytest.mark.parametrize("text", REVIEWED)
+def test_what_the_review_found_is_hidden(text):
+    reason = short_reason(f"RuntimeError: {text}")
+    assert REVIEWED[text] not in reason and "…" in reason
+    for part in ("sk-", "sig=", "6379", "session=", "abc123"):
+        assert part not in reason, (part, reason)
+
+
+@pytest.mark.parametrize(("text", "secret"), [
+    (r'sent {\\"x-api-key\\": \\"abc123secret\\"}', "abc123secret"),
+    ("bad token ghp_16C7e42F292c6912E7710c838347Ae178B4a", "16C7e42F"),
+    ("bad token github_pat_11ABCDEFG0123456789", "11ABCDEFG"),
+    ("slack said no to xoxb-123456789012-abcdefGHIJ", "abcdefGHIJ"),
+    ("bad key AIzaSyA-1234567890abcdefghijklmnopq", "SyA-12"),
+    ("Cookie: a=b1; session=abcd1234; path=x1 refused", "abcd1234"),
+    ("Authorization: Basic dXNlcjpwYXNz was refused", "dXNlcjpwYXNz"),
+    ("connection to db-prod refused", "db-prod"),
+    ("could not connect to host db01", "db01"),
+    ("Name or service not known: db-prod", "db-prod"),
+    ("the JWT eyJhbGciOiJIUzI1NiJ9 was rejected", "eyJ"),
+    ("password: hunter2", "hunter2"),
+    ("secret key is 'correct horse'", "correct"),
+    ("the api key supplied letmein-please", "letmein"),
+    ("request 3f2a9c1e-77aa-4c1b-9d55-0c2a7be01f33 failed", "77aa"),
+    ("-----BEGIN RSA PRIVATE KEY----- MIIEow cut", "MIIEow"),
+])
+def test_other_ways_a_secret_or_a_host_is_written(text, secret):
+    reason = short_reason(f"RuntimeError: {text}")
+    assert secret not in reason and "…" in reason
+
+
+def test_a_value_aws_echoes_is_hidden_whole():
+    echoed = (r"{\"env\":{\"A\":\"it's plain\",\"Authorization\":\"abc123secret\"}}")
+    assert short_reason(
+        "ValidationException: An error occurred (ValidationException) when calling the "
+        f"CreateAgentRuntime operation: 1 validation error detected: Value '{echoed}' at "
+        "'environmentVariables' failed to satisfy constraint: Member must have length less "
+        "than or equal to 5000"
+    ) == ("1 validation error detected: Value '…' at 'environmentVariables' failed to satisfy "
+          "constraint: Member must have length less than or equal to 5000"[:MAX_CHARS - 1] + "…")
+    # cut before its end, and a second one behind the first
+    assert "plain" not in short_reason(f"ValidationException: bad: Value '{echoed[:20]}")
+    two = short_reason("ValidationException: Value 'plain-a' at 'a' failed; "
+                       "Value 'plain-b' at 'b' failed")
+    assert two == "Value '…' at 'a' failed; Value '…' at 'b' failed"
+    assert short_reason("RuntimeError: runtime returned error: {'code': -32600, 'data': "
+                        "[{'input': {'prompt': 'my own words'}}]}") == "runtime returned error: {…}"
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    ("ConflictException: An error occurred (ConflictException) when calling the CreateHarness "
+     "operation: An agent with the specified name already exists. Use a different name.",
+     "An agent with the specified name already exists"),
+    ('ParamValidationError: Parameter validation failed:\nUnknown parameter in memory: '
+     '"agentCoreMemoryConfiguration", must be one of: optionalValue',
+     'Parameter validation failed: Unknown parameter in memory: "agentCoreMemoryConfiguration", '
+     "must be one of: optionalValue"),
+    ("RuntimeError: pip install failed for ['strands-agents[otel]>=1.0,<2', 'fastapi']: ERROR: "
+     "Could not find a version that satisfies the requirement greenlet==3.5.4 (from versions: "
+     "3.1.0, 3.1.1)",
+     "pip install failed for […]: ERROR: Could not find a version that satisfies the "
+     "requirement greenlet==3.5.4 (from versions: 3.1.0, 3.1.1)"),
+    ("TypeError: register_agent_record() missing 1 required positional argument: 'workspace'",
+     "register_agent_record() missing 1 required positional argument: 'workspace'"),
+    ("AppError: the Dockerfile uses an image of a private ECR repository, which a build cannot "
+     "pull. Use a public base image.",
+     "the Dockerfile uses an image of a private ECR repository, which a build cannot pull"),
+    ("RuntimeClientError: An error occurred (RuntimeClientError) when calling the InvokeHarness "
+     "operation: Runtime initialization time exceeded. Please make sure that it completes.",
+     "Runtime initialization time exceeded"),
+    ("ExpiredTokenException: The security token included in the request is expired",
+     "The security token included in the request is expired"),
+    ("ThrottlingException: Too many tokens per day, please wait before trying again",
+     "Too many tokens per day, please wait before trying again"),
+    ("RuntimeError: invalid password for this user", "invalid password for this user"),
+    ("ModuleNotFoundError: No module named 'strands_tools.browser'",
+     "No module named 'strands_tools.browser'"),
+    ("FileNotFoundError: requirements.txt and main.py are missing at line 12",
+     "requirements.txt and main.py are missing at line 12"),
+    ("ResourceNotFoundException: Builtin evaluator Builtin.ContextRelevance does not exist",
+     "Builtin evaluator Builtin.ContextRelevance does not exist"),
+    ("AccessDeniedException: The role is not authorized to perform: bedrock:InvokeModel",
+     "The role is not authorized to perform: bedrock:InvokeModel"),
+])
+def test_everyday_failures_stay_readable(error, reason):
+    assert short_reason(error) == reason
+
+
+@pytest.mark.parametrize("unit", ["a.", "a-", "a_", "a@", "'a", "{'", "key ", "x=", "a:", "1.",
+                                  "/a", "Value '", "token", "sk-"])
+def test_a_long_odd_error_is_read_in_no_time(unit):
+    started = time.perf_counter()
+    short_reason(f"RuntimeError: {unit * (40_000 // len(unit))}")
+    assert time.perf_counter() - started < 0.5
+
+
+def test_it_is_short_and_empty_stays_none():
+    assert short_reason(None) is None
+    assert short_reason("  ") is None
+    long = short_reason("RuntimeError: " + "word " * 100)
+    assert len(long) <= MAX_CHARS and long.endswith("…")
+    # nothing but the class name is still worth saying
+    assert short_reason("TimeoutError: ") == "TimeoutError"

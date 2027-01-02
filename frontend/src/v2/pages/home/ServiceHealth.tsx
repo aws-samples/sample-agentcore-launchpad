@@ -4,9 +4,9 @@ import { Link } from "react-router-dom";
 
 import type { OverviewInfo } from "../../../lib/api";
 import { Alert, Card, Spin } from "../../ui";
-import { SERVICES } from "./common";
+import { SERVICES, serviceState } from "./common";
 
-/** 平台服务状态 — the classic Overview's service-health panel, one row per AgentCore service. */
+/** 服务配置 — one row per AgentCore service: green only when it was checked, grey when it is merely set up. */
 export function ServiceHealth({
   info,
   error,
@@ -34,17 +34,15 @@ export function ServiceHealth({
       ) : (
         <ul className="v2-home-health">
           {SERVICES.map(({ id, kind, to }) => {
-            const ready = id === "runtime" ? (activeAgents ?? 0) > 0 : Boolean(info.services[id]);
+            const service = serviceState({ id, kind }, info, activeAgents);
             const detail = id === "runtime" ? "" : (info.service_detail[id] ?? "");
-            const state = ready ? "ok" : kind === "usage" ? "idle" : "warn";
+            const state = service === "ready" ? "ok" : service === "pending" || service === "unknown" ? "warn" : "idle";
             const text =
-              id === "runtime" && ready
+              id === "runtime" && service === "configured"
                 ? t("v2.home.health.activeCount", { count: activeAgents ?? 0 })
-                : ready
-                  ? t("v2.home.health.ready")
-                  : kind === "usage"
-                    ? t(`v2.home.health.creates.${id}`)
-                    : t("v2.home.health.pending");
+                : service === "idle"
+                  ? t(`v2.home.health.creates.${id}`)
+                  : t(`v2.home.health.${service}`);
             return (
               <li key={id} data-testid={`v2-health-${id}`}>
                 <Link to={to}>
