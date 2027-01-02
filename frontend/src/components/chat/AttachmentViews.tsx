@@ -1,8 +1,9 @@
+import { ChevronDown, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AttachmentCapability, ChatAttachmentMetadata } from "../../lib/api";
+import type { AttachmentCapability, ChatAttachmentMetadata, UnreadPages } from "../../lib/api";
 import type { PendingAttachment } from "./attachments";
-import { formatAttachmentSize } from "./attachments";
+import { formatAttachmentSize, unreadPagesText } from "./attachments";
 
 function ImagePreview({ file }: { file: File }) {
   const [url, setUrl] = useState<string>();
@@ -48,6 +49,28 @@ export function PendingAttachments({
   );
 }
 
+function UnreadPagesNote({ unread, noneRead }: { unread: UnreadPages; noneRead: boolean }) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState(false);
+  const { short, full } = unreadPagesText(t, unread);
+  return (
+    <span className="chat-attachment-unread" data-all={noneRead || undefined} data-testid="attachment-unread">
+      <TriangleAlert size={13} aria-hidden="true" />
+      <span>
+        {noneRead && <b>{t("chatPage.attachments.unread.none")}</b>}
+        {full ? (
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? full : short}
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+        ) : (
+          <span>{short}</span>
+        )}
+      </span>
+    </span>
+  );
+}
+
 export function MessageAttachments({ files }: { files?: ChatAttachmentMetadata[] }) {
   const { t } = useTranslation();
   if (!files?.length) return null;
@@ -61,6 +84,9 @@ export function MessageAttachments({ files }: { files?: ChatAttachmentMetadata[]
             <span className="dim">
               {formatAttachmentSize(file.size)} · {t(`chatPage.attachments.delivery.${file.delivery}`)}
             </span>
+            {file.unread_pages && Object.values(file.unread_pages).some((pages) => pages.length > 0) && (
+              <UnreadPagesNote unread={file.unread_pages} noneRead={!!file.mostly_unread} />
+            )}
           </span>
         </li>
       ))}

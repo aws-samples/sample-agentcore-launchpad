@@ -1718,6 +1718,8 @@ class InvokeResponse(BaseModel):
     # Must be on the console response as well as `/v1` — one invoke chain, one contract —
     # or a curated answer reads as the model's own.
     answered_by: str = "model"
+    # what the chat stream's `meta.attachments` says, for the files sent with this turn
+    attachments: list[dict[str, Any]] = []
 
 
 def _clean_resource_ids(ids: list[str], label: str) -> list[str]:

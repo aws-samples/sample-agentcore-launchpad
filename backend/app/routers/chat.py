@@ -16,8 +16,8 @@ from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError, envelope, mapped_aws_error
 from app.core.project_scope import current_project, project_context
 from app.models.ledger import Agent, ChatMessage, ChatSession
+from app.routers.auth import Identity, require_identity
 from app.routers.auth import enabled as auth_enabled
-from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.services import (
@@ -27,6 +27,7 @@ from app.services import (
     context_layer_gateway,
     memory_ownership,
     oauth_sessions,
+    pdf_slots,
     policy_identity,
 )
 from app.services import feedback as feedback_service
@@ -354,7 +355,7 @@ def _retry_hints(
 
 
 @router.post("/chat/{agent_id}")
-def chat(
+async def chat(
     agent_id: str,
     req: ChatRequest,
     request: Request,
@@ -363,6 +364,17 @@ def chat(
     viewer: Viewer = Depends(require_viewer),
     reader: Reader = Depends(require_reader),
 ) -> StreamingResponse:
+    identity = require_identity(request)
+    return await pdf_slots.in_turn(
+        request, pdf_slots.person(identity.username, identity.user_id), req.attachments,
+        lambda place: _chat(agent_id, req, identity, db, ws, viewer, reader, place),
+    )
+
+
+def _chat(
+    agent_id: str, req: ChatRequest, identity: Identity, db: Session, ws: WorkspaceScope,
+    viewer: Viewer, reader: Reader, place: pdf_slots.Place | None,
+) -> StreamingResponse:
     agent = _get_active_agent(db, ws, agent_id, viewer)
     # An assistant-owned session of the preset is private to the assistant page.
     refuse_assistant_session(agent, req.session_id)
@@ -370,8 +382,8 @@ def chat(
     retry_of = _retry_turn(db, ws.id, agent.id, req.session_id, req.retry_of)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        place=place,
     )
-    identity = require_identity(request)
     human_actor = identity.username if auth_enabled() else "river"
 
     # Memory partitions per agent: the runtime writes short-term events and the

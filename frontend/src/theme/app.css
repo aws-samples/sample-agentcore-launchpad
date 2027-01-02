@@ -379,6 +379,14 @@ td.chipcell{min-width:170px}
 .chat-attachment-info{display:flex;flex-direction:column;min-width:0;gap:2px}
 .chat-attachment-info .dim{font-size:10px;overflow-wrap:anywhere}
 .chat-attachment-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.chat-attachment-unread{display:flex;align-items:flex-start;gap:5px;max-width:340px;margin-top:2px;font-size:12px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere;white-space:normal}
+.chat-attachment:has(.chat-attachment-unread){align-items:flex-start}
+.chat-attachment-unread>svg{flex:none;margin-top:3px;color:var(--warn)}
+.chat-attachment-unread b{display:block;color:var(--ink)}
+.chat-attachment-unread[data-all]{margin-top:6px;padding:8px 10px;border-radius:6px;border:1px solid color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent)}
+.chat-attachment-unread button{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.chat-attachment-unread button svg{margin:0 0 -2px 4px;color:inherit}
+.chat-attachment-unread button[aria-expanded="true"] svg{transform:rotate(180deg)}
 .chat-attachment-preview{width:42px;height:42px;object-fit:cover;flex:none;border-radius:3px}
 .chat-attachment-remove{border:0;background:transparent;color:var(--ink-2);font-size:20px;cursor:pointer;padding:4px 8px;flex:none}
 .chat-attachment-remove:hover{color:var(--crit)}

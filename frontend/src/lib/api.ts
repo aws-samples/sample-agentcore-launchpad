@@ -219,6 +219,21 @@ export interface ChatAttachmentMetadata {
   media_type: string;
   size: number;
   delivery: "native" | "text" | "pdf_text";
+  /** an extracted PDF with pages the agent did not get: how many it has, and which
+   *  those are (numbered from 1); blank pages are not among them */
+  pages?: number;
+  unread_pages?: UnreadPages;
+  /** no page of it was read in full */
+  mostly_unread?: boolean;
+}
+
+export interface UnreadPages {
+  /** scans or images */
+  image?: number[];
+  /** the same with a little text on it, such as a header, which was read */
+  mostly_image?: number[];
+  /** something is drawn there, but no text could be read */
+  no_text?: number[];
 }
 
 export interface ChatRequest {
@@ -1625,11 +1640,16 @@ export async function postStream(path: string, body: unknown, signal?: AbortSign
 
 /** Console copy for a non-2xx `Response` a page fetched itself (same envelope rules). */
 export async function responseMessage(res: Response): Promise<string> {
+  return (await responseFailure(res)).message;
+}
+
+/** The same, with the envelope's code. */
+export async function responseFailure(res: Response): Promise<{ message: string; code: string | null }> {
   try {
     await parseResponse<unknown>(res.url, res);
-    return res.statusText;
+    return { message: res.statusText, code: null };
   } catch (err) {
-    return errorMessage(err);
+    return { message: errorMessage(err), code: err instanceof ApiError ? err.code : null };
   }
 }
 

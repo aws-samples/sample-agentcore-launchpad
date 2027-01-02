@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import warnings
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -26,6 +27,8 @@ from app.schemas.attachments import (
     MAX_TOTAL_BYTES,
     AttachmentInput,
 )
+from app.services import pdf_slots
+from app.services.attachment_pdf_note import PdfPage, file_block, none_read, unread_pages
 from app.services.runtime_discovery import is_discovered_harness
 
 IMAGE_TYPES = {
@@ -122,12 +125,16 @@ def _decode(item: AttachmentInput) -> bytes:
     return data
 
 
+# A parser's whole life, whatever it waits for; its CPU limit is its own (attachment_pdf).
+PARSE_TIMEOUT_S = 8
+
+
 def _inspect_pdf(data: bytes, *, extract: bool, name: str) -> dict:
     try:
         result = subprocess.run(
             [sys.executable, "-m", "app.services.attachment_pdf",
              *(["--extract"] if extract else [])],
-            input=data, stdout=subprocess.PIPE, timeout=8,
+            input=data, stdout=subprocess.PIPE, timeout=PARSE_TIMEOUT_S,
             # pypdf logs a line per oddity, megabytes for some files, and nobody reads it
             stderr=subprocess.DEVNULL,
             cwd=Path(__file__).resolve().parents[2],
@@ -142,7 +149,7 @@ def _inspect_pdf(data: bytes, *, extract: bool, name: str) -> dict:
         } else "pdf_unreadable"
         messages = {
             "pdf_text_unavailable":
-                "This PDF has pages without readable text. Use an agent with native PDF input.",
+                "This PDF has no readable text. Use an agent with native PDF input.",
             "pdf_too_long": f"PDF attachments must have at most {MAX_PDF_PAGES} pages.",
             "text_too_large": "Extracted attachment text exceeds the input limit.",
             "pdf_unreadable":
@@ -178,12 +185,25 @@ def _validate_image(data: bytes, extension: str, name: str) -> None:
 
 def prepare_attachments(
     agent: Agent, inputs: list[AttachmentInput], *, prompt: str = "",
-    session_id: str | None = None,
+    session_id: str | None = None, place: pdf_slots.Place | None = None,
 ) -> PreparedAttachments | None:
+    """Check a message's files before its turn starts.
+
+    ``place`` is the one ``pdf_slots.in_turn`` got for a message with a PDF; it is free
+    again when this returns. Without it a PDF is checked only if a place is free now."""
     if not inputs:
         return None
     if len(inputs) > MAX_FILES:
         raise _error("too_many", f"At most {MAX_FILES} attachments are allowed.")
+    if place is None and pdf_slots.has_pdf(inputs):
+        place = pdf_slots.take(None)
+    with place or nullcontext():
+        return _prepare(agent, inputs, prompt=prompt, session_id=session_id)
+
+
+def _prepare(
+    agent: Agent, inputs: list[AttachmentInput], *, prompt: str, session_id: str | None,
+) -> PreparedAttachments:
     capability = attachment_capability(agent)
     prepared = PreparedAttachments()
     total = 0
@@ -202,6 +222,7 @@ def prepare_attachments(
         delivery = "text"
         media_type = "text/plain"
         text = ""
+        pages: list[PdfPage] = []
         if extension in IMAGE_TYPES:
             if not capability["images"]:
                 raise _error(
@@ -216,7 +237,7 @@ def prepare_attachments(
                 raise _error("pdf_unreadable", "Invalid PDF file.", name=name)
             native = capability["pdf"] == "native"
             info = _inspect_pdf(data, extract=not native, name=name)
-            text = info.get("text", "")
+            pages = [PdfPage(*page) for page in info.get("read", [])]
             media_type, delivery = "application/pdf", "native" if native else "pdf_text"
         elif extension in TEXT_EXTENSIONS:
             try:
@@ -246,15 +267,17 @@ def prepare_attachments(
                 "name": neutral_name, "media_type": media_type, "data": item.data,
             })
             prepared.text.append(f"Attached file {neutral_name} has original filename {label}.")
+        elif delivery == "pdf_text":
+            prepared.text.append(file_block(label, pages))
         else:
-            note = (
-                " (PDF text only; images and layout are excluded)" if delivery == "pdf_text" else ""
-            )
             prepared.text.append(
-                f"--- Begin attached file {label}{note} ---\n{text}\n--- End attached file ---"
+                f"--- Begin attached file {label} ---\n{text}\n--- End attached file ---"
             )
+        unread = unread_pages(pages)
         prepared.metadata.append({
             "name": name, "media_type": media_type, "size": len(data), "delivery": delivery,
+            **({"pages": len(pages), "unread_pages": unread} if unread else {}),
+            **({"mostly_unread": True} if unread and none_read(pages) else {}),
         })
         if len(prepared.prompt(prompt)) > MAX_TEXT_CHARS:
             raise _error("text_too_large", "Message and attachment text exceed the input limit.")

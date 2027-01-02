@@ -7,6 +7,7 @@ import { ErrorCallout } from "../../components/ErrorCallout";
 import { JumpToLatest } from "../../components/JumpToLatest";
 import { Markdown } from "../../components/Markdown";
 import { editPath } from "../../lib/agent-admin/edit";
+import { MessageAttachments } from "../../components/chat/AttachmentViews";
 import { StructuredAnswer } from "../../components/chat/StructuredAnswer";
 import { ToolApprovalCard } from "../../components/chat/ToolApprovalCard";
 import {
@@ -106,8 +107,9 @@ interface Attempt {
  * Chat, rebuilt around the conversation. The same SSE invoke chain as V2 and the
  * public /v1 API (one place changes invoke behaviour), drawn as a focused thread:
  * sessions on the left, the conversation in a single readable column, the composer
- * always in reach (⏎ to send, ⇧⏎ for a new line). Attachments and as_user consent
- * are not rebuilt here yet — the thread says so and hands that turn to V2.
+ * always in reach (⏎ to send, ⇧⏎ for a new line). Sending attachments and as_user
+ * consent are not rebuilt here yet — the thread says so and hands that turn to V2; files
+ * sent there show on a restored message.
  */
 /**
  * A Gateway tool call a Cedar policy denied for the signed-in identity: the agent
@@ -211,7 +213,7 @@ export function V3Chat() {
   const restoredThread = (rows: ChatHistoryMessage[]): Msg[] =>
     rows.filter((r) => r.role !== "auth").map((r): Msg =>
       r.role === "user"
-        ? { kind: "user", text: r.text, ledgerId: r.id }
+        ? { kind: "user", text: r.text, ledgerId: r.id, attachments: r.attachments }
         : r.role === "agent"
           ? {
             kind: "agent", text: r.text, id: r.id, verdict: r.verdict ?? null, curated: !!r.answered_by,
@@ -664,7 +666,14 @@ export function V3Chat() {
             <Empty title={t("v3.chat.emptyTitle")}>{t("v3.chat.emptySub")}</Empty>
           ) : (
             messages.map((m, i) => {
-              if (m.kind === "user") return <div key={i} className="v3-msg user"><div className="bubble">{m.text}</div></div>;
+              if (m.kind === "user") return (
+                <div key={i} className="v3-msg user">
+                  <div className="bubble">
+                    {m.attachments?.length && m.text ? <div>{m.text}</div> : m.text}
+                    <MessageAttachments files={m.attachments} />
+                  </div>
+                </div>
+              );
               if (m.kind === "tool")
                 return (
                   <div key={i} className="v3-msg tool" data-run={m.run?.status} data-testid="chat-tool">
@@ -686,9 +695,11 @@ export function V3Chat() {
                       ))}
                       {m.failure?.manual && i > latestUser && !busy && (
                         <span style={{ display: "block", marginTop: 8 }}>
-                          <Btn size="sm" onClick={() => void retry()}>
-                            <RotateCcw size={13} aria-hidden="true" /> {t("v3.chat.retry.button")}
-                          </Btn>
+                          {messages[latestUser]?.attachments?.length ? t("v3.chat.retry.attachments") : (
+                            <Btn size="sm" onClick={() => void retry()}>
+                              <RotateCcw size={13} aria-hidden="true" /> {t("v3.chat.retry.button")}
+                            </Btn>
+                          )}
                         </span>
                       )}
                     </Notice>

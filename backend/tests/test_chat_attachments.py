@@ -582,5 +582,5 @@ def test_pdf_worker_still_inspects_when_a_platform_refuses_a_limit(monkeypatch, 
     monkeypatch.setattr(sys, "argv", ["attachment_pdf", "--extract"])
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(pdf("nota-123"))))
     attachment_pdf.main()
-    assert json.loads(capsys.readouterr().out)["text"] == "nota-123"
+    assert json.loads(capsys.readouterr().out)["read"] == [["nota-123", None]]
     assert applied == [resource.RLIMIT_CPU]

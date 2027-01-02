@@ -66,6 +66,30 @@ curl -s -X POST localhost:8000/v1/agents/<AGENT_ID>/invoke \
 
 **同步调用有时限，对话请用流式。** 同步调用在整段回答生成完之前不发送任何内容，控制台前面的代理会掐断这样的请求（CloudFront 默认源站读超时为 60 秒）。因此两个同步路由（`/v1/agents/{id}/invoke` 与控制台的 `/api/agents/{id}/invoke`）最多等待 `sync_invoke_deadline_s`（默认 50 秒；环境变量 `LAUNCHPAD_SYNC_INVOKE_DEADLINE_S`，控制台前面没有会超时的代理时可设为 `0` 关闭）。超过时限返回 `504 invoke.timeout`，带 `detail.session_id`、`detail.deadline_s` 与 `detail.stream_route`。这一轮不会被取消，会在该会话里跑完，用同一个 `session_id` 继续提问即可接上。同步调用适合简短的机器间调用；对话以及可能耗时较长的调用请用 `invoke-stream`（控制台为 `POST /api/chat/{id}`）——它全程发送心跳，不会触发代理超时。
 
+**附件。** 所有调用入口（两个 `/v1` 路由、`POST /api/chat/{id}`、`POST /api/agents/{id}/invoke`）都接受可选的 `attachments: [{name, media_type, data}]`，`data` 为标准 base64；格式、大小限制与 `attachment_capability` 见英文版 *Console Chat API* 一节。分享链接和 IM 渠道只接受文字。
+
+PDF 只提取文字的智能体（`delivery` 为 `pdf_text`）收到部分页没有文字或只有少量文字的 PDF 时照常接收，智能体会被告知哪几页没有读到。有一页数据损坏时，整份返回 `422 chat.attachment_pdf_unreadable`。整份都没有可读文字时返回 `422 chat.attachment_pdf_text_unavailable`。流的 `meta.attachments`、历史消息的 `attachments` 以及两个同步路由返回的 `attachments`（`/v1` 仅在带了文件时返回）都会标明没读到的页：
+
+```json
+{"name": "report.pdf", "media_type": "application/pdf", "size": 48211, "delivery": "pdf_text",
+ "pages": 14, "unread_pages": {"image": [3, 4, 5, 6, 7], "mostly_image": [9], "no_text": [12]}}
+```
+
+`pages` 是总页数，`unread_pages` 按原因列出页码（从 1 开始）：
+
+- `image`：至少一半面积为图片（扫描件或图片），没有文字。
+- `mostly_image`：同上，但带有少量文字，例如页眉、页码或水印。这些文字已发给智能体，页面其余内容没有读到。图片背景上只有一个短标题的封面或幻灯片也算在内；带文字层（OCR）的扫描件不算。
+- `no_text`：其他有内容但没有可读文字的页，例如矢量图，或字体没有说明对应哪些字的文字。
+
+空白页不列出。没有一页完整读到时，另有 `mostly_unread: true`。全部读到时没有这些字段；`native` 方式把整份文件交给模型，也没有。
+
+同时检查的带 PDF 的消息数有上限。整个后端满了时，消息按先来后到排队，最多等 3 秒。轮不到的返回 `429`，带 `Retry-After` 响应头和 `detail.retry_after_seconds`；消息没有发给智能体，过几秒重新发送即可。
+
+- `chat.attachment_pdf_caller_busy`：这位登录用户或这个 API 密钥正在读取和排队的消息已达到单个调用方的上限。不排队，立即拒绝。
+- `chat.attachment_pdf_busy`：等待时间内没有轮到；或者排队的消息已达到名额数的 4 倍，此时立即拒绝。
+
+一条消息不论带几个 PDF 都只占一个名额，其他文件不占。对应的设置是 `attachment_pdf_max_concurrent`（环境变量 `LAUNCHPAD_ATTACHMENT_PDF_MAX_CONCURRENT`，最大 32）和 `attachment_pdf_max_per_caller`（`LAUNCHPAD_ATTACHMENT_PDF_MAX_PER_CALLER`）。两者默认为 `0`，即按机器核数计算：每核 2 个，最少 4 个、最多 16 个；单个调用方为其一半。最长等待时间是 `attachment_pdf_wait_s`（`LAUNCHPAD_ATTACHMENT_PDF_WAIT_S`，0 到 10 秒，默认 3）；`0` 表示立即拒绝。
+
 `/v1` 流里的 `error` 事件只带同步接口错误信封里也有的内容：平台错误保留 `code` 和 `message`；`aws.*` 错误换成通用的 AWS 说明；意外故障一律为 `agent.stream_failed` 加通用说明。原始异常文本（角色 ARN、账号、操作名）只留在服务端。
 
 ## 流式调用(SSE) / Streaming invoke

@@ -3680,8 +3680,20 @@ offers selection, drop and image paste with previews, removal and limits read
 from the agent's server-derived `attachment_capability`.
 
 Managed Harness accepts text blocks, so its PDF support extracts text only.
-Images and nonblank pages without extractable text require a native-capable
-agent. PDF parsing is isolated in a resource-bounded process. Generated
+Images, and PDFs without any readable text, require a native-capable agent. When only
+some pages have no readable text, the PDF is accepted. `services/attachment_pdf_page.py`
+tells a blank page (not mentioned) from an image, from a scan that only carries a header
+or a watermark, and from content nobody can read. The prompt names the unread pages and
+where they belong, and the file's metadata carries them to the thread, its history and
+`/v1`. What the prompt says about a PDF carries an id made for that message
+(`services/attachment_pdf_note.py`), so the file's own text cannot imitate it.
+
+PDF parsing is isolated in a resource-bounded process that imports nothing of the web
+application. `services/pdf_slots.py` limits how many messages with a PDF are
+parsed at once, for the backend and per caller. A message over the backend's limit waits
+its turn on the event loop, briefly and in a bounded line, so that a class sending files
+at the same moment is served; it never waits on the request threads every route shares,
+and leaves the line when its client does. The rest are refused with 429. Generated
 Strands/Claude/Studio/converted HTTP artifacts hydrate native file bytes and
 acknowledge them before model output; Strands A2A uses standard file parts.
 Mantle documents use `file_data` plus `filename`, because its `file_url` accepts

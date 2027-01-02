@@ -109,6 +109,14 @@ agent's tool calls and checks those policies before enforcement.
 The Agent-DLC decision on whether a candidate agent version may serve live
 traffic, based on evaluation evidence and release criteria.
 
+## Chat attachments
+
+**Unread page**:
+A page of a PDF attachment that shows something the agent did not get, because only the
+PDF's text is sent and the page has none that can be read, or only a header, page number
+or watermark on a scan. A blank page is not one.
+_Avoid_: skipped page, empty page, missing page
+
 ## Agent-to-agent delegation
 
 **Delegation**:

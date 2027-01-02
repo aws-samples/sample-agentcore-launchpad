@@ -1,7 +1,10 @@
+import type { TFunction } from "i18next";
+
 import type {
   AttachmentCapability,
   ChatAttachment,
   ChatAttachmentMetadata,
+  UnreadPages,
 } from "../../lib/api";
 
 export interface PendingAttachment {
@@ -94,6 +97,42 @@ export function attachmentMetadata(
       ? capability.pdf === "text" ? "pdf_text" : "native"
       : attachment.mediaType.startsWith("image/") ? "native" : "text",
   };
+}
+
+const MAX_RANGES = 4;
+
+/** `[3, 4, 5, 12]` → `["3–5", "12"]`. */
+function pageRanges(pages: number[]): string[] {
+  const runs: [number, number][] = [];
+  for (const page of pages) {
+    const last = runs[runs.length - 1];
+    if (last && page === last[1] + 1) last[1] = page;
+    else runs.push([page, page]);
+  }
+  return runs.map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`));
+}
+
+/** What the thread says about a PDF's pages the agent did not get. `short` names the
+ *  first few ranges of each kind; `full` names all of them, null when `short` does. */
+export function unreadPagesText(t: TFunction, unread: UnreadPages): { short: string; full: string | null } {
+  let cut = false;
+  const say = (all: boolean) =>
+    (["image", "mostly_image", "no_text"] as const)
+      .flatMap((kind) => {
+        const pages = unread[kind] ?? [];
+        if (!pages.length) return [];
+        const ranges = pageRanges(pages);
+        const some = !all && ranges.length > MAX_RANGES;
+        cut ||= some;
+        const list = (some ? ranges.slice(0, MAX_RANGES) : ranges).join(t("chatPage.attachments.unread.comma"));
+        const named = t(`chatPage.attachments.unread.${some ? "some" : pages.length === 1 ? "page" : "pages"}`, {
+          list, total: pages.length,
+        });
+        return [t(`chatPage.attachments.unread.${kind}`, { pages: named })];
+      })
+      .join(t("chatPage.attachments.unread.semicolon"));
+  const short = t("chatPage.attachments.unread.label", { pages: say(false) });
+  return { short, full: cut ? t("chatPage.attachments.unread.label", { pages: say(true) }) : null };
 }
 
 /** Read only at send time; neither encoded bytes nor data URLs enter the transcript. */

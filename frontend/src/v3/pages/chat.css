@@ -40,6 +40,7 @@
 
 .v3 .v3-chat-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-height: 0;
   border: 1px solid var(--v3-line);
@@ -72,6 +73,13 @@
   border: 1px solid var(--v3-line-2);
   white-space: pre-wrap;
 }
+.v3 .v3-msg.user .chat-attachments { white-space: normal; }
+.v3 .v3-msg.user .chat-attachment { border-color: var(--v3-line-2); border-radius: 8px; background: var(--v3-ink-2); }
+.v3 .v3-msg.user .chat-attachment .dim, .v3 .v3-msg.user .chat-attachment-unread { color: var(--v3-text-2); }
+.v3 .v3-msg.user .chat-attachment-unread[data-all] { border-color: color-mix(in srgb, var(--v3-wait) 45%, transparent); background: var(--v3-wait-dim); }
+.v3 .v3-msg.user .chat-attachment-unread b { color: var(--v3-wait-text); }
+.v3 .v3-msg.user .chat-attachment-unread > svg { color: var(--v3-wait); }
+.v3 .v3-msg.user .bubble > .chat-attachments:not(:first-child) { margin-top: 8px; }
 .v3 .v3-msg.agent .bubble { line-height: 1.65; color: var(--v3-text); }
 .v3 .v3-msg.agent .bubble p:first-child { margin-top: 0; }
 .v3 .v3-msg.agent .bubble p:last-child { margin-bottom: 0; }
@@ -196,6 +204,7 @@
   .v3 .v3-chat-inspect { max-height: 60vh; }
   .v3 .v3-chat-side { max-height: 280px; }
   .v3 .v3-chat-main { height: 70vh; }
+  .v3 .v3-chat-head { flex-wrap: wrap; }
 }
 
 /* a Cedar policy denied a tool call: coral, because it needs a person to change a rule */

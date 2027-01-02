@@ -2,16 +2,23 @@
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.core.attachment_limits import (
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_IMAGE_DIMENSION,
+    MAX_IMAGE_PIXELS,
+    MAX_PDF_PAGES,
+    MAX_REQUEST_BYTES,
+    MAX_TEXT_CHARS,
+    MAX_TOTAL_BYTES,
+)
 from app.core.errors import AppError
 
-MAX_FILES = 5
-MAX_FILE_BYTES = 3 * 1024 * 1024
-MAX_TOTAL_BYTES = 10 * 1024 * 1024
-MAX_REQUEST_BYTES = 15 * 1024 * 1024
-MAX_TEXT_CHARS = 100_000
-MAX_PDF_PAGES = 50
-MAX_IMAGE_PIXELS = 25_000_000
-MAX_IMAGE_DIMENSION = 8000
+__all__ = [
+    "MAX_FILES", "MAX_FILE_BYTES", "MAX_IMAGE_DIMENSION", "MAX_IMAGE_PIXELS",
+    "MAX_PDF_PAGES", "MAX_REQUEST_BYTES", "MAX_TEXT_CHARS", "MAX_TOTAL_BYTES",
+    "AttachmentInput", "AttachmentRequest",
+]
 
 
 class AttachmentInput(BaseModel):

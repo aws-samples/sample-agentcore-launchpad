@@ -1,0 +1,10 @@
+"""Attachment limits, apart from the schemas so the PDF worker starts without them."""
+
+MAX_FILES = 5
+MAX_FILE_BYTES = 3 * 1024 * 1024
+MAX_TOTAL_BYTES = 10 * 1024 * 1024
+MAX_REQUEST_BYTES = 15 * 1024 * 1024
+MAX_TEXT_CHARS = 100_000
+MAX_PDF_PAGES = 50
+MAX_IMAGE_PIXELS = 25_000_000
+MAX_IMAGE_DIMENSION = 8000
