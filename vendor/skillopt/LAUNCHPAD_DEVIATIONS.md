@@ -74,7 +74,9 @@ serve the excluded benchmark envs), and `json_repair` is promoted from an
 upstream extra to a hard dependency, because its absence makes
 `skillopt.utils.json_utils` silently drop a malformed judge/analyst edit and the
 malformed-JSON case is exactly the non-OpenAI backend this integration uses.
-Floors otherwise match upstream's.
+Floors otherwise match upstream's, except `Pillow>=13.0` (upstream: `>=10.0`), raised for
+security fixes. Changing this file changes the venv's stamp, so the next bootstrap rebuilds
+`data/skill-lab-venv/`; `uv sync` in `backend/` does not touch that environment.
 
 ### 4. `scripts/validate_tasks.py` (new, launchpad addition)
 
