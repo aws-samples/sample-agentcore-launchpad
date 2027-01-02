@@ -20,7 +20,7 @@ from starlette.datastructures import UploadFile
 
 from app.assistant.principal import principal_of
 from app.core import url_credentials
-from app.core.db import get_db
+from app.core.db import SessionLocal, get_db
 from app.core.errors import (
     AppError,
     NotFoundError,
@@ -32,6 +32,7 @@ from app.core.errors import (
     mask_account_ids,
 )
 from app.core.project_scope import current_project, project_context
+from app.models.ledger import Agent
 from app.routers.auth import require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import chat as chat_service
@@ -48,6 +49,7 @@ from app.services.skill_ingest import (
     bundle_errors,
     bundle_from_zip,
 )
+from app.services.spec_view import Reader, Shown, require_reader
 from app.services.sync_deadline import TIMEOUT_CODE, ensure_session_id
 from app.services.visibility import Viewer, require_viewer
 from app.templates import context_layer_support
@@ -152,6 +154,7 @@ def a2a_demo(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> StreamingResponse:
     """Ask a delegating agent; answer an SSE stream of named ``heartbeat`` frames
     (``{elapsed_ms}``, every ``chat.KEEPALIVE_SECONDS``) while the turn runs, then
@@ -196,7 +199,7 @@ def a2a_demo(
             extra["user_role"] = identity.role
             extra["user_email"] = identity.email
     started = time.monotonic()
-    session_id = ensure_session_id(None)
+    session_id, agent_id = ensure_session_id(None), agent.id
     actor_id = scoped_actor(agent.id, "a2a-demo")
     workspace = ws.context
     outcome: dict[str, dict[str, Any]] = {}
@@ -215,7 +218,10 @@ def a2a_demo(
                 "latency_ms": int((time.monotonic() - started) * 1000),
             }}
         except Exception as exc:  # noqa: BLE001 - every failure becomes an `error` event
-            outcome["final"] = {"event": "error", "data": _a2a_demo_error(exc, session_id)}
+            with SessionLocal() as own:  # the request's session may be closed by now
+                shown = reader.of(own.get(Agent, agent_id))
+                outcome["final"] = {"event": "error",
+                                    "data": _a2a_demo_error(exc, session_id, shown)}
         finally:
             done.set()
 
@@ -249,23 +255,28 @@ def a2a_demo(
     )
 
 
-def _a2a_demo_error(exc: BaseException, session_id: str) -> dict[str, Any]:
+def _a2a_demo_error(exc: BaseException, session_id: str, shown: Shown) -> dict[str, Any]:
     """The ``error`` event's data: the envelope the JSON route would have answered —
     the upstream-error mapping first (``agent.upstream_error`` …), then an AppError
-    as raised, then a mapped AWS error (account ids masked), else ``http.500``."""
+    as raised, then a mapped AWS error (account ids masked), else ``http.500``. ``shown``:
+    as much of it as the caller reads of the agent's failures."""
     upstream = upstream_invoke_error(exc)
     if upstream is not None:
         exc = upstream
     if isinstance(exc, AppError):
-        return envelope(exc.code, exc.message, exc.detail)
+        said = shown.told(envelope(exc.code, exc.message, exc.detail))
+        if isinstance(detail := said.get("detail"), dict) and detail.get("upstream_message"):
+            detail["upstream_message"] = shown.failure(detail["upstream_message"])
+        return said
     mapped = mapped_aws_error(exc)
     if mapped is not None and isinstance(exc, ClientError):
         logger.info("a2a demo session %s: aws %s", session_id, aws_error_code(exc))
-        return envelope(mapped[1], mask_account_ids(aws_error_message(exc)),
+        message = shown.failure(aws_error_message(exc)) or aws_error_code(exc)
+        return envelope(mapped[1], mask_account_ids(message),
                         {"aws_error_code": aws_error_code(exc),
                          "operation": exc.operation_name or ""})
     logger.error("a2a demo session %s failed", session_id, exc_info=exc)
-    return envelope("http.500", f"{type(exc).__name__}: {exc}")
+    return envelope("http.500", shown.failure(f"{type(exc).__name__}: {exc}"))
 
 
 def _a2a_demo_timeout(session_id: str) -> dict[str, Any]:

@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.config import get_settings
+from app.core.failure_reason import kept_reason
 
 # StartBatchEvaluation accepts at most this many evaluators (and insights) per batch —
 # a service limit ("Maximum of 10 evaluators"), enforced before any replay so a run never
@@ -488,7 +489,7 @@ def summarize_session_failures(
             "index": position.get(sid),
             "kind": session_kind,
             "error_type": str(first_type or "error"),
-            "message": str(first_message)[:300],
+            "message": kept_reason(str(first_message), 300),
         })
     kinds = {s["kind"] for s in sessions}
     kind = ("unknown" if not kinds else kinds.pop() if len(kinds) == 1 else "mixed")

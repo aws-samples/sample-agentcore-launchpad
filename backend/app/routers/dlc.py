@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError, next_step
+from app.core.failure_reason import cut_reason
 from app.core.project_scope import owned_get
 from app.dlc import admission as admission_svc
 from app.dlc import calibration as cal_svc
@@ -1109,12 +1110,19 @@ def _release_payload(
     for w in waivers:
         counts[w.criterion_key] = counts.get(w.criterion_key, 0) + 1
     cset = criteria_svc.agent_set(db, ws.id, agent.id)
+    # hidden before it is cut: half a value is not recognised
+    state = shown.document(release_svc.live_state(control, agent))
+    if state.get("error"):
+        state["error"] = cut_reason(state["error"], 200)
+    operation = shown.document(release_svc.move_state(agent.id), failed=True)
+    if operation and (error := operation["error"]) and error["message"]:
+        error["message"] = cut_reason(error["message"], 500)
     return {
         "agent_id": agent.id,
         "release_mode": release_svc.release_mode(ws.row),
-        "state": shown.document(release_svc.live_state(control, agent)),
+        "state": state,
         # the running or last move of `live`: a request can outlast the proxy in front of it
-        "operation": shown.document(release_svc.move_state(agent.id), failed=True),
+        "operation": operation,
         "details_hidden": not shown.whole,
         "criteria_set": criteria_svc.set_out(cset) if cset else None,
         "pending": release_svc.record_out(pending) if pending else None,

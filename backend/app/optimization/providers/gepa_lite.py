@@ -28,6 +28,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from app.core.config import get_settings
+from app.core.failure_reason import kept_reason
 from app.optimization.providers import registry
 from app.optimization.providers.base import (
     ConverseFn,
@@ -290,7 +291,7 @@ def describe_unparseable(text: str) -> str:
     try:
         json.loads(cleaned[start : end + 1], strict=False)
     except ValueError as exc:
-        return f"JSON error: {str(exc)[:120]}"
+        return f"JSON error: {kept_reason(str(exc), 120)}"
     return "reply parsed to a non-object"
 
 
@@ -491,7 +492,7 @@ def _fail_both(reason: str, want_tools: bool, meta: dict[str, Any]) -> OptimizeR
     """One call, one outcome: a failure fails every requested component."""
     res = OptimizeResult.failed(reason, **meta)
     if want_tools:
-        res.tool_status, res.tool_error, res.tool_descriptions = "error", reason[:300], {}
+        res.tool_status, res.tool_error, res.tool_descriptions = "error", res.error, {}
     return res
 
 

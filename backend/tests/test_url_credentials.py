@@ -958,7 +958,8 @@ def test_a_failed_smoke_test_is_reported_without_it(monkeypatch):
 
     logged = []
     run = types.SimpleNamespace(
-        promotion_id="p", target=None, project_id=None, log=lambda text, **_: logged.append(text))
+        promotion_id="p", target=None, project_id=None, known=[],
+        log=lambda text, **_: logged.append(text))
     monkeypatch.setattr(promotion_exec, "_execution", lambda _: {"target_agent_id": "a"})
     monkeypatch.setattr(promotion_exec, "_patch_execution", lambda *a, **kw: None)
     monkeypatch.setattr(promotion_exec, "_sleep", lambda _: None)

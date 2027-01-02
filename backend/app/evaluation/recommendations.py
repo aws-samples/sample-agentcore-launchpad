@@ -46,7 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
-from app.core.failure_reason import whole_reason
+from app.core.failure_reason import kept_reason, whole_reason
 from app.evaluation import agentcore_eval as ac
 from app.evaluation.models import EvalDataset, EvalRecommendation, EvalRun
 from app.models.ledger import Agent
@@ -764,7 +764,7 @@ def _run_provider_job(
             status = "FAILED"
             error = str(out_keys.get("system_prompt_error") or "the provider produced no prompt")
     except Exception as exc:  # the row must always reach a terminal state
-        status, error = "FAILED", f"{type(exc).__name__}: {exc}"[:1000]
+        status, error = "FAILED", kept_reason(f"{type(exc).__name__}: {exc}", 1000)
         result = {"provider": provider, "provider_model_id": model}
     db = SessionLocal()
     try:
@@ -855,7 +855,7 @@ def refresh(
                                        recommendation_id=row.recommendation_id)
     except Exception as exc:
         # transient read failure: keep the last-seen state, say why it is stale
-        row.error = f"{type(exc).__name__}: {exc}"[:500]
+        row.error = kept_reason(f"{type(exc).__name__}: {exc}", 500)
         db.commit()
         return
     _apply(row, detail)
@@ -863,7 +863,8 @@ def refresh(
         try:
             _retry_untraced_tools(row, run, workspace)
         except Exception as exc:
-            row.error = f"{row.error} · retry failed: {type(exc).__name__}: {exc}"[:1000]
+            row.error = kept_reason(
+                f"{row.error} · retry failed: {type(exc).__name__}: {exc}", 1000)
     db.commit()
 
 

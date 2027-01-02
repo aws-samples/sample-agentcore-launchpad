@@ -57,7 +57,7 @@ from app.services import (
 from app.services.agentcore.client import control_client
 from app.services.aws_clients import is_assume_role_failure
 from app.services.creators import Creator
-from app.services.spec_view import Reader, require_reader
+from app.services.spec_view import Reader, Shown, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.services.withheld import Withheld
 
@@ -1592,11 +1592,41 @@ class RunCreate(BaseModel):
     confirm_storage: bool = False
 
 
-def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+def _failures_for(db: Session, reader: Reader) -> Callable[[EvalRun], Shown]:
+    """How much of why a run's sessions failed the caller reads: what an agent answered is
+    its failure, so it is the agent's rule (``services/spec_view``)."""
+    agents: dict[str | None, Shown] = {}
+
+    def of(run: EvalRun) -> Shown:
+        if run.agent_id not in agents:
+            agents[run.agent_id] = reader.of(
+                db.get(Agent, run.agent_id) if run.agent_id else None)
+        return agents[run.agent_id]
+    return of
+
+
+def _shown_failures(run: EvalRun, shown: Shown) -> dict[str, Any]:
+    scenarios, sessions = run.scenario_failures or [], run.session_failures
+    if sessions and sessions.get("sessions"):
+        sessions = {**sessions, "sessions": [
+            {**s, "message": shown.failure(s.get("message")) or ""} for s in sessions["sessions"]]}
+    return {
+        # dataset scenarios the agent failed after every retry
+        "scenario_failures": [{**f, "error": shown.failure(f.get("error")) or ""}
+                              for f in scenarios],
+        # sessions a partially failed batch skipped, and why (null when none / older row)
+        "session_failures": sessions,
+    }
+
+
+def _run_out(
+    run: EvalRun, *, snapshot: dict[str, Any] | None = None,
+    failures: Callable[[EvalRun], Shown] = lambda run: Reader.NOBODY.of(None),
+) -> dict[str, Any]:
     """A run's payload. ``snapshot`` is the agent version it evaluated
     (``scorecard.resolve_snapshots``: ``{seq, source: stamped|inferred|observed}``, or
     null without an agent or a deployed snapshot) — resolved by the caller, a page at
-    a time."""
+    a time. ``failures``: ``_failures_for`` the caller."""
     return {
         "id": run.id,
         "agent_id": run.agent_id,
@@ -1619,9 +1649,8 @@ def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[st
         "insights": run.insights,
         # dataset scenarios that ended on the agent's budget and are scored as they are
         "budget_stops": run.budget_stops or [],
-        "scenario_failures": run.scenario_failures or [],
-        # sessions a partially failed batch skipped, and why (null when none / older row)
-        "session_failures": run.session_failures,
+        **(_shown_failures(run, failures(run)) if run.scenario_failures or run.session_failures
+           else {"scenario_failures": [], "session_failures": None}),
         "error": whole_reason(run.error),
         # additive: an operator stop is pending on this run (in-memory flag;
         # the row turns `stopped` once the poller/worker observes it)
@@ -1635,9 +1664,10 @@ def _run_out(run: EvalRun, *, snapshot: dict[str, Any] | None = None) -> dict[st
     }
 
 
-def _run_one(db: Session, run: EvalRun) -> dict[str, Any]:
+def _run_one(db: Session, run: EvalRun, reader: Reader) -> dict[str, Any]:
     """One run's payload, its version resolved on its own (the by-id routes)."""
-    return _run_out(run, snapshot=scorecard.resolve_snapshot(db, run))
+    return _run_out(run, snapshot=scorecard.resolve_snapshot(db, run),
+                    failures=_failures_for(db, reader))
 
 
 @router.get("/runs")
@@ -1651,6 +1681,7 @@ def list_runs(
     dataset_id: str | None = Query(None, min_length=1, max_length=16),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Newest-first page of runs plus the unpaginated `total`.
 
@@ -1686,8 +1717,9 @@ def list_runs(
         query.order_by(EvalRun.created_at.desc()).offset(offset).limit(limit).all()
     )
     snaps = scorecard.resolve_snapshots(db, rows)
+    failures = _failures_for(db, reader)
     return {
-        "runs": [_run_out(r, snapshot=snaps.get(r.id)) for r in rows],
+        "runs": [_run_out(r, snapshot=snaps.get(r.id), failures=failures) for r in rows],
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -1776,6 +1808,7 @@ def compare_runs(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Two terminal evaluator runs side by side: both runs (with benchmark and
     version), how their sessions align (``scenario`` | ``order`` | ``none`` +
@@ -1811,7 +1844,8 @@ def compare_runs(
         config = None
     return {
         "runs": {
-            side: {**_run_out(run, snapshot=snaps.get(run.id)),
+            side: {**_run_out(run, snapshot=snaps.get(run.id),
+                              failures=_failures_for(db, reader)),
                    "benchmark": scorecard.benchmark_of(run, labels)}
             for side, run in (("a", run_a), ("b", run_b))
         },
@@ -1829,8 +1863,9 @@ def get_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _run_one(db, _run_in(db, ws, run_id, viewer=viewer))
+    return _run_one(db, _run_in(db, ws, run_id, viewer=viewer), reader)
 
 
 @router.get("/runs/{run_id}/results")
@@ -1867,8 +1902,9 @@ def create_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _start_run(req, request, db, ws, viewer)
+    return _start_run(req, request, db, ws, viewer, reader)
 
 
 def _start_run(
@@ -1877,6 +1913,7 @@ def _start_run(
     db: Session,
     ws: WorkspaceScope,
     viewer: Viewer,
+    reader: Reader,
     *,
     actor_fallback: str | None = None,
 ) -> dict[str, Any]:
@@ -2056,7 +2093,7 @@ def _start_run(
         precheck_telemetry=True,
         confirm_storage=req.confirm_storage,
     )
-    return _run_one(db, run)
+    return _run_one(db, run, reader)
 
 
 def _passive_estimate(
@@ -2156,6 +2193,7 @@ def stop_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Stop an active run. With a batch on AWS this is StopBatchEvaluation
     (202: the batch goes STOPPING → STOPPED and the row follows); a queued run
@@ -2163,7 +2201,7 @@ def stop_run(
     dataset stops before StartBatchEvaluation. Terminal runs → 409
     `run.not_active`."""
     run = _run_in(db, ws, run_id, viewer=viewer)
-    return _run_one(db, service.request_stop(run.id, workspace=ws.context))
+    return _run_one(db, service.request_stop(run.id, workspace=ws.context), reader)
 
 
 @router.post("/runs/{run_id}/recheck", status_code=202)
@@ -2172,12 +2210,13 @@ def recheck_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Re-read a failed run's batch from AWS: a terminal batch settles the row
     (e.g. `completed` with scores); one still running resumes polling
     (`evaluating`). Only failed runs with a batch → else 409 `run.not_recheckable`."""
     run = _run_in(db, ws, run_id, viewer=viewer)
-    return _run_one(db, service.recheck_run(run.id, workspace=ws.context))
+    return _run_one(db, service.recheck_run(run.id, workspace=ws.context), reader)
 
 
 class RunRerun(BaseModel):
@@ -2245,6 +2284,7 @@ def rerun_run(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Evaluate a run's target again, as it is now, on the run's own scope — a new
     run, exactly as ``POST /runs`` would start it (same validation, visibility and
@@ -2254,7 +2294,7 @@ def rerun_run(
     req = _rerun_request(source, body.name if body else None)
     # the platform's effective actor model (console override included); only a
     # persona dataset uses it
-    return _start_run(req, request, db, ws, viewer,
+    return _start_run(req, request, db, ws, viewer, reader,
                       actor_fallback=get_settings().actor_model_id)
 
 

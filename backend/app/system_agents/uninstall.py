@@ -49,6 +49,7 @@ from sqlalchemy import update
 
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
+from app.core.failure_reason import kept_reason
 from app.deployer import harness as harness_method
 from app.deployer.pipeline import _append_log
 from app.models.ledger import Agent, Job
@@ -450,9 +451,9 @@ def _fail(db, job: Job | None, agent: Agent | None, detail: str) -> None:
         return
     logger.warning("uninstall job %s failed: %s", job.id, detail)
     job.status = "failed"
-    job.error = detail[:500]
+    job.error = kept_reason(detail, 500)
     if agent is not None:
-        agent.error = f"uninstall failed: {detail}"[:500]
+        agent.error = kept_reason(f"uninstall failed: {detail}", 500)
         agent.updated_at = datetime.now(UTC)
     db.commit()
     _append_log(db, job.id, "teardown", detail, level="error")

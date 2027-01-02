@@ -700,6 +700,97 @@ def test_an_assistant_turn_that_fails_repeats_no_credential(world, monkeypatch):
         assert not [v for v in (SHAPED, "fakeawssecret6") if v in response.text]
 
 
+def _denied(hidden: str, limit: int, before: str = "") -> ClientError:
+    """An AWS error that quotes ``hidden`` across the place where its text is cut."""
+    said = f"{before}{ARN} {NEEDED} "
+    framed = len(str(ClientError({"Error": {"Code": "AccessDeniedException", "Message": said}},
+                                 "ListRegistryRecords")))
+    pad = "x " * ((limit - framed - len(hidden) // 2) // 2)
+    return ClientError({"Error": {"Code": "AccessDeniedException",
+                                  "Message": f"{said}{pad}{hidden} on it"}}, "ListRegistryRecords")
+
+
+def _fails(exc):
+    def call(*args, **kwargs):
+        raise exc
+    return call
+
+
+@pytest.fixture
+def unreadable(world, monkeypatch):
+    """The architect's conversation, shared with its project, in a workspace whose resources
+    cannot be read: every source fails with an error that quotes a key."""
+    from app.assistant import service, tool_catalog
+    from app.services import knowledge, registry_console
+
+    _architect(world)
+    with SessionLocal() as db:
+        db.get(AssistantConversation, "cv9").shared = True
+        db.get(Workspace, DEFAULT_WORKSPACE_ID).resources = {"kb_gateway_id": "gw-kb"}
+        db.commit()
+    error = _denied(SHAPED, 200)
+    monkeypatch.setattr(registry_console, "attachable_records", lambda ws: {
+        "mcp_servers": [
+            {"gateway": True, "name": "hr", "record_id": "rec-1", "gateway_id": "g-1"},
+            {"name": "docs-7", "url": "https://docs.example.test/mcp"}],
+        "skills": [{"name": "team-notes-2", "path": "s3://b/skills/team-notes-2/"}]})
+    monkeypatch.setattr(registry_console, "resolve_gateway_attachments", _fails(error))
+    monkeypatch.setattr(tool_catalog, "remote_tool_names", _fails(ValueError(str(error))))
+    monkeypatch.setattr(service, "skill_content_snapshot", _fails(error))
+    monkeypatch.setattr(knowledge, "list_kbs", _fails(error))
+    monkeypatch.setattr(service, "control_client", _fails(error))
+    return world
+
+
+ARCHITECT = "/api/assistant/architect/conversations/cv9"
+
+
+def test_why_the_assistant_could_not_read_a_resource(unreadable):
+    """Whole for who may deploy, one sentence for the rest, and a credential for nobody, also
+    where the text is cut."""
+    for who, whole in (("biz", False), ("dev", True)):
+        person = getattr(unreadable, who)
+        refreshed = person.post(f"{ARCHITECT}/catalog")
+        assert refreshed.status_code == 200, refreshed.text
+        body = refreshed.json()
+        for warnings in (body["catalog"]["warnings"], body["conversation"]["catalog"]["warnings"],
+                         _get(person, ARCHITECT).json()["catalog"]["warnings"]):
+            told = {text.split(" un")[0]: text for text in warnings}
+            assert set(told) == {
+                "gateway resolution", "runtime tools for mcp:docs-7",
+                "skill 'team-notes-2' content", "knowledge base catalog",
+                "knowledge-base gateway", "third-party evaluator listing"}
+            for what, text in told.items():
+                assert "sk-" not in text, text
+                assert ("refresh the catalog" in text) is what.startswith("runtime tools"), text
+                assert NEEDED in text and (ARN in text) is whole, text
+
+
+def test_a_resource_warning_stored_before_is_shown_by_the_same_rule(unreadable):
+    old = f"registry catalog unavailable: ClientError: {ARN} {NEEDED} {SHAPED} {AWS}"
+    unknown = f"a later source is broken: {ARN} {SHAPED}"
+    with SessionLocal() as db:
+        db.get(AssistantConversation, "cv9").catalog = {"warnings": [old, unknown]}
+        db.commit()
+    for who, whole in (("biz", False), ("dev", True)):
+        shown = _get(getattr(unreadable, who), ARCHITECT).json()["catalog"]["warnings"]
+        assert shown[0].startswith("registry catalog unavailable: ") and NEEDED in shown[0]
+        for text in shown:
+            assert (ARN in text) is whole
+            assert not [v for v in (SHAPED, "fakeawssecret6") if v in text]
+
+
+def test_the_assistants_model_reads_one_sentence_of_a_resource_warning(unreadable):
+    """It repeats what it reads to whoever asks."""
+    from app.assistant import service
+
+    assert unreadable.dev.post(f"{ARCHITECT}/catalog").status_code == 200
+    with SessionLocal() as db, project_context("shop"):
+        prompt = service._preamble(db.get(AssistantConversation, "cv9"))
+    assert "knowledge base catalog unavailable: " in prompt and NEEDED in prompt
+    assert ARN not in prompt and "sk-" not in prompt
+
+
 def _architect(world):
     from app.system_agents.presets import get_preset
 
@@ -776,6 +867,82 @@ def test_why_the_live_endpoint_did_not_move(world):
         db.get(Workspace, DEFAULT_WORKSPACE_ID).tier = "prod"
         db.commit()
     assert _get(world.ops, "/api/agents/a1/release").json()["details_hidden"] is True
+
+
+@pytest.mark.parametrize("hidden", [SHAPED, ENV["API_TOKEN"], ENV["REGION_HINT"]])
+def test_an_endpoint_error_is_hidden_before_it_is_cut(world, monkeypatch, hidden):
+    import app.routers.dlc as dlc_router
+    from app.dlc import releases
+
+    monkeypatch.setattr(dlc_router, "control_client", lambda ctx: object())
+    monkeypatch.setattr(releases, "endpoint_version", _fails(_denied(hidden, 200)))
+    with SessionLocal() as db:
+        db.get(Agent, "a1").endpoint_mode = "live"
+        db.commit()
+    with pytest.raises(ClientError), releases.moving("a1", "rollback"):
+        releases._started("a1", "2")
+        raise _denied(hidden, 500)
+    part = hidden[:6]
+    try:
+        for who in ("viewer", "ops") + (("dev",) if hidden != ENV["REGION_HINT"] else ()):
+            said = _get(getattr(world, who), "/api/agents/a1/release").json()
+            state, moved = said["state"]["error"], said["operation"]["error"]["message"]
+            assert len(state) <= 200 and len(moved) <= 500
+            for text in (state, moved):
+                assert NEEDED in text and (ARN in text) is (who != "viewer")
+                assert part not in text, text
+    finally:
+        releases._MOVES.clear()
+
+
+# ── why an evaluation or a demo turn failed ──────────────────────────────────
+
+
+def test_why_a_session_was_not_evaluated(world):
+    """Rows as they were written before anything was masked: a viewer and a member without the
+    right to deploy read one sentence, who may deploy reads the rest, and nobody a credential."""
+    failed = f"ClientError: {ARN} {NEEDED} {ENV['API_TOKEN']} {SHAPED} {AWS}"
+    with SessionLocal() as db:
+        run = db.get(EvalRun, "a-run")
+        run.scenario_failures = [{"scenario_id": "s1", "code": "ClientError", "retries": "2",
+                                  "error": failed}]
+        run.session_failures = {"total": 2, "failed": 1, "kind": "evaluator_error", "sessions": [
+            {"session_id": "x", "index": 1, "kind": "evaluator_error", "error_type": "E",
+             "message": failed}]}
+        db.commit()
+    for who, whole in (("viewer", False), ("biz", False), ("ops", False), ("dev", True),
+                       ("admin", True)):
+        person = getattr(world, who)
+        for run in (_get(person, "/api/eval/runs/a-run").json(),
+                    _get(person, "/api/eval/runs").json()["runs"][0]):
+            [scenario], [session] = run["scenario_failures"], run["session_failures"]["sessions"]
+            assert (scenario["scenario_id"], scenario["retries"]) == ("s1", "2")
+            assert (session["session_id"], session["kind"]) == ("x", "evaluator_error")
+            for text in (scenario["error"], session["message"]):
+                assert NEEDED in text and (ARN in text) is whole, (who, text)
+                assert not [v for v in SECRETS if v in text], (who, text)
+
+
+@pytest.mark.parametrize("code", ["InternalServerException", "ValidationException", None])
+def test_a_demo_turn_that_fails_is_told_like_any_other(world, monkeypatch, code):
+    import app.routers.registry as registry_router
+
+    said = f"{ARN} {NEEDED} {ENV['API_TOKEN']} {SHAPED} {AWS}"
+    error = ClientError({"Error": {"Code": code, "Message": said}}, "InvokeHarness") \
+        if code else RuntimeError(said)
+    monkeypatch.setattr(registry_router, "invoke_agent_text", _fails(error))
+    with SessionLocal() as db:
+        agent = db.get(Agent, "a1")
+        agent.status, agent.arn = "active", "arn:aws:x:us-west-2:1:runtime/r"
+        agent.spec = {**agent.spec, "delegation": {"enabled": True}}
+        db.commit()
+    asked = {"agent_id": "a1", "question": "hi"}
+    assert world.viewer.post("/api/registry/a2a-demo", json=asked).status_code == 403
+    for who, whole in (("biz", False), ("dev", True)):
+        answer = getattr(world, who).post("/api/registry/a2a-demo", json=asked)
+        assert answer.status_code == 200 and NEEDED in answer.text, answer.text
+        assert ("role/deployer" in answer.text) is whole, answer.text
+        assert not [v for v in SECRETS if v in answer.text], answer.text
 
 
 # ── what the review found ────────────────────────────────────────────────────
