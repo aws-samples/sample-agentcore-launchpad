@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { DetailsHiddenNote } from "../../../components/DetailsHiddenNote";
 import { useDeployProgress } from "../../../lib/agent-admin/deploy";
 import type { AgentInfo, DeploymentInfo, JobInfo, StageInfo } from "../../../lib/api";
 import { Chip, Empty, Lamp, Notice, Panel, type Signal } from "../../ui";
@@ -29,7 +30,7 @@ function Progress({ deployment, job, method }: { deployment: DeploymentInfo; job
       <details key={failed ? "failed" : "ok"} open={failed}>
         <summary style={{ cursor: "pointer", color: "var(--v3-text-2)" }}>{t("v3.agent.progress.technical")}</summary>
         <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
-          {job?.error && <Notice s="act">{job.error}</Notice>}
+          {job?.error && <Notice s="act">{job.error}<DetailsHiddenNote of={job} /></Notice>}
           <div className="v3-hint">{t("v3.agent.progress.log")}</div>
           <pre className="v3-pre" data-testid="v3-agent-deploy-log">
             {job?.events.length

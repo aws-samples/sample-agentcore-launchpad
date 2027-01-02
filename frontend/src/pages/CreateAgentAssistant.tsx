@@ -17,6 +17,7 @@ import {
   ViewHead,
 } from "../components";
 import type { ChipTone } from "../components";
+import { DetailsHiddenNote } from "../components/DetailsHiddenNote";
 import type {
   AgentInfo,
   AssistantApproval,
@@ -2174,6 +2175,7 @@ function Outcome({
               <span className="mono" style={{ fontSize: 11 }}>
                 {agent?.error || approval.agent_error || job?.error}
               </span>
+              <DetailsHiddenNote of={approval} />
             </>
           )}
         </span>

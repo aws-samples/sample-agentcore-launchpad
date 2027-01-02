@@ -23,6 +23,7 @@ from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import project_context
 from app.models.greenlight import GreenlightChange, GreenlightConversation
 from app.services.agentcore import harness as hc
@@ -469,6 +470,7 @@ def run_turn(
                         break
             yield event
     finally:
+        why = (whole_reason(str(failure)) or "")[:500]
         db.refresh(conversation)
         for row in decided:
             row.reported = True
@@ -479,7 +481,7 @@ def run_turn(
             else:
                 _append(conversation, row["role"], row["text"])
         if failure is not None:
-            _append(conversation, "launchpad", "the turn failed: " + str(failure)[:500])
+            _append(conversation, "launchpad", f"the turn failed: {why}")
         conversation.busy = False
         conversation.updated_at = _now()
         history.touch(conversation, conversation.updated_at)
@@ -488,6 +490,6 @@ def run_turn(
         yield {"event": "change", "data": change}
     if failure is not None:
         code = getattr(failure, "code", "greenlight_steward.turn_failed")
-        yield {"event": "error", "data": {"code": code, "message": str(failure)[:500]}}
+        yield {"event": "error", "data": {"code": code, "message": why}}
         return
     yield {"event": "done", "data": {"conversation_id": conversation.id}}

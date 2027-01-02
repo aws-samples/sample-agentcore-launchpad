@@ -70,6 +70,7 @@ from app.assistant import evaluation_assets as assets
 from app.core.config import DATA_DIR
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import project_context
 from app.deployer.pipeline import _append_log
 from app.evaluation.models import EvalDataset
@@ -246,7 +247,7 @@ def _job_out(job: Job | None) -> dict[str, Any] | None:
     if job is None:
         return None
     payload = job.payload or {}
-    return {"job_id": job.id, "status": job.status, "error": job.error,
+    return {"job_id": job.id, "status": job.status, "error": whole_reason(job.error),
             "blocker": payload.get("blocker"), "step": payload.get("step"),
             "updated_at": job.updated_at.isoformat() if job.updated_at else None}
 
@@ -1084,7 +1085,7 @@ def _fail(db: Session, job_id: str, blocked: Blocked) -> None:
 def job_result(job: Job) -> dict[str, Any]:
     payload = job.payload or {}
     return {"deleted": job.status == "succeeded", "conversation_id": payload.get("conversation_id"),
-            "job_id": job.id, "status": job.status, "error": job.error,
+            "job_id": job.id, "status": job.status, "error": whole_reason(job.error),
             "blocker": payload.get("blocker"),
             **{**_empty_result(), **(payload.get("result") or {})}}
 

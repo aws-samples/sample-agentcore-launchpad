@@ -12,7 +12,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core.db import get_db
 from app.core.errors import AppError
@@ -29,6 +29,7 @@ from app.services import agent_access, inbox_failures, promotion_exec, release_g
 from app.services import alerts as alert_service
 from app.services import promotion as promotion_service
 from app.services.audit import record_audit_event
+from app.services.spec_view import Reader, Shown, require_reader
 
 router = APIRouter(
     prefix="/api",
@@ -99,6 +100,14 @@ def _for_reader(payload: dict[str, Any], visible: bool) -> dict[str, Any]:
     ]
     payload["gates"] = gates
     return payload
+
+
+def _shown(reader: Reader, bundle: ReleaseBundle | None) -> Shown:
+    """A release's failures: whole for who may deploy the agent here, and for who approves
+    and runs releases — that is the permission to deploy it into the target."""
+    if bundle is None:
+        return reader.of_copy(None, None, None, releasing=True)
+    return reader.of_copy(bundle.spec, bundle.agent_id, object_session(bundle), releasing=True)
 
 
 def _target(db: Session, workspace_id: str, identity: Identity, request: Request) -> Workspace:
@@ -175,6 +184,7 @@ def create_promotion(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Ask for a bundle to be released into another environment."""
     bundle = _bundle(db, req.bundle_id, ws.id)
@@ -189,7 +199,7 @@ def create_promotion(
         rollback_note=req.rollback_note,
     )
     db.commit()
-    return promotion_service.promotion_out(row, bundle)
+    return promotion_service.promotion_out(row, bundle, _shown(reader, bundle))
 
 
 @router.get("/promotions")
@@ -200,6 +210,7 @@ def list_promotions(
     identity: Identity = Depends(current_identity),
     status: str | None = Query(default=None, max_length=16),
     target: str | None = Query(default=None, max_length=32),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Requests raised in this workspace, newest first.
 
@@ -224,7 +235,9 @@ def list_promotions(
     return {
         "promotions": [
             _for_reader(
-                promotion_service.promotion_out(row, bundles.get(row.bundle_id)),
+                promotion_service.promotion_out(
+                    row, bundles.get(row.bundle_id),
+                    _shown(reader, bundles.get(row.bundle_id))),
                 _granted_on(db, identity, row.target_workspace_id, request),
             )
             for row in rows
@@ -246,6 +259,7 @@ def get_promotion(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """The request, its bundle, its gates, and the diff against the target.
 
@@ -258,7 +272,7 @@ def get_promotion(
     # The target agent is the TARGET workspace's data: only a caller granted there may
     # see it. Anyone else in the source workspace still sees the request itself.
     payload = _for_reader(
-        promotion_service.promotion_out(row, bundle),
+        promotion_service.promotion_out(row, bundle, _shown(reader, bundle)),
         _granted_on(db, identity, row.target_workspace_id, request),
     )
     if not payload["target_visible"]:
@@ -289,6 +303,7 @@ def review(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Approve or reject a pending request (needs `promotion.approve`).
 
@@ -316,7 +331,7 @@ def review(
         db=db,
     )
     db.commit()
-    return promotion_service.promotion_out(row, bundle)
+    return promotion_service.promotion_out(row, bundle, _shown(reader, bundle))
 
 
 # ── release policy, plan preview and execution (T26/T27) ────────────────────────
@@ -392,12 +407,14 @@ def promotion_plan(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """What executing this promotion would create or change. Read-only."""
     row = _promotion(db, promotion_id, ws.id)
     bundle = _bundle(db, row.bundle_id, ws.id)
     target = _target(db, row.target_workspace_id, identity, request)
-    return release_gates.build_plan(db, row, bundle, target, db.get(Workspace, ws.id))
+    return release_gates.build_plan(db, row, bundle, target, db.get(Workspace, ws.id),
+                                    shown=_shown(reader, bundle))
 
 
 @router.get("/promotions/{promotion_id}/execution")
@@ -407,6 +424,7 @@ def promotion_execution(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Live progress: the promotion with its per-stage state and the job log.
 
@@ -418,8 +436,8 @@ def promotion_execution(
     _target(db, row.target_workspace_id, identity, request)
     bundle = db.get(ReleaseBundle, row.bundle_id)
     return {
-        "promotion": promotion_service.promotion_out(row, bundle),
-        "log": promotion_exec.job_log(db, row.job_id),
+        "promotion": promotion_service.promotion_out(row, bundle, _shown(reader, bundle)),
+        "log": promotion_exec.job_log(db, row.job_id, _shown(reader, bundle)),
     }
 
 
@@ -434,6 +452,7 @@ def execute(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Deliver an approved promotion into its target (needs `promotion.approve`).
 
@@ -486,7 +505,8 @@ def execute(
     )
     db.commit()
     _start(job.id)
-    return {"promotion": promotion_service.promotion_out(row, bundle), "job_id": job.id}
+    return {"promotion": promotion_service.promotion_out(row, bundle, _shown(reader, bundle)),
+            "job_id": job.id}
 
 
 @router.post("/promotions/{promotion_id}/rollback", status_code=202)
@@ -496,6 +516,7 @@ def rollback(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     identity: Identity = Depends(current_identity),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     """Re-deploy the bundle the target ran before this release (needs `promotion.approve`).
 
@@ -550,7 +571,8 @@ def rollback(
     )
     db.commit()
     _start(job.id)
-    return {"promotion": promotion_service.promotion_out(row, bundle), "job_id": job.id}
+    return {"promotion": promotion_service.promotion_out(row, bundle, _shown(reader, bundle)),
+            "job_id": job.id}
 
 
 # ── the administrator inbox (T22) ────────────────────────────────────────────────

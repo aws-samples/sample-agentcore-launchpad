@@ -23,9 +23,8 @@ from typing import Any
 
 import yaml
 
-from app.core import url_credentials
 from app.models.ledger import ReleaseBundle
-from app.services import studio_agents
+from app.services.spec_view import Reader, Shown
 
 API_VERSION = "launchpad.agentcore/v1"
 KIND = "ReleaseBundle"
@@ -51,22 +50,24 @@ def evidence_reference(evaluation: dict[str, Any] | None) -> dict[str, Any]:
     return ref
 
 
-def bundle_document(bundle: ReleaseBundle) -> dict[str, Any]:
+def bundle_document(bundle: ReleaseBundle, shown: Shown) -> dict[str, Any]:
     document = {
         "apiVersion": API_VERSION,
         "kind": KIND,
         "metadata": {"name": bundle.agent_name, "digest": f"sha256:{bundle.digest}"},
-        "spec": {"method": bundle.method, "agent": studio_agents.hide_keys(
-            url_credentials.mask_spec(bundle.spec or {}))},
+        "spec": {"method": bundle.method, "agent": shown.spec_out() or {}},
         "artifact": bundle.artifact or {},
         "evidence": evidence_reference(bundle.evaluation),
     }
     return _plain(document)
 
 
-def export_yaml(bundle: ReleaseBundle) -> str:
+def export_yaml(bundle: ReleaseBundle, reader: Reader = Reader.NOBODY) -> str:
+    """The file, as ``reader`` reads the bundle's spec. Determinism holds for everybody who
+    may deploy the agent; a file made by somebody else has placeholders for the values of its
+    environment, and its digest is still the release's."""
     body = yaml.safe_dump(
-        bundle_document(bundle),
+        bundle_document(bundle, reader.of_copy(bundle.spec, None, None)),
         sort_keys=True,
         default_flow_style=False,
         allow_unicode=True,

@@ -40,6 +40,7 @@ from app.services import (
 )
 from app.services.agentcore.client import control_client
 from app.services.observability import cw_client
+from app.services.spec_view import Reader, Shown, require_reader
 from app.services.visibility import Viewer, require_viewer
 
 router = APIRouter(prefix="/api/mcp-servers", tags=["mcp-servers"])
@@ -77,19 +78,29 @@ def _detail(db: Session, review: McpToolReview) -> dict[str, Any]:
     return out
 
 
+def _shown(review: dict[str, Any], shown: Shown) -> dict[str, Any]:
+    """Only why it could not be published is a failure. The tools, what changed and the hints are
+    what somebody approves: they read every word of them, since a malicious instruction can be
+    written anywhere. Nothing is cut out of them, not even what looks like a credential or is the
+    value of a variable: the deployer, who may not approve their own server, sets both."""
+    return {**review, "publish_error": shown.failure(review["publish_error"])}
+
+
 @router.get("/{agent_id}/reviews")
 def list_reviews(
     agent_id: str,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _server(db, ws, agent_id, viewer)
     return {
         "agent_id": agent.id,
         **mcp_reviews.state(db, agent.id),
         "reviews": [
-            mcp_reviews.review_out(r, full=False) for r in mcp_reviews.list_reviews(db, agent.id)
+            _shown(mcp_reviews.review_out(r, full=False), reader.of(agent))
+            for r in mcp_reviews.list_reviews(db, agent.id)
         ],
     }
 
@@ -101,9 +112,10 @@ def get_review(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     agent = _server(db, ws, agent_id, viewer)
-    return _detail(db, _review(db, agent, review_id))
+    return _shown(_detail(db, _review(db, agent, review_id)), reader.of(agent))
 
 
 def _decide(
@@ -170,7 +182,9 @@ def _state_out(db: Session, agent: Agent) -> dict[str, Any]:
     row = mcp_servers.load_state(db, agent)
     db.commit()
     return {"qualifier": mcp_servers.current_qualifier(agent), "live_version": row.live_version,
-            "health": row.health or {}, "operation": row.operation or {}}
+            # whoever started the operation reads why it failed
+            **Shown(True, True, agent.spec).document(
+                {"health": row.health or {}, "operation": row.operation or {}})}
 
 
 @router.post("/{agent_id}/health")
@@ -185,7 +199,8 @@ def check_health(
     agent = _server(db, ws, agent_id, viewer)
     health = mcp_servers.check_health(ws.context, agent)
     db.expire_all()
-    return {"health": health, **mcp_reviews.state(db, agent.id)}
+    return {"health": Shown(True, True, agent.spec).document(health),
+            **mcp_reviews.state(db, agent.id)}
 
 
 class RollbackIn(BaseModel):

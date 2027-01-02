@@ -31,6 +31,7 @@ from app.models.assistant import AssistantConversation
 from app.models.ledger import Agent
 from app.services.agent_versions import DEFAULT_ENDPOINT, resource_kind
 from app.services.observability import RANGE_HOURS, RUNTIME_LOG_GROUP_PREFIX
+from app.services.spec_view import Shown
 from app.services.traces import _log_group_url
 from app.services.workspace import WorkspaceContext
 
@@ -102,7 +103,10 @@ def agent_runtime_logs(
     visible: Any = None,
     hide_unattributed: bool = True,
     logs: Any = None,
+    shown: Shown | None = None,
 ) -> dict[str, Any]:
+    """``shown``: for a caller who does not read the values of the agent's settings, the
+    output without them and without anything else that is known to be a credential."""
     logs = logs or workspace.client("logs")
     out: dict[str, Any] = {
         "agent_id": agent.id,
@@ -153,7 +157,8 @@ def agent_runtime_logs(
         raise
     return {
         **out,
-        "events": page["events"],
+        "events": page["events"] if shown is None or shown.values else [
+            {**event, "message": shown.output(event["message"])} for event in page["events"]],
         "session_match": page["session_match"],
         "hidden_unattributed": page["hidden_unattributed"],
         "next_token": _pack(page["next_token"], since_ms, until_ms)

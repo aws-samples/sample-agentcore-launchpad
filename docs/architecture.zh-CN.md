@@ -1741,6 +1741,59 @@ MCP 或 REST 工具的 URL 可以带用户名和密码（`https://user:password@
 同一台服务器的其他路径，或者修改代码、命令，让它读出自己的配置。运行中 Agent 的 REST 工具，在日志、默认
 描述和报错里只写主机。
 
+### 谁能读到 spec 里的值和完整报错
+
+能看到 Agent 的人都能看到它由什么组成。有两样只给能**部署**它的人看：配置里填写的值，以及部署失败的完整报错。
+
+由 `services/spec_view.Reader` 在每个请求里判断一次，用的就是 `POST /api/agents/{id}/redeploy` 自己的检查
+（`route_policy.may_call`）：在请求所属的项目里有 `agents.deploy`；`prod` 工作区里成员不能部署，所以只有管理员能看。
+系统预置的只给管理员看。与创建人无关：能重新发布某个 Agent 的人，发布另一份代码就能读出它的值。没有启用登录时，所有人都是
+管理员，行为不变。没有传入调用者信息的地方（`Reader.NOBODY`）按看不到处理。
+
+| | 能部署这个 Agent | 其他能看到它的人 |
+|---|---|---|
+| `env` | 原样 | 只有变量名；有值显示 `‹launchpad:hidden›`，空值仍是 `""` |
+| `tools[].config` | 原样 | `headers` 和 `body` 的值、URL 的查询串、URL 路径中不是普通名称的部分，以及不认识的字段显示 `‹launchpad:hidden›`；`description` 照常显示，只遮住其中重复的上述值 |
+| `mcp.stdio_wrapper.args` | 原样 | 只有参数名，其余显示 `‹launchpad:hidden›` |
+| `code_bundle`（转换来的 Agent）、`studio_flow` | 原样 | 只有名称，内容显示 `‹launchpad:hidden›` |
+| `code`、`custom_tools[].code` | 原样 | 代码，只有重复出现上述值的地方显示 `‹launchpad:hidden›`，其余一字不变 |
+| 没有列入 `SPEC_FIELDS` 的字段 | 原样 | `‹launchpad:hidden›` |
+| `error`、`stages[].detail`、任务的 `error` 和 `events` | 完整，凭证显示为 `[redacted]` | 一句话原因（与 `error_summary` 同一规则），不含堆栈 |
+| 任务的 `payload` | 完整，凭证显示为 `[redacted]` | 只有进度和 ID，失败只有一句话原因；不返回其他字段 |
+| “代码”页、运行日志 | 与以前相同 | 平台生成的代码（`‹launchpad:hidden›`）或 Agent 的输出（`[redacted]`）里重复出现的上述值会遮住。从线上 Harness 转换来的代码，还会遮住 URL 的查询串、写死的请求头和名称像密钥的常量，因为它的设置可能不在任何 spec 里 |
+
+- **只显示列出的字段**：`core/spec_values.SPEC_FIELDS` 列出 `AgentSpec` 的每一个字段，直到最里层，写明照常显示还是按哪条规则
+  隐藏。没有列出的一律隐藏；新增字段没有归类时，`tests/test_spec_values.py` 会失败，响应里的字段由
+  `test_spec_values_access.py` 同样检查。最容易被忘记的，就是某个字段里也有值。
+- **遮盖**：spec 由 `core/spec_values.py` 负责，文本由 `core/failure_reason.py` 负责。`short_reason` 是一句话原因；
+  `whole_reason` 保留所有句子、账号、ARN 和地址，只遮住从写法或前面的名称能看出是凭证的内容，以及这个 Agent 自己那些名称
+  像密钥的变量、请求头和启动参数的值（ARN、数字和普通单词除外，看懂报错需要它们）。遮盖在读取时进行，所以以前保存的记录也适用，
+  台账不变。报错会与它可能引用的每一份 spec 对照：包括 Agent 的历史快照；发布、迁移和清除任务的 payload 顶层没有 Agent，就用它
+  涉及的每个 Agent（`spec_view.specs_of_job`）。
+- **所有**显示 spec 或这类报错的地方都要先问它：Agent 列表和详情、转换、快照及其对比、任务、端点、MCP 服务器状态、发布包的导出
+  和解析、晋升、金丝雀、实验、系统预置、架构助手的 `agent_error`、会话的清除任务，以及项目隔离。`tests/test_spec_values_access.py` 会用不同角色
+  请求每一个 `GET` 接口。
+- **晋升**：有 `promotion.approve` 的人负责执行发布，所以也能看到发布的完整报错，但看不到值。晋升对比里对谁都不显示值。同样，有
+  `release.sign` 的人能看到 `live` 端点没有切换的完整原因，其他人只看到一句话。
+- **对话**：对话、架构助手和 Agent IDE 的报错不是部署失败，能看到这次对话的人都能看到全文，但不含凭证，也不含自己看不到的值。
+  流式输出、断线重连、保存的记录和同步调用都一样。
+- **标记不会被保存**：凡是可以编辑后发回的内容，被遮住的地方都显示 `‹launchpad:hidden›`。没有人会自己输入它，所以成员自己写的
+  `******` 或 `[redacted]` 仍按原文保存。`core/hidden_values.refuse_hidden_body` 是应用级依赖：任何写入类 `/api` 接口（包括以后新增的）
+  收到带有这个标记的 JSON 请求体，都返回 `422 agent.hidden_values`，并说明字段和行号。对话类接口按名称排除；重新部署和金丝雀要与已保存的
+  spec 对照，所以自己检查；上传的文件不检查。不会自动换回已保存的值：能保存的人本来就能读到这些值，所以在获得权限之前打开的页面，重新打开即可。回滚、转换、切换入站认证、金丝雀和
+  发布包都从服务器上已保存的 spec 开始，无论谁操作都不会丢值。金丝雀候选代码与显示内容完全一致时，使用已保存的代码，实验里接受的
+  建议也一样；改过的文本里还有标记时会被拒绝。
+- **改代码就是部署**：金丝雀的候选版本以 Agent 的角色和环境变量运行，所以不能部署该 Agent 的人，只能用自己看到的代码原样启动
+  （`Shown.stored_code`，`403 canary.code_needs_deploy`；页面上代码为只读）。发送其他任何内容，包括已保存的原代码，返回都相同，
+  所以无法借此试出被遮住的值。提示词和工具描述仍可以改。只有 Studio Agent 的候选版本接受代码。
+- **文档按字段的含义遮盖**，不看内容像什么（`Shown.document`，用于实验、金丝雀和迁移）：其中的 spec 按 spec 处理，报错按报错处理，
+  其余只遮住 URL 里的密码。名为 `reset_password` 的工具，描述照常显示。待审批的 MCP 服务器工具全文显示，不管内容像什么：否则藏在里面的
+  指令，恰恰会对负责找出它的人隐藏。
+- 响应里的 `details_hidden: true` 表示内容有省略，控制台会提示该找谁查看。
+
+源代码、系统提示词和成员自己上传的文件，对所有能看到 Agent 的人显示。凭证不应写在那里，请放进凭证管理
+（[identity.md](identity.md)）。
+
 ### 配置快照与回滚
 
 `Agent.spec` 每次发布都会被覆盖，所以仅靠账本说不清一个 Agent 两次修改之前是什么样子。

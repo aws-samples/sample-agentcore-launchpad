@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { DetailsHiddenNote } from "./DetailsHiddenNote";
 import type { DeploymentInfo, JobInfo, StageInfo } from "../lib/api";
 import { Btn } from "./Btn";
 import { Chip } from "./Chip";
@@ -74,7 +75,7 @@ export function LaunchSequence({
               <span className="i" style={{ color: "var(--crit)" }}>
                 [✕]
               </span>
-              <span className="mono">{job.error}</span>
+              <span className="mono">{job.error}<DetailsHiddenNote of={job} /></span>
             </div>
           </div>
         )}

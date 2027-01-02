@@ -5,10 +5,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.assistant import purge as assistant_purge
-from app.core import billing_policy, url_credentials
+from app.core import billing_policy, spec_values, url_credentials
 from app.core.db import get_db
 from app.core.errors import AppError, NotFoundError
 from app.core.project_scope import owned_get, project_context, visible_in_current_project
@@ -33,13 +33,19 @@ from app.services import (
 from app.services.agentcore.client import control_client
 from app.services.creators import Creator
 from app.services.harness_convert import graft_config_bundle
+from app.services.spec_view import Reader, require_reader
 from app.services.visibility import Viewer, require_viewer
 from app.system_agents import service as system_agents
 
 router = APIRouter(prefix="/api/runtime-canaries", tags=["runtime-canaries"])
 
 
-def _out(row: RuntimeCanary) -> dict[str, Any]:
+def _out(
+    row: RuntimeCanary, reader: Reader = Reader.NOBODY
+) -> dict[str, Any]:
+    # a canary's artifacts hold the candidate's whole spec
+    shown = reader.of_copy(
+        (row.artifacts or {}).get("edited_spec"), row.champion_agent_id, object_session(row))
     return {
         "id": row.id,
         "name": row.name,
@@ -51,12 +57,11 @@ def _out(row: RuntimeCanary) -> dict[str, Any]:
         "status": row.status,
         "stage": row.stage,
         "stages": RUNTIME_CANARY_STAGES,
-        # a canary's holds the candidate's whole spec
-        "artifacts": studio_agents.hide_keys_deep(
-            url_credentials.mask_value(url_credentials.mask_specs(row.artifacts))),
+        "artifacts": shown.document(row.artifacts),
+        "details_hidden": shown.details_hidden,
         "running_action": row.running_action,
         "progress": row.progress,
-        "error": url_credentials.mask_text(row.error or "") or None,
+        "error": shown.step_failure(row.error),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         # may `complete` run from the current 50/50 stage? (derived, ledger-only)
         "early_complete_allowed": canary_service.early_complete_allowed(row),
@@ -69,6 +74,7 @@ def list_runtime_canaries(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     rows = (
         db.query(RuntimeCanary)
@@ -78,7 +84,7 @@ def list_runtime_canaries(
         .limit(20)
         .all()
     )
-    return {"canaries": [_out(row) for row in rows]}
+    return {"canaries": [_out(row, reader) for row in rows]}
 
 
 def _canary_in(
@@ -101,8 +107,9 @@ def get_runtime_canary(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
-    return _out(_canary_in(db, ws, canary_id, viewer=viewer))
+    return _out(_canary_in(db, ws, canary_id, viewer=viewer), reader)
 
 
 class CandidateEdit(BaseModel):
@@ -110,7 +117,7 @@ class CandidateEdit(BaseModel):
 
     system_prompt: str | None = None
     tool_description_overrides: dict[str, str] = Field(default_factory=dict)
-    code: str | None = None  # studio only
+    code: str | None = None  # studio only; other than the stored: needs agents.deploy
 
 
 class HarnessVersions(BaseModel):
@@ -237,7 +244,9 @@ def _eligible_agent(
     return agent
 
 
-def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
+def _resolve_edited_spec(
+    agent: Agent, candidate: CandidateEdit, reader: Reader
+) -> AgentSpec:
     """Apply the candidate edit onto the agent's current spec (mirrors
     ``service.act_promote``) and return the AgentSpec that setup will mint."""
     spec_data = dict(agent.spec or {})
@@ -257,8 +266,8 @@ def _resolve_edited_spec(agent: Agent, candidate: CandidateEdit) -> AgentSpec:
         "tool_description_overrides": overrides,
     })
     if agent.method == "studio" and candidate.code is not None:
-        # the form starts from the code as it is shown
-        spec_data["code"] = url_credentials.restore_code(candidate.code, agent.spec or {})
+        # the form starts from the code as it is shown; who may not deploy does not change it
+        spec_data["code"] = reader.of(agent).stored_code(candidate.code)
     try:
         spec = AgentSpec(**memory_ownership.with_stored_long_term(spec_data))
     except ValidationError as exc:
@@ -305,7 +314,10 @@ def create_runtime_canary(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
+    # its code is compared with the agent's (`_resolve_edited_spec`); no other text is
+    spec_values.refuse_hidden(req.model_dump(exclude={"candidate": {"code"}}))
     creator = Creator.of_request(request)
     agent = _eligible_agent(db, ws, req.agent_id, viewer)
     if agent.method == "harness":
@@ -329,7 +341,7 @@ def create_runtime_canary(
             primary_evaluator=primary,
             creator=creator,
         )
-        return _out(row)
+        return _out(row, reader)
     candidate = req.candidate
     if candidate is None:
         raise AppError(
@@ -368,7 +380,7 @@ def create_runtime_canary(
                 {"source_experiment_id": source.id},
                 status_code=400,
             )
-    edited_spec = _resolve_edited_spec(agent, candidate)
+    edited_spec = _resolve_edited_spec(agent, candidate, reader)
     # the candidate is packaged from the agent's own Skills
     checked = skill_paths.check(db, ws.context, agent.spec or {}, project_id=agent.project_id)
     evaluators, primary = _validate_evaluators(req, ws, db, viewer)
@@ -383,7 +395,7 @@ def create_runtime_canary(
         start_stage=req.start_stage, online_evaluators=evaluators, primary_evaluator=primary,
         creator=creator,
     )
-    return _out(row)
+    return _out(row, reader)
 
 
 class RuntimeCanaryAction(BaseModel):
@@ -407,6 +419,7 @@ def runtime_canary_action(
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    reader: Reader = Depends(require_reader),
 ) -> dict[str, Any]:
     row = _canary_in(db, ws, canary_id, viewer=viewer)
     if req.action not in AGENT_FREE_ACTIONS:
@@ -500,4 +513,4 @@ def runtime_canary_action(
     response.status_code = 202
     db.expire_all()
     row = db.get(RuntimeCanary, canary_id)
-    return {"canary": _out(row)}
+    return {"canary": _out(row, reader)}

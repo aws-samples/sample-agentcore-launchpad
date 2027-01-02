@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../../auth/auth-context";
+import { DetailsHiddenNote } from "../../components/DetailsHiddenNote";
 import {
   api,
   errorMessage,
@@ -266,6 +267,7 @@ function ExecutionCard({
             ? `${t("v2.promotions.failedAt", { stage: t(`v2.promotions.stage.${current.failed_stage}`) })} — `
             : ""}
           {current.error}
+          <DetailsHiddenNote of={current} />
         </Alert>
       )}
       {canRollback && !current.previous_bundle_id && (

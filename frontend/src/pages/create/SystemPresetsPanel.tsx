@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/auth-context";
 import { Btn, Chip, ConfirmDialog, Panel, useToast } from "../../components";
 import type { ChipTone } from "../../components";
+import { DetailsHiddenNote } from "../../components/DetailsHiddenNote";
 import type { SystemPresetInfo, SystemPresetSettings, SystemPresetStatus } from "../../lib/api";
 import { api, ApiError } from "../../lib/api";
 import { useWorkspace } from "../../workspace/workspace-context";
@@ -307,7 +308,7 @@ export function SystemPresetsPanel({
             {preset.error && preset.status === "failed" && (
               <div className="note" style={{ borderColor: "var(--crit)" }} data-testid="preset-error">
                 <span className="i" style={{ color: "var(--crit)" }}>[✕]</span>
-                <span className="mono" style={{ fontSize: 11 }}>{preset.error}</span>
+                <span className="mono" style={{ fontSize: 11 }}>{preset.error}<DetailsHiddenNote of={preset} /></span>
               </div>
             )}
             {preset.operation && (

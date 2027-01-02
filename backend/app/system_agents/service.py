@@ -46,11 +46,13 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError, NotFoundError
+from app.core.failure_reason import whole_reason
 from app.core.project_scope import current_project, project_context, visible_in_current_project
 from app.deployer.pipeline import StageContext, StageResult, create_deployment
 from app.models.ledger import Agent, Deployment, Job, Workspace
 from app.schemas.agent import AgentSpec
 from app.services import agent_iam
+from app.services.spec_view import Reader
 from app.services.workspace import WorkspaceContext
 from app.system_agents import presets as catalogue
 from app.system_agents.presets import InstallOptions, PresetEdit, SystemPreset
@@ -344,12 +346,14 @@ def _latest_job(db: Session, agent: Agent) -> tuple[Deployment | None, Job | Non
 def preset_status(
     db: Session, row: Workspace, preset: SystemPreset, *, is_admin: bool
 ) -> dict[str, Any]:
-    """One preset's state in one workspace. Ledger + workspace row only — no AWS."""
+    """One preset's state in one workspace. Ledger + workspace row only — no AWS. Who may
+    repair it (an administrator) reads all of a failure, anybody else one sentence."""
     # resolved here: skill_registry imports this module for the S3 read helpers
     from app.system_agents import skill_registry
 
     requirements = workspace_requirements(row)
     agent = find_installed(db, row.id, preset)
+    shown = Reader(deploys=is_admin, is_admin=is_admin).of(agent)
     holder = find_name_holder(db, row.id, preset)
     if agent is None:
         status = STATUS_CONFIGURATION_REQUIRED if requirements else STATUS_NOT_INSTALLED
@@ -375,7 +379,7 @@ def preset_status(
             "job_id": uninstall_job.id,
             "job_status": uninstall_job.status,
             "attempt": (uninstall_job.payload or {}).get("attempt", 1),
-            "error": uninstall_job.error,
+            "error": shown.failure(uninstall_job.error),
             # a failed teardown is retried by another explicit uninstall request
             "retryable": not uninstall_live,
         }
@@ -393,7 +397,8 @@ def preset_status(
         "name_collision": _holder_out(db, row.id, holder, is_admin=is_admin),
         "agent_id": agent.id if agent else None,
         "agent_status": agent.status if agent else None,
-        "error": agent.error if agent else None,
+        "error": shown.failure(agent.error) if agent else None,
+        "details_hidden": shown.details_hidden,
         "job_id": deployment.job_id if deployment else None,
         "deployment_id": deployment.id if deployment else None,
         "deployment_status": deployment.status if deployment else None,
@@ -735,7 +740,7 @@ def _refuse_uninstalling(db: Session, agent: Agent, preset: SystemPreset) -> Non
             "agent_id": agent.id,
             "job_id": job.id if job else None,
             "job_status": job.status if job else None,
-            "error": job.error if job else None,
+            "error": whole_reason(job.error) if job else None,  # an administrator asks
         },
         status_code=409,
     )
