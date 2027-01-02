@@ -1,5 +1,6 @@
 """Overview endpoint: live tiles + service health from resources and ledger."""
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
@@ -8,6 +9,7 @@ from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.evaluation.models import EvalRun
 from app.models.ledger import Agent, ChatSession
 from app.services import governance
+from app.services.workspace import WorkspaceContext
 from tests.conftest import set_default_resources, ws_ctx
 
 
@@ -78,6 +80,10 @@ def _quiet(monkeypatch, *, traces=False, engine=""):
     overview_mod._cache.clear()
 
 
+def _refuse(self, name, **_):
+    raise RuntimeError(f"no {name}")
+
+
 def _run(scores, created, status="completed"):
     with SessionLocal() as db:
         db.add(EvalRun(workspace_id=DEFAULT_WORKSPACE_ID, agent_id="a", agent_name="a",
@@ -137,14 +143,53 @@ def test_a_failed_check_is_unknown_and_not_missing(client, monkeypatch):
     broken = MagicMock()
     broken.get_gateway.side_effect = RuntimeError("no access")
     monkeypatch.setattr(overview_mod, "control_client", lambda _ws: broken)
-    from app.services.workspace import WorkspaceContext
-
-    def refuse(self, name, **_):
-        raise RuntimeError(f"no {name}")
-
-    monkeypatch.setattr(WorkspaceContext, "client", refuse)
+    monkeypatch.setattr(WorkspaceContext, "client", _refuse)
     state = client.get("/api/overview").json()["service_state"]
     assert (state["policy"], state["observability"]) == ("unknown", "unknown")
+
+
+def test_an_old_answer_is_not_a_check(client, monkeypatch):
+    """Read yesterday, refused today: nothing was checked just now."""
+    long_ago = time.monotonic() - 24 * 3600
+    monkeypatch.setattr(overview_mod, "console_list", lambda _ws: [])
+    set_default_resources({"gateway_id": "gw-1"})
+    overview_mod._cache.clear()
+    overview_mod._slot(DEFAULT_WORKSPACE_ID).update(traces=True, traces_at=long_ago)
+    monkeypatch.setitem(governance._engine_cache, DEFAULT_WORKSPACE_ID, (long_ago, "pe-old"))
+    broken = MagicMock()
+    broken.get_gateway.side_effect = RuntimeError("no access")
+    monkeypatch.setattr(overview_mod, "control_client", lambda _ws: broken)
+    monkeypatch.setattr(WorkspaceContext, "client", _refuse)
+    body = client.get("/api/overview").json()
+    assert body["service_state"]["policy"] == body["service_state"]["observability"] == "unknown"
+    # what was last known is still what the booleans say
+    assert body["services"]["policy"] is body["services"]["observability"] is True
+    assert body["service_detail"]["policy"] == "pe-old"
+
+
+def test_a_check_within_the_cache_window_still_counts(client, monkeypatch):
+    monkeypatch.setattr(overview_mod, "console_list", lambda _ws: [])
+    set_default_resources({"gateway_id": "gw-1"})
+    overview_mod._cache.clear()
+    now = time.monotonic()
+    overview_mod._slot(DEFAULT_WORKSPACE_ID).update(traces=True, traces_at=now)
+    monkeypatch.setitem(governance._engine_cache, DEFAULT_WORKSPACE_ID, (now, "pe-now"))
+    monkeypatch.setattr(overview_mod, "control_client", lambda _ws: MagicMock())
+    monkeypatch.setattr(WorkspaceContext, "client", _refuse)
+    state = client.get("/api/overview").json()["service_state"]
+    assert (state["policy"], state["observability"]) == ("verified", "verified")
+
+
+def test_the_policy_pages_keep_the_last_confirmed_engine(monkeypatch):
+    """The other readers of the cache: a failed read must not unconfigure them."""
+    workspace = ws_ctx({"gateway_id": "gw-1"})
+    monkeypatch.setitem(
+        governance._engine_cache, workspace.id, (time.monotonic() - 24 * 3600, "pe-old"))
+    broken = MagicMock()
+    broken.get_gateway.side_effect = RuntimeError("no access")
+    assert governance.attached_policy_engine_id(broken, workspace) == "pe-old"
+    assert governance.require_attached_policy_engine_id(broken, workspace) == "pe-old"
+    assert governance.read_policy_engine_id(broken, workspace) is None
 
 
 def test_overview_registry_failure_falls_back_to_cache(client, monkeypatch):

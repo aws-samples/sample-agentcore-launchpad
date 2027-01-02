@@ -556,24 +556,6 @@ def rollback(
 # ── the administrator inbox (T22) ────────────────────────────────────────────────
 
 
-def _projects_of(db: Session, rows: list[Any]) -> list[dict[str, Any] | None]:
-    """Each sample's project, aligned with `sample`: the inbox is cross-project (route
-    policy PROJECT_EXEMPT) while each `to` opens a project-scoped page, so the console
-    switches project first. None for a workspace-level row (a bootstrap job)."""
-    from app.models.projects import Project
-
-    ids = {row.project_id for row in rows if row.project_id}
-    names = {
-        p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(ids or [""])))
-    }
-    return [
-        {"id": row.project_id, "name": names.get(row.project_id, row.project_id)}
-        if row.project_id
-        else None
-        for row in rows
-    ]
-
-
 @router.get("/inbox")
 def inbox(
     request: Request,
@@ -585,9 +567,9 @@ def inbox(
     Mixes hub-global items (accounts, workspaces) with items from the **selected**
     workspace (failed jobs, promotions), because that is how an administrator works: one
     environment in focus, the tenancy always visible. Every entry carries a `to` the
-    console turns into a link, so the inbox never becomes a dead end. Failed work also
-    carries `entries`: one per thing that is broken, with its name, one sentence of why
-    and its own `to`.
+    console turns into a link, so the inbox never becomes a dead end. Failed work and
+    releases waiting for a review also carry `entries`: one per thing, with its name, one
+    sentence of why, its project and its own `to`.
 
     A steward (§11.4) gets the hub-global items only: the workspace's jobs, promotions,
     alerts and agents are project business data.
@@ -655,10 +637,13 @@ def inbox(
     if steward_service.is_steward(require_identity(request)):
         return _inbox_out(ws.id, now, items)
 
-    # what is broken now, not every row that ever failed (services/inbox_failures)
+    # each release waiting for a review, and what is broken now rather than every row that
+    # ever failed (services/inbox_failures)
     for key, severity, to, entries in (
         ("deploys_failed", "action", "/v2/agents",
          inbox_failures.failed_deploys(db, ws.id)),
+        ("promotions_pending", "action", "/v2/promotions",
+         inbox_failures.pending_promotions(db, ws.id)),
         ("jobs_failed", "warn", "/v2/fleet", inbox_failures.failed_jobs(db, ws.id)),
         ("network_leftovers", "info", "/v3/network",
          inbox_failures.network_leftovers(db, ws.id)),
@@ -677,26 +662,6 @@ def inbox(
                     "entries": entries,
                 }
             )
-
-    pending_promotions = db.scalars(
-        select(Promotion).where(
-            Promotion.workspace_id == ws.id, Promotion.status == promotion_service.STATUS_PENDING
-        )
-    ).all()
-    if pending_promotions:
-        items.append(
-            {
-                "key": "promotions_pending",
-                "severity": "action",
-                "count": len(pending_promotions),
-                "to": "/v2/promotions",
-                "sample": [
-                    f"→ {row.target_workspace_id}: {row.change_note[:60]}"
-                    for row in pending_promotions[:5]
-                ],
-                "sample_projects": _projects_of(db, pending_promotions[:5]),
-            }
-        )
 
     # T29: whatever the last alert evaluation saw. Read off the rows, so the inbox costs
     # no billed query — a stale `firing` is still the truth as of the last check, and the

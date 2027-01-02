@@ -406,7 +406,6 @@
       "noRuns": "no runs yet",
       "last24h": "last 24 h",
       "breakdown": "{{agents}} agents · {{tools}} tools · {{skills}} skills",
-      "runCount": "{{count}} runs",
       "onlineQuality": "ONLINE QUALITY · 24h",
       "onlineQualityFoot": "{{sessions}} sessions · {{agents}} agents",
       "onlineQualityNone": "no online configs",
@@ -11284,7 +11283,7 @@
       },
       "subNone": "Nothing to handle. Just notes below",
       "job": {
-        "promotion_execute": "The release of {{name}} to another workspace failed",
+        "promotion_execute": "Releasing {{name}} to {{target}} failed",
         "uninstall_system_agent": "Uninstalling the preset {{name}} failed",
         "purge_assistant_conversation": "Clearing an architect conversation failed",
         "project_provision": "Setting up a project's isolated resources failed",
@@ -11294,9 +11293,12 @@
         "storage_provision": "Creating or deleting storage failed",
         "coding_runtime_install": "Installing the Agent IDE runtime failed",
         "coding_runtime_uninstall": "Uninstalling the Agent IDE runtime failed",
-        "other": "A background job failed"
+        "other": "A background job failed",
+        "promotion_review": "{{name}} asks to be released to {{target}}",
+        "project_purge": "Purging the project {{name}} failed"
       },
-      "more": "{{count}} more"
+      "more": "{{count}} more",
+      "fromWorkspace": "From workspace {{name}}"
     },
     "costs": {
       "title": "Spend & alerts",

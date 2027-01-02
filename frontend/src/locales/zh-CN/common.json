@@ -406,7 +406,6 @@
       "noRuns": "暂无评估运行",
       "last24h": "近 24 小时",
       "breakdown": "{{agents}} 个智能体 · {{tools}} 个工具 · {{skills}} 个技能",
-      "runCount": "{{count}} 次运行",
       "onlineQuality": "在线质量 · 24h",
       "onlineQualityFoot": "{{sessions}} 个会话 · {{agents}} 个智能体",
       "onlineQualityNone": "暂无在线评估配置",
@@ -11284,7 +11283,7 @@
       },
       "subNone": "没有要处理的事，下面只是提示",
       "job": {
-        "promotion_execute": "把 {{name}} 发布到其他工作区失败",
+        "promotion_execute": "{{name}} 发布到 {{target}} 失败",
         "uninstall_system_agent": "卸载系统预置 {{name}} 失败",
         "purge_assistant_conversation": "清除架构助手的一个对话失败",
         "project_provision": "创建项目的隔离资源失败",
@@ -11294,9 +11293,12 @@
         "storage_provision": "创建或删除存储失败",
         "coding_runtime_install": "安装 Agent IDE 运行时失败",
         "coding_runtime_uninstall": "卸载 Agent IDE 运行时失败",
-        "other": "一个后台任务失败"
+        "other": "一个后台任务失败",
+        "promotion_review": "{{name}} 申请发布到 {{target}}，等待审批",
+        "project_purge": "清除项目 {{name}} 失败"
       },
-      "more": "还有 {{count}} 项"
+      "more": "还有 {{count}} 项",
+      "fromWorkspace": "来自工作区 {{name}}"
     },
     "costs": {
       "title": "成本与告警",

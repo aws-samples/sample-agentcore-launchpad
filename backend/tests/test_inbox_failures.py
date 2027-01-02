@@ -35,8 +35,12 @@ def _agent(name="shop-helper", status="active", *, error=None, project=TEST_PROJ
 def _job(type_: str, payload: dict, status="failed", *, age=0, error="RuntimeError: it broke",
          project=TEST_PROJECT, workspace=DEFAULT_WORKSPACE_ID) -> str:
     at = NOW - timedelta(hours=age)
-    return _add(Job(type=type_, payload=payload, status=status, error=error, log="",
-                    workspace_id=workspace, project_id=project, created_at=at, updated_at=at))
+    with SessionLocal() as db:  # not `_add`: a hub-level job really has no workspace
+        job = Job(type=type_, payload=payload, status=status, error=error, log="",
+                  workspace_id=workspace, project_id=project, created_at=at, updated_at=at)
+        db.add(job)
+        db.commit()
+        return job.id
 
 
 def _items(client) -> dict:
@@ -99,7 +103,7 @@ CASES = {
     "project_provision": ({"project_id": TEST_PROJECT},
                           f"/v3/projects?id={TEST_PROJECT}"),
     "project_isolate": ({"project_id": TEST_PROJECT}, f"/v3/projects?id={TEST_PROJECT}"),
-    "something_new": ({}, "/v2/fleet"),
+    "something_new": ({"agent_id": "a1"}, "/v2/fleet"),
 }
 
 
@@ -113,6 +117,47 @@ def test_another_failed_job_counts_until_a_newer_run_of_the_same_thing(client, t
     (entry,) = item["entries"]
     assert (entry["type"], entry["to"], entry["reason"]) == (type_, to, "still broken")
     _job(type_, payload, "succeeded", age=1, error=None)
+    assert "jobs_failed" not in _items(client)
+
+
+def test_an_unknown_job_that_names_nothing_is_settled_by_no_other(client):
+    """A type added later: nobody said what its runs are about, so each one counts."""
+    _job("something_new", {"thing_id": "one"}, age=5)
+    _job("something_new", {"thing_id": "two"}, "succeeded", age=1, error=None)
+    assert _items(client)["jobs_failed"]["count"] == 1
+
+
+def _closing(deletion: dict | None, status="archived") -> None:
+    with SessionLocal() as db:
+        db.add(Project(id="closing", name="门店项目", status=status, settings={
+            "lifecycle": {"deletion": deletion}} if deletion else None))
+        db.commit()
+
+
+ASKED = {"requested_at": "2026-12-20T00:00:00+00:00", "purge_after": "2026-12-27T00:00:00+00:00"}
+
+
+@pytest.mark.parametrize("workspace", [None, "prod-ws"])
+def test_a_failed_project_purge_is_listed_until_it_is_retried_or_called_off(client, workspace):
+    """It belongs to no workspace, so every workspace's inbox has it."""
+    _prod()
+    _closing(ASKED)
+    _job("project_purge", {"project_id": "closing"}, project="closing", workspace=workspace, age=3,
+         error="agents: the runtime is still deleting. Try later.")
+    (entry,) = _items(client)["jobs_failed"]["entries"]
+    assert (entry["type"], entry["name"]) == ("project_purge", "门店项目")
+    assert entry["reason"] == "agents: the runtime is still deleting"
+    assert entry["to"] == "/v3/projects?id=closing&tab=settings"
+    assert entry["project"] is None  # an archived project cannot be switched to
+    _job("project_purge", {"project_id": "closing"}, "running", project="closing",
+         workspace=workspace, error=None)
+    assert "jobs_failed" not in _items(client)
+
+
+@pytest.mark.parametrize(("deletion", "status"), [(None, "active"), (ASKED, "deleted")])
+def test_a_purge_called_off_or_done_is_not_listed(client, deletion, status):
+    _closing(deletion, status)
+    _job("project_purge", {"project_id": "closing"}, project="closing", workspace=None)
     assert "jobs_failed" not in _items(client)
 
 
@@ -186,19 +231,30 @@ def test_a_failed_conversation_clear_counts_while_the_conversation_exists(client
     assert "jobs_failed" not in _items(client)
 
 
-def _promotion(agent_id: str, status: str, *, age=0, error="StageFailed: smoke test failed") -> str:
-    bundle = _add(ReleaseBundle(workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT,
+def _prod(wid="prod-ws", name="Prod") -> None:
+    regions = {"prod-ws": "us-east-1", "stage-ws": "us-east-2", "old-dev": "eu-west-1"}
+    _add(Workspace(id=wid, name=name, account_id="999988887777", region=regions[wid],
+                   bootstrap_status="ready", resources={}))
+
+
+def _promotion(agent_id: str, status: str, *, age=0, error="StageFailed: smoke test failed",
+               source=DEFAULT_WORKSPACE_ID, target="prod-ws", started: int | None = None,
+               project=TEST_PROJECT) -> str:
+    """``age`` / ``started``: hours ago it was requested / last executed."""
+    bundle = _add(ReleaseBundle(workspace_id=source, project_id=project,
                                 agent_id=agent_id, agent_name="shop-helper", method="harness",
                                 digest="d" * 64, artifact={}, spec={}))
     at = NOW - timedelta(hours=age)
-    return _add(Promotion(workspace_id=DEFAULT_WORKSPACE_ID, project_id=TEST_PROJECT,
-                          bundle_id=bundle, target_workspace_id="prod-ws", status=status,
-                          error=error, created_at=at, updated_at=at))
+    ran = status not in ("pending", "approved", "rejected", "cancelled")
+    return _add(Promotion(workspace_id=source, project_id=project,
+                          bundle_id=bundle, target_workspace_id=target, status=status,
+                          error=error, created_at=at, updated_at=at, change_note="新提示词",
+                          started_at=NOW - timedelta(hours=age if started is None else started)
+                          if ran else None))
 
 
-def test_a_failed_release_counts_until_a_newer_release_to_the_same_place(client):
-    _add(Workspace(id="prod-ws", name="Prod", account_id="999988887777", region="us-east-1",
-                   bootstrap_status="ready", resources={}))
+def test_a_failed_release_counts_until_a_newer_one_to_the_same_place_ran(client):
+    _prod()
     agent_id = _agent()
     failed = _promotion(agent_id, "failed", age=3)
     _job("promotion_execute", {"promotion_id": failed}, workspace="prod-ws")
@@ -206,15 +262,107 @@ def test_a_failed_release_counts_until_a_newer_release_to_the_same_place(client)
     assert (entry["type"], entry["name"]) == ("promotion_execute", "shop-helper")
     assert entry["to"] == f"/v2/promotions?view=detail&id={failed}"
     assert entry["reason"] == "smoke test failed"
+    assert entry["target"] == {"id": "prod-ws", "name": "Prod"}
+    assert entry["workspace"] is None  # it opens right here
     _promotion(agent_id, "succeeded", age=1, error=None)
     assert "jobs_failed" not in _items(client)
 
 
+@pytest.mark.parametrize("status", ["pending", "approved", "rejected", "cancelled"])
+def test_a_request_that_never_ran_does_not_hide_a_failed_release(client, status):
+    _prod()
+    agent_id = _agent()
+    failed = _promotion(agent_id, "failed", age=3)
+    _promotion(agent_id, status, age=1, error=None)
+    assert [e["id"] for e in _items(client)["jobs_failed"]["entries"]] == [failed]
+
+
+@pytest.mark.parametrize("status", ["executing", "succeeded", "rolled_back"])
+def test_a_release_that_ran_later_settles_an_earlier_failure(client, status):
+    _prod()
+    agent_id = _agent()
+    _promotion(agent_id, "failed", age=3)
+    _promotion(agent_id, status, age=1, error=None)
+    assert "jobs_failed" not in _items(client)
+
+
+def test_the_latest_run_decides_and_not_the_latest_request(client):
+    """An older request retried after a newer one succeeded: the target's last run failed."""
+    _prod()
+    agent_id = _agent()
+    retried = _promotion(agent_id, "failed", age=5, started=0)
+    _promotion(agent_id, "succeeded", age=2, error=None)
+    assert [e["id"] for e in _items(client)["jobs_failed"]["entries"]] == [retried]
+
+
+def test_the_target_workspace_lists_the_failed_release_and_says_where_it_is_from(client):
+    _prod()
+    failed = _promotion(_agent(), "failed")
+    body = client.get("/api/inbox", headers={"X-Workspace": "prod-ws"}).json()
+    (entry,) = {i["key"]: i for i in body["items"]}["jobs_failed"]["entries"]
+    assert (entry["id"], body["total"]) == (failed, 1)
+    # the release opens in the workspace that asked for it, so the console switches there
+    assert entry["workspace"]["id"] == DEFAULT_WORKSPACE_ID and entry["workspace"]["name"]
+    assert entry["to"] == f"/v2/promotions?view=detail&id={failed}"
+
+
+def test_a_release_whose_source_is_gone_points_at_the_agent_it_touched(client):
+    _prod()
+    _prod("old-dev", "Old dev")
+    source_agent = _add(Agent(workspace_id="old-dev", project_id=TEST_PROJECT, name="shop-helper",
+                              method="harness", status="active", spec={}))
+    copy = _add(Agent(workspace_id="prod-ws", project_id=TEST_PROJECT, name="shop-helper",
+                      method="harness", status="active", spec={}))
+    failed = _promotion(source_agent, "failed", source="old-dev")
+    with SessionLocal() as db:
+        db.get(Promotion, failed).execution = {"target_agent_id": copy}
+        db.delete(db.get(Workspace, "old-dev"))
+        db.commit()
+    body = client.get("/api/inbox", headers={"X-Workspace": "prod-ws"}).json()
+    (entry,) = {i["key"]: i for i in body["items"]}["jobs_failed"]["entries"]
+    assert entry["to"] == f"/v2/agents?view=detail&id={copy}" and entry["workspace"] is None
+    assert entry["source"] == {"id": "old-dev", "name": "old-dev"}
+
+
+def test_a_failed_release_between_two_other_workspaces_is_not_listed(client):
+    _prod()
+    _prod("stage-ws", "Stage")
+    agent_id = _add(Agent(workspace_id="stage-ws", project_id=TEST_PROJECT, name="elsewhere",
+                          method="harness", status="active", spec={}))
+    _promotion(agent_id, "failed", source="stage-ws")
+    res = client.get("/api/inbox")
+    assert "jobs_failed" not in {i["key"] for i in res.json()["items"]}
+    assert "smoke test" not in res.text
+
+
+def test_a_failed_release_into_a_removed_workspace_is_not_listed(client):
+    _promotion(_agent(), "failed", target="gone-ws")
+    assert "jobs_failed" not in _items(client)
+
+
 def test_a_failed_release_of_a_deleted_agent_is_not_counted(client):
-    _add(Workspace(id="prod-ws", name="Prod", account_id="999988887777", region="us-east-1",
-                   bootstrap_status="ready", resources={}))
+    _prod()
     _promotion(_agent("gone", "deleted"), "failed")
     assert "jobs_failed" not in _items(client)
+
+
+def test_a_release_waiting_for_review_names_its_agent_and_opens_itself(client):
+    _prod()
+    with SessionLocal() as db:
+        db.add(Project(id="shop", name="门店", status="active"))
+        db.commit()
+    first = _promotion(_agent(), "pending", error=None)
+    other = _promotion(_agent("policy-helper", project="shop"), "pending", age=2, error=None,
+                       project="shop")
+    item = _items(client)["promotions_pending"]
+    assert (item["count"], item["severity"]) == (2, "action")
+    mine, theirs = item["entries"]
+    assert (mine["id"], mine["type"], mine["name"]) == (first, "promotion_review", "shop-helper")
+    assert mine["to"] == f"/v2/promotions?view=detail&id={first}"
+    assert mine["reason"] == "新提示词" and mine["target"] == {"id": "prod-ws", "name": "Prod"}
+    assert (theirs["id"], theirs["name"]) == (other, "policy-helper")
+    # the inbox is cross-project and the page is not: the link has to say which project
+    assert theirs["project"] == {"id": "shop", "name": "门店"}
 
 
 def test_leftover_network_interfaces_are_a_note_that_says_whose_they_are(client):
@@ -256,11 +404,18 @@ def test_a_member_reads_neither_the_inbox_nor_a_hidden_agents_reason(admin, ada,
     (ada_id, ada_client), (_, bob_client) = ada, bob
     _agent("ada-secret", "failed", created_by=ada_id, error=ERROR)
     _isolate()
-    assert admin.get("/api/inbox").json()["items"][0]["entries"][0]["name"] == "ada-secret"
+    _prod()
+    _closing(ASKED)
+    _job("project_purge", {"project_id": "closing"}, project="closing", workspace=None)
+    _promotion(_agent("ada-release", created_by=ada_id), "failed")
+    seen = admin.get("/api/inbox").text
+    assert all(name in seen for name in ("ada-secret", "ada-release", "门店项目"))
     for client in (ada_client, bob_client):
         res = client.get("/api/inbox")
-        assert res.status_code == 403 and "ada-secret" not in res.text
-    (own,) = ada_client.get("/api/agents").json()["agents"]
+        assert res.status_code == 403
+        assert not any(name in res.text for name in ("ada-", "门店项目"))
+    (own,) = [a for a in ada_client.get("/api/agents").json()["agents"]
+              if a["name"] == "ada-secret"]
     assert own["error_summary"] == "Role validation failed for '…'"
     listed = bob_client.get("/api/agents")
     assert listed.json()["agents"] == []

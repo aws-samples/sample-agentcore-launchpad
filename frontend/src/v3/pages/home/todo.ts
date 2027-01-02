@@ -47,6 +47,8 @@ export interface TodoRow {
   at?: string | null;
   to: string;
   project?: string;
+  /** `to` opens only in this other workspace */
+  workspace?: { id: string; name: string };
 }
 
 export interface Note {
@@ -150,12 +152,15 @@ export function readHome(src: HomeSources): HomeState {
           detail: e.reason, at: e.at, to: v3Href(e.to, other?.id), project: other?.name,
         });
       }
-    } else if (item.key === "jobs_failed" && entries.length > 0) {
+    } else if (entries.length > 0) {
       for (const e of entries) {
-        const other = foreign(e);
+        // in another workspace the project switcher remembers another project: always say which
+        const other = e.workspace ? e.project : foreign(e);
         todo.push({
-          key: `job:${e.id}`, kind: "job", of: e.type, signal: inboxSignal(item.severity), rank: RANK.job, count: 1, name: e.name ?? undefined,
-          detail: e.reason, at: e.at, to: v3Href(e.to, other?.id), project: other?.name,
+          key: `${item.key}:${e.id}`, kind: "job", of: e.type, signal: inboxSignal(item.severity),
+          rank: item.key === "jobs_failed" ? RANK.job : item.severity === "action" ? RANK.action : RANK.warn,
+          count: 1, name: e.name ?? undefined, params: e.target && { target: e.target.name },
+          detail: e.reason, at: e.at, to: v3Href(e.to, other?.id), project: foreign(e)?.name, workspace: e.workspace ?? undefined,
         });
       }
     } else {

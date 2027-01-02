@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Link } from "react-router-dom";
 
+import { WorkspaceLink } from "../../../components/WorkspaceLink";
 import { ago } from "../../format";
 import { Lamp, Notice, Panel } from "../../ui";
 import { type HomeState, sourceNames, type TodoRow } from "./todo";
@@ -13,13 +14,13 @@ const SHOWN = 5;
 /** What the row is about, as a sentence. */
 function rowTitle(t: TFunction, row: TodoRow): string {
   if (row.kind === "inbox") return t(`v2.inbox.item.${row.of}`, { count: row.count, defaultValue: t("v3.home.todo.other", { count: row.count }) });
-  if (row.kind === "job") return t(`v2.inbox.job.${row.of}`, { name: row.name, defaultValue: t("v2.inbox.job.other") });
+  if (row.kind === "job") return t(`v2.inbox.job.${row.of}`, { name: row.name, ...row.params, defaultValue: t("v2.inbox.job.other") });
   return t(`v3.home.todo.${row.kind}`, { name: row.name, ...row.params });
 }
 
 function rowDetail(t: TFunction, row: TodoRow): string {
   const own = row.kind === "error_rate" || row.kind === "quality_low" ? t(`v3.home.todo.${row.kind}Detail`, row.params) : row.detail;
-  return [row.project, own].filter(Boolean).join(" · ");
+  return [row.workspace && t("v2.inbox.fromWorkspace", { name: row.workspace.name }), row.project, own].filter(Boolean).join(" · ");
 }
 
 function rowAction(t: TFunction, row: TodoRow): string {
@@ -66,7 +67,7 @@ export function TodoPanel({ home, onRetry }: { home: HomeState; onRetry: () => v
                     {detail && <small>{detail}</small>}
                   </div>
                   {row.at && <time dateTime={row.at}>{ago(row.at)}</time>}
-                  <Link to={row.to} className="v3-btn sm">{rowAction(t, row)} <ArrowRight size={13} aria-hidden="true" /></Link>
+                  <WorkspaceLink to={row.to} workspace={row.workspace} className="v3-btn sm">{rowAction(t, row)} <ArrowRight size={13} aria-hidden="true" /></WorkspaceLink>
                 </li>
               );
             })}

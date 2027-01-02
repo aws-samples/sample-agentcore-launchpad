@@ -6202,14 +6202,21 @@ pending registrations, accounts expiring within a week, workspaces not `ready` (
 `(account, region)` slot), failed work in the selected workspace, promotions awaiting
 review, and active agents never evaluated. Failed work is what is broken *now*, not every
 `failed` row (`services/inbox_failures.py`): an agent while its status is `failed` (one
-entry however many attempts failed), a promotion while it is failed with no newer release of
-that agent to the same target (listed in the source workspace, where it opens), a preset
+entry however many attempts failed), per agent and target the promotion that **ran** last,
+when it failed — a request that was rejected, cancelled or never executed settles nothing —
+listed in both the source workspace, where it opens, and the target, which names the source
+and switches to it; a project purge while the deletion is still asked for (it belongs to no
+workspace, so every one lists it), a preset
 uninstall while the preset is still `uninstalling`, a conversation clear while the
 conversation exists, and any other job type while the newest run about the same thing is the
 failed one. A failed bootstrap is the workspace's own item. `agent_eni_release` has no later
 record of success, so it is an `info` item that names the agent and its interfaces. Each
 entry carries the name, its own `to` and `short_reason()` (`core/failure_reason.py`): one
-sentence with credentials, URLs, hosts, IPs, ARNs, account ids and paths removed. `info`
+sentence with credentials, URLs, hosts, IPs, ARNs, account ids and paths removed. What an
+error merely quotes goes whole — the value AWS echoes, a JSON object, a list, a quoted word
+that is not plainly a name from code — because no pattern knows every secret. Releases
+waiting for a review are listed one by one the same way, each with its project, since the
+release page shows one project only. `info`
 items, a workspace being bootstrapped included, are listed but not in `total`. It mixes hub-global and workspace-scoped
 reads on purpose, because that is how an administrator works: one environment in focus,
 the tenancy always visible. Every item carries a `to` the console renders as a link —

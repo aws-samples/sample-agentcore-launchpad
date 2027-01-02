@@ -1,4 +1,5 @@
-"""Which failures still need someone: the administrator inbox's failed work.
+"""What the administrator inbox lists one by one: failures that still need someone, and
+releases waiting for a review.
 
 A failed ``Job`` row is history — it stays ``failed`` after the agent was deployed again, or
 deleted. What the inbox counts is the present, and each job type answers it from the row that
@@ -6,16 +7,23 @@ owns the state:
 
 * ``deploy_agent`` — the agents that are ``failed`` now, one entry per agent however many
   attempts failed. A later deploy or a delete settles it.
-* ``promotion_execute`` — the promotions that are ``failed`` now and have no newer release of
-  the same agent to the same workspace. Listed in the source workspace, the only one where
-  the promotion opens.
+* ``promotion_execute`` — per agent and target, the promotion that ran last, when it failed. A
+  request that never ran (pending, approved, rejected, cancelled) released nothing and settles
+  nothing. Listed in the source workspace, where the promotion opens, and in the target, whose
+  agent it was about; there ``workspace`` names the source to switch to.
+* ``project_purge`` — while the project's deletion is still asked for. No workspace owns the
+  job, so every workspace's inbox lists it, like a pending account.
 * ``uninstall_system_agent`` — while the preset is still ``uninstalling``.
 * ``purge_assistant_conversation`` — while the conversation exists and this is its clear.
 * ``bootstrap_workspace`` — never here: the workspace itself is an inbox entry until ready.
 * ``agent_eni_release`` — not a failure to fix but a note: nothing records that the network
   interfaces went away later, and they only matter to whoever deletes the subnets.
-* everything else, an unknown type included — while the newest run about the same thing
-  (:func:`_subject`) is the failed one. A newer queued or running run is a retry.
+* everything else — while the newest run about the same thing (:func:`_subject`) is the failed
+  one. A newer queued or running run is a retry. A type added later whose runs name neither
+  an agent nor a conversation counts run by run until :func:`_subject` knows it.
+
+The caller answers administrators only (route policy ADMIN, a steward excluded): they reach
+every workspace and project named here.
 """
 
 import re
@@ -23,7 +31,7 @@ from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.failure_reason import short_reason
@@ -32,6 +40,14 @@ from app.models.assistant import AssistantConversation
 from app.models.ledger import Agent, Job, Promotion, ReleaseBundle, Workspace
 from app.models.projects import Project
 from app.schemas.agent import display_name_of
+from app.services.project_purge import lifecycle
+from app.services.promotion import STATUS_PENDING
+from app.services.promotion_exec import (
+    STATUS_EXECUTING,
+    STATUS_FAILED,
+    STATUS_ROLLED_BACK,
+    STATUS_SUCCEEDED,
+)
 
 # Where each type is handled. A type without a page opens the fleet, which counts failed jobs.
 _JOB_PAGES = {
@@ -45,8 +61,11 @@ _JOB_PAGES = {
 _FALLBACK_PAGE = "/v2/fleet"
 _PROJECT_TYPES = ("project_provision", "project_isolate")
 _CODING_TYPES = ("coding_runtime_install", "coding_runtime_uninstall")
+_PURGE_TYPE = "project_purge"
 _ENI_TYPE = "agent_eni_release"
 _COST_TAGS_TYPE = "cost_tags_backfill"
+# a promotion that changed, or tried to change, its target
+_RAN = (STATUS_EXECUTING, STATUS_SUCCEEDED, STATUS_ROLLED_BACK, STATUS_FAILED)
 # answered by a row of their own, above
 _OWNED_TYPES = ("deploy_agent", "promotion_execute", "bootstrap_workspace", _ENI_TYPE)
 
@@ -93,28 +112,63 @@ def failed_deploys(db: Session, workspace_id: str) -> list[dict[str, Any]]:
     ])
 
 
+def _workspace(db: Session, workspace_id: str) -> dict[str, str]:
+    row = db.get(Workspace, workspace_id)
+    return {"id": workspace_id, "name": row.name if row is not None else workspace_id}
+
+
+def _promotion_entry(db: Session, promotion: Promotion, bundle: ReleaseBundle, *, type: str,
+                     reason: str | None, at: Any) -> dict[str, Any]:
+    agent = db.get(Agent, bundle.agent_id)
+    return _entry(
+        promotion.id, type=type, name=_agent_name(agent) if agent else bundle.agent_name,
+        to=f"/v2/promotions?view=detail&id={quote(promotion.id)}", at=at, reason=reason,
+        project_id=promotion.project_id, source=_workspace(db, promotion.workspace_id or ""),
+        target=_workspace(db, promotion.target_workspace_id), workspace=None)
+
+
+def pending_promotions(db: Session, workspace_id: str) -> list[dict[str, Any]]:
+    """The workspace's release requests waiting for a review, newest first."""
+    rows = db.execute(
+        select(Promotion, ReleaseBundle)
+        .join(ReleaseBundle, ReleaseBundle.id == Promotion.bundle_id)
+        .where(Promotion.workspace_id == workspace_id, Promotion.status == STATUS_PENDING)
+    ).all()
+    return _named(db, [
+        _promotion_entry(db, promotion, bundle, type="promotion_review",
+                         reason=short_reason(promotion.change_note), at=promotion.created_at)
+        for promotion, bundle in rows
+    ])
+
+
 def _failed_promotions(db: Session, workspace_id: str) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Promotion, ReleaseBundle)
         .join(ReleaseBundle, ReleaseBundle.id == Promotion.bundle_id)
-        .where(Promotion.workspace_id == workspace_id)
-        .order_by(Promotion.created_at.desc())
+        .where(Promotion.status.in_(_RAN), or_(Promotion.workspace_id == workspace_id,
+                                               Promotion.target_workspace_id == workspace_id))
     ).all()
-    newest: dict[tuple[str, str], tuple[Promotion, ReleaseBundle]] = {}
-    for promotion, bundle in rows:
-        newest.setdefault((bundle.agent_id, promotion.target_workspace_id), (promotion, bundle))
+    # by when it last ran: an older request may have been retried after a newer one
+    rows = sorted(rows, key=lambda row: (row[0].started_at or row[0].created_at).timestamp())
+    last = {(bundle.agent_id, promotion.target_workspace_id): (promotion, bundle)
+            for promotion, bundle in rows}
     out = []
-    for (agent_id, target_id), (promotion, bundle) in newest.items():
-        agent = db.get(Agent, agent_id)
+    for promotion, bundle in last.values():
+        agent = db.get(Agent, bundle.agent_id)
         gone = (agent is None or agent.status == "deleted"
-                or db.get(Workspace, target_id) is None)
-        if promotion.status != "failed" or gone:
+                or db.get(Workspace, promotion.target_workspace_id) is None)
+        if promotion.status != STATUS_FAILED or gone:
             continue
-        out.append(_entry(
-            promotion.id, type="promotion_execute", name=_agent_name(agent),
-            to=f"/v2/promotions?view=detail&id={quote(promotion.id)}", at=promotion.updated_at,
-            reason=short_reason(promotion.error, spec_addresses(bundle.spec)),
-            project_id=promotion.project_id))
+        entry = _promotion_entry(
+            db, promotion, bundle, type="promotion_execute", at=promotion.updated_at,
+            reason=short_reason(promotion.error, spec_addresses(bundle.spec)))
+        if promotion.workspace_id != workspace_id:
+            if db.get(Workspace, promotion.workspace_id or "") is not None:
+                entry["workspace"] = entry["source"]
+            else:  # the release opens nowhere any more: what it did to this workspace does
+                touched = db.get(Agent, (promotion.execution or {}).get("target_agent_id") or "")
+                entry["to"] = _agent_page(touched) if touched else "/v2/agents"
+        out.append(entry)
     return out
 
 
@@ -125,12 +179,14 @@ def _subject(job: Job) -> tuple[Any, ...]:
         return ("coding_runtime",)
     if job.type == "storage_provision":
         return (job.type, payload.get("storage_id"))
-    if job.type in _PROJECT_TYPES:
+    if job.type in (*_PROJECT_TYPES, _PURGE_TYPE):
         return (job.type, payload.get("project_id"))
+    if job.type == "registry_sync_defaults":
+        return (job.type, job.project_id)
     if job.type == _COST_TAGS_TYPE:
         scope = payload.get("scope") or {}
         return (job.type, scope.get("project_id"), tuple(sorted(scope.get("agent_ids") or ())))
-    return (job.type, job.project_id, payload.get("agent_id") or payload.get("conversation_id"))
+    return (job.type, payload.get("agent_id") or payload.get("conversation_id") or job.id)
 
 
 def _still_failed(db: Session, job: Job) -> bool:
@@ -139,6 +195,10 @@ def _still_failed(db: Session, job: Job) -> bool:
     if job.type in _PROJECT_TYPES:
         project = db.get(Project, payload.get("project_id") or "")
         return project is not None and project.status == "active"
+    if job.type == _PURGE_TYPE:
+        project = db.get(Project, payload.get("project_id") or "")
+        return (project is not None and project.status != "deleted"
+                and bool(lifecycle(project).get("deletion")))
     if job.type == "uninstall_system_agent":
         agent = db.get(Agent, payload.get("agent_id") or "")
         return agent is not None and agent.status == "uninstalling"
@@ -151,19 +211,27 @@ def _still_failed(db: Session, job: Job) -> bool:
 def _job_entry(db: Session, job: Job) -> dict[str, Any]:
     payload = job.payload or {}
     to, name = _JOB_PAGES.get(job.type, _FALLBACK_PAGE), None
+    project_id = job.project_id
     if job.type in _PROJECT_TYPES:
         to = f"/v3/projects?id={quote(str(payload.get('project_id')))}"
+    elif job.type == _PURGE_TYPE:
+        # its settings hold the retry; an archived project cannot be switched to
+        project, project_id = db.get(Project, payload.get("project_id") or ""), None
+        to, name = f"/v3/projects?id={quote(project.id)}&tab=settings", project.name
     elif job.type == "uninstall_system_agent":
         agent = db.get(Agent, payload.get("agent_id") or "")
         to, name = _agent_page(agent), _agent_name(agent)
     return _entry(job.id, type=job.type, name=name, to=to, at=job.updated_at,
-                  reason=short_reason(job.error), project_id=job.project_id)
+                  reason=short_reason(job.error), project_id=project_id)
 
 
 def failed_jobs(db: Session, workspace_id: str) -> list[dict[str, Any]]:
     """Every other failed piece of work that is still open, newest first."""
     jobs = db.scalars(
-        select(Job).where(Job.workspace_id == workspace_id, Job.type.not_in(_OWNED_TYPES))
+        select(Job).where(
+            # a purge is the hub's, whatever workspace its row names
+            or_(Job.workspace_id == workspace_id, Job.type == _PURGE_TYPE),
+            Job.type.not_in(_OWNED_TYPES))
         .order_by(Job.created_at.desc(), Job.updated_at.desc())
     ).all()
     newest: dict[tuple[Any, ...], Job] = {}

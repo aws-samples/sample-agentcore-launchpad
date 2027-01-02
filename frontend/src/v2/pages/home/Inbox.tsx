@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { api, type InboxEntry, type InboxItem } from "../../../lib/api";
+import { WorkspaceLink } from "../../../components/WorkspaceLink";
 import { useLoad } from "../../hooks";
 import { Card, Spin, Tag, type TagTone } from "../../ui";
 
@@ -13,7 +14,7 @@ import { Card, Spin, Tag, type TagTone } from "../../ui";
  * One place for everything waiting on a human: pending registrations, accounts about to
  * expire, workspaces that were never finished, failed jobs, promotions awaiting review,
  * agents nobody has evaluated. Every row is a link — an inbox whose items cannot be
- * acted on is just a wall of numbers — and failed work names each thing that failed.
+ * acted on is just a wall of numbers — and failed work and releases to review are named one by one.
  * Notes (`info`) are listed but not in the count.
  *
  * Renders nothing for a non-administrator (the endpoint is ADMIN) and nothing when the
@@ -36,7 +37,7 @@ function entryHref(entry: InboxEntry): string {
 /** An agent by its name; any other job by what it was doing. */
 function entryName(t: TFunction, entry: InboxEntry): string {
   if (entry.name && (entry.type === "deploy_agent" || entry.type === "agent_eni_release")) return entry.name;
-  return t(`v2.inbox.job.${entry.type}`, { name: entry.name, defaultValue: t("v2.inbox.job.other") });
+  return t(`v2.inbox.job.${entry.type}`, { name: entry.name, target: entry.target?.name, defaultValue: t("v2.inbox.job.other") });
 }
 
 export function Inbox({ isAdmin, tick }: { isAdmin: boolean; tick: number }) {
@@ -69,15 +70,19 @@ export function Inbox({ isAdmin, tick }: { isAdmin: boolean; tick: number }) {
           <Tag tone={TONE[item.severity]}>{t(`v2.inbox.severity.${item.severity}`)}</Tag>
           <span>{t(`v2.inbox.item.${item.key}`, { count: item.count })}</span>
           {!item.entries?.length && item.sample.length > 0 && <span className="s">{item.sample.join(" · ")}</span>}
-          <Link to={item.entries?.length === 1 ? entryHref(item.entries[0]) : item.to} style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>
-            {t("v2.inbox.open")}
-            <ArrowRight size={11} aria-hidden="true" />
-          </Link>
+          {/* each entry below carries its own link; this one is for those not shown */}
+          {(!item.entries?.length || item.entries.length > SHOWN) && (
+            <Link to={item.to} style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>
+              {t("v2.inbox.open")}
+              <ArrowRight size={11} aria-hidden="true" />
+            </Link>
+          )}
           {!!item.entries?.length && (
             <ul>
               {item.entries.slice(0, SHOWN).map((entry) => (
                 <li key={entry.id}>
-                  <Link to={entryHref(entry)}>{entryName(t, entry)}</Link> {entry.reason}
+                  <WorkspaceLink to={entryHref(entry)} workspace={entry.workspace} className="v2-link">{entryName(t, entry)}</WorkspaceLink>{" "}
+                  {[entry.workspace && t("v2.inbox.fromWorkspace", { name: entry.workspace.name }), entry.reason].filter(Boolean).join(" · ")}
                 </li>
               ))}
               {item.entries.length > SHOWN && <li>{t("v2.inbox.more", { count: item.entries.length - SHOWN })}</li>}

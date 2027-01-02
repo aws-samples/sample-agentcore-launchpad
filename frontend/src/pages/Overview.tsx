@@ -15,7 +15,7 @@ import {
 import type { AgentInfo, OnlineQuality, OverviewInfo } from "../lib/api";
 import { api, errorMessage } from "../lib/api";
 import { AnnouncementFeed } from "../components/AnnouncementFeed";
-import { serviceState } from "../v2/pages/home/common";
+import { scorePeriod, serviceState } from "../v2/pages/home/common";
 
 // Two kinds of health row, and they need different empty states:
 //   "bootstrap" — the resource comes from `make bootstrap` (config ids, or the
@@ -169,7 +169,7 @@ function stageSummary(agent: AgentInfo): string {
 }
 
 export function Overview() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { agents: agentsState, error: agentsError, retry: retryAgents } = useAgents();
   // never answered 2xx and the last attempt failed ⇒ the account is unknown, not empty
   const agentsFailed = agentsState === null && agentsError !== null;
@@ -237,8 +237,11 @@ export function Overview() {
           foot={
             overviewFailed
               ? t("common.loadFailedShort")
-              : info && info.eval_runs > 0
-                ? t("overview.tiles.runCount", { count: info.eval_runs })
+              : info?.eval_score.mean != null
+                ? t("v2.home.kpi.avgScoreSub", {
+                    period: scorePeriod(info.eval_score, i18n.language),
+                    count: info.eval_score.runs,
+                  })
                 : t("overview.tiles.noRuns")
           }
           style={{ "--i": 3 } as CSSProperties}

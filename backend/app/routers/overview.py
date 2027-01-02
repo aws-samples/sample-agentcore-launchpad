@@ -18,7 +18,7 @@ from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import visibility
 from app.services.agent_access import HiddenAgents, hidden_agent_ids
 from app.services.agentcore.client import control_client
-from app.services.governance import read_policy_engine_id
+from app.services.governance import last_policy_engine_id, read_policy_engine_id
 from app.services.observability import ProjectAgents
 from app.services.registry_console import console_list
 from app.services.ttfa import compute_ttfa
@@ -103,7 +103,7 @@ def _viewer_assets(
 
 def _traces_active(workspace: WorkspaceContext) -> bool | None:
     """Transaction Search destination check (30s cache — AWS-backed); None when it
-    could not be read."""
+    could not be read now, whatever an older read said."""
     slot = _slot(workspace.id)
     if slot["traces"] is not None and time.monotonic() - slot["traces_at"] < _TTL_SECONDS:
         return slot["traces"]
@@ -114,8 +114,7 @@ def _traces_active(workspace: WorkspaceContext) -> bool | None:
             "Status"
         ) in ("ACTIVE", "PENDING")
     except Exception:
-        # cold cache: nothing to report, and nothing cached — retry next request
-        return slot["traces"]
+        return None  # nothing cached — retry next request
     slot.update(traces_at=time.monotonic(), traces=active)
     return active
 
@@ -147,9 +146,10 @@ def _eval_score(runs: list[EvalRun]) -> dict[str, Any]:
 
 
 def _service_state(present: bool | None, *, checked: bool) -> str:
-    """What the console may claim about a service: ``verified`` only when this request
-    read it from AWS; an id in the workspace's config, or an evaluation that once ran,
-    is ``configured``. ``unknown`` = the check failed, ``missing`` = not set up."""
+    """What the console may claim about a service: ``verified`` only when it was read from
+    AWS for this answer (or within the 30 s cache); an id in the workspace's config, or an
+    evaluation that once ran, is ``configured``. ``unknown`` = the check failed now,
+    ``missing`` = not set up."""
     if present is None:
         return "unknown"
     if not present:
@@ -170,6 +170,10 @@ def overview(
     assets = _viewer_assets(db, ws.context, viewer, _registry_assets(ws.context), project)
     policy_engine_id = read_policy_engine_id(control_client(ws.context), ws.context)
     traces = _traces_active(ws.context)
+    # the state says what this answer checked; the booleans keep what was last known
+    known_engine = (last_policy_engine_id(ws.context)
+                    if policy_engine_id is None else policy_engine_id)
+    known_traces = _slot(ws.id)["traces"] if traces is None else traces
 
     day_ago = datetime.now(UTC) - timedelta(hours=24)
     sessions = db.query(ChatSession).filter(
@@ -194,9 +198,9 @@ def overview(
         "gateway": bool(resources.get("gateway_id")),
         "memory": bool(resources.get("memory_id")),
         "registry": bool(resources.get("registry_id")),
-        "policy": bool(policy_engine_id),
+        "policy": bool(known_engine),
         "evaluation": len(runs) > 0,
-        "observability": bool(traces),
+        "observability": bool(known_traces),
     }
     state = {
         **{key: _service_state(services[key], checked=False)
@@ -212,7 +216,7 @@ def overview(
             resources.get("registry_id", "")
             or resources.get("registry_unavailable_reason", "")
         ),
-        "policy": policy_engine_id or "",
+        "policy": known_engine,
         "evaluation": f"{len(runs)} runs" if runs else "",
         "observability": "aws/spans" if services["observability"] else "",
     }

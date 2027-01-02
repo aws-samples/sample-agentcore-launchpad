@@ -9,6 +9,8 @@ import type { ReleaseState } from "../../../lib/dlc";
 import { HomeNotes } from "./HomeNotes";
 import { headline, type HomeSources, readHome } from "./todo";
 import { TodoPanel } from "./TodoPanel";
+import { WorkspaceContext } from "../../../workspace/workspace-context";
+import type { Workspace } from "../../../lib/api";
 
 const agent = (id: string, status: AgentInfo["status"], over: Partial<AgentInfo> = {}) =>
   ({ id, name: id, display_name: null, status, updated_at: "2027-01-01T10:00:00", error: null, error_summary: null, ...over }) as AgentInfo;
@@ -148,6 +150,65 @@ describe("other work", () => {
     expect(out).toContain("创建或删除存储失败");
     expect(out).toContain("bucket is taken");
     expect(out).toContain('href="/v3/storage"');
+  });
+
+  const release = (over = {}) => ({
+    id: "p1", type: "promotion_execute", name: "门店助手", to: "/v2/promotions?view=detail&id=p1", at: null, reason: "smoke test failed",
+    project: { id: "shop", name: "门店" }, source: { id: "dev", name: "Dev" }, target: { id: "prod", name: "Prod" }, workspace: null, ...over,
+  });
+  const inWorkspace = (current: string, listed: string[], node: ReactNode) => {
+    const workspaces = listed.map((id) => ({ id, name: id })) as Workspace[];
+    return html(
+      <WorkspaceContext.Provider value={{
+        workspaces, current: { id: current } as Workspace, allWorkspaces: true, select: () => undefined, refresh: async () => undefined,
+      }}>{node}</WorkspaceContext.Provider>);
+  };
+  const panel = (entry: ReturnType<typeof release>) => {
+    const box = inbox(item("jobs_failed", "warn", 1, { entries: [entry] }));
+    return <TodoPanel home={readHome(healthy({ inbox: read(box), projectId: "shop" }))} onRetry={() => undefined} />;
+  };
+
+  it("a failed release says what went where and opens that release", () => {
+    const out = html(panel(release()));
+    expect(out).toContain("门店助手 发布到 Prod 失败");
+    expect(out).toContain('href="/v3/releases?id=p1"');
+    expect(out).not.toContain("来自工作区");
+  });
+
+  it("one from another workspace says so and switches there, project included", () => {
+    const entry = release({ workspace: { id: "dev", name: "Dev" } });
+    const out = inWorkspace("prod", ["prod", "dev"], panel(entry));
+    expect(out).toContain("来自工作区 Dev");
+    expect(out).toContain('data-workspace="dev"');
+    expect(out).not.toContain("/v3/releases");
+    const [row] = readHome(healthy({ inbox: read(inbox(item("jobs_failed", "warn", 1, { entries: [entry] }))), projectId: "shop" })).todo;
+    expect(row.to).toBe("/v3/releases?id=p1&project=shop");
+  });
+
+  it("a workspace the console does not list is no dead link", () => {
+    const out = inWorkspace("prod", ["prod"], panel(release({ workspace: { id: "dev", name: "Dev" } })));
+    expect(out).toContain('href="/v2/workspaces"');
+    expect(out).not.toContain("data-workspace");
+  });
+
+  it("each release to review is a row with its agent, its project and its own link", () => {
+    const review = (id: string, project: string) =>
+      ({ ...release(), id, type: "promotion_review", name: `助手${id}`, to: `/v2/promotions?view=detail&id=${id}`, reason: "新提示词", project: { id: project, name: project } });
+    const home = readHome(healthy({
+      projectId: "shop", inbox: read(inbox(item("promotions_pending", "action", 2, { entries: [review("p1", "shop"), review("p2", "hr")] }))),
+    }));
+    expect(home.count).toBe(2);
+    const out = html(<TodoPanel home={home} onRetry={() => undefined} />);
+    expect(out).toContain("助手p1 申请发布到 Prod，等待审批");
+    expect(out).toContain('href="/v3/releases?id=p1"');
+    expect(out).toContain('href="/v3/releases?id=p2&amp;project=hr"');
+    expect(out).toContain("hr · 新提示词");
+  });
+
+  it("a failed project purge names the project and opens its settings", () => {
+    const out = html(panel({ ...release(), type: "project_purge", name: "旧项目", to: "/v3/projects?id=old&tab=settings", project: null as never }));
+    expect(out).toContain("清除项目 旧项目 失败");
+    expect(out).toContain('href="/v3/projects?id=old&amp;tab=settings"');
   });
 
   it("keeps a kind it does not know rather than dropping it", () => {

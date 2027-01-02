@@ -6289,10 +6289,10 @@ export interface AlertRuleInfo {
   skipped?: string;
 }
 
-/** One thing that is broken: its name, one sentence of why, and the page to fix it on. */
+/** One thing to handle: its name, one sentence of why, and the page to do it on. */
 export interface InboxEntry {
   id: string;
-  /** the job type */
+  /** the job type, or `promotion_review` */
   type: string;
   name: string | null;
   reason: string | null;
@@ -6300,6 +6300,11 @@ export interface InboxEntry {
   to: string;
   /** the inbox is cross-project; null for a workspace-level row */
   project: { id: string; name: string } | null;
+  /** a release: where it comes from and goes to */
+  source?: { id: string; name: string };
+  target?: { id: string; name: string };
+  /** `to` opens only in this other workspace: switch there first */
+  workspace?: { id: string; name: string } | null;
   /** network interfaces a deleted agent left behind */
   resources?: string[];
 }
@@ -6311,7 +6316,7 @@ export interface InboxItem {
   count: number;
   to: string;
   sample: string[];
-  /** failed work, one by one */
+  /** failed work and releases to review, one by one */
   entries?: InboxEntry[];
 }
 

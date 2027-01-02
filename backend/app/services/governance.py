@@ -43,8 +43,16 @@ _engine_cache: dict[str, tuple[float, str]] = {}
 
 
 def attached_policy_engine_id(control: Any, workspace: WorkspaceContext) -> str:
-    """:func:`read_policy_engine_id`, a failed read counted as no engine."""
-    return read_policy_engine_id(control, workspace) or ""
+    """:func:`read_policy_engine_id` for the policy surfaces: a failed read keeps the last
+    confirmed engine, and only a cold failure counts as none."""
+    engine_id = read_policy_engine_id(control, workspace)
+    return last_policy_engine_id(workspace) if engine_id is None else engine_id
+
+
+def last_policy_engine_id(workspace: WorkspaceContext) -> str:
+    """The engine the last successful read confirmed, however long ago; "" without one."""
+    cached = _engine_cache.get(workspace.id)
+    return cached[1] if cached else ""
 
 
 def read_policy_engine_id(control: Any, workspace: WorkspaceContext) -> str | None:
@@ -56,8 +64,8 @@ def read_policy_engine_id(control: Any, workspace: WorkspaceContext) -> str | No
     would 503 forever. `""` means "no usable engine" — including the case where the
     attachment outlived the Engine.
 
-    A read failure keeps the last confirmed value warm; a cold failure is None —
-    unknown — instead of reviving a stale identifier.
+    None when it could not be read now — unknown, whatever an older read said. A success
+    answers for the cache window.
     """
     gateway_id = workspace.resources.get("gateway_id")
     if not gateway_id:
@@ -72,7 +80,7 @@ def read_policy_engine_id(control: Any, workspace: WorkspaceContext) -> str | No
         if engine_id and policy_api.find_policy_engine(control, engine_id) is None:
             engine_id = ""  # the reference outlived the Engine; Policy is unusable
     except Exception:
-        return cached[1] if cached else None
+        return None
     _engine_cache[workspace.id] = (time.monotonic(), engine_id)
     return engine_id
 
