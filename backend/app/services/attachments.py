@@ -127,7 +127,9 @@ def _inspect_pdf(data: bytes, *, extract: bool, name: str) -> dict:
         result = subprocess.run(
             [sys.executable, "-m", "app.services.attachment_pdf",
              *(["--extract"] if extract else [])],
-            input=data, capture_output=True, timeout=8,
+            input=data, stdout=subprocess.PIPE, timeout=8,
+            # pypdf logs a line per oddity, megabytes for some files, and nobody reads it
+            stderr=subprocess.DEVNULL,
             cwd=Path(__file__).resolve().parents[2],
         )
         info = json.loads(result.stdout) if result.returncode == 0 else {}
