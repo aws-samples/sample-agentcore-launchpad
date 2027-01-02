@@ -2,6 +2,9 @@
 
 Only normalized text and small diagnostics leave the worker. No document bytes,
 paths, tracebacks or parser internals become user-facing error messages.
+
+It imports nothing of the web application: a place among the PDFs parsed at once
+(`pdf_slots`) is held while it starts.
 """
 
 import json
@@ -9,7 +12,14 @@ import resource
 import sys
 from io import BytesIO
 
-from app.schemas.attachments import MAX_FILE_BYTES, MAX_PDF_PAGES, MAX_TEXT_CHARS
+from app.core.attachment_limits import MAX_FILE_BYTES, MAX_PDF_PAGES, MAX_TEXT_CHARS
+from app.services.attachment_pdf_page import (
+    NO_TEXT,
+    has_letters,
+    is_damaged,
+    kind_with_text,
+    kind_without_text,
+)
 
 
 def inspect_pdf(data: bytes, *, extract: bool) -> dict:
@@ -23,30 +33,33 @@ def inspect_pdf(data: bytes, *, extract: bool) -> dict:
         return {"error": "pdf_too_long"}
     if not extract:
         return {"pages": len(reader.pages)}
-    texts: list[str] = []
+    pages: list[tuple[str, str | None]] = []  # its text, and why it is not all there is
     size = 0
     for page in reader.pages:
-        text = (page.extract_text() or "").strip()
+        extracted = page.extract_text() or ""
+        text = extracted.strip()
         contents = page.get_contents()
         if not text:
             # pypdf 7 answers "no text" for page content it cannot read, where 6 raised.
             # Such a page must fail the file, not go missing from it.
             if contents is not None:
                 _ = contents.operations  # parses the content; raises on a damaged one
+                if not contents.get_data().strip() and is_damaged(page["/Contents"]):
+                    return {"error": "pdf_unreadable"}
             elif "/Contents" in page and not isinstance(page["/Contents"], NullObject | None):
                 return {"error": "pdf_unreadable"}
-        # A genuinely blank page is harmless. A page with drawing operations but
-        # no readable text requires native PDF support (scans/vector diagrams).
-        if not text and contents and contents.get_data().strip():
-            return {"error": "pdf_text_unavailable"}
+            unread = kind_without_text(page, contents, extracted)
+        elif not has_letters(text):
+            text, unread = "", NO_TEXT
+        else:
+            unread = kind_with_text(page, contents, text)
         size += len(text)
         if size > MAX_TEXT_CHARS:
             return {"error": "text_too_large"}
-        if text:
-            texts.append(text)
-    if not texts:
+        pages.append((text, unread))
+    if not size:
         return {"error": "pdf_text_unavailable"}
-    return {"text": "\n\n".join(texts), "pages": len(reader.pages)}
+    return {"pages": len(pages), "read": pages}
 
 
 def main() -> None:

@@ -1534,13 +1534,56 @@ validated by content before invocation. PDFs are limited to 50 pages. Combined
 prompt and extracted text may not exceed 100,000 characters.
 
 Harness accepts text files and explicitly labeled PDF text extraction. Images
-and nonblank scanned/graphic-only PDF pages require a native-capable agent.
+require a native-capable agent, and so does a PDF without any readable text
+(`422 chat.attachment_pdf_text_unavailable`). A PDF with readable text on some pages
+is accepted even when other pages have none or little: the agent is told which ones it did
+not get, and the file's metadata names them (`unread_pages`, below). A PDF with a page
+whose data is damaged is refused as a whole (`422 chat.attachment_pdf_unreadable`).
 Generated Strands/Claude/Studio/converted HTTP runtimes need a compatible
 published artifact and a fresh session; old entrypoints cannot silently discard
 files. Native attachments are unavailable during an active canary.
 
 The SSE `meta.attachments` and each history message's `attachments` contain
-`{name, media_type, size, delivery}` metadata (`native`, `text`, or `pdf_text`).
+`{name, media_type, size, delivery}` metadata (`native`, `text`, or `pdf_text`); so does
+`attachments` in the answer of both sync routes (on `/v1` only when files were sent).
+A `pdf_text` file with pages that were not read also has `pages`, its page count, and
+`unread_pages`, page numbers from 1 by reason:
+
+```json
+{"name": "report.pdf", "media_type": "application/pdf", "size": 48211, "delivery": "pdf_text",
+ "pages": 14, "unread_pages": {"image": [3, 4, 5, 6, 7], "mostly_image": [9], "no_text": [12]}}
+```
+
+- `image`: images cover at least half of the page (a scan, a picture) and it has no text.
+- `mostly_image`: the same, but with a little text on it, such as a header, a page number
+  or a watermark. That text was sent; the rest of the page was not read. A cover or a
+  slide with only a short title on a picture is listed here too. A scan with a text layer
+  (OCR) is not.
+- `no_text`: any other page that shows something without readable text, such as a drawing,
+  or text in a font that does not say which letters it has.
+
+Blank pages are not listed. `mostly_unread: true` is added when no page was read in full.
+These fields are absent when every page was read, and for `native` delivery, where the
+model gets the whole file.
+
+Only so many messages with a PDF are checked at once. When the whole backend is at its
+limit, a message waits for its turn, first come, first served, for up to 3 seconds. One
+that cannot be served is refused with `429`, a `Retry-After` header and
+`detail.retry_after_seconds`; nothing was sent to the agent, so send it again after that:
+
+- `chat.attachment_pdf_caller_busy`: this signed-in person or API key already has as many
+  being read or waiting as one caller may. Refused at once, without waiting.
+- `chat.attachment_pdf_busy`: no turn came within the wait, or four messages for every
+  place were waiting already (then at once).
+
+A message takes one place however many PDFs it carries; other files take none. The
+settings are `attachment_pdf_max_concurrent` (env
+`LAUNCHPAD_ATTACHMENT_PDF_MAX_CONCURRENT`, at most 32) and `attachment_pdf_max_per_caller`
+(`LAUNCHPAD_ATTACHMENT_PDF_MAX_PER_CALLER`). The default of both, `0`, follows the
+machine: two per CPU core between 4 and 16, and half of that per caller.
+`attachment_pdf_wait_s` (`LAUNCHPAD_ATTACHMENT_PDF_WAIT_S`, 0 to 10, default 3) is the
+longest wait; `0` refuses at once.
+Share links and IM channels take text only, so neither limit applies to them.
 Original file bytes are transient and are not stored in chat history. File
 validation returns localized `chat.attachment_*` errors before SSE starts;
 runtime acknowledgement/model failures use the existing stream error envelope.

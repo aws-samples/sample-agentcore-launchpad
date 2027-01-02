@@ -37,7 +37,7 @@ from app.deployer.runtime_config import (
     platform_version_gate,
 )
 from app.models.ledger import Agent, Deployment, IdentityProvider, Job
-from app.routers.auth import require_identity, require_permission
+from app.routers.auth import Identity, require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import (
     AgentSpec,
@@ -75,6 +75,7 @@ from app.services import (
     memory_ownership,
     mount_policy,
     oauth_sessions,
+    pdf_slots,
     project_purge,
     project_quotas,
     promotion_exec,
@@ -1892,7 +1893,7 @@ def convert_agent(
 
 
 @router.post("/agents/{agent_id}/invoke", response_model=InvokeResponse)
-def invoke_agent(
+async def invoke_agent(
     agent_id: str,
     req: InvokeRequest,
     request: Request,
@@ -1901,21 +1902,32 @@ def invoke_agent(
     viewer: Viewer = Depends(require_viewer),
     reader: Reader = Depends(require_reader),
 ) -> InvokeResponse:
+    identity = require_identity(request)
+    return await pdf_slots.in_turn(
+        request, pdf_slots.person(identity.username, identity.user_id), req.attachments,
+        lambda place: _invoke_agent(agent_id, req, identity, db, ws, viewer, reader, place),
+    )
+
+
+def _invoke_agent(
+    agent_id: str, req: InvokeRequest, identity: Identity, db: Session, ws: WorkspaceScope,
+    viewer: Viewer, reader: Reader, place: pdf_slots.Place | None,
+) -> InvokeResponse:
     agent = _agent_in(db, ws, agent_id, viewer)
     if agent is None:
         raise NotFoundError("agent.not_found", "agent not found")
     require_invoke_capability(agent)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        place=place,
     )
     started = time.monotonic()
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
     # an agent calling other agents names its Specialists' runtime user from the
     # signed-in member, never from the client-chosen actor_id (invoke.delegated_user_for)
-    extra["delegated_user"] = require_identity(request).username
+    extra["delegated_user"] = identity.username
     if context_layer_support.attached(agent.spec):
         # a COA context layer acts as the signed-in member, never as a client-chosen actor
-        identity = require_identity(request)
         extra["runtime_user_id"] = identity.username
         if context_layer_support.uses_gateway(agent.spec):
             # the managed gateway's consent gate mints the member's pool JWT for this role
@@ -1964,6 +1976,7 @@ def invoke_agent(
         text=result["text"],
         session_id=result["session_id"],
         latency_ms=int((time.monotonic() - started) * 1000),
+        attachments=prepared.metadata if prepared else [],
     )
 
 

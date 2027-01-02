@@ -18,7 +18,7 @@ console request. Another project's agent id reads as missing.
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, field_validator
 from sqlalchemy.orm import Session
@@ -32,7 +32,13 @@ from app.routers.apikeys import hash_key
 from app.schemas.agent import display_name_of
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.strands_builder import PROMPT_VARIABLE_RE
-from app.services import agent_access, external_entry, project_quotas, visibility
+from app.services import (
+    agent_access,
+    external_entry,
+    pdf_slots,
+    project_quotas,
+    visibility,
+)
 from app.services import api_keys as api_keys_service
 from app.services.attachments import attachment_capability, prepare_attachments
 from app.services.chat import chat_stream, sse_encode
@@ -197,15 +203,27 @@ def v1_list_agents(
 
 
 @router.post("/agents/{agent_id}/invoke", summary="Invoke an agent (sync)")
-def v1_invoke(
+async def v1_invoke(
     agent_id: str,
     req: InvokeV1Request,
+    request: Request,
     db: Session = Depends(get_db),
     key: ApiKey = Depends(api_key_project),
+) -> dict[str, Any]:
+    return await pdf_slots.in_turn(
+        request, pdf_slots.api_key(key.id), req.attachments,
+        lambda place: _v1_invoke(agent_id, req, db, key, place),
+    )
+
+
+def _v1_invoke(
+    agent_id: str, req: InvokeV1Request, db: Session, key: ApiKey,
+    place: pdf_slots.Place | None,
 ) -> dict[str, Any]:
     agent = _active_agent(db, key, agent_id)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        place=place,
     )
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
     if req.context:
@@ -240,6 +258,8 @@ def v1_invoke(
         # T35: "rule" when a curated answer replied without a model call
         "answered_by": result.get("answered_by", "model"),
     }
+    if prepared:
+        body["attachments"] = prepared.metadata  # names the PDF pages that were not read
     # strands-builder SB-1 (D-4): an agent with an output_schema also answers the
     # parsed object; `text` stays the readable answer
     if result.get("structured") is not None:
@@ -248,11 +268,22 @@ def v1_invoke(
 
 
 @router.post("/agents/{agent_id}/invoke-stream", summary="Invoke an agent (SSE stream)")
-def v1_invoke_stream(
+async def v1_invoke_stream(
     agent_id: str,
     req: InvokeV1Request,
+    request: Request,
     db: Session = Depends(get_db),
     key: ApiKey = Depends(api_key_project),
+) -> StreamingResponse:
+    return await pdf_slots.in_turn(
+        request, pdf_slots.api_key(key.id), req.attachments,
+        lambda place: _v1_invoke_stream(agent_id, req, db, key, place),
+    )
+
+
+def _v1_invoke_stream(
+    agent_id: str, req: InvokeV1Request, db: Session, key: ApiKey,
+    place: pdf_slots.Place | None,
 ) -> StreamingResponse:
     agent = _active_agent(db, key, agent_id)
     refuse_assistant_session(agent, req.session_id)  # 404 before the stream opens
@@ -261,6 +292,7 @@ def v1_invoke_stream(
     project_quotas.assert_agent_budget(agent)
     prepared = prepare_attachments(
         agent, req.attachments, prompt=req.prompt, session_id=req.session_id,
+        place=place,
     )
     extra: dict[str, Any] = {"attachments": prepared} if prepared else {}
     if req.context:
