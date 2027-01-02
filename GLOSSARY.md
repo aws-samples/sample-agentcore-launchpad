@@ -3,6 +3,12 @@
 One console over the real Amazon Bedrock AgentCore services: an agent is created,
 deployed, invoked and observed through a single control plane.
 
+**Agent**:
+What the console creates, deploys, invokes and observes. Chinese UI copy always calls it
+智能体; product and proper names keep the English word (Agent SDK, Agent Context, Agent
+IDE, Agent-to-Agent), and only the glossary entry gives both, as 智能体（Agent）.
+_Avoid_ (in Chinese copy): Agent, 代理, 助手
+
 ## Runtime platform
 
 **Platform version**:

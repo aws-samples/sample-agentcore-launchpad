@@ -18,7 +18,7 @@ template: in the console (V2 or V3 create → **Routing agent**), or with
 `scripts/deploy_frontdesk_agent.py` (below). Any agent with Delegation switched
 on can play the router.
 `front-desk` 是由 `routing-agent` 场景模板创建的普通 Agent：在控制台（V2 或 V3
-新建 → **路由 Agent**）创建，或用下文的 `scripts/deploy_frontdesk_agent.py`
+新建 → **路由智能体**）创建，或用下文的 `scripts/deploy_frontdesk_agent.py`
 部署。任何开启了委派的 Agent 都可以担任路由。
 
 All four must be **APPROVED** in the Registry, because discovery only sees
@@ -62,7 +62,7 @@ the platform's ordinary invoke chain, so its `live` endpoint and budgets apply.
 先问产品问题（退款政策），观察四个阶段卡片：发现命中及各名片的传输、选中的专家与路由
 理由、经 `a2a-jsonrpc`（标准 JSON-RPC `message/send`）发往 `aurora-faq-a2a` 的消息
 及其回复、最终回答。再问 HR 问题（年假），路由自动切到 `hr-assistant`，传输协议由名片
-决定。阶段卡片展示的是路由 Agent 自己的 `delegation_trace`。
+决定。阶段卡片展示的是路由智能体自己的 `delegation_trace`。
 
 ## 3. Governance · 治理开关 (2 min)
 
