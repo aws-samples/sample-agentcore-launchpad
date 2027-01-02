@@ -557,7 +557,7 @@
       "file_operations": "file_operations — read and write files in the agent runtime",
       "none": "None selected",
       "unavailable": "None selected — publishing this configuration leaves shell and file_operations unavailable.",
-      "selectedHint": "Only selected attachments, Skills and native tools are allowed. A new Managed Harness starts with both native tools ticked. Untick shell when command execution is not needed, and file_operations when file access is not needed.",
+      "selectedHint": "Only the mounted tools, skills and native tools you select are allowed. Neither native tool is selected by default. With one selected, whoever talks to the agent can have it run commands or read and write files, and so read its environment variables and the temporary AWS credentials of its execution role; people outside the console can use it only after an administrator allows it.",
       "overrideTitle": "Expert tool override is active",
       "overrideHint": "These allowed_tools patterns control access instead of the selections below. \"*\" allows all tools, including shell and file_operations; an empty list exposes no native tools, while mounted knowledge-base support is retained. Native checkboxes are disabled until you switch to selected tools.",
       "overrideSummary": "These saved allowed_tools patterns control access instead of native selections. \"*\" allows all tools, including shell and file_operations; an empty list exposes no native tools, while mounted knowledge-base support is retained.",
@@ -3651,7 +3651,15 @@
     "greenlight_steward.preview_unavailable": "AWS Greenlight for Agents (preview) is not available for this account or Region.",
     "greenlight_steward.scope_changed": "The gateway's policy engine changed since this conversation opened. Open a new conversation for it.",
     "greenlight_change.state_changed": "The project's plans or policy sets changed after this change was requested, so it was not run. Ask the steward to propose it again.",
-    "greenlight_steward.plugin_unverified": "The installed AWS Greenlight for Agents plugin is not the release this console was reviewed for. The operator installs release 0.2.2."
+    "greenlight_steward.plugin_unverified": "The installed AWS Greenlight for Agents plugin is not the release this console was reviewed for. The operator installs release 0.2.2.",
+    "share.paused": "This assistant cannot be used through this link right now. Ask the person who sent it to you.",
+    "agent.external_entry_paused": "This agent does not answer requests from outside the console right now. Ask the person who gave you access.",
+    "external_entry.paused": "This agent can run commands, or hands questions to one that can. An administrator must allow it before it gets a way in from outside.",
+    "external_entry.changed": "What it can do changed since this page was opened. Look at it again before you allow it.",
+    "external_entry.not_needed": "It is open to outside callers already.",
+    "external_entry.not_deployed": "It has no deployed version yet. Deploy it first.",
+    "external_entry.not_allowed": "It is not allowed now, so a publish cannot keep it allowed. Allow it after the publish.",
+    "external_entry.admin_required": "Only an administrator can keep outside access allowed while publishing."
   },
   "chatPage": {
     "authRetryNote": "After authorizing, send your message again.",
@@ -6608,7 +6616,7 @@
         "remoteMcp": "Remote MCP servers",
         "noMcp": "No approved remote MCP servers",
         "nativeTools": "Native execution",
-        "nativeToolsHint": "On by default: lets the agent run shell commands (for example, to read the current date) or read and write files in its session; untick what it does not need.",
+        "nativeToolsHint": "None is selected by default. Select one only when the agent must run commands (Shell) or work with files in its environment.",
         "native": {
           "shell": "Shell",
           "file_operations": "File operations"
@@ -11314,7 +11322,9 @@
         "alerts_firing_one": "{{count}} alert is firing",
         "alerts_firing_other": "{{count}} alerts are firing",
         "network_leftovers_one": "{{count}} deleted agent left network interfaces. Before you delete its subnets or security groups, check the EC2 console",
-        "network_leftovers_other": "{{count}} deleted agents left network interfaces. Before you delete their subnets or security groups, check the EC2 console"
+        "network_leftovers_other": "{{count}} deleted agents left network interfaces. Before you delete their subnets or security groups, check the EC2 console",
+        "external_entry_paused_one": "{{count}} agent's outside access is paused and waits for your decision",
+        "external_entry_paused_other": "{{count}} agents' outside access is paused and waits for your decision"
       },
       "subNone": "Nothing to handle. Just notes below",
       "listSep": ", ",
@@ -11332,7 +11342,8 @@
         "coding_runtime_uninstall": "Uninstalling the Agent IDE runtime failed",
         "other": "A background job failed",
         "promotion_review": "{{name}} asks to be released to {{target}}",
-        "project_purge": "Purging the project {{name}} failed"
+        "project_purge": "Purging the project {{name}} failed",
+        "external_entry_paused": "Outside access to {{name}} is paused and waits for your decision"
       },
       "more": "{{count}} more",
       "fromWorkspace": "From workspace {{name}}"
@@ -13352,7 +13363,9 @@
     "thumbsThanks": "Thanks for the feedback",
     "commentPlaceholder": "What went wrong? (optional)",
     "commentSend": "Send",
-    "rateFailed": "Could not save your feedback"
+    "rateFailed": "Could not save your feedback",
+    "pausedTitle": "This assistant is not available right now",
+    "pausedBody": "The link itself is fine. Ask the person who sent it to you."
   },
   "templates": {
     "title": "Start from a scenario",
@@ -19294,5 +19307,87 @@
     "modelsHint": "Not every model could be read from the code ({{places}}). Enter the exact Bedrock model ids, separated by commas; without them the calls would be refused after the deploy.",
     "modelsExtraHint": "Models added by hand on an earlier redeploy. Correct them here, or clear the field to allow only what the code shows.",
     "blockedNoCode": "This agent has no stored code, so it cannot be redeployed: a deploy would replace it with a generic template. It keeps running as it is; to change it, create a new agent."
+  },
+  "externalEntry": {
+    "title": "Outside access",
+    "sub": "Whether people outside the console can use it: share links, Slack and Feishu, the /v1 API.",
+    "state": {
+      "open": "On",
+      "paused": "Paused",
+      "allowed": "Allowed by an administrator"
+    },
+    "openText": "It cannot run commands and hands no question to an agent that can. Anyone with a link or a key can use it.",
+    "pausedText": "People outside the console cannot use it now: share links, chat channels and /v1 do not answer. It works as usual in the console. Why:",
+    "allowedText": "People outside the console can use it because an administrator allowed it. Why that was needed:",
+    "nameSep": ", ",
+    "reason": {
+      "shell": "It has the Shell tool and can run commands.",
+      "files": "It can read and write files in its own environment.",
+      "harness_tools_unknown": "It was published before native tools could be chosen one by one, so it counts as having Shell and file access.",
+      "old_template": "It was published from an older template and can run commands.",
+      "local_program": "It starts a local program from its MCP configuration, and the platform cannot tell what that program does.",
+      "environment": "One of its environment variables decides which programs are loaded (PYTHONPATH, for example), and the platform cannot tell what that runs.",
+      "custom_tool": "It has a custom Python tool that runs in its own environment.",
+      "own_code": "It runs its own code or image, and the platform cannot tell what that does.",
+      "canvas_code": "It runs code from the retired canvas, and the platform cannot tell what that does.",
+      "imported": "It was not deployed by Launchpad, and the platform cannot tell what it does.",
+      "version_unknown": "There is no record of how the running version was configured.",
+      "not_deployed": "It has no deployed version yet.",
+      "specialist": "It hands questions to agents that can run commands: {{names}}.",
+      "specialistMore_one": "And {{count}} more that you cannot view.",
+      "specialistMore_other": "And {{count}} more that you cannot view.",
+      "specialistHidden_one": "It hands questions to {{count}} agent that can run commands. You cannot view its name; ask an administrator.",
+      "specialistHidden_other": "It hands questions to {{count}} agents that can run commands. You cannot view their names; ask an administrator.",
+      "other": "The platform cannot tell what it does.",
+      "specialistShort": "It hands questions to agents that can run commands."
+    },
+    "endedChanged": "The earlier permission ended by itself on {{at}}: the agent can do more, or runs different code.",
+    "endedRevoked": "{{by}} took the earlier permission back on {{at}}.",
+    "allowedBy": "Allowed by {{by}} on {{at}}.",
+    "note": "Note: {{note}}",
+    "entries": "Ways in: share links {{links}}, chat channels {{channels}}, API keys {{keys}}.",
+    "entriesPaused": "Affected: share links {{links}}, chat channels {{channels}}, API keys {{keys}}. None was deleted; they work again once access is back.",
+    "secrets": "Its settings seem to hold secrets: {{names}}. Whoever can run a command can read them. Move them elsewhere and replace them.",
+    "how": "To restore access: publish it without these abilities, or have an administrator allow it.",
+    "howRepublish": "To restore access: publish it again, since the current template does not let it run commands, or have an administrator allow it.",
+    "askAdmin": "Ask an administrator to allow it.",
+    "openAgent": "Open",
+    "allowAction": "Allow…",
+    "allowTitle": "Let people outside the console use “{{name}}”?",
+    "allowConfirm": "Allow",
+    "allowDone": "Allowed",
+    "allow": {
+      "who": "Anyone with a link, a key or a seat in the channel can talk to it without signing in, and so may get it to run commands.",
+      "what": "A command can read its environment variables and the temporary AWS credentials of its execution role, and act with that role's permissions.",
+      "ends": "This ends by itself when the agent can do more or runs different code. You can take it back at any time."
+    },
+    "noteLabel": "Note (optional)",
+    "revokeAction": "Take back…",
+    "revokeTitle": "Stop outside access to “{{name}}”?",
+    "revokeBody": "Share links, chat channels and /v1 stop answering at once, and running conversations cannot continue.",
+    "revokeConfirm": "Take back",
+    "revokeDone": "Outside access stopped",
+    "keep": "Keep outside access allowed",
+    "keepHint": "Administrators only. Also covers this version if it can do more or runs different code, and is written to the audit log. Left unticked, the permission ends by itself in that case.",
+    "pausedTag": "Outside access paused",
+    "pausedTagHint": "It has share links, chat channels or API keys and does not answer people outside the console now. Open it to see why.",
+    "oldTemplate": {
+      "tag": "Publish again",
+      "notice": "It was published from an older template and can still run commands. Once published again it uses only the tools you chose: a skill's instructions and reference files stay readable, and scripts that come with a skill no longer run."
+    },
+    "form": {
+      "nativeChosen": "Whoever talks to it can have it run commands or read and write files, and so read its environment variables and the temporary AWS credentials of its execution role. Once published, people outside the console can use it only after an administrator allows it.",
+      "sdkNoCommands": "This kind of agent cannot run commands. It reads a skill's instructions and reference files; scripts that come with a skill do not run. To run scripts, use a Harness with Shell selected, or Strands with the code interpreter sandbox tools.",
+      "localProgram": "{{names}} starts as a local program. It can read the environment variables and the temporary AWS credentials, and the platform cannot tell what it does. Once published, people outside the console can use this agent only after an administrator allows it. MCP servers reached by URL have no such limit.",
+      "secrets": "These look like secrets: {{names}}. Code and programs this agent runs can read them. Keep secrets in a Connection used by a Gateway or a tool instead."
+    },
+    "howSpecialist": "To restore access: stop handing questions to that agent and publish again, or have an administrator allow this agent or the one it hands on to.",
+    "howRemoved": "To restore access: take the removed agent out of this agent's settings and publish again. Or have an administrator check in AWS that its Runtime or Harness is deleted, and then allow this agent.",
+    "removedNote": "{{names}} was removed from the console, but AWS may still run it, and this agent can still call it.",
+    "missingNote": "It also hands questions to agents the platform has no record of, so it cannot tell what they do.",
+    "openHandsOn": "It cannot run commands itself. It hands questions to agents that can, and an administrator allowed those. Anyone with a link or a key can use it.",
+    "liveUnconfirmed": "AWS has not confirmed which version the live endpoint serves, so every version it may serve counts. The platform asks AWS again every minute.",
+    "liveBehind": "This goes by version {{serves}}, which answers outside callers, and not by version {{latest}}, the last one published.",
+    "howLive": "To restore access: if the last published version no longer has these abilities, put it into service: sign the release that is waiting, or publish once more if there is none. Or have an administrator allow it."
   }
 }

@@ -24,7 +24,7 @@ from app.routers.auth import require_identity
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.schemas.agent import display_name_of
 from app.schemas.attachments import SessionIdField
-from app.services import agent_access, channels, share_links
+from app.services import agent_access, channels, external_entry, share_links
 from app.services import feedback as feedback_service
 from app.services import memory as memory_service
 from app.services.agentcore.harness import new_session_id
@@ -136,6 +136,7 @@ def create_share_link(
     ws: WorkspaceScope = Depends(require_workspace),
 ) -> dict[str, Any]:
     agent = share_links.shareable_agent(_agent_in(db, ws, agent_id))
+    external_entry.require_open_for_new_entry(db, agent)
     identity = require_identity(request)
     link, raw = share_links.create_link(
         db,
@@ -235,6 +236,7 @@ def _visitor_events(events):
 @router.get("/{token}", summary="Public info for a share link")
 def share_info(token: str, embed: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
     link, agent = share_links.resolve(db, token)
+    external_entry.require_open(db, agent, code=external_entry.PAUSED_LINK)
     return {
         "kind": link.kind,
         # Echoed so the page can pick its chromeless layout from one place; embedding
@@ -252,6 +254,7 @@ def share_chat(
 ) -> StreamingResponse:
     link, agent = share_links.resolve(db, token)
     share_links.enforce_rate_limit(link.id)
+    external_entry.require_open(db, agent, code=external_entry.PAUSED_LINK)
     if req.session_id:
         actor_id = _owned_session(db, link, agent, req.session_id).actor_id
         session_id = req.session_id

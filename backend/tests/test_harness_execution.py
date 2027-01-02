@@ -311,7 +311,7 @@ def create_agent():
     with SessionLocal() as db:
         agent = Agent(
             id="agent-harness", workspace_id=DEFAULT_WORKSPACE_ID, name="test-harness",
-            method="harness", arn=ARN, status="active", spec={},
+            method="harness", arn=ARN, status="active", spec={"native_tools": []},
         )
         db.add(agent)
         db.commit()
@@ -463,7 +463,7 @@ def test_chat_stream_keeps_invocation_scoped_gateway_identity(monkeypatch):
     ))
     assert events[-1]["event"] == "done"
     authenticated_tools.assert_called_once_with(
-        {}, workspace.resources, "test-token", workspace_id=workspace.id,
+        {"native_tools": []}, workspace.resources, "test-token", workspace_id=workspace.id,
     )
     assert data.invoke_harness.call_args.kwargs == {
         "harnessArn": ARN, "runtimeSessionId": SID, "actorId": "agent__operator",

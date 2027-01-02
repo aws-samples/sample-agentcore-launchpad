@@ -113,7 +113,10 @@ def test_v1_sends_no_user_and_the_core_falls_back_to_the_unstripped_actor(
     client, data, monkeypatch, tmp_path
 ):
     reset_rate_limits()
-    router_id = _router("v1-router")
+    # an outside caller reaches an agent whose tools the platform knows, and that run no commands
+    helper = _agent({"name": "helper", "method": "zip_runtime"})
+    router_id = _agent({"name": "v1-router", "method": "zip_runtime",
+                        "agent_tools": [{**AGENT_TOOLS[0], "agent_id": helper}]})
     minted = client.post("/api/apikeys", json={"name": "k"})
     assert minted.status_code == 201, minted.text
     res = client.post(f"/v1/agents/{router_id}/invoke",

@@ -182,7 +182,9 @@ with requests.post(
 
 Errors use the platform envelope `{code, message, detail}` — e.g.
 `auth.missing_api_key` (401), `auth.invalid_api_key` (401 — unknown, disabled, or
-offboarded-creator key), `agent.not_active` (409), `agent.not_found` (404).
+offboarded-creator key), `agent.not_active` (409), `agent.not_found` (404),
+`agent.external_entry_paused` (403 — the agent does not take outside callers now; ask its
+owner. It is left out of `GET /v1/agents` meanwhile).
 
 An AWS-side failure the platform did not map to a service code of its own
 (`kb.not_found`, `memory.unavailable`, …) is still returned as an envelope, never
@@ -2961,6 +2963,29 @@ are rate limited per link.
 | `GET` | `/share/review/{token}` | public | hub | `{kind, label, agent{display_name}, expires_at, items[…]}`: the answers queued for review |
 | `POST` | `/share/review/{token}/rate` | public | hub | Body `{message_id, verdict, comment?, correction?}` → `{message_id, verdict}` (source `review`) |
 | `POST` | `/share/channels/{platform}/{token}` | public | hub | The IM platform's inbound webhook. The signature is verified per platform; a handshake is answered inline, a message is acknowledged at once (`{ok: true}`, `duplicate: true` for a redelivered event) and answered out of band |
+
+#### Outside access to an agent that can run commands
+
+See [architecture.md](architecture.md#outside-callers-of-agents-that-can-run-commands).
+While an agent is paused, `POST …/share-links` and `…/channel-links` answer
+`409 external_entry.paused` with `{agent_id, reasons[]}`, `/share/{token}` and its chat
+answer `403 share.paused`, and a channel gets one fixed sentence.
+
+| Method | Path | Role | Scope | Result |
+|---|---|---|---|---|
+| `GET` | `/api/agents/{agent_id}/external-entry` | member | project | `{agent_id, state: open\|paused\|allowed, reasons[], specialists[{id, name, display_name, removed}], specialists_hidden, specialists_missing, specialists_allowed, live{confirmed, serves, latest}\|null, entries{share_links, channels, api_keys}, secrets[], seen, can_allow, allowed{by, at, note}\|null, ended{reason: revoked\|changed, at, by}\|null}`. `specialists` are the agents that can run commands and get this one's questions, as far as the caller may see them; `specialists_hidden` counts the others. `secrets` names settings that look like secrets, never a value |
+| `POST` | `/api/agents/{agent_id}/external-entry/allow` | admin | project | Body `{seen, note?}`, `seen` from the state that was shown → state. `409 external_entry.changed` when the agent can do something else by now, `external_entry.not_needed`, `external_entry.not_deployed` |
+| `POST` | `/api/agents/{agent_id}/external-entry/revoke` | admin | project | → state. `409 external_entry.not_allowed` |
+| `GET` | `/api/external-entries` | member | project | `{paused[agent id]}`: the project's agents that have a link, a channel or a key and do not answer it |
+
+`reasons`: `shell`, `files`, `harness_tools_unknown`, `old_template`, `local_program`,
+`custom_tool`, `own_code`, `canvas_code`, `imported`, `version_unknown`, `not_deployed`,
+`specialist`. `POST /api/agents/{id}/redeploy`, `…/studio-redeploy` and
+`…/snapshots/{seq}/rollback` take `?keep_external_entry=true`, and the release sign-off and
+rollback a body field of that name: an administrator's word that an agent that is allowed
+now stays so with this version (`403 external_entry.admin_required`, `409
+external_entry.not_allowed`). `GET /api/agents` carries `old_template: true` for a Claude
+Agent SDK agent that has to be published again.
 
 ### Business self-service: feedback, issues, intents, curated answers
 

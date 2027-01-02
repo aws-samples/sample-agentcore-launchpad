@@ -265,10 +265,10 @@ class ProposalContent(BaseModel):
     # from the stored content when absent (hash stability, like ``evaluation_plan``).
     tool_functions: dict[Key, Annotated[list[ToolName], Field(min_length=1, max_length=50)]] \
         | None = Field(default=None, max_length=20)
-    # Native command/filesystem tools (not attachments): a proposal starts with both,
-    # like the Create Agent wizard; an explicit list (including []) is kept as given.
+    # Native command/filesystem tools (not attachments): a proposal starts with neither,
+    # like the Create Agent wizard; an explicit list is kept as given.
     native_tools: list[Literal["shell", "file_operations"]] = Field(
-        default_factory=lambda: ["shell", "file_operations"], max_length=2,
+        default_factory=list, max_length=2,
     )
     # AgentCore built-in tools mounted on the Harness (ToolRef type "builtin").
     builtin_tools: list[Literal["code-interpreter"]] = Field(default_factory=list, max_length=1)

@@ -69,6 +69,7 @@ from app.services import (
     context_layer_gateway,
     creators,
     custom_tools,
+    external_entry,
     identity_providers,
     mcp_servers,
     memory_ownership,
@@ -167,12 +168,27 @@ def _agent_out(
         # a gated agent: the memory flags of the version `live` serves, which the spec
         # runs ahead of until the release is signed; None when the spec is what serves
         "serving_memory": _serving_memory(agent),
+        # a Claude Agent SDK agent whose serving version was built before the template limited
+        # its tools: publishing it again gives it the current one
+        "old_template": _old_template(agent),
         "created_at": agent.created_at.isoformat() if agent.created_at else None,
         "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
     }
     if deployment is not None:
         out["deployment"] = _deployment_out(deployment, shown)
     return out
+
+
+def _old_template(agent: Agent) -> bool:
+    db = object_session(agent)
+    if agent.method != "container" or not agent.version or db is None:
+        return False
+    version = agent.version
+    if agent.endpoint_mode == "live":
+        from app.dlc.releases import live_version
+
+        version = live_version(db, agent) or version
+    return not (agent.tool_contracts or {}).get(str(version))
 
 
 def _serving_memory(agent: Agent) -> dict[str, bool] | None:
@@ -1212,6 +1228,7 @@ def redeploy_agent(
     agent_id: str,
     spec: AgentSpec,
     request: Request,
+    keep_external_entry: bool = False,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
@@ -1239,7 +1256,8 @@ def redeploy_agent(
     if agent.method != studio_agents.METHOD:  # its provider keys have their own answer
         spec_values.refuse_hidden(spec.model_dump(), agent.spec or {})
     spec = _with_hidden_credentials(ws, viewer, spec, agent.spec)
-    return _redeploy_spec(db, ws, request, viewer, agent, spec, reader)
+    return _redeploy_spec(
+        db, ws, request, viewer, agent, spec, reader, keep_external_entry)
 
 
 ProviderKey = Annotated[
@@ -1274,6 +1292,7 @@ def redeploy_studio_agent(
     agent_id: str,
     body: StudioRedeploy,
     request: Request,
+    keep_external_entry: bool = False,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
@@ -1319,12 +1338,13 @@ def redeploy_studio_agent(
             ))},
             status_code=422,
         ) from exc
-    return _redeploy_spec(db, ws, request, viewer, agent, spec, reader)
+    return _redeploy_spec(
+        db, ws, request, viewer, agent, spec, reader, keep_external_entry)
 
 
 def _redeploy_spec(
     db: Session, ws: WorkspaceScope, request: Request, viewer: Viewer, agent: Agent,
-    spec: AgentSpec, reader: Reader,
+    spec: AgentSpec, reader: Reader, keep_external_entry: bool,
 ) -> dict[str, Any]:
     """The checks a request's spec passes on its way to `republish_agent`."""
     spec = _stored_network(db, ws, request, spec)
@@ -1337,6 +1357,7 @@ def _redeploy_spec(
     return republish_agent(
         db, agent, spec, ws, actor=require_identity(request).username, viewer=viewer,
         reader=reader,
+        keep_external=external_entry.confirmation(require_identity(request), keep_external_entry),
     )
 
 
@@ -1377,6 +1398,7 @@ def republish_agent(
     viewer: Viewer = Viewer.ALL,
     allow_extraction: bool = False,
     reader: Reader = Reader.NOBODY,
+    keep_external: external_entry.Confirmation | None = None,
 ) -> dict[str, Any]:
     """The one in-place re-publish: every guard, then an "update"-mode deploy job.
 
@@ -1387,7 +1409,8 @@ def republish_agent(
     memory pins the caller may use; the caller has already checked the agent itself
     is visible. ``allow_extraction`` (a rollback) keeps a pinned memory that extracts
     long-term records although the spec has them off. ``reader``: what the answer shows of
-    the agent."""
+    the agent. ``keep_external``: an administrator's word that the agent stays allowed for
+    outside callers (`services/external_entry`)."""
     _refuse_redeploy(agent)
     if spec.name != agent.name or spec.method != agent.method:
         raise AppError(
@@ -1425,7 +1448,8 @@ def republish_agent(
             )
 
     return _start_redeploy(db, ws, agent, spec, actor=actor, note=note, viewer=viewer,
-                           allow_extraction=allow_extraction, reader=reader)
+                           allow_extraction=allow_extraction, reader=reader,
+                           keep_external=keep_external)
 
 
 def _server_owned_mcp(spec: AgentSpec, stored: dict[str, Any] | None) -> AgentSpec:
@@ -1480,7 +1504,9 @@ def _start_redeploy(
     viewer: Viewer = Viewer.ALL,
     allow_extraction: bool = False,
     reader: Reader = Reader.NOBODY,
+    keep_external: external_entry.Confirmation | None = None,
 ) -> dict[str, Any]:
+    standing = external_entry.standing(db, agent, keep_external)
     if (
         "long_term" not in spec.memory.model_fields_set and spec.memory.short_term
         and "long_term" not in ((agent.spec or {}).get("memory") or {})
@@ -1544,8 +1570,11 @@ def _start_redeploy(
     db.flush()
     deployment, job = create_deployment(
         db, agent, mode="update", actor=actor, note=note,
-        payload_extra=network_extras or None, keep_memory=allow_extraction,
+        payload_extra=network_extras or None, keep_memory=allow_extraction, commit=False,
     )
+    external_entry.keep(db, agent, standing, keep_external, spec=agent.spec,
+                        deployment_id=deployment.id)
+    db.commit()
     start_deploy_async(job.id)
     return {"agent": _agent_out(agent, reader=reader), "job_id": job.id,
             "deployment_id": deployment.id}
@@ -1617,6 +1646,7 @@ def rollback_agent_snapshot(
     agent_id: str,
     seq: int,
     request: Request,
+    keep_external_entry: bool = False,
     db: Session = Depends(get_db),
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
@@ -1655,6 +1685,7 @@ def rollback_agent_snapshot(
         # the old spec runs as it ran then; the deploy log says what it extracts
         allow_extraction=True,
         reader=reader,
+        keep_external=external_entry.confirmation(require_identity(request), keep_external_entry),
     )
 
 

@@ -31,6 +31,35 @@ def selected_native_tools(spec: Mapping[str, Any]) -> set[str]:
     return selected
 
 
+# every native tool that runs a command or opens a file; `file_operations` is the older
+# name for the last three (harness-tools, "allowedTools")
+_COMMAND_TOOLS = ("shell",)
+_FILE_TOOLS = ("file_operations", "read", "write", "edit")
+
+
+def harness_reach(spec: Mapping[str, Any]) -> set[str] | None:
+    """What a deployed Harness's own tools let a conversation do: ``{"shell", "files"}``
+    or less. None for a spec from before the native tools were chosen one by one: nothing
+    was sent then, and the service gives such a Harness all of them."""
+    patterns = spec.get("allowed_tools")
+    if patterns is None:
+        if "native_tools" not in spec:
+            return None
+        patterns = list(spec.get("native_tools") or [])
+    reach = set()
+    for pattern in patterns:
+        group, slash, tool = str(pattern).partition("/")
+        if group.startswith("@") or slash:
+            if not fnmatchcase("builtin", group.removeprefix("@")):
+                continue
+            pattern = tool if slash else "*"
+        if any(fnmatchcase(name, pattern) for name in _COMMAND_TOOLS):
+            reach.add("shell")
+        if any(fnmatchcase(name, pattern) for name in _FILE_TOOLS):
+            reach.add("files")
+    return reach
+
+
 def selected_builtin_tool_names(content: Mapping[str, Any]) -> set[str]:
     """Runtime callable names of a proposal's selected AgentCore built-in tools."""
     return {

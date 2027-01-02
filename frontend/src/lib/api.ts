@@ -97,7 +97,38 @@ export interface StudioRedeployInput {
   allowed_models?: string[] | null;
 }
 
+/** Whether share links, IM channels and `/v1` reach an agent (`services/external_entry`). */
+export interface ExternalEntryState {
+  agent_id: string;
+  state: "open" | "paused" | "allowed";
+  /** `services/command_access` codes, `not_deployed`, `version_unknown` or `specialist` */
+  reasons: string[];
+  /** agents that can run commands and get this one's questions; only those the reader may see */
+  specialists: {
+    id: string; name: string; display_name?: string | null;
+    /** removed from the console, while AWS may still run it */
+    removed?: boolean;
+  }[];
+  specialists_hidden: number;
+  /** ids it calls that no agent of the platform has */
+  specialists_missing?: number;
+  /** agents it hands on to that can run commands and were allowed themselves */
+  specialists_allowed?: number;
+  /** an agent behind a `live` endpoint: whether AWS confirmed the version it serves */
+  live?: { confirmed: boolean; serves: string | null; latest: string | null } | null;
+  entries: { share_links: number; channels: number; api_keys: number };
+  /** names of what looks like a secret in its settings, never a value */
+  secrets: string[];
+  /** what the page shows, sent back with an allow */
+  seen: string;
+  can_allow: boolean;
+  allowed: { by: string; at: string | null; note: string } | null;
+  ended: { reason: "revoked" | "changed"; at: string | null; by: string | null } | null;
+}
+
 export interface AgentInfo {
+  /** a Claude Agent SDK agent whose serving version still has a command line */
+  old_template?: boolean;
   /** the caller reads one sentence of a failure and no value set in the spec (see DetailsHiddenNote) */
   details_hidden?: boolean;
   id: string;
@@ -6363,6 +6394,8 @@ export interface InboxEntry {
   workspace?: { id: string; name: string } | null;
   /** network interfaces a deleted agent left behind */
   resources?: string[];
+  /** an agent whose outside access is paused: why, as codes (`ExternalEntryState.reasons`) */
+  reasons?: string[];
 }
 
 /** T22 — one kind of work waiting on a human; `info` is a note and is not in `total`. */
@@ -7187,16 +7220,27 @@ export const api = {
   /** Config-bundle experiments of the workspace (summary projection). */
   listExperiments: () =>
     request<{ experiments: ExperimentSummary[] }>("/api/experiments"),
-  redeployStudioAgent: (id: string, body: StudioRedeployInput) =>
+  redeployStudioAgent: (id: string, body: StudioRedeployInput, keepExternalEntry = false) =>
     request<{ agent: AgentInfo; job_id: string; deployment_id: string }>(
-      `/api/agents/${encodeURIComponent(id)}/studio-redeploy`,
+      `/api/agents/${encodeURIComponent(id)}/studio-redeploy${keepExternalEntry ? "?keep_external_entry=true" : ""}`,
       { method: "POST", body: JSON.stringify(body) },
     ),
-  redeployAgent: (id: string, spec: AgentSpecInput) =>
+  /** `keepExternalEntry`: an administrator's word that it stays allowed for outside callers */
+  redeployAgent: (id: string, spec: AgentSpecInput, keepExternalEntry = false) =>
     request<{ agent: AgentInfo; job_id: string; deployment_id: string }>(
-      `/api/agents/${id}/redeploy`,
+      `/api/agents/${id}/redeploy${keepExternalEntry ? "?keep_external_entry=true" : ""}`,
       { method: "POST", body: JSON.stringify(spec) },
     ),
+  externalEntry: (id: string) =>
+    request<ExternalEntryState>(`/api/agents/${encodeURIComponent(id)}/external-entry`),
+  allowExternalEntry: (id: string, seen: string, note: string) =>
+    request<ExternalEntryState>(`/api/agents/${encodeURIComponent(id)}/external-entry/allow`, {
+      method: "POST", body: JSON.stringify({ seen, note }),
+    }),
+  revokeExternalEntry: (id: string) =>
+    request<ExternalEntryState>(`/api/agents/${encodeURIComponent(id)}/external-entry/revoke`, { method: "POST" }),
+  /** The project's agents that had an entry for outside callers and do not answer it. */
+  pausedExternalEntries: () => request<{ paused: string[] }>("/api/external-entries"),
   getOverview: () => request<OverviewInfo>("/api/overview"),
   overviewOnlineQuality: () => request<OnlineQuality>("/api/overview/online-quality"),
   overviewTtfa: () => request<TtfaInfo>("/api/overview/ttfa"),
@@ -7335,9 +7379,9 @@ export const api = {
     request<SnapshotDiff>(
       `/api/agents/${encodeURIComponent(id)}/snapshots/diff?from_seq=${fromSeq}&to_seq=${toSeq}`,
     ),
-  rollbackSnapshot: (id: string, seq: number) =>
+  rollbackSnapshot: (id: string, seq: number, keepExternalEntry = false) =>
     request<{ agent: AgentInfo; job_id: string; deployment_id: string }>(
-      `/api/agents/${encodeURIComponent(id)}/snapshots/${seq}/rollback`,
+      `/api/agents/${encodeURIComponent(id)}/snapshots/${seq}/rollback${keepExternalEntry ? "?keep_external_entry=true" : ""}`,
       { method: "POST" },
     ),
   /** `GET /api/agents/{id}/suggested-questions` — 3-5 starter questions (model or fallback). */
@@ -8760,6 +8804,8 @@ const dlcAgent = (agentId: string, rest = ""): string =>
 export interface ReleaseMoveSent {
   request_id: string;
   expect_version: string | null;
+  /** an administrator's word that it stays allowed for outside callers */
+  keep_external_entry?: boolean;
 }
 
 export const dlcApi = {

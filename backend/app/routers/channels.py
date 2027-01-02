@@ -25,7 +25,7 @@ from app.routers.auth import enabled as auth_enabled
 from app.routers.auth import require_identity
 from app.routers.share import _agent_in, _link_out
 from app.routers.workspaces import WorkspaceScope, require_workspace
-from app.services import agent_access, channels, share_links
+from app.services import agent_access, channels, external_entry, share_links
 
 console_router = APIRouter(
     prefix="/api",
@@ -70,6 +70,7 @@ def create_channel_link(
         )
     if any(len(value) > 512 for value in req.credentials.values()):
         raise AppError("channel.invalid_setup", "a credential is too long", status_code=422)
+    external_entry.require_open_for_new_entry(db, agent)
     config, secrets_ = channels.adapter_for(req.platform).setup(req.credentials)
     identity = require_identity(request)
     link, raw = share_links.create_channel_link(

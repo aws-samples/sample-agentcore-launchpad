@@ -5,6 +5,7 @@ import type { AgentInfo } from "../../../lib/api";
 import { Notice, Panel } from "../../ui";
 import { ApiKeysCard } from "./ApiKeysCard";
 import { BoundaryEntry } from "./BoundaryEntry";
+import { ExternalEntryCard } from "./ExternalEntryCard";
 import { IdentityEntry } from "./IdentityEntry";
 import { InboundCard } from "./InboundCard";
 import { IntegrationCard } from "./IntegrationCard";
@@ -30,6 +31,8 @@ export function AccessTab({
       {agent.arn && agent.status !== "deleted" && <InvokeAccessCard agentId={agent.id} />}
       {sections.integration ? (
         <>
+          <ExternalEntryCard agentId={agent.id} agentName={agent.display_name || agent.name}
+            refreshKey={`${agent.status}:${agent.version}:${agent.deployments?.length ?? 0}`} />
           <IntegrationCard agentId={agent.id} />
           <ApiKeysCard agentId={agent.id} agentName={agent.name} />
         </>

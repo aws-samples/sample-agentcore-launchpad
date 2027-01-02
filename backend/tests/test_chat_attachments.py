@@ -32,7 +32,8 @@ def agent_row(method="zip_runtime", *, native=True, protocol="http"):
             workspace_id=DEFAULT_WORKSPACE_ID,
             arn="arn:aws:bedrock-agentcore:us-west-2:1:runtime/test",
             attachment_version="2" if native else None,
-            spec={"protocol": protocol, "model_id": "global.anthropic.claude-sonnet-4-6"},
+            spec={"protocol": protocol, "model_id": "global.anthropic.claude-sonnet-4-6",
+                  "native_tools": []},
         )
         db.add(row)
         db.commit()

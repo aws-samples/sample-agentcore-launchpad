@@ -132,6 +132,7 @@ export function AgentDetail({ id }: { id: string }) {
       )}
       {perms.locked && <Notice s="wait">{perms.lockTitle}</Notice>}
       {a.status === "failed" && a.error && a.details_hidden && tab !== "deploy" && <Notice><DetailsHiddenNote of={a} /></Notice>}
+      {a.old_template && a.status !== "deleted" && <Notice s="wait">{t("externalEntry.oldTemplate.notice")}</Notice>}
       <div className="v3-agent-status">
         <Chip s={agentSignal(a)}>{t(`v3.agents.filter.${agentSignal(a)}`)}</Chip>
         <span className="v3-hint">{t("v3.ux.runtimeStatus")}</span>

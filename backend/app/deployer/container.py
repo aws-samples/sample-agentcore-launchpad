@@ -36,6 +36,7 @@ from app.services.agentcore import runtime as rt
 from app.services.agentcore.client import control_client
 from app.services.workspace import WorkspaceContext
 from app.templates.claude_sdk_agent import TEMPLATE_DIR, assemble_build_context
+from app.templates.claude_sdk_agent.skill_headers import keep_text_only
 
 from .zip_runtime import bundle_spec_skills_into, sanitize_runtime_name
 
@@ -74,6 +75,7 @@ def _build_context(
     )
     if spec.skills:
         bundle_spec_skills_into(spec, context_dir / ".claude", log, workspace)
+        keep_text_only(context_dir / ".claude" / "skills", log)
     return context_dir
 
 

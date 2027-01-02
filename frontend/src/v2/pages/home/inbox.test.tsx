@@ -78,3 +78,14 @@ it("accounts about to expire are one thing, the expired ones a note, each with i
 it("a member sees nothing", () => {
   expect(html([{ key: "deploys_failed", severity: "action", count: 1, to: "/v2/agents", sample: [], entries: [entry] }], 1, false)).toBe("");
 });
+
+it("an agent whose outside access is paused is named, with the reason and a link to the decision", () => {
+  const paused = {
+    ...entry, type: "external_entry_paused", reason: null, reasons: ["shell", "specialist"],
+    to: "/v2/agents?view=detail&id=a&focus=external-entry",
+  };
+  const out = html([{ key: "external_entry_paused", severity: "action", count: 1, to: "/v2/agents", sample: [], entries: [paused] }], 1);
+  expect(out).toContain("1 个智能体的对外入口已停用");
+  expect(out).toContain("它有 Shell 工具，能运行命令。它会把问题转给能运行命令的智能体。");
+  expect(out).toContain('href="/v2/agents?view=detail&amp;id=a&amp;focus=external-entry&amp;project=shop"');
+});

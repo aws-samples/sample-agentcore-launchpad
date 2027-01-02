@@ -14,6 +14,7 @@ from app.core.db import DEFAULT_WORKSPACE_ID, SessionLocal
 from app.models.ledger import Agent, Deployment
 from app.services.agentcore.runtime import list_runtimes
 from app.services.runtime_discovery import invoke_capability
+from tests.outside import allow_outside
 
 
 def _detail(
@@ -561,6 +562,7 @@ def test_ineligible_discovered_runtime_is_hidden_and_rejected_by_all_invoke_surf
     eligible_id, protected_id = eligible.id, protected.id
     db.close()
     key = client.post("/api/apikeys", json={"name": "discovery-key"}).json()["key"]
+    allow_outside(eligible_id)
     headers = {"X-Api-Key": key}
 
     listed = client.get("/v1/agents", headers=headers).json()["agents"]
@@ -1076,6 +1078,7 @@ def test_imported_harness_is_offered_by_the_public_api(client):
     agent_id = db.query(Agent).filter(Agent.name == "public_harness").first().id
     db.close()
     key = client.post("/api/apikeys", json={"name": "harness-key"}).json()["key"]
+    allow_outside(agent_id)
 
     listed = client.get("/v1/agents", headers={"X-Api-Key": key}).json()["agents"]
 

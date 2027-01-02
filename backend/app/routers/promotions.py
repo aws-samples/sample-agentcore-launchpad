@@ -676,6 +676,8 @@ def inbox(
          inbox_failures.failed_deploys(db, ws.id)),
         ("promotions_pending", "action", "/v2/promotions",
          inbox_failures.pending_promotions(db, ws.id)),
+        ("external_entry_paused", "action", "/v2/agents",
+         inbox_failures.paused_external_entries(db, ws.id)),
         ("jobs_failed", "warn", "/v2/fleet", inbox_failures.failed_jobs(db, ws.id)),
         ("network_leftovers", "info", "/v3/network",
          inbox_failures.network_leftovers(db, ws.id)),

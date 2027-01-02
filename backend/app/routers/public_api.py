@@ -32,7 +32,13 @@ from app.routers.apikeys import hash_key
 from app.schemas.agent import display_name_of
 from app.schemas.attachments import AttachmentRequest, SessionIdField
 from app.schemas.strands_builder import PROMPT_VARIABLE_RE
-from app.services import agent_access, pdf_slots, project_quotas, visibility
+from app.services import (
+    agent_access,
+    external_entry,
+    pdf_slots,
+    project_quotas,
+    visibility,
+)
 from app.services import api_keys as api_keys_service
 from app.services.attachments import attachment_capability, prepare_attachments
 from app.services.chat import chat_stream, sse_encode
@@ -166,6 +172,7 @@ def _active_agent(db: Session, key: ApiKey, agent_id: str) -> Agent:
     if agent is None or not api_keys_service.allows_agent(key, agent_id):
         raise NotFoundError("agent.not_found", "agent not found")
     require_invoke_capability(agent)
+    external_entry.require_open(db, agent, code=external_entry.PAUSED_V1)
     return agent
 
 
@@ -184,6 +191,7 @@ def v1_list_agents(
         .all()
         if invoke_capability(agent)["eligible"] and api_keys_service.allows_agent(key, agent.id)
     ]
+    agents = external_entry.answering(db, agents)
     return {
         "agents": [
             {"id": a.id, "name": a.name, "display_name": display_name_of(a.spec),

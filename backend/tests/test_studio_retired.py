@@ -18,6 +18,7 @@ from app.models.ledger import Agent, Job, SpecSnapshot
 from app.schemas.agent import AgentSpec
 from app.services import snapshots
 from tests.conftest import TEST_PROJECT
+from tests.outside import allow_outside
 
 CODE = (Path(__file__).parent / "fixtures" / "studio_generated"
         / "agent-with-tools.py.txt").read_text(encoding="utf-8")
@@ -142,6 +143,7 @@ def test_chat_and_v1_invoke_and_list_it(client, studio_agent, monkeypatch):
     assert res.status_code == 200 and res.json()["text"] == "ok"
     key = client.post("/api/apikeys", json={"name": "k"}).json()["key"]
     headers = {"X-Api-Key": key}
+    allow_outside(studio_agent)  # its code is not known to run no commands
     listed = client.get("/v1/agents", headers=headers).json()["agents"]
     assert [(a["id"], a["method"]) for a in listed] == [(studio_agent, "studio")]
     res = client.post(f"/v1/agents/{studio_agent}/invoke", json={"prompt": "yo"}, headers=headers)

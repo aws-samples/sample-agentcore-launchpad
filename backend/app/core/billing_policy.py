@@ -127,6 +127,8 @@ BILLING: dict[tuple[str, str], Billable | Free] = {
     ("DELETE", f"{_AGENT}/rules/{{rule_id}}"): FREE,
     ("PATCH", f"{_AGENT}/rules/{{rule_id}}"): FREE,
     ("POST", f"{_AGENT}/share-links"): FREE,
+    ("POST", f"{_AGENT}/external-entry/allow"): FREE,
+    ("POST", f"{_AGENT}/external-entry/revoke"): FREE,
     ("POST", f"{_AGENT}/snapshots/{{seq}}/rollback"): FREE,
     ("POST", f"{_AGENT}/waivers"): FREE,
     ("PUT", f"{_AGENT}/watch"): FREE,

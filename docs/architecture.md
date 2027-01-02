@@ -2059,9 +2059,11 @@ re-publish, and `POST …/skill-registration` remains for an explicit API regist
 every session unless `allowedTools` restricts them. Launchpad always sends that
 member on deployment: `AgentSpec.allowed_tools=None` derives exact selectors from
 the final resolved tool configurations, Skill loading and explicit `native_tools`
-choices. A new Managed Harness (both create wizards and architect proposals) starts with
-both native tools selected; `AgentSpec.native_tools` itself still defaults to empty, so
-an API spec or a stored agent never gains shell on redeploy. A completely empty selection
+choices. A new Managed Harness (create wizards and architect proposals) starts with
+neither native tool selected, and `AgentSpec.native_tools` defaults to empty. Selecting one
+opens the agent's own environment to whoever talks to it, so such a Harness does not answer
+outside callers until an administrator allows it (see
+[Outside callers](#outside-callers-of-agents-that-can-run-commands)). A completely empty selection
 sends `[]`. Architect proposals may also mount the AgentCore Code Interpreter
 (`builtin_tools: ["code-interpreter"]` → a `builtin` tool, allowed as `@code-interpreter`;
 the model calls it `code_interpreter`, the name evaluation rules may use).
@@ -2376,8 +2378,8 @@ Proposal/plan validation rejects attachment selectors such as `mcp:aws-knowledge
 inside literal tool-rule fields and positive allowlists that omit mounted support
 tools. Saving and approving a plan additionally check its allowed names against the selected
 conversation catalog. Named business-write bans remain independent of discovery.
-Native Harness `shell` and `file_operations` must be selected in `native_tools` (both
-are by default for a new Harness) (or admitted by an explicit expert runtime override) before an
+Native Harness `shell` and `file_operations` must be selected in `native_tools` (neither
+is by default) (or admitted by an explicit expert runtime override) before an
 evaluation rule can permit or require them. Availability in the catalog does not
 grant runtime access. A tool-name check cannot distinguish read-only shell commands
 from writes. Skill loading is retained automatically; additional Skill files or
@@ -6672,6 +6674,54 @@ user-group ACL on a link is out of scope. Deployment note: the reverse proxy mus
 route `/share/` to the backend beside `/api/` and `/v1/` (the Vite dev/preview proxy
 already does), and `/s/` is served by the SPA fallback. The token travels in the URL
 path, so it can appear in proxy access logs; treat those logs as sensitive or revoke.
+
+#### Outside callers of agents that can run commands
+
+Share links, IM channels and `/v1` let people without a console account talk to an agent. An
+agent that can run commands, or that can hand a question to one that can, does not answer
+them until an administrator allows it. `services/external_entry.py` is the one judgement:
+
+- **What counts** (`services/command_access.py`): a Harness's own `shell` and file tools, a
+  Claude Agent SDK agent without the current tool contract or with an MCP server started by
+  a command, an environment variable that decides which programs are loaded, custom Python
+  tools that run in the runtime, and all code the platform has not
+  read (BYOC, canvas, conversions, imported resources). Sandboxed tools run apart from the
+  agent and do not count. What cannot be told counts.
+- **Of which version**: the one that is served — the one AWS confirmed for `live`, both
+  versions of a running canary — from the snapshot it was published from. An edit that was not
+  published changes nothing. For the Claude Agent SDK the packaged entrypoint is the
+  evidence: `Agent.tool_contracts` maps a version to the contract read from it
+  (`deployer/input_contract.py`).
+- **What `live` serves** is AWS's to say (`dlc/releases.py`). A move writes the version to
+  `Agent.live_asked` before AWS is asked; `live_confirmed` changes and the mark goes only
+  when AWS serves it. A failed, late or interrupted move leaves the mark, and every version
+  in it counts until `releases.settle` reads the endpoint (the scheduler's `dlc.live`, the
+  release page). With nothing confirmed, every version the agent ever had counts.
+- **Handing on**: agent tools, a Delegation allow-list, or, without one, every registered
+  agent Delegation can find in its project boundary, over any number of hops. The call
+  between agents happens in AWS, past the backend, so the first agent is the place to ask.
+  An agent an administrator allowed ends the way. One that was removed counts as long as AWS
+  may still have it (an imported one, a delete that waits), and so does an id without a row.
+  Agents that call each other are decided as a set: the largest set of grants that hold
+  together stands, whatever is asked first.
+- **Asked every time**: creating a link or channel (`409 external_entry.paused`, with the
+  reasons), opening a link and each turn on it (`403 share.paused`), each `/v1` call
+  (`403 agent.external_entry_paused`; `GET /v1/agents` leaves the agent out), and each
+  channel message, which gets one fixed sentence per conversation and hour. Outside answers
+  never say why.
+- **Allowing** (`POST …/external-entry/allow`, administrators, not stewards) writes an
+  `external_entry_grants` row with fingerprints of what was accepted. A served version with
+  more, or with other code, ends it (`external_entry.end` in the audit log). Judging only
+  reads; the one thing it ends is the grant of the agent that was asked about, and it does
+  not wait for a ledger that is busy. A brought image is known by `Deployment.brought_digest`;
+  `image_digest` stays the mark of who built an image. A publish,
+  rollback or release sign-off takes `keep_external_entry` from an administrator for an
+  agent that is allowed at that moment (`external_entry.keep`).
+- **Shown**: the *Outside access* card of an agent, tags in the agent lists, and the inbox
+  item `external_entry_paused`. Another agent's name is shown only to who may see that
+  agent; the others are counted.
+
+Calls with AWS credentials or a JWT straight to AgentCore do not pass here.
 
 **Thumbs feedback → bad cases (T15).** `chat_feedback` is its own workspace-scoped
 table rather than columns on `chat_messages`: one answer can be rated by several

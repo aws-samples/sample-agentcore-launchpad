@@ -1,7 +1,7 @@
 ---
 name: aws-agent-solution-architect
 description: Turns an AI-agent business requirement from any industry into a production-grade AWS technical design — requirement clarification, ADLC, architecture, evaluation, reliability, security, cost and roadmap. Use for "design an agent solution", "AgentCore architecture", "evaluation plan" or "production readiness" requests.
-version: 1.5.8
+version: 1.5.9
 ---
 
 # AWS Agent Solution Architect
@@ -293,18 +293,19 @@ Required tool counts and sequences must use callable names from selected resourc
 Adding an MCP never enables native shell or file access.
 
 AWS Harness includes native `shell` and `file_operations`; Launchpad exposes them
-through explicit runtime `allowedTools`. A new Managed Harness starts with both
-selected (`native_tools: ["shell", "file_operations"]`, the Create Agent default):
-shell gives the agent the current date/time and sandboxed computation, file
-operations let it work with files in its sandbox. Keep both unless the user declines
-them or a requirement forbids command or file access, and disclose the choice for
-review either way. When the agent must resolve relative dates ("last month", "近一个月",
-"YTD"), record in `requirements_baseline` that it must read the current date with shell
-(`date`) before searching or filtering, never guess "today" from model memory or page
-dates — a golden test checks it, and the instruction enters the prompt through the
-optimization loop, not the ≤ 50-character v1 prompt (see "First-version system
-prompt"). The runtime filter also keeps the selected MCP/Gateway/KB tools and Skill
-loading available.
+through explicit runtime `allowedTools`. A new Managed Harness starts with neither
+(`native_tools: []`, the Create Agent default). They run in the agent's own environment:
+whoever talks to the agent can reach its environment variables and its execution role's
+temporary credentials, and callers from outside the console (share links, chat channels,
+the public API) are refused until an administrator allows the agent. Select one only for
+a stated requirement that Code Interpreter below does not cover, and name that
+requirement and this consequence in the proposal. When the agent must resolve relative
+dates ("last month", "近一个月", "YTD"), select Code Interpreter and record in
+`requirements_baseline` that it must read the current date there before searching or
+filtering, never guess "today" from model memory or page dates — a golden test checks it,
+and the instruction enters the prompt through the optimization loop, not the
+≤ 50-character v1 prompt (see "First-version system prompt"). The runtime filter also
+keeps the selected MCP/Gateway/KB tools and Skill loading available.
 
 Propose the AgentCore Code Interpreter (`builtin_tools: ["code-interpreter"]`, runtime
 callable `code_interpreter`) when the agent must calculate, reconcile or tabulate
@@ -417,7 +418,7 @@ who the agent is and what it does for whom, in the customer's language. Example:
 「你是某公司的 HR 政策助手，帮助员工查询休假和报销制度。」
 
 Leave everything else out of v1 — red lines, escalation triggers, tone rules, output
-format, tool-usage instructions (read the date with shell, compute with Code
+format, tool-usage instructions (read the date and compute with Code
 Interpreter, cite the knowledge base), the untrusted-content rule and every scenario.
 Those requirements still belong in the proposal: as golden tests, evaluator rules and
 `requirements_baseline` entries. In Launchpad the prompt is iterated afterwards through
