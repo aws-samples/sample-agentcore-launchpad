@@ -199,6 +199,18 @@ HEADER = b"BT /F1 9 Tf 40 225 Td (Page 2 of 3) Tj ET"
 SENTENCE = b"(The customer may cancel the order within thirty days of delivery.) Tj"
 
 
+def tiled(columns: int, rows: int, *, by_letter: bool = False) -> bytes:
+    """A watermark with a name and a date all over the page, in one run of text each or,
+    as browsers print it, letter by letter."""
+    mark = "Zhang San 2027-01-02 INTERNAL"
+    runs = [(4.5 * i, letter) for i, letter in enumerate(mark)] if by_letter else [(0, mark)]
+    return b" ".join(
+        b"BT /F1 7 Tf %.1f %.1f Td (%s) Tj ET" % (
+            10 + column * 580 / columns + dx, 5 + row * 230 / rows, run.encode())
+        for row in range(rows) for column in range(columns) for dx, run in runs
+    )
+
+
 def stamped(page: bytes, **keys) -> bytes:
     """A PDF of one readable page and one whose content is ``page``."""
     return xobject_pdf([READABLE, page], **keys)
@@ -215,12 +227,16 @@ def stamped(page: bytes, **keys) -> bytes:
            b"PASS ON TO ANYONE) Tj ET",
     SCAN + b"".join(b" BT /F1 12 Tf %d 120 Td (Sample) Tj ET" % x for x in range(40, 560, 60)),
     SCAN + b" BT /F1 9 Tf 300 120 Td (RECEIVED 2 JAN 2027, Records Office) Tj ET",
+    SCAN + b" BT /F1 12 Tf 120 120 Td (CONFIDENTIAL - INTERNAL USE ONLY - DO NOT DISTRIBUTE) Tj "
+           b"ET",
+    SCAN + b" " + tiled(5, 25), SCAN + b" " + tiled(4, 10, by_letter=True),
     # the header is written first, and the scan is placed under it, not over it
     HEADER + b" q 600 0 0 200 0 0 cm /Im Do Q",
     # two letters an OCR program found in a handwritten page
     b"q BT /F1 9 Tf 3 Tr 100 100 Td (lo) Tj ET Q " + SCAN + b" " + HEADER,
 ], ids=[
-    "header", "page number", "footer", "diagonal", "repeated", "received", "above", "ocr noise",
+    "header", "page number", "footer", "diagonal", "repeated", "received", "long watermark",
+    "tiled", "tiled by letter", "above", "ocr noise",
 ])
 def test_a_scan_with_a_header_or_watermark_is_named_and_its_text_is_kept(page):
     result = prepared_pdf(stamped(page))
@@ -231,6 +247,8 @@ def test_a_scan_with_a_header_or_watermark_is_named_and_its_text_is_kept(page):
     assert ("Sample" if b"Sample" in page else "INTERNAL" if b"INTERNAL" in page else
             "- 2 -" if b"- 2 -" in page else "Downloaded" if b"Downloaded" in page else
             "RECEIVED" if b"RECEIVED" in page else
+            "CONFIDENTIAL" if b"CONFIDENTIAL" in page else
+            "Zhang San" if b"/F1 7 Tf" in page else
             "Page 2 of 3") in prompt
 
 
@@ -242,9 +260,12 @@ def test_a_scan_with_a_header_or_watermark_is_named_and_its_text_is_kept(page):
     # a slide on a picture, and a figure with text under it
     SCAN + b" BT /F1 20 Tf 40 120 Td " + SENTENCE + b" ET",
     b"q 600 0 0 130 0 110 cm /Im Do Q BT /F1 9 Tf 40 60 Td " + SENTENCE + b" ET",
+    # a cover with a title and who it is from
+    SCAN + b" BT /F1 30 Tf 40 140 Td (Annual Report 2026) Tj /F1 12 Tf 0 -40 Td "
+           b"(Example Industries Ltd. and its subsidiaries) Tj ET",
     # a letterhead is not a scan
     b"q 300 0 0 60 0 180 cm /Im Do Q " + HEADER,
-], ids=["ocr", "ocr below", "ocr and header", "slide", "figure", "letterhead"])
+], ids=["ocr", "ocr below", "ocr and header", "slide", "figure", "cover", "letterhead"])
 def test_a_page_whose_text_was_read_is_not_named_because_of_its_pictures(page):
     assert "unread_pages" not in prepared_pdf(stamped(page)).metadata[0]
 

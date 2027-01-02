@@ -27,14 +27,14 @@ _MAX_FORM_DEPTH = 8
 
 # A page that is mostly image counts as read when its text is the page's content and not
 # only a stamp on it. Two kinds of text say so; a wide character counts as two.
-# Among sample pages the longest stamp between the margins came to 28 and the shortest
-# cover, slide or caption with something to say to 54; a bare title cannot be told from a
-# watermark, and such a page is named as mostly image.
-_BODY_TEXT = 40  # level text between the margins
+# Among sample pages the longest one-line watermark between the margins came to 48, and the
+# shortest cover or caption that says more than a title to 54. Less than that cannot be told
+# from a watermark, and such a page is named as mostly image.
+_BODY_TEXT = 54  # level text between the margins
 _OCR_TEXT = 10  # invisible or under the image, as OCR leaves it: a short title is enough
 _MARGIN = 0.12  # of the page's height, at the top and the bottom
-# More text than any stamp has, and more content than a scanned page needs.
-_MUCH_TEXT = 2000
+# More different words than any stamp has, and more content than a scanned page needs.
+_MUCH_TEXT = 1000
 _MUCH_CONTENT = 256 * 1024
 
 _FILLS = {b"f", b"F", b"f*"}
@@ -247,10 +247,13 @@ class _Page:
                 and _MARGIN * self.height < run.y < (1 - _MARGIN) * self.height
             ):
                 codes, length = lines.get(round(run.y), (b"", 0))
-                # a watermark repeated along a line, or line after line, counts once
-                if run.codes not in codes or len(run.codes) < 4:
-                    lines[round(run.y)] = codes + run.codes, length + run.length
-        return size * sum(dict(lines.values()).values()) >= _BODY_TEXT
+                lines[round(run.y)] = codes + run.codes, length + run.length
+        # a watermark repeated along a line, or line after line, counts once
+        once: dict[bytes, float] = {}
+        for codes, length in lines.values():
+            unit = codes[:(codes + codes).find(codes, 1)]
+            once[unit] = length * len(unit) / len(codes)
+        return round(size * sum(once.values())) >= _BODY_TEXT
 
 
 def _visible_annotations(page: Any) -> Iterator[Any]:
@@ -290,7 +293,8 @@ def kind_with_text(page: Any, content: Any, text: str) -> str | None:
     or a watermark in ``text``; None when ``text`` is what the page says."""
     try:
         data = content.get_data()
-        if len(text) > _MUCH_TEXT or len(data) > _MUCH_CONTENT or not (
+        words = sum(map(len, set(text.split())))  # a watermark all over the page is few
+        if words > _MUCH_TEXT or len(data) > _MUCH_CONTENT or not (
             page.get("/Resources", {}).get("/XObject") or b"BI" in data
         ):
             return None
