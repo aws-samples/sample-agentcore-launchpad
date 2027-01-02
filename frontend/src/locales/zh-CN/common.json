@@ -19310,6 +19310,7 @@
       "harness_tools_unknown": "它发布时还不能逐个选择原生工具，所以按“有 Shell 和文件读写”处理。",
       "old_template": "它是用旧模板发布的，能运行命令。",
       "local_program": "它会启动 MCP 配置里的本地程序，平台看不出那个程序能做什么。",
+      "environment": "它的环境变量会决定加载哪些程序（例如 PYTHONPATH），平台看不出会运行什么。",
       "custom_tool": "它有在自己运行环境里执行的自定义 Python 工具。",
       "own_code": "它运行自带的代码或镜像，平台看不出它能做什么。",
       "canvas_code": "它运行旧画布生成的代码，平台看不出它能做什么。",

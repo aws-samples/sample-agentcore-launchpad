@@ -84,7 +84,7 @@ describe("why an agent does not answer outside callers", () => {
   });
 
   it("every reason the backend gives has its own sentence in both languages", async () => {
-    const codes = ["shell", "files", "harness_tools_unknown", "old_template", "local_program", "custom_tool", "own_code",
+    const codes = ["shell", "files", "harness_tools_unknown", "old_template", "local_program", "environment", "custom_tool", "own_code",
       "canvas_code", "imported", "version_unknown", "not_deployed", "specialist"];
     for (const lang of ["zh-CN", "en"]) {
       await i18n.changeLanguage(lang);

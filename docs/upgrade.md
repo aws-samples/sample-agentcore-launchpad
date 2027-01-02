@@ -803,6 +803,7 @@ not affected. Nothing is deployed again by the upgrade.
 | Managed Harness last published before native tools could be chosen one by one | it has all of them | publish it with the tools chosen, or allow it |
 | Bring your own code, canvas (Studio) agents, agents converted from a Harness, imported Runtimes and Harnesses | the platform cannot tell what the code does | allow it |
 | Strands with a custom Python tool that runs in the runtime | the tool's code | run the tool in the Code Interpreter and publish, or allow it |
+| Any with an environment variable that decides which programs are loaded: `PATH`, `HOME`, `PYTHONPATH`, `NODE_OPTIONS`, `LD_PRELOAD`, `AWS_CONFIG_FILE` and the like, and `CLAUDE_…` other than limits and `CLAUDE_CODE_DISABLE_…` | the platform cannot tell what is loaded | remove the variable and publish, or allow it |
 | An agent whose agent tools or Delegation reach one of the above, also over other agents. Delegation without an allow-list counts every agent it can find | it hands the question on | allow it, or allow the agent it hands on to, or give Delegation an allow-list |
 
 Everything else goes on answering: Strands agents with the built-in, sandboxed and Gateway

@@ -17,13 +17,14 @@ from app.core.errors import AppError
 from app.dlc import criteria as criteria_svc
 from app.dlc import releases as release_svc
 from app.models.dlc import CriteriaSet, ReleaseRecord, Waiver
-from app.models.ledger import AuditEvent, Promotion, User
+from app.models.ledger import Agent, AuditEvent, Promotion, User
 from app.routers import auth
 from app.services import promotion as promotion_service
 from app.services import share_links
 from app.services import users as users_service
 from app.services.audit import record_audit_event
 from tests import test_dlc_api as dlc_api
+from tests.test_chat_api import make_active_agent
 
 WS = DEFAULT_WORKSPACE_ID
 ENG = dlc_api.ENG
@@ -219,8 +220,8 @@ def test_release_sign_compares_ids(db, monkeypatch):
     # no mounts on either version: no storage sign-off needed (storage-mounts §8.1)
     monkeypatch.setattr(release_svc, "storage_evidence",
                         lambda *a, **k: {"changes": [], "requires_ack": False})
-    agent = SimpleNamespace(id="a1")
-    record = ReleaseRecord(workspace_id=WS, agent_id="a1", candidate_version="2",
+    agent = db.get(Agent, make_active_agent(name="signed-by-id"))
+    record = ReleaseRecord(workspace_id=WS, agent_id=agent.id, candidate_version="2",
                            decision="pending", requested_by="dev", requested_by_user_id="u1",
                            gate_report={"verdict": "PASS"})
     db.add(record)

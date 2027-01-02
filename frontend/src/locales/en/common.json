@@ -19310,6 +19310,7 @@
       "harness_tools_unknown": "It was published before native tools could be chosen one by one, so it counts as having Shell and file access.",
       "old_template": "It was published from an older template and can run commands.",
       "local_program": "It starts a local program from its MCP configuration, and the platform cannot tell what that program does.",
+      "environment": "One of its environment variables decides which programs are loaded (PYTHONPATH, for example), and the platform cannot tell what that runs.",
       "custom_tool": "It has a custom Python tool that runs in its own environment.",
       "own_code": "It runs its own code or image, and the platform cannot tell what that does.",
       "canvas_code": "It runs code from the retired canvas, and the platform cannot tell what that does.",

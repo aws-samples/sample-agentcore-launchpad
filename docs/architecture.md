@@ -6661,7 +6661,8 @@ them until an administrator allows it. `services/external_entry.py` is the one j
 
 - **What counts** (`services/command_access.py`): a Harness's own `shell` and file tools, a
   Claude Agent SDK agent without the current tool contract or with an MCP server started by
-  a command, custom Python tools that run in the runtime, and all code the platform has not
+  a command, an environment variable that decides which programs are loaded, custom Python
+  tools that run in the runtime, and all code the platform has not
   read (BYOC, canvas, conversions, imported resources). Sandboxed tools run apart from the
   agent and do not count. What cannot be told counts.
 - **Of which version**: the one that is served — the one AWS confirmed for `live`, both

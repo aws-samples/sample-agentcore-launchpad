@@ -472,6 +472,7 @@ uv run python scripts/check_agent_images.py
 | 在“逐个选择原生工具”之前最后一次发布的托管 Harness | 它有全部原生工具 | 选好工具后重新发布，或放行 |
 | 自带代码、旧画布（Studio）、由 Harness 转换的智能体，导入的 Runtime 和 Harness | 平台看不出代码能做什么 | 放行 |
 | 有自定义 Python 工具、并在自己运行环境里执行的 Strands 智能体 | 工具的代码 | 改到 Code Interpreter 里执行后重新发布，或放行 |
+| 有环境变量会决定加载哪些程序的任何智能体：`PATH`、`HOME`、`PYTHONPATH`、`NODE_OPTIONS`、`LD_PRELOAD`、`AWS_CONFIG_FILE` 等，以及除数量上限和 `CLAUDE_CODE_DISABLE_…` 之外的 `CLAUDE_…` | 平台看不出会加载什么 | 去掉这个变量后重新发布，或放行 |
 | 智能体工具或委派能到达以上任何一种的智能体，隔着别的智能体也算。没有限定名单的委派，按它能找到的所有智能体算 | 它会把问题转过去 | 放行它，或放行它会转给的那个，或给委派限定名单 |
 
 其余的照常回答：使用内置工具、沙箱工具和 Gateway 工具的 Strands 智能体，以及没有 Shell 和文件读写的 Harness。

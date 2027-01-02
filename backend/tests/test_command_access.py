@@ -62,6 +62,25 @@ def test_a_claude_agent_sdk_agent_is_judged_by_what_was_packaged(spec, contract,
     assert set(ca.reach("container", spec, tool_contract=contract)) == codes
 
 
+@pytest.mark.parametrize(("name", "counts"), [
+    ("CLAUDE_CODE_PLUGIN_DIRS", True), ("CLAUDE_CONFIG_DIR", True), ("CLAUDE_CODE_NEWER_ONE", True),
+    ("BUN_OPTIONS", True), ("NODE_OPTIONS", True), ("LD_PRELOAD", True), ("PYTHONPATH", True),
+    ("PYTHONWARNINGS", True), ("PATH", True), ("HOME", True), ("AWS_CONFIG_FILE", True),
+    ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", False), ("CLAUDE_CODE_DISABLE_CRON", False),
+    ("PYTHONUNBUFFERED", False), ("NODE_ENV", False), ("LD_SDK_KEY", False), ("ENV", False),
+    ("AWS_REGION", False), ("CRM_PATH", False), ("LOG_LEVEL", False),
+])
+@pytest.mark.parametrize(("method", "spec"), [
+    ("container", {}), ("zip_runtime", {}), ("harness", {"native_tools": []})])
+def test_a_variable_that_decides_which_programs_are_loaded_counts(method, spec, name, counts):
+    def of(value):
+        return ca.reach(method, {**spec, "env": {name: value}}, tool_contract=TOOL_CONTRACT)
+
+    assert set(of("x")) == ({ca.ENVIRONMENT} if counts else set())
+    if counts:
+        assert of("x") != of("y") and of("") == {}
+
+
 def test_a_fingerprint_follows_the_code_and_not_the_settings():
     def of(**byoc):
         return ca.reach("byoc", {"byoc": {"artifact_kind": "container_image", **byoc}},

@@ -26,12 +26,13 @@ FILES = "files"  # a Harness's own file tools
 HARNESS_TOOLS_UNKNOWN = "harness_tools_unknown"  # deployed before the tools were chosen
 OLD_TEMPLATE = "old_template"  # Claude Agent SDK, built before its tools were limited
 LOCAL_PROGRAM = "local_program"  # Claude Agent SDK, an MCP server started by a command
+ENVIRONMENT = "environment"  # a variable that decides which programs are loaded
 CUSTOM_TOOL = "custom_tool"  # a member's Python tool inside the agent's own runtime
 OWN_CODE = "own_code"  # uploaded code or image, or an exported Harness's code
 CANVAS_CODE = "canvas_code"  # the retired Strands Studio canvas
 IMPORTED = "imported"  # a Runtime or Harness the platform did not deploy
-CODES = (SHELL, FILES, HARNESS_TOOLS_UNKNOWN, OLD_TEMPLATE, LOCAL_PROGRAM, CUSTOM_TOOL,
-         OWN_CODE, CANVAS_CODE, IMPORTED)
+CODES = (SHELL, FILES, HARNESS_TOOLS_UNKNOWN, OLD_TEMPLATE, LOCAL_PROGRAM, ENVIRONMENT,
+         CUSTOM_TOOL, OWN_CODE, CANVAS_CODE, IMPORTED)
 # the ones a new version of the same template takes away
 REPUBLISH_FIXES = frozenset({OLD_TEMPLATE})
 
@@ -61,6 +62,24 @@ def local_programs(spec: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# Variables that name a file, a directory or a plugin that the agent's own programs load and
+# run: the interpreters', the Claude Code command line's and the AWS SDK's. Claude Code has
+# many and gets new ones, so of its names only the harmless are listed.
+_LOADS = re.compile(
+    r"^(CLAUDE|BUN_|PYTHON)|^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|PATH|HOME"
+    r"|AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE)$")
+_LOADS_NOTHING = re.compile(
+    r"^(CLAUDE_CODE_(DISABLE_\w+|MAX_\w+|USE_BEDROCK|SUBAGENT_MODEL|EFFORT_LEVEL)"
+    r"|PYTHON(UNBUFFERED|DONTWRITEBYTECODE|IOENCODING|UTF8|HASHSEED))$")
+
+
+def loading_variables(spec: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        str(name): value for name, value in (spec.get("env") or {}).items()
+        if value and _LOADS.search(str(name)) and not _LOADS_NOTHING.search(str(name))
+    }
+
+
 def reach(
     method: str, spec: Mapping[str, Any], *, tool_contract: str | None = None,
     artifact: str | None = None, version: str | None = None, deployment_id: str | None = None,
@@ -70,13 +89,15 @@ def reach(
     image that was deployed; an image without one may be another with every
     ``deployment_id``, since its tag can be moved."""
     found: dict[str, set[str]] = {}
+    if variables := loading_variables(spec):
+        found[ENVIRONMENT] = {fingerprint([k, v]) for k, v in variables.items()}
     if method == DISCOVERED_METHOD:
         return {IMPORTED: {fingerprint(version)}}
     if method == "harness":
         native = harness_reach(spec)
         if native is None:
-            return {HARNESS_TOOLS_UNKNOWN: {"1"}}
-        return {code: {"1"} for code in (SHELL, FILES) if code in native}
+            return {**found, HARNESS_TOOLS_UNKNOWN: {"1"}}
+        return {**found, **{code: {"1"} for code in (SHELL, FILES) if code in native}}
     if method == "byoc":
         byoc = dict(spec.get("byoc") or {})
         source = {k: byoc.get(k) for k in ("artifact_kind", "upload_id", "image_uri", "entrypoint")}
