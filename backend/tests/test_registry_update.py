@@ -437,7 +437,8 @@ def test_put_staging_bundle_consumed_on_success(client, monkeypatch):
                         lambda _ws, rid: {"descriptorType": "AGENT_SKILLS"})
     seen = {}
 
-    def fake_update(rid, _ws, *, description=None, url=None, skill_md=None, bundle=None):
+    def fake_update(rid, _ws, *, description=None, url=None, skill_md=None, bundle=None,
+                    editor):
         seen["files"] = bundle.files if bundle else None
         return {"recordId": rid, "name": "s", "descriptorType": "AGENT_SKILLS",
                 "status": "DRAFT", "recordVersion": "1.1.0"}

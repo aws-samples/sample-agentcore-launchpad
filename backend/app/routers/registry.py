@@ -36,13 +36,14 @@ from app.models.ledger import Agent
 from app.routers.auth import require_identity, require_permission
 from app.routers.workspaces import WorkspaceScope, require_workspace
 from app.services import chat as chat_service
-from app.services import project_quotas, registry_sync
+from app.services import project_quotas, registry_sync, skill_edits
 from app.services import registry_console as console
 from app.services import skill_ingest as si
 from app.services.agent_access import agent_in
 from app.services.agentcore.registry import is_bare_record_id
 from app.services.invoke import invoke_agent_text, upstream_invoke_error
 from app.services.memory import scoped_actor
+from app.services.skill_edits import Editor, require_editor
 from app.services.skill_ingest import (
     SKILL_BUNDLE_MAX_BYTES,
     SkillBundle,
@@ -355,6 +356,7 @@ def _record_out(
         "descriptors": _shown_descriptors(record.get("descriptors")),
         "created_at": str(record.get("createdAt", "")) or None,
         "updated_at": str(record.get("updatedAt", "")) or None,
+        "content_lock": None,  # `_shown`
     }
 
 
@@ -367,8 +369,22 @@ def _with_system(ws: WorkspaceScope, records: list[dict[str, Any]]) -> list[dict
     return [_record_out(r, owned.get(str(r.get("recordId") or ""))) for r in records]
 
 
-def _one_with_system(ws: WorkspaceScope, record: dict[str, Any]) -> dict[str, Any]:
-    return _with_system(ws, [record])[0]
+def _shown(
+    ws: WorkspaceScope, editor: Editor, records: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """`_with_system`, and why the caller may not change the files of a Skill: ``content_lock``
+    is null when they may (`skill_edits.Lock`). It says nothing about a Skill of a preset,
+    which nobody changes here, nor whether the caller may write in the project at all."""
+    rows = _with_system(ws, records)
+    locks = skill_edits.locks(ws.context, editor, [
+        (str(r["name"] or "").strip(), str(r["record_id"] or "")) for r in rows
+        if r["type"] == "AGENT_SKILLS" and not r["system"]])
+    return [{**r, "content_lock": asdict(lock)} if (lock := locks.get(str(r["record_id"] or "")))
+            else r for r in rows]
+
+
+def _one_shown(ws: WorkspaceScope, editor: Editor, record: dict[str, Any]) -> dict[str, Any]:
+    return _shown(ws, editor, [record])[0]
 
 
 @router.get("/records")
@@ -377,13 +393,14 @@ def list_records(
     status: str | None = None,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     try:
         listed = console.console_list(ws.context, type, status)
     except ValueError as exc:  # unknown ?type= — a caller mistake, not a 500
         raise AppError("registry.bad_type", str(exc), status_code=422) from exc
     records = _visible_records(ws, viewer, listed)
-    return {"records": _with_system(ws, records)}
+    return {"records": _shown(ws, editor, records)}
 
 
 @router.get("/records/search")
@@ -393,6 +410,7 @@ def search(
     type: str | None = None,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     """``SearchDiscoverableRegistryRecords``: ``search_type`` picks the ranking
     (HYBRID by default; a Region without semantic search falls back to KEYWORD and
@@ -404,7 +422,7 @@ def search(
         raise AppError("registry.bad_type", str(exc), status_code=422) from exc
     records = _visible_records(ws, viewer, found["records"])
     return {
-        "records": _with_system(ws, records),
+        "records": _shown(ws, editor, records),
         "search_type": found["search_type"],
         "requested_search_type": found["requested_search_type"],
         "truncated": found["truncated"],
@@ -416,6 +434,7 @@ def _discoverable_out(record: dict[str, Any]) -> dict[str, Any]:
     fields, minus ``descriptors`` (the discovery API never returns them)."""
     out = _record_out(record)
     out.pop("descriptors", None)
+    out.pop("content_lock")  # asked for the record itself
     out["display_name"] = record.get("displayName")
     out["descriptor_types"] = list(record.get("descriptorTypes") or [])
     return out
@@ -447,9 +466,10 @@ def get_record(
     record_id: str,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     _require_record_visible(ws, viewer, record_id)
-    return _one_with_system(ws, console.console_get(ws.context, record_id))
+    return _one_shown(ws, editor, console.console_get(ws.context, record_id))
 
 
 @router.get("/records/{record_id}/live-agent-card")
@@ -568,6 +588,7 @@ def record_action(
     request: Request,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     _require_record_visible(ws, viewer, record_id)
     # The caller's role reaches the service explicitly: a system-managed Skill's
@@ -580,7 +601,7 @@ def record_action(
     except ValueError as exc:
         raise AppError("registry.unknown_action", str(exc), status_code=400) from exc
     _invalidate_attachables(ws.id)
-    return _one_with_system(ws, console.console_get(ws.context, record_id))
+    return _one_shown(ws, editor, console.console_get(ws.context, record_id))
 
 
 class RegisterRequest(BaseModel):
@@ -599,6 +620,7 @@ def register_record(
     req: RegisterRequest,
     request: Request,
     ws: WorkspaceScope = Depends(require_workspace),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     if req.type == "MCP":
         _refuse_on_project_path(request)
@@ -622,7 +644,8 @@ def register_record(
             "skill registration needs SKILL.md content",
             status_code=400,
         )
-    record = console.register_skill(ws.context, req.name, req.description, req.skill_md)
+    record = console.register_skill(ws.context, req.name, req.description, req.skill_md,
+                                    editor=editor)
     _own_skill(request, ws, record)
     _invalidate_attachables(ws.id)
     return _record_out(record)
@@ -834,6 +857,7 @@ def import_skills(
     req: ImportRequest,
     request: Request,
     ws: WorkspaceScope = Depends(require_workspace),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     """Register each selected staged bundle via the shared pipeline. A per-item
     failure (name conflict, validation) is reported inline and never aborts the
@@ -863,6 +887,7 @@ def import_skills(
                 ws.context,
                 name_override=sel.name_override,
                 description_override=sel.description_override,
+                editor=editor,
             )
             _own_skill(request, ws, record)
             records.append({"name": record.get("name", label), "ok": True,
@@ -903,6 +928,7 @@ def reimport_record(
     record_id: str,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     """Re-run the ingestion pipeline for a git/url-sourced skill: re-acquire from
     the stored source, replace the S3 prefix, and bump the record version. Returns
@@ -911,9 +937,9 @@ def reimport_record(
     URL needed a password returns 422 ``registry.source_credentials_removed``; a failed
     re-acquire/validation returns 422 ``registry.skill_invalid``."""
     _require_record_visible(ws, viewer, record_id)
-    record = console.reimport_skill(ws.context, record_id)
+    record = console.reimport_skill(ws.context, record_id, editor=editor)
     _invalidate_attachables(ws.id)
-    return _one_with_system(ws, record)
+    return _one_shown(ws, editor, record)
 
 
 class UpdateRecordRequest(BaseModel):
@@ -936,6 +962,7 @@ def update_record(
     req: UpdateRecordRequest,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     """Edit a record's description and/or content. Description-only edits don't
     bump the version; content edits (MCP url / skill SKILL.md / whole bundle) do.
@@ -1011,11 +1038,12 @@ def update_record(
         url=req.url,
         skill_md=req.skill_md,
         bundle=bundle,
+        editor=editor,
     )
     if req.staging_id is not None:
         _drop_staging(req.staging_id)
     _invalidate_attachables(ws.id)
-    return _one_with_system(ws, result)
+    return _one_shown(ws, editor, result)
 
 
 @router.delete("/records/{record_id}")
@@ -1023,11 +1051,12 @@ def delete_record(
     record_id: str,
     ws: WorkspaceScope = Depends(require_workspace),
     viewer: Viewer = Depends(require_viewer),
+    editor: Editor = Depends(require_editor),
 ) -> dict[str, Any]:
     """404 for an id that names no record. A Skill's platform-written bundle files go
     with it unless a live agent still mounts them (``files`` says what happened)."""
     _require_record_visible(ws, viewer, record_id)
-    outcome = console.console_delete(ws.context, record_id)
+    outcome = console.console_delete(ws.context, record_id, editor=editor)
     from app.core.db import SessionLocal
     from app.services import creators
 
@@ -1115,16 +1144,19 @@ def _project_attachables(ws: WorkspaceScope, data: dict[str, Any]) -> dict[str, 
 
 
 @router.post("/sync-defaults", status_code=202)
-def sync_defaults(ws: WorkspaceScope = Depends(require_workspace)) -> dict[str, Any]:
+def sync_defaults(
+    request: Request, ws: WorkspaceScope = Depends(require_workspace)
+) -> dict[str, Any]:
     """Queue the registration of the gateway targets (MCP) + the sample skill bundle
     (AGENT_SKILLS) as a `registry_sync_defaults` job — it waits every new record out
     of CREATING, longer than an origin request may take. A sync already in flight is
-    returned instead of starting another. Poll `GET /sync-defaults/{job_id}`."""
+    returned instead of starting another. Poll `GET /sync-defaults/{job_id}`. The sample
+    Skill is left as it is (``skipped``) when agents use it that the caller may not deploy."""
     from app.core.db import SessionLocal
 
     db = SessionLocal()
     try:
-        job, created = registry_sync.queue(db, ws.id)
+        job, created = registry_sync.queue(db, ws.id, principal_of(require_identity(request)))
         if created:
             registry_sync.start_async(job.id)
         return {**registry_sync.view(job), "started": created}

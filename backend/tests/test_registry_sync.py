@@ -53,7 +53,7 @@ def test_the_job_records_each_result_and_the_status_route_reports_them(
     job_id = client.post("/api/registry/sync-defaults").json()["job_id"]
     seen: list[str] = []
 
-    def fake_ensure(_ws, on_result=None):
+    def fake_ensure(_ws, on_result=None, editor=None):
         for row in (MCP, SKILL):
             on_result(row)
             seen.append(_job(job_id).status)
@@ -77,7 +77,7 @@ def test_the_job_records_each_result_and_the_status_route_reports_them(
 def test_a_failed_sync_ends_failed_with_the_error(client, started, monkeypatch):
     job_id = client.post("/api/registry/sync-defaults").json()["job_id"]
 
-    def boom(_ws, on_result=None):
+    def boom(_ws, on_result=None, editor=None):
         on_result(MCP)
         raise RuntimeError("registry throttled")
 
@@ -100,7 +100,8 @@ def test_a_resumed_job_re_runs_from_scratch(client, started, monkeypatch):
     db.commit()
     db.close()
     monkeypatch.setattr(registry_console, "ensure_default_records",
-                        lambda _ws, on_result=None: [on_result(r) for r in (MCP, SKILL)])
+                        lambda _ws, on_result=None, editor=None:
+                        [on_result(r) for r in (MCP, SKILL)])
     registry_sync.execute(job_id, workspace_factory=lambda _wid: ws_ctx())
     job = _job(job_id)
     assert job.status == "succeeded"
@@ -129,6 +130,7 @@ def test_ensure_default_records_reports_each_result(monkeypatch):
         {"name": "weather___get", "description": "d", "inputSchema": {}}])
     monkeypatch.setattr(registry_console, "upload_skill_bundle", lambda _ws: {
         "skill_md": "---\nname: s\n---", "definition": {"description": "x"}})
+    monkeypatch.setattr(reg, "find_record", lambda *_a: None)
     monkeypatch.setattr(reg, "upsert_record",
                         lambda *_a, name, **_k: ({"recordId": f"r-{name}"}, False))
     monkeypatch.setattr(reg, "build_mcp_descriptors", lambda **_k: {})

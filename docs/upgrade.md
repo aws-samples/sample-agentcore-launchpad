@@ -673,6 +673,21 @@ after a rollback.
 Knowledge bases: an existing data source is not changed. A new one can no longer point to one
 of the platform's own buckets.
 
+### Changing a Skill that agents use
+
+Changing the files of a registered Skill now takes the permission to deploy every agent that uses it
+([who may](architecture.md#who-may-change-the-files-of-a-skill)). Nothing stored changes.
+
+| Who | Before | Now |
+|---|---|---|
+| `biz_owner`, `release_ops`, or a custom role with `project.write` but not `agents.deploy` | edit, re-import, delete, publish from Skill Lab | only Skills no agent uses |
+| `developer`, `project_owner` | any Skill of the project | also needs `agents.deploy` in each other project whose agents use a shared Skill |
+| Members in a `prod` workspace | any Skill of the project | only Skills no agent uses; an administrator for the others |
+| Administrators | every Skill | unchanged |
+
+An older version an agent can be rolled back to counts as use. To let somebody keep editing a Skill, grant
+them `agents.deploy` in the project, or let them register a Skill of their own under another name.
+
 ## Long-term memory off means off
 
 New agents start with long-term memory off, and off now means that no long-term record is
@@ -820,6 +835,7 @@ sign-on, cost tags, network profiles and storage are configured on their
 | A member sees `‹launchpad:hidden›` for environment variables, or only a short reason for a failed deploy; an API client that read a spec gets `agent.hidden_values` when it sends it back | These are for who may deploy the agent: `agents.deploy` in the project and, in a `prod` workspace, an administrator. Grant the permission, or let somebody who has it look. The stored values and the deployed agent are unchanged. |
 | Saving an agent answers `agent.hidden_credentials`, or a tool's or an MCP record's URL shows `https://***@…` | The user name and password in such a URL are no longer shown; the deployed agent still uses them. Saving keeps them while the URL stays as it is or only its path or query changes; otherwise, for a new agent and for a canvas (Studio) agent, enter the complete URL. **Redeploy** agents with a REST tool: until then the running version writes the tool's complete URL into its runtime log when a call fails, and into the default description the model sees. Release bundles and project exports made after the upgrade do not contain them either. |
 | Deploying or rolling back an agent answers `agent.skill_path_invalid`, `agent.skill_not_found` or `agent.skill_other_project` | A Skill entry is not one Skill of this workspace, or not one this project may use. The running version is not affected. Open the agent, remove the Skill, and pick it from the list or upload it again. See [Skills of agents are checked](#skills-of-agents-are-checked). |
+| Editing, re-importing or deleting a Skill is greyed out or answers `registry.skill_in_use` | Agents use the Skill that you may not deploy. See [Changing a Skill that agents use](#changing-a-skill-that-agents-use). |
 | Saving, deploying or rolling back a BYOC agent answers `byoc.image_not_available` or `byoc.image_invalid` | The image is not one this project may use, does not exist, or the address is not exactly one ECR image. The running version is not affected. See [Container images of agents are checked](#container-images-of-agents-are-checked). |
 | A Dockerfile build fails with "the Dockerfile uses an image of a private ECR repository" | Private base images cannot be used in a build. Use a public one; see [Container images of agents are checked](#container-images-of-agents-are-checked). |
 | `curl /api/auth/status` reports the old `version.sha` | The process was not restarted, or it runs from another checkout: check `WorkingDirectory` with `systemctl cat launchpad-backend`. |

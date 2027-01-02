@@ -28,6 +28,7 @@ from app.models.assistant import AssistantConversation, EvaluationAssetOperation
 from app.models.greenlight import GreenlightConversation
 from app.models.lambda_tools import McpServerState
 from app.models.ledger import Agent, Job, PolicyChange
+from app.models.skill_path import SkillEdit
 from app.models.system_update import SystemUpdate
 from app.optimization.models import Experiment, RuntimeCanary
 from app.services import inflight
@@ -181,6 +182,8 @@ def _seed_every_kind() -> dict[str, str]:
                                owner_principal="user:u1", harness_session_id="t" * 40),
         *(Agent(id=a, workspace_id="default", name=a, method="byoc", status="active")
           for a in ("mcp-run", "mcp-idle", "mcp-done")),
+        SkillEdit(id="skill-edit", workspace_id="default", prefix="skills/reports/",
+                  created_at=NOW - timedelta(seconds=5)),
         McpServerState(agent_id="mcp-run", workspace_id="default", operation={
             "kind": "rollback", "status": "running", "started_at": NOW.isoformat()}),
         McpServerState(agent_id="mcp-idle", workspace_id="default", operation={}),
@@ -200,6 +203,7 @@ def _seed_every_kind() -> dict[str, str]:
         "conv-prep": CLEARED_RETRY, "upd-prep": RESUMES,
         "agent-teardown": RESTART_SAFE, "cp-run": RESTART_SAFE,
         "gl-del": RESUMES, "mcp-run": FAILS_INTERRUPTED,
+        "skill-edit": FAILS_INTERRUPTED,
     }
 
 

@@ -28,6 +28,7 @@ from app.core.errors import AppError
 from app.evaluation.queue import EvalRunQueue
 from app.services import creators, visibility
 from app.services.child_process import kill_process_group
+from app.services.skill_edits import Editor
 from app.services.visibility import Viewer
 from app.services.workspace import context_for_workspace
 from app.skill_lab import artifacts, runner, sessions, task_assets
@@ -948,13 +949,15 @@ def publish_job(
     job_id: str,
     *,
     reapprove: bool = False,
+    editor: Editor = Editor.NOBODY,
 ) -> dict[str, Any]:
     """Push best_skill.md back onto the source Registry record as a bumped
     minor version via update_record(skill_md=...) — the PUT path works for
     every source kind, unlike /reimport (git/url-only). Any update settles the
     record into DRAFT; with `reapprove` a previously-APPROVED record is
-    re-approved (refresh_a2a_cards pattern)."""
-    from app.services import registry_console
+    re-approved (refresh_a2a_cards pattern). Refused like any other edit of its files
+    while agents use the Skill that ``editor`` may not deploy (``skill_edits``)."""
+    from app.services import registry_console, skill_edits
 
     row = get_job(db, workspace_id, job_id)
     if row.type != "train" or row.status != "succeeded":
@@ -990,6 +993,9 @@ def publish_job(
 
     refuse_protected_mutation(workspace, record_id, "edit")
     before = registry_console.console_get(workspace, record_id)
+    # before the multi-file split; asked again where the files are written
+    skill_edits.require_editable(workspace, str(before.get("name") or "").strip(), editor,
+                                 record_id=record_id)
     status_before = str(before.get("status") or "")
     trainable = list((row.params or {}).get("trainable_files") or [])
     if trainable:
@@ -997,10 +1003,11 @@ def publish_job(
         # the original skill dir (kept in the job dir since submit) and push
         # the whole bundle, replacing the trained files AND SKILL.md.
         updated = registry_console.update_record(
-            record_id, workspace, bundle=_split_best_bundle(row.id)
+            record_id, workspace, bundle=_split_best_bundle(row.id), editor=editor
         )
     else:
-        updated = registry_console.update_record(record_id, workspace, skill_md=diff["best"])
+        updated = registry_console.update_record(
+            record_id, workspace, skill_md=diff["best"], editor=editor)
     status_after = str(updated.get("status") or "")
     reapproved = False
     if reapprove and status_before == "APPROVED" and status_after != "APPROVED":

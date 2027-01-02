@@ -103,6 +103,8 @@ WORKSPACE_SCOPED_TABLES = (
     # (models/skill_path.py, models/project_image.py)
     "skill_paths",
     "project_images",
+    # a change of a Skill's files that is going on (models/skill_path.py)
+    "skill_edits",
 )
 
 # Project boundary (design §4). STRICT rows always belong to one project; SHARED rows
@@ -1583,6 +1585,7 @@ def _migrate_workspace_columns(bind) -> None:
         "mcp_tool_reviews": "ALTER TABLE mcp_tool_reviews ADD COLUMN workspace_id VARCHAR(32)",
         "skill_paths": "ALTER TABLE skill_paths ADD COLUMN workspace_id VARCHAR(32)",
         "project_images": "ALTER TABLE project_images ADD COLUMN workspace_id VARCHAR(32)",
+        "skill_edits": "ALTER TABLE skill_edits ADD COLUMN workspace_id VARCHAR(32)",
         # born with the column (projects §15.8, §15.12, §15.15)
         "mcp_servers": "ALTER TABLE mcp_servers ADD COLUMN workspace_id VARCHAR(32)",
         "lambda_tool_targets": (

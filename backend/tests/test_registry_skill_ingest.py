@@ -185,7 +185,7 @@ def test_inline_register_skill_stamps_inline_source(monkeypatch):
 def test_inspect_then_import_happy_path(client, monkeypatch):
     seen = {}
 
-    def fake_register(bundle, _ws, *, name_override=None, description_override=None):
+    def fake_register(bundle, _ws, *, name_override=None, description_override=None, editor):
         seen["files"] = bundle.files
         seen["name_override"] = name_override
         return {"recordId": "r9", "name": name_override or bundle.name,
@@ -264,7 +264,7 @@ def test_import_unknown_staging_id_410(client):
 
 
 def test_import_name_conflict_reported_per_item(client, monkeypatch):
-    def conflict(bundle, _ws, *, name_override=None, description_override=None):
+    def conflict(bundle, _ws, *, name_override=None, description_override=None, editor):
         raise AppError("registry.name_exists", "already exists", status_code=409)
 
     monkeypatch.setattr(registry_router.console, "register_skill_bundle", conflict)

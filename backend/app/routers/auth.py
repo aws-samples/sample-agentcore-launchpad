@@ -265,6 +265,22 @@ def account_stamp(user: User) -> str:
     return users_service.credential_stamp(material, int(user.session_epoch or 0))
 
 
+def may_sign_in(user: User) -> bool:
+    return user.status == "active" and not users_service.is_expired(user)
+
+
+def identity_of(user: User) -> Identity:
+    return Identity(
+        username=user.username,
+        role=user.role,
+        email=user.email,
+        account_expires_at=users_service.as_utc(user.expires_at),
+        user_id=user.id,
+        permissions=granted_permissions(user.permissions, user.role),
+        account_source=_account_source(user),
+    )
+
+
 def resolve_identity(
     request: Request,
     settings: Settings | None = None,
@@ -309,8 +325,7 @@ def resolve_identity(
         if (
             user is None
             or user.username_key != users_service.normalize_username(subject).lower()
-            or user.status != "active"
-            or users_service.is_expired(user)
+            or not may_sign_in(user)
             # a password change (admin reset) or a forced logout (session_epoch
             # bump) ends the sessions opened before it
             or not hmac.compare_digest(
@@ -318,15 +333,7 @@ def resolve_identity(
             )
         ):
             return None
-        return Identity(
-            username=user.username,
-            role=user.role,
-            email=user.email,
-            account_expires_at=users_service.as_utc(user.expires_at),
-            user_id=user.id,
-            permissions=granted_permissions(user.permissions, user.role),
-            account_source=_account_source(user),
-        )
+        return identity_of(user)
     finally:
         if owned:
             session.close()

@@ -20,8 +20,8 @@ describe("one wording of an error for V2 and V3 (SG-5)", () => {
   it("a code with copy reads the copy, in the current language", async () => {
     expect(errorText(err)).toBe(i18n.t("apiErrors.canary.already_running"));
     await i18n.changeLanguage("zh-CN");
-    expect(errorText(err)).toBe("该 Agent 已有金丝雀正在运行。");
-    expect(errorTitle(err)).toBe("该 Agent 已有金丝雀正在运行。");
+    expect(errorText(err)).toBe("该智能体已有金丝雀正在运行。");
+    expect(errorTitle(err)).toBe("该智能体已有金丝雀正在运行。");
   });
 
   it("a code without copy keeps the backend's words", () => {

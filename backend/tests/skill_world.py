@@ -154,6 +154,38 @@ class FakeRegistry:
             raise client_error("ResourceNotFoundException")
         return dict(found)
 
+    def update_registry_record(self, recordId: str, name: str, description: Any,
+                               descriptors: Any, recordVersion: str | None = None,
+                               **_: Any) -> dict[str, Any]:
+        found = self.records[recordId]
+        # the lifecycle: an edit sends the record back to DRAFT
+        found.update(status="DRAFT", description=_unwrapped(description),
+                     descriptors=_unwrapped(descriptors))
+        if recordVersion:
+            found["recordVersion"] = recordVersion
+        return dict(found)
+
+    def submit_registry_record_for_approval(self, recordId: str, **_: Any) -> dict[str, Any]:
+        self.records[recordId]["status"] = "PENDING_APPROVAL"
+        return dict(self.records[recordId])
+
+    def update_registry_record_status(self, recordId: str, status: str,
+                                      **_: Any) -> dict[str, Any]:
+        self.records[recordId]["status"] = status
+        return dict(self.records[recordId])
+
+    def delete_registry_record(self, recordId: str, **_: Any) -> None:
+        del self.records[recordId]
+
+
+def _unwrapped(value: Any) -> Any:
+    """An update's PATCH shape, `{"optionalValue": x}` at every level, as it is stored."""
+    if isinstance(value, dict):
+        if set(value) == {"optionalValue"}:
+            return _unwrapped(value["optionalValue"])
+        return {k: _unwrapped(v) for k, v in value.items()}
+    return value
+
 
 class NoRuntimes:
     """The control plane, for the one question a role asks: which versions serve."""

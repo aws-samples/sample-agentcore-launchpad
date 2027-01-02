@@ -6,7 +6,7 @@ environment is P3 — an approved promotion is the durable, auditable record tha
 release was accepted, and the inbox is where the work waiting on a human shows up.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -28,6 +28,7 @@ from app.routers.workspaces import WorkspaceScope, authorized_workspace, require
 from app.services import agent_access, inbox_failures, promotion_exec, release_gates
 from app.services import alerts as alert_service
 from app.services import promotion as promotion_service
+from app.services import users as users_service
 from app.services.audit import record_audit_event
 from app.services.spec_view import Reader, Shown, require_reader
 
@@ -600,7 +601,6 @@ def inbox(
     from app.services import steward as steward_service
 
     now = datetime.now(UTC)
-    soon = now + timedelta(days=7)
     items: list[dict[str, Any]] = []
 
     pending_accounts = db.scalars(select(User).where(User.status == "pending")).all()
@@ -610,24 +610,34 @@ def inbox(
                 "key": "accounts_pending",
                 "severity": "action",
                 "count": len(pending_accounts),
-                "to": "/v2/users?state=pending",
+                "to": "/v2/users?status=pending",
                 "sample": [user.username for user in pending_accounts[:5]],
             }
         )
 
-    expiring = db.scalars(
-        select(User).where(
-            User.status == "active", User.expires_at.is_not(None), User.expires_at <= soon
-        )
-    ).all()
+    # Extending them is one errand, however many they are. The ones that already expired
+    # are over: a note, with the list to look them up in.
+    expired, expiring = users_service.expiry_attention(
+        db.scalars(select(User).where(User.status == "active", User.expires_at.is_not(None))), now)
     if expiring:
         items.append(
             {
                 "key": "accounts_expiring",
                 "severity": "warn",
                 "count": len(expiring),
-                "to": "/v2/users",
+                "as_one": True,
+                "to": "/v2/users?status=expiring",
                 "sample": [user.username for user in expiring[:5]],
+            }
+        )
+    if expired:
+        items.append(
+            {
+                "key": "accounts_expired",
+                "severity": "info",
+                "count": len(expired),
+                "to": "/v2/users?status=expired",
+                "sample": [],
             }
         )
 
@@ -688,7 +698,7 @@ def inbox(
     # T29: whatever the last alert evaluation saw. Read off the rows, so the inbox costs
     # no billed query — a stale `firing` is still the truth as of the last check, and the
     # Alerts page is where a fresh read is triggered.
-    firing = alert_service.firing_rules(db, ws.id)
+    firing = alert_service.firing_rules(db, ws.id, archived=False)
     if firing:
         items.append(
             {
@@ -737,7 +747,9 @@ def _inbox_out(workspace_id: str, now: datetime, items: list[dict[str, Any]]) ->
     return {
         "workspace_id": workspace_id,
         "generated_at": now.isoformat(),
-        # what someone has to handle; notes and work in progress are listed, not counted
-        "total": sum(item["count"] for item in items if item["severity"] != "info"),
+        # what someone has to handle; notes and work in progress are listed, not counted,
+        # and an `as_one` item is one errand whatever number it names
+        "total": sum(1 if item.get("as_one") else item["count"]
+                     for item in items if item["severity"] != "info"),
         "items": items,
     }

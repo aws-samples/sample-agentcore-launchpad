@@ -124,18 +124,22 @@ class Viewer:
 
         identity = require_identity(request)
         scope = require_workspace(request)
-        project = getattr(request.state, "project", None)
-        effective = mode(scope.row)
+        viewer = cls.of(identity, scope.row, getattr(request.state, "project", None))
+        request.state.viewer = viewer
+        return viewer
+
+    @classmethod
+    def of(cls, identity: Any, workspace: Workspace, project: Any) -> Viewer:
+        """Somebody in a project (`access.ProjectScope`) that need not be the request's."""
+        effective = mode(workspace)
         if project is not None:  # a project's own setting wins (design §5.13)
             effective = project_mode(project.id) or effective
-        viewer = cls(
+        return cls(
             user_id=identity.user_id,
             filters=effective == ISOLATED and not identity.is_admin,
             project_id=project.id if project is not None else None,
             withheld=_withheld(identity.is_admin),
         )
-        request.state.viewer = viewer
-        return viewer
 
     def principal_key(self) -> str:
         """A cache key separating viewers that may see different sets — two

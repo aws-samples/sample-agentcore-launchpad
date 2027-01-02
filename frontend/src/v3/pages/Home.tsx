@@ -78,6 +78,7 @@ export function V3Home() {
     quality,
     inbox: isAdmin ? inbox : null,
     projectId: project.current?.id,
+    readOnly: project.current != null && project.current.status !== "active",
   });
   const live = list.filter((a) => a.status === "active").length;
   const tiles = dash.data?.tiles;

@@ -10,6 +10,7 @@ import { ApiErrorDetail } from "../../components/ApiErrorDetail";
 import { ErrorCallout } from "../../components/ErrorCallout";
 import { api, errorMessage, type RegistryRecordOut } from "../../lib/api";
 import { deletedMessage, descriptorExcerpt, parseAgentCard, parseMcpUrl, parseSkillDefinition, skillPath, statusReasonText } from "../../lib/registry";
+import { skillLockReason } from "../../lib/skill-lock";
 import { isRegistryUnavailable } from "../../v2/pages/registry/common";
 import { useWorkspace } from "../../workspace/workspace-context";
 import { useFailure } from "../failure";
@@ -337,6 +338,7 @@ function RecordDetail({ id, back }: { id: string; back: string }) {
   const canEdit = r.type !== "A2A" && r.status !== "DEPRECATED" && !r.system;
   const canReimport = r.type === "AGENT_SKILLS" && !r.system && r.status !== "DEPRECATED"
     && (skill?.source?.kind === "git" || skill?.source?.kind === "url");
+  const lock = skillLockReason(t, r);
   const busyHere = lifecycle.busy.has(r.record_id) || busy;
 
   const useInAgent = () => {
@@ -395,13 +397,14 @@ function RecordDetail({ id, back }: { id: string; back: string }) {
             )}
             {canEdit && <Link to={`/v2/registry?view=edit&id=${encodeURIComponent(r.record_id)}`} className="v3-btn">{t("v3.registry.edit")}</Link>}
             <Link to={`/v2/registry?view=detail&id=${encodeURIComponent(r.record_id)}&full=1`} className="v3-btn ghost">{t("v3.registry.full")}</Link>
-            {!r.system && <Btn kind="danger" disabled={busyHere} onClick={() => setConfirm("delete")}>{t("v3.registry.delete")}</Btn>}
+            {!r.system && <Btn kind="danger" busy={busyHere} disabled={!!lock} disabledReason={lock} onClick={() => setConfirm("delete")} data-testid="v3-registry-delete">{t("v3.registry.delete")}</Btn>}
           </>
         }
       />
       <ErrorCallout error={failed.error} onDismiss={failed.clear} data-testid="v3-registry-record-error" />
       <ErrorCallout error={lifecycle.failed.error} onDismiss={lifecycle.failed.clear} data-testid="v3-registry-lifecycle-error" />
 
+      {lock && <div data-testid="skill-lock"><Notice s="wait">{lock}</Notice></div>}
       {r.status_reason && <Notice s={r.status === "REJECTED" ? "act" : "info"}>{statusReasonText(r.status_reason, t)}</Notice>}
       {r.system && (
         <Notice>
@@ -495,7 +498,7 @@ function RecordDetail({ id, back }: { id: string; back: string }) {
           title={t("v3.registry.skillSource")}
           end={
             <span style={{ display: "inline-flex", gap: 8 }}>
-              {canReimport && <Btn size="sm" disabled={busyHere} onClick={() => void reimport()}><RefreshCw size={13} /> {t("v3.registry.reimport")}</Btn>}
+              {canReimport && <Btn size="sm" busy={busyHere} disabled={!!lock} disabledReason={lock} onClick={() => void reimport()} data-testid="v3-registry-reimport"><RefreshCw size={13} /> {t("v3.registry.reimport")}</Btn>}
               {approved && (
                 <Link className="v3-btn sm ghost" to={`/v2/skill-lab?tab=eval&view=new&record=${encodeURIComponent(r.record_id)}`}>
                   {t("v3.registry.evaluateSkill")}

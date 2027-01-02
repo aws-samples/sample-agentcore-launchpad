@@ -59,7 +59,7 @@ def test_register_skill_routes_to_console(client, monkeypatch):
     seen = {}
     monkeypatch.setattr(
         registry_router.console, "register_skill",
-        lambda _ws, name, description, skill_md: seen.update(name=name, md=skill_md)
+        lambda _ws, name, description, skill_md, editor: seen.update(name=name, md=skill_md)
         or {**RECORD, "descriptorType": "AGENT_SKILLS", "name": name},
     )
     res = client.post("/api/registry/records", json={
@@ -74,7 +74,7 @@ def test_delete_record_endpoint(client, monkeypatch):
     deleted = []
     monkeypatch.setattr(
         registry_router.console, "console_delete",
-        lambda _ws, rid: deleted.append(rid),
+        lambda _ws, rid, editor: deleted.append(rid),
     )
     res = client.delete("/api/registry/records/r-gone")
     assert res.status_code == 200 and res.json()["deleted"] is True
