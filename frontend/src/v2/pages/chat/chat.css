@@ -72,6 +72,8 @@
 .v2 .v2-chat-bub .chat-attachment { background: var(--v2-card); border-color: var(--v2-line); border-radius: 6px; }
 .v2 .v2-chat-text + .chat-attachments { margin-top: 8px; }
 .v2 .v2-chat-bub .chat-attachment-unread { color: var(--v2-ink-2); }
+.v2 .v2-chat-bub .chat-attachment-unread[data-all] { border-color: var(--v2-warning-line); background: var(--v2-warning-soft); }
+.v2 .v2-chat-bub .chat-attachment-unread b { color: var(--v2-warning-ink-2); }
 .v2 .v2-chat-bub .chat-attachment-unread > svg { color: var(--v2-warning-ink); }
 .v2 .v2-chat-caret { display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: text-bottom; background: var(--v2-primary); animation: v2chatblink 1s steps(2) infinite; }
 @keyframes v2chatblink { 50% { opacity: 0; } }

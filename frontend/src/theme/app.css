@@ -382,6 +382,8 @@ td.chipcell{min-width:170px}
 .chat-attachment-unread{display:flex;align-items:flex-start;gap:5px;max-width:340px;margin-top:2px;font-size:12px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere;white-space:normal}
 .chat-attachment:has(.chat-attachment-unread){align-items:flex-start}
 .chat-attachment-unread>svg{flex:none;margin-top:3px;color:var(--warn)}
+.chat-attachment-unread b{display:block;color:var(--ink)}
+.chat-attachment-unread[data-all]{margin-top:6px;padding:8px 10px;border-radius:6px;border:1px solid color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent)}
 .chat-attachment-unread button{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .chat-attachment-unread button svg{margin:0 0 -2px 4px;color:inherit}
 .chat-attachment-unread button[aria-expanded="true"] svg{transform:rotate(180deg)}

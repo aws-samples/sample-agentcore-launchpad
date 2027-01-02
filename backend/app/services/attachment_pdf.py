@@ -11,36 +11,15 @@ import json
 import resource
 import sys
 from io import BytesIO
-from itertools import groupby
 
 from app.core.attachment_limits import MAX_FILE_BYTES, MAX_PDF_PAGES, MAX_TEXT_CHARS
-from app.services.attachment_pdf_page import IMAGE, NO_TEXT, kind_without_text
-
-UNREAD_REASONS = {IMAGE: "scans or images", NO_TEXT: "no readable text"}
-
-
-def page_ranges(pages: list[int]) -> str:
-    """``[3, 4, 5, 9]`` → ``3-5, 9``."""
-    runs = [
-        [page for _, page in run]
-        for _, run in groupby(enumerate(pages), key=lambda item: item[1] - item[0])
-    ]
-    return ", ".join(str(r[0]) if len(r) == 1 else f"{r[0]}-{r[-1]}" for r in runs)
-
-
-def _joined(pages: list[tuple[str, str | None]]) -> str:
-    """The text of every page, with a line where pages were not read."""
-    parts: list[str] = []
-    for kind, run in groupby(enumerate(pages, 1), key=lambda item: item[1][1]):
-        found = list(run)
-        if kind is None:
-            parts.extend(text for _, (text, _) in found if text)
-            continue
-        numbers = [number for number, _ in found]
-        subject = f"Page {numbers[0]} was" if len(numbers) == 1 else \
-            f"Pages {page_ranges(numbers)} were"
-        parts.append(f"[{subject} not read: {UNREAD_REASONS[kind]}]")
-    return "\n\n".join(parts)
+from app.services.attachment_pdf_page import (
+    NO_TEXT,
+    has_letters,
+    is_damaged,
+    kind_with_text,
+    kind_without_text,
+)
 
 
 def inspect_pdf(data: bytes, *, extract: bool) -> dict:
@@ -54,35 +33,33 @@ def inspect_pdf(data: bytes, *, extract: bool) -> dict:
         return {"error": "pdf_too_long"}
     if not extract:
         return {"pages": len(reader.pages)}
-    pages: list[tuple[str, str | None]] = []  # its text, or why there is none
+    pages: list[tuple[str, str | None]] = []  # its text, and why it is not all there is
     size = 0
     for page in reader.pages:
         extracted = page.extract_text() or ""
         text = extracted.strip()
         contents = page.get_contents()
-        kind = None
         if not text:
             # pypdf 7 answers "no text" for page content it cannot read, where 6 raised.
             # Such a page must fail the file, not go missing from it.
             if contents is not None:
                 _ = contents.operations  # parses the content; raises on a damaged one
+                if not contents.get_data().strip() and is_damaged(page["/Contents"]):
+                    return {"error": "pdf_unreadable"}
             elif "/Contents" in page and not isinstance(page["/Contents"], NullObject | None):
                 return {"error": "pdf_unreadable"}
-            kind = kind_without_text(page, contents, extracted)
+            unread = kind_without_text(page, contents, extracted)
+        elif not has_letters(text):
+            text, unread = "", NO_TEXT
+        else:
+            unread = kind_with_text(page, contents, text)
         size += len(text)
         if size > MAX_TEXT_CHARS:
             return {"error": "text_too_large"}
-        pages.append((text, kind))
+        pages.append((text, unread))
     if not size:
         return {"error": "pdf_text_unavailable"}
-    unread = {
-        reason: [number for number, (_, kind) in enumerate(pages, 1) if kind == reason]
-        for reason in UNREAD_REASONS
-    }
-    return {
-        "text": _joined(pages), "pages": len(pages),
-        "unread": {reason: numbers for reason, numbers in unread.items() if numbers},
-    }
+    return {"pages": len(pages), "read": pages}
 
 
 def main() -> None:

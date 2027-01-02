@@ -3715,7 +3715,7 @@
       "text": "UTF-8 text files",
       "pdfNative": "PDFs",
       "pdfText": "PDF text extraction",
-      "extractionHint": "Only the text of a PDF is sent. Pages that are scans or images are skipped and named on the sent message; for those, and for image files, use a compatible agent.",
+      "extractionHint": "Only the text of a PDF is sent. Pages that are, or mostly are, scans or images are named on the sent message; for those, and for image files, use a compatible agent.",
       "limits": "Up to {{count}} files · {{fileSize}} each · {{totalSize}} total",
       "dropHint": "Choose files, drop them here, or paste an image.",
       "unavailable": "Attachments are unavailable for this agent. Select an agent with attachment support.",
@@ -3740,7 +3740,9 @@
       },
       "unread": {
         "label": "Not read by the agent: {{pages}}",
+        "none": "No page of this PDF was read in full.",
         "image": "{{pages}} (scans or images)",
+        "mostly_image": "most of {{pages}} (mostly a scan or an image; only a little text was read)",
         "no_text": "{{pages}} (no readable text)",
         "page": "page {{list}}",
         "pages": "pages {{list}}",

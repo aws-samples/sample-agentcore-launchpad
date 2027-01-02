@@ -192,11 +192,15 @@ export interface ChatAttachmentMetadata {
    *  those are (numbered from 1); blank pages are not among them */
   pages?: number;
   unread_pages?: UnreadPages;
+  /** no page of it was read in full */
+  mostly_unread?: boolean;
 }
 
 export interface UnreadPages {
   /** scans or images */
   image?: number[];
+  /** the same with a little text on it, such as a header, which was read */
+  mostly_image?: number[];
   /** something is drawn there, but no text could be read */
   no_text?: number[];
 }

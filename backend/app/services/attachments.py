@@ -28,7 +28,7 @@ from app.schemas.attachments import (
     AttachmentInput,
 )
 from app.services import pdf_slots
-from app.services.attachment_pdf import UNREAD_REASONS, page_ranges
+from app.services.attachment_pdf_note import PdfPage, file_block, none_read, unread_pages
 from app.services.runtime_discovery import is_discovered_harness
 
 IMAGE_TYPES = {
@@ -125,12 +125,16 @@ def _decode(item: AttachmentInput) -> bytes:
     return data
 
 
+# A parser's whole life, whatever it waits for; its CPU limit is its own (attachment_pdf).
+PARSE_TIMEOUT_S = 8
+
+
 def _inspect_pdf(data: bytes, *, extract: bool, name: str) -> dict:
     try:
         result = subprocess.run(
             [sys.executable, "-m", "app.services.attachment_pdf",
              *(["--extract"] if extract else [])],
-            input=data, stdout=subprocess.PIPE, timeout=8,
+            input=data, stdout=subprocess.PIPE, timeout=PARSE_TIMEOUT_S,
             # pypdf logs a line per oddity, megabytes for some files, and nobody reads it
             stderr=subprocess.DEVNULL,
             cwd=Path(__file__).resolve().parents[2],
@@ -179,20 +183,6 @@ def _validate_image(data: bytes, extension: str, name: str) -> None:
         raise _error("invalid", "Invalid image format or dimensions.", name=name) from exc
 
 
-def _unread_note(unread: dict[str, list[int]]) -> str:
-    """What the agent is told about the pages it did not get."""
-    if not unread:
-        return ""
-    found = ", ".join(
-        f"{'page' if len(pages) == 1 else 'pages'} {page_ranges(pages)} ({UNREAD_REASONS[kind]})"
-        for kind, pages in unread.items()
-    )
-    return (
-        f"Not read: {found}. You have not seen these pages: do not guess what they say. "
-        "When an answer may depend on them, say which pages could not be read.\n"
-    )
-
-
 def prepare_attachments(
     agent: Agent, inputs: list[AttachmentInput], *, prompt: str = "",
     session_id: str | None = None, place: pdf_slots.Place | None = None,
@@ -232,8 +222,7 @@ def _prepare(
         delivery = "text"
         media_type = "text/plain"
         text = ""
-        unread: dict[str, list[int]] = {}
-        pages = 0
+        pages: list[PdfPage] = []
         if extension in IMAGE_TYPES:
             if not capability["images"]:
                 raise _error(
@@ -248,8 +237,7 @@ def _prepare(
                 raise _error("pdf_unreadable", "Invalid PDF file.", name=name)
             native = capability["pdf"] == "native"
             info = _inspect_pdf(data, extract=not native, name=name)
-            text, pages = info.get("text", ""), info["pages"]
-            unread = info.get("unread", {})
+            pages = [PdfPage(*page) for page in info.get("read", [])]
             media_type, delivery = "application/pdf", "native" if native else "pdf_text"
         elif extension in TEXT_EXTENSIONS:
             try:
@@ -279,17 +267,17 @@ def _prepare(
                 "name": neutral_name, "media_type": media_type, "data": item.data,
             })
             prepared.text.append(f"Attached file {neutral_name} has original filename {label}.")
+        elif delivery == "pdf_text":
+            prepared.text.append(file_block(label, pages))
         else:
-            note = (
-                " (PDF text only; images and layout are excluded)" if delivery == "pdf_text" else ""
-            )
             prepared.text.append(
-                f"--- Begin attached file {label}{note} ---\n"
-                f"{_unread_note(unread)}{text}\n--- End attached file ---"
+                f"--- Begin attached file {label} ---\n{text}\n--- End attached file ---"
             )
+        unread = unread_pages(pages)
         prepared.metadata.append({
             "name": name, "media_type": media_type, "size": len(data), "delivery": delivery,
-            **({"pages": pages, "unread_pages": unread} if unread else {}),
+            **({"pages": len(pages), "unread_pages": unread} if unread else {}),
+            **({"mostly_unread": True} if unread and none_read(pages) else {}),
         })
         if len(prepared.prompt(prompt)) > MAX_TEXT_CHARS:
             raise _error("text_too_large", "Message and attachment text exceed the input limit.")

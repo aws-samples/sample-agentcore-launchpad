@@ -1534,8 +1534,9 @@ prompt and extracted text may not exceed 100,000 characters.
 Harness accepts text files and explicitly labeled PDF text extraction. Images
 require a native-capable agent, and so does a PDF without any readable text
 (`422 chat.attachment_pdf_text_unavailable`). A PDF with readable text on some pages
-is accepted even when other pages have none: those are left out, the agent is told
-which ones it did not get, and the file's metadata names them (`unread_pages`, below).
+is accepted even when other pages have none or little: the agent is told which ones it did
+not get, and the file's metadata names them (`unread_pages`, below). A PDF with a page
+whose data is damaged is refused as a whole (`422 chat.attachment_pdf_unreadable`).
 Generated Strands/Claude/Studio/converted HTTP runtimes need a compatible
 published artifact and a fresh session; old entrypoints cannot silently discard
 files. Native attachments are unavailable during an active canary.
@@ -1548,13 +1549,20 @@ A `pdf_text` file with pages that were not read also has `pages`, its page count
 
 ```json
 {"name": "report.pdf", "media_type": "application/pdf", "size": 48211, "delivery": "pdf_text",
- "pages": 14, "unread_pages": {"image": [3, 4, 5, 6, 7], "no_text": [12]}}
+ "pages": 14, "unread_pages": {"image": [3, 4, 5, 6, 7], "mostly_image": [9], "no_text": [12]}}
 ```
 
-`image` is a page that images cover at least half of (a scan, a picture); `no_text` is
-any other page that shows something without readable text, such as a drawing. Blank pages
-are not listed. Both fields are absent when every page was read, and for `native`
-delivery, where the model gets the whole file.
+- `image`: images cover at least half of the page (a scan, a picture) and it has no text.
+- `mostly_image`: the same, but with a little text on it, such as a header, a page number
+  or a watermark. That text was sent; the rest of the page was not read. A cover or a
+  slide with only a short title on a picture is listed here too. A scan with a text layer
+  (OCR) is not.
+- `no_text`: any other page that shows something without readable text, such as a drawing,
+  or text in a font that does not say which letters it has.
+
+Blank pages are not listed. `mostly_unread: true` is added when no page was read in full.
+These fields are absent when every page was read, and for `native` delivery, where the
+model gets the whole file.
 
 Only so many messages with a PDF are checked at once. When the whole backend is at its
 limit, a message waits for its turn, first come, first served, for up to 3 seconds. One

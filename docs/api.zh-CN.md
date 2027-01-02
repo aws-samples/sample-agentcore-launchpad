@@ -68,14 +68,20 @@ curl -s -X POST localhost:8000/v1/agents/<AGENT_ID>/invoke \
 
 **附件。** 所有调用入口（两个 `/v1` 路由、`POST /api/chat/{id}`、`POST /api/agents/{id}/invoke`）都接受可选的 `attachments: [{name, media_type, data}]`，`data` 为标准 base64；格式、大小限制与 `attachment_capability` 见英文版 *Console Chat API* 一节。分享链接和 IM 渠道只接受文字。
 
-PDF 只提取文字的智能体（`delivery` 为 `pdf_text`）收到部分页没有可读文字的 PDF 时照常接收：这些页会跳过，智能体会被告知哪几页没有读到。整份都没有可读文字时返回 `422 chat.attachment_pdf_text_unavailable`。流的 `meta.attachments`、历史消息的 `attachments` 以及两个同步路由返回的 `attachments`（`/v1` 仅在带了文件时返回）都会标明没读到的页：
+PDF 只提取文字的智能体（`delivery` 为 `pdf_text`）收到部分页没有文字或只有少量文字的 PDF 时照常接收，智能体会被告知哪几页没有读到。有一页数据损坏时，整份返回 `422 chat.attachment_pdf_unreadable`。整份都没有可读文字时返回 `422 chat.attachment_pdf_text_unavailable`。流的 `meta.attachments`、历史消息的 `attachments` 以及两个同步路由返回的 `attachments`（`/v1` 仅在带了文件时返回）都会标明没读到的页：
 
 ```json
 {"name": "report.pdf", "media_type": "application/pdf", "size": 48211, "delivery": "pdf_text",
- "pages": 14, "unread_pages": {"image": [3, 4, 5, 6, 7], "no_text": [12]}}
+ "pages": 14, "unread_pages": {"image": [3, 4, 5, 6, 7], "mostly_image": [9], "no_text": [12]}}
 ```
 
-`pages` 是总页数，`unread_pages` 按原因列出页码（从 1 开始）：`image` 是至少一半面积为图片的页（扫描件或图片），`no_text` 是其他有内容但没有可读文字的页（例如矢量图）。空白页不列出。全部读到时没有这两个字段；`native` 方式把整份文件交给模型，也没有。
+`pages` 是总页数，`unread_pages` 按原因列出页码（从 1 开始）：
+
+- `image`：至少一半面积为图片（扫描件或图片），没有文字。
+- `mostly_image`：同上，但带有少量文字，例如页眉、页码或水印。这些文字已发给智能体，页面其余内容没有读到。图片背景上只有一个短标题的封面或幻灯片也算在内；带文字层（OCR）的扫描件不算。
+- `no_text`：其他有内容但没有可读文字的页，例如矢量图，或字体没有说明对应哪些字的文字。
+
+空白页不列出。没有一页完整读到时，另有 `mostly_unread: true`。全部读到时没有这些字段；`native` 方式把整份文件交给模型，也没有。
 
 同时检查的带 PDF 的消息数有上限。整个后端满了时，消息按先来后到排队，最多等 3 秒。轮不到的返回 `429`，带 `Retry-After` 响应头和 `detail.retry_after_seconds`；消息没有发给智能体，过几秒重新发送即可。
 

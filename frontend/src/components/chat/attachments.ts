@@ -117,7 +117,7 @@ function pageRanges(pages: number[]): string[] {
 export function unreadPagesText(t: TFunction, unread: UnreadPages): { short: string; full: string | null } {
   let cut = false;
   const say = (all: boolean) =>
-    (["image", "no_text"] as const)
+    (["image", "mostly_image", "no_text"] as const)
       .flatMap((kind) => {
         const pages = unread[kind] ?? [];
         if (!pages.length) return [];

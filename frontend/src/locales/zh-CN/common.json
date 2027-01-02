@@ -3715,7 +3715,7 @@
       "text": "UTF-8 文本文件",
       "pdfNative": "PDF",
       "pdfText": "PDF 文本提取",
-      "extractionHint": "PDF 只发送能提取的文字。扫描件和图片页会跳过，并在发出的消息上标明页码；要读这些页或发送图片，请用支持原生附件的智能体。",
+      "extractionHint": "PDF 只发送能提取的文字。扫描件和以图片为主的页，会在发出的消息上标明页码；要读这些页或发送图片，请用支持原生附件的智能体。",
       "limits": "最多 {{count}} 个文件 · 每个 {{fileSize}} · 合计 {{totalSize}}",
       "dropHint": "选择文件、拖放到此处，或粘贴图片。",
       "unavailable": "此智能体暂不支持附件，请选择支持附件的智能体。",
@@ -3740,7 +3740,9 @@
       },
       "unread": {
         "label": "智能体没读到：{{pages}}",
+        "none": "这份 PDF 没有一页完整读到。",
         "image": "{{pages}}（扫描件或图片）",
+        "mostly_image": "{{pages}}的正文（主要是扫描件或图片，只读到少量文字）",
         "no_text": "{{pages}}（没有可读文字）",
         "page": "第 {{list}} 页",
         "pages": "第 {{list}} 页",

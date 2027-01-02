@@ -113,7 +113,8 @@ traffic, based on evaluation evidence and release criteria.
 
 **Unread page**:
 A page of a PDF attachment that shows something the agent did not get, because only the
-PDF's text is sent and the page has none that can be read. A blank page is not one.
+PDF's text is sent and the page has none that can be read, or only a header, page number
+or watermark on a scan. A blank page is not one.
 _Avoid_: skipped page, empty page, missing page
 
 ## Agent-to-agent delegation

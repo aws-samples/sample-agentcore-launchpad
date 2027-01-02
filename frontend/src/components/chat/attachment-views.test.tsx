@@ -41,6 +41,25 @@ describe("unread PDF pages", () => {
     expect(html).toContain('aria-expanded="false"');
   });
 
+  it("says that only a little was read of a scan that carries some text", async () => {
+    await i18n.changeLanguage("zh-CN");
+    expect(text({ image: [4], mostly_image: [2, 3] }).short)
+      .toBe("智能体没读到：第 4 页（扫描件或图片）；第 2–3 页的正文（主要是扫描件或图片，只读到少量文字）");
+    await i18n.changeLanguage("en");
+    expect(text({ mostly_image: [2] }).short)
+      .toBe("Not read by the agent: most of page 2 (mostly a scan or an image; only a little text was read)");
+  });
+
+  it("stands out when no page was read in full", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const all = { ...pdf({ mostly_image: [1, 2, 3] }), mostly_unread: true };
+    const html = renderToStaticMarkup(<MessageAttachments files={[all]} />);
+    expect(html).toContain("这份 PDF 没有一页完整读到");
+    expect(html).toContain("第 1–3 页的正文");
+    expect(html).toContain('data-all="true"');
+    expect(renderToStaticMarkup(<MessageAttachments files={[pdf({ mostly_image: [1] })]} />)).not.toContain("data-all");
+  });
+
   it("is part of the file it is about, and absent when every page was read", () => {
     const html = renderToStaticMarkup(<MessageAttachments files={[pdf({ image: [2] }), pdf(), pdf({ image: [], no_text: [] })]} />);
     expect(html).not.toContain("</span>0");
